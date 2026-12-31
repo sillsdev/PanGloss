@@ -257,8 +257,15 @@ impl<'a> Exporter<'a> {
         let mut body = String::new();
         let rules: Vec<&PhonologicalRule> = self.s.phonology.rules.iter().collect();
         for rule in rules {
-            let PhonologicalRule::Rewrite(r) = rule else {
-                continue;
+            let r = match rule {
+                PhonologicalRule::Rewrite(r) => r,
+                PhonologicalRule::Metathesis(m) => {
+                    if let Some((id, xml)) = self.metathesis_rule(m) {
+                        ids.push(id);
+                        body.push_str(&xml);
+                    }
+                    continue;
+                }
             };
             let what = format!("phonological rule {:?}", r.name);
             if !r.feature_constraint_variables.is_empty() {

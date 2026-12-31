@@ -226,15 +226,34 @@ fn pairs() -> Vec<Pair> {
     out
 }
 
+/// Which builder of `pair` is compared with `compile`.
+#[derive(Clone, Copy)]
+enum Loaded {
+    /// The fixture's own `grammar.xml`, which `HCLoader` wrote.
+    Fixture,
+    /// `export_hc_xml` of the imported project.
+    Export,
+}
+
 /// Every kind in which the two grammars of `pair` differ.
-fn disagreements(pair: &Pair) -> Vec<String> {
+fn disagreements(pair: &Pair, against: Loaded) -> Vec<String> {
     let (snapshot, _) = pg_fwdata::import_file(&pair.fwdata)
         .unwrap_or_else(|e| panic!("{}: import: {e}", pair.label));
     let (mut compiled, _) =
         compile_grammar(&snapshot).unwrap_or_else(|e| panic!("{}: compile: {e}", pair.label));
     let words = pair.fixture.load_words_yaml();
     words.morpher.apply_to(&mut compiled);
-    let loaded = pair.fixture.load_grammar();
+    let mut loaded = match against {
+        Loaded::Fixture => pair.fixture.load_grammar(),
+        Loaded::Export => {
+            let xml = pg_grammar::export_hc_xml(&snapshot)
+                .unwrap_or_else(|e| panic!("{}: export: {e}", pair.label));
+            pg_grammar::load(&xml).unwrap_or_else(|e| panic!("{}: load: {e}", pair.label))
+        }
+    };
+    if let Loaded::Export = against {
+        words.morpher.apply_to(&mut loaded);
+    }
     let mut found = Vec::new();
     let flags = (rewrite_flags(&compiled), rewrite_flags(&loaded));
     if flags.0 != flags.1 {
@@ -332,7 +351,34 @@ fn compile_and_load_agree_on_every_fixture_project() {
     eprintln!("{} fixture projects", all.len());
     let mut found = Vec::new();
     for pair in &all {
-        for kind in disagreements(pair) {
+        for kind in disagreements(pair, Loaded::Fixture) {
+            found.push(format!("{} {kind}", pair.label));
+        }
+    }
+    assert!(found.is_empty(), "disagreements:\n{}", found.join("\n"));
+}
+
+/// The `fwdata` projects the export is checked on.
+const EXPORTED: [&str; 7] = [
+    "adhoc-prohibition-affix-environment-copies/fieldworks",
+    "adhoc-prohibition-variant-enclitic-first/fieldworks",
+    "adhoc-prohibition-variant-msa-copies/fieldworks",
+    "deep-optional-affix-nesting/fieldworks",
+    "empty-required-template-slot/fieldworks",
+    "fw-metathesis-switch-indices/fieldworks",
+    "do-not-use-for-parsing-flag-ignored/fieldworks",
+];
+
+#[test]
+fn compile_and_the_exported_xml_agree_on_the_fixture_projects() {
+    let all = pairs();
+    let mut found = Vec::new();
+    for name in EXPORTED {
+        let pair = all
+            .iter()
+            .find(|p| p.label.ends_with(&format!("/{name}")))
+            .unwrap_or_else(|| panic!("no fixture project {name}"));
+        for kind in disagreements(pair, Loaded::Export) {
             found.push(format!("{} {kind}", pair.label));
         }
     }

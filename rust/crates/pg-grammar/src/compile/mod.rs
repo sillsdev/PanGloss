@@ -51,6 +51,8 @@ mod mpr;
 mod msa_merge;
 mod natclass;
 pub(crate) use natclass::natclass_users;
+#[cfg(test)]
+mod hc_xml_export_tests;
 pub mod options;
 mod pending_refusal;
 mod pipeline;
