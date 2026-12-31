@@ -28,7 +28,7 @@ The readings lost are the quirk's: root `taai` for `ti`, `kaniia` for `kana` (R6
 
 ## Rust site
 
-`pg-rules/src/rewrite/analysis_narrowing.rs`: `redundant_deletion_gap`, called from `ana_narrow_deletion`; `AnalyzerConfig::remove_redundant_deletion_unapplications` (default on); `pg-parse` `EngineConfig::redundant_deletions`; CLI `batch`, `parse`, `serve`.
+`pg-rules/src/rewrite/deletion/deletion_unapply.rs`: `redundant_deletion_gap`, called from `unapply_deletion`; `AnalyzerConfig::remove_redundant_deletion_unapplications` (default on); `pg-parse` `EngineConfig::redundant_deletions`; CLI `batch`, `parse`, `serve`.
 
 ## Boundary nodes
 

@@ -1,14 +1,14 @@
 //! Whole-grammar rule condition for the deletion tail filter: only shapes whose unapplication adds to what a shape accepts or leaves one independent sound pass.
 use super::deletion_tail::TailOff;
-use super::mut_shape::segment_class_members;
 use crate::cache::owning_table_for_prule;
+use crate::rewrite::mut_shape::segment_class_members;
 use pg_grammar_model::chardef::{CharDefKind, CharDefTable};
 use pg_grammar_model::model::{
     Grammar, PRuleId, Pattern, PatternNode, PhonRuleDef, RewriteMode, RewriteRuleDef,
 };
 
 /// Every phonological rule that does not meet the condition. A grammar with phonological features never meets it and is not asked here.
-pub(super) fn unproved_rules(g: &Grammar) -> Vec<(String, TailOff)> {
+pub(in crate::rewrite) fn unproved_rules(g: &Grammar) -> Vec<(String, TailOff)> {
     let mut found = Vec::new();
     for (i, rule) in g.prules.iter().enumerate() {
         let Some(table) = owning_table_for_prule(g, PRuleId(i as u32)) else {

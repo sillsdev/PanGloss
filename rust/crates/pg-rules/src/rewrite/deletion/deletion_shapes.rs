@@ -11,8 +11,8 @@
 //! Each site is a small automaton over sounds (what stands left, the target, what stands right), and the two are run together over one string, so repeats of any length are followed exactly.
 
 use super::deletion_tail::TailOff;
-use super::mut_shape::{node_full_lanes, node_pins, segment_class_members};
 use crate::cache::owning_table_for_prule;
+use crate::rewrite::mut_shape::{node_full_lanes, node_pins, segment_class_members};
 use pg_grammar_model::chardef::{CharDefKind, CharDefTable};
 use pg_grammar_model::model::{
     AnchorSide, Dir, Grammar, MorphRuleDef, OutputAction, PRuleId, Pattern, PatternNode,

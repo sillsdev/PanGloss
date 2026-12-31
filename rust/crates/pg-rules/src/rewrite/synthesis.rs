@@ -2,6 +2,7 @@ use super::agreement::{
     apply_variable_bindings, environment_bindings, pattern_defaults_ok, resolve_bindings,
     synthesis_constraint_matches, Bindings,
 };
+use super::deletion::{Ends, Pass};
 use super::env::{
     compile_env, left_env_match_for_binding, ordered_spans, right_env_match_for_binding,
     width_matches, EnvFst,
@@ -13,7 +14,6 @@ use super::mut_shape::{
 };
 use super::prule_cache::PruleCache;
 use super::site_filter::{self, Verdict};
-use super::star_set::{Ends, Pass};
 use super::{dir_of, lhs_fst};
 use crate::bridge::{pattern_var_occurrences, VarOccur};
 use crate::observations::{Decision, Recorder};

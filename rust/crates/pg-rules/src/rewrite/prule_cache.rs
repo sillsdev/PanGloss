@@ -1,11 +1,11 @@
 use super::analysis_narrowing::{ana_epenthesis_target_lanes, ana_feature_target_lanes};
-use super::deletion_star::{star_bound, StarBound, StarFacts};
-use super::deletion_tail::DeletionTail;
+use super::deletion::joint_pairs;
+use super::deletion::DeletionTail;
+use super::deletion::{star_bound, StarBound, StarFacts};
 use super::env::{
     compile_env, compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped, EnvFst,
 };
 use super::gating::{classify, subrule_applicable, Kind};
-use super::joint_deletion::joint_pairs;
 use super::mut_shape::MutShape;
 use super::site_filter::SiteFilter;
 use super::synthesis::{synthesis_envs, synthesize_sites, SubruleOutcome};

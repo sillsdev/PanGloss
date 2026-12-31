@@ -1,16 +1,16 @@
 use super::analysis_narrowing::{
     ana_epenthesis, ana_epenthesis_target_lanes, ana_feature, ana_feature_target_lanes,
-    ana_narrow_deletion, ana_narrow_general,
+    ana_narrow_general,
 };
-use super::deletion_star::{star_bound, StarBound, StarFacts};
-use super::deletion_tail::DeletionTail;
+use super::deletion::DeletionTail;
+use super::deletion::StarSets;
+use super::deletion::{joint_cached, joint_uncached};
+use super::deletion::{star_bound, unapply_deletion, StarBound, StarFacts};
 use super::env::{compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped, EnvFst};
 use super::gating::{classify, del_reapps, reapply_deletion, Kind};
-use super::joint_deletion::{joint_cached, joint_uncached};
 use super::mut_shape::MutShape;
 use super::prule_cache::PruleCache;
 use super::site_filter::{self, Verdict};
-use super::star_set::StarSets;
 use super::{dir_of, reverse};
 use crate::stats::PRuleStatsCtx;
 use crate::trace::{TraceHandle, TraceSink};
@@ -175,9 +175,8 @@ fn unapply_subrules(
                             bound.is_some_and(|b| b.feeds_itself),
                             || {
                                 if sr.rhs.nodes.is_empty() {
-                                    let tail = m.tail.filter(|_| bound.is_some());
-                                    ana_narrow_deletion(
-                                        g, table, rule, sr, ms, left, right, bound, tail, sets,
+                                    unapply_deletion(
+                                        g, table, rule, sr, ms, left, right, bound, m.tail, sets,
                                     )
                                 } else {
                                     let names = m.names.expect(

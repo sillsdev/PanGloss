@@ -5,19 +5,19 @@ use rustc_hash::FxHashSet as HashSet;
 
 /// A set of small numbers.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub(super) struct Bits(Vec<u64>);
+pub(in crate::rewrite) struct Bits(Vec<u64>);
 
 impl Bits {
-    pub(super) fn of(n: usize) -> Bits {
+    pub(in crate::rewrite) fn of(n: usize) -> Bits {
         Bits(vec![0; n.div_ceil(64)])
     }
 
-    pub(super) fn insert(&mut self, i: usize) {
+    pub(in crate::rewrite) fn insert(&mut self, i: usize) {
         self.0[i / 64] |= 1 << (i % 64);
     }
 
     /// Adds the numbers of `other`, a set of the same size; whether any was new.
-    pub(super) fn add(&mut self, other: &Bits) -> bool {
+    pub(in crate::rewrite) fn add(&mut self, other: &Bits) -> bool {
         let mut new = false;
         for (a, b) in self.0.iter_mut().zip(&other.0) {
             new |= *b & !*a != 0;
@@ -26,15 +26,15 @@ impl Bits {
         new
     }
 
-    pub(super) fn meet(&self, other: &Bits) -> Bits {
+    pub(in crate::rewrite) fn meet(&self, other: &Bits) -> Bits {
         Bits(self.0.iter().zip(&other.0).map(|(a, b)| a & b).collect())
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub(in crate::rewrite) fn is_empty(&self) -> bool {
         self.0.iter().all(|w| *w == 0)
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(in crate::rewrite) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         self.0.iter().enumerate().flat_map(|(i, word)| {
             let mut left = *word;
             std::iter::from_fn(move || {
@@ -63,8 +63,8 @@ enum Site {
 
 /// One rule at one site; `suffix` and `bare` say whether an allomorph of it adds something behind the base, or nothing.
 #[derive(Clone, Debug)]
-pub(super) struct Use {
-    pub(super) rule: MRuleId,
+pub(in crate::rewrite) struct Use {
+    pub(in crate::rewrite) rule: MRuleId,
     site: Site,
     suffix: bool,
     bare: bool,
@@ -125,20 +125,20 @@ fn after(g: &Grammar, r: MRuleId, word: u64) -> Option<u64> {
 }
 
 /// Every use of a rule that adds a suffix, and for each the uses that can stand directly inside it.
-pub(super) struct SuffixOrder {
-    pub(super) uses: Vec<Use>,
-    pub(super) inside: Vec<Bits>,
+pub(in crate::rewrite) struct SuffixOrder {
+    pub(in crate::rewrite) uses: Vec<Use>,
+    pub(in crate::rewrite) inside: Vec<Bits>,
 }
 
 /// What a head-final compounding rule with non-head affixation lets end a non-head, and everything that can stand inside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct NonHeadExit {
-    pub(super) outermost: Bits,
-    pub(super) allowed: Bits,
+pub(in crate::rewrite) struct NonHeadExit {
+    pub(in crate::rewrite) outermost: Bits,
+    pub(in crate::rewrite) allowed: Bits,
 }
 
 /// Deduplicated non-head exits for head-final compounding rules that allow affixation.
-pub(super) fn non_head_exits(g: &Grammar, order: &SuffixOrder) -> Vec<NonHeadExit> {
+pub(in crate::rewrite) fn non_head_exits(g: &Grammar, order: &SuffixOrder) -> Vec<NonHeadExit> {
     let mut exits: Vec<NonHeadExit> = Vec::new();
     let is_affix =
         |rule: MRuleId| matches!(g.mrules[rule.0 as usize], MorphRuleDef::AffixProcess(_));
@@ -188,7 +188,7 @@ pub(super) fn non_head_exits(g: &Grammar, order: &SuffixOrder) -> Vec<NonHeadExi
                 if !u.suffix {
                     continue;
                 }
-                // Pass ANY because template_admits checks unifiability and forwards the word's PoS unchanged.
+                // `ANY`, not `goal`: a template step does not itself supply the part of speech (`template_admits`).
                 if after(g, u.rule, ANY).is_some_and(|p| p & goal != 0) {
                     outermost.insert(i);
                 }
@@ -207,7 +207,7 @@ pub(super) fn non_head_exits(g: &Grammar, order: &SuffixOrder) -> Vec<NonHeadExi
 
 impl SuffixOrder {
     /// `adds` says of a rule whether an allomorph adds a suffix and whether one adds none; `free` allows every order.
-    pub(super) fn of(
+    pub(in crate::rewrite) fn of(
         g: &Grammar,
         adds: impl Fn(MRuleId) -> (bool, bool),
         free: bool,
@@ -356,8 +356,8 @@ fn next_suffixes(g: &Grammar, uses: &[Use], site: Site, pos: u64) -> HashSet<usi
 
 #[cfg(test)]
 mod tests {
-    use super::super::mut_shape::MutNode;
     use crate::cache::RuleCache;
+    use crate::rewrite::mut_shape::MutNode;
     use pg_grammar_model::chardef::CharDefId;
     use pg_grammar_model::model::PRuleId;
     use pg_shape::{CdSet, NodeKind};

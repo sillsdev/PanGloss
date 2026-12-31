@@ -72,7 +72,7 @@ Two December 2026 upstream optimizations are missing, one upstream change create
 
 | `sillsdev/machine` PR / Branch | Optimization | PanGloss Equivalent | Strength |
 |---|---|---|---|
-| `#655` (`40b18a60`) + `useKleeneStar` (`e87e9d23`) | Redundant deletion-match pruning + Kleene-star `Iterative` | `analysis_narrowing.rs`, `deletion_star.rs` (`#882`, `#1036`/`#1108`), `StarMask` (`#1302`), `deletion-tail-filter` (`#1725`) | Stronger |
+| `#655` (`40b18a60`) + `useKleeneStar` (`e87e9d23`) | Redundant deletion-match pruning + Kleene-star `Iterative` | `deletion_unapply.rs`, `deletion_star.rs` (`#882`, `#1036`/`#1108`), `StarMask` (`#1302`), `deletion-tail-filter` (`#1725`) | Stronger |
 | `#627` (`1eae2268`) | Direct matched-allomorph lookup + syn-FS pre-check | `pg-parse/src/morpher/lookup.rs` (`lexical_lookup_filtered`, `root_applies`) | Equivalent |
 | `#548` (`c2454760`) | Filter synthesis by analysis-recorded affix allomorph | `pg-rules/src/morph/synthesis_kernel.rs` (`Recorded::of`, `walk`, `#1286`/`#1293`) | Stronger |
 | `#539` (`8983141f`) | Zipper narrowing LHS into matched RHS nodes | `pg-rules/src/rewrite/analysis_narrowing.rs` (`ana_narrow_general`, `union_narrowing_node`) | Equivalent |

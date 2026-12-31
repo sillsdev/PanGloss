@@ -4,10 +4,10 @@ use crate::rewrite::agreement::{
     walk_binding_environment, BindingTask, Bindings,
 };
 use crate::rewrite::analysis::analyze;
+use crate::rewrite::deletion::{Ends, Pass, StarSets};
 use crate::rewrite::env::{env_input, EnvFst};
 use crate::rewrite::mut_shape::{full_mask, segment_full_markers, MutShape};
 use crate::rewrite::prule_cache::{probe_apply_rule_cached, ProbeOutcome};
-use crate::rewrite::star_set::{Ends, Pass, StarSets};
 use crate::rewrite::synthesis::{
     synthesize, synthesize_with_mpr_cached_stats, synthesize_with_mpr_cached_traced,
     synthesize_with_mpr_traced,

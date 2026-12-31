@@ -22,9 +22,8 @@
 //! with zero contention and no thread-count sensitivity.
 //!
 
-pub use crate::rewrite::deletion_shapes::unsound_rules;
-pub use crate::rewrite::deletion_tail::{DeletionTailReport, TailOff};
-use crate::rewrite::star_set::StarSets;
+pub use crate::rewrite::deletion::{unsound_rules, DeletionTailReport, TailOff};
+use crate::rewrite::deletion::{DeletionPlan, StarSets};
 use pg_fst::Fst;
 use pg_grammar_model::model::{
     AllomorphId, AllomorphOwner, CompoundingRuleDef, Grammar, MRuleId, MetathesisRuleDef,
@@ -188,7 +187,7 @@ pub struct RuleCache {
     /// Indexed by `PRuleId.0` (one slot per `g.prules` entry, in order).
     prules: Vec<PruleCacheEntry>,
     /// Which deletions are undone only where the segment can have stood.
-    deletion_tails: DeletionTailReport,
+    deletion: DeletionPlan,
     /// Indexed by `AllomorphId.0` (root and affix allomorphs share this global id space).
     allomorphs: Vec<AllomorphCache>,
     /// Indexed by `MRuleId.0`; `Some` only for a `MorphRuleDef::Compounding` entry (an `AffixProcess` entry's matchers live in `allomorphs` instead).
@@ -228,24 +227,17 @@ pub struct RuleCache {
 impl RuleCache {
     /// What the deletion-tail filter does for this grammar.
     pub fn deletion_tail_report(&self) -> &DeletionTailReport {
-        &self.deletion_tails
+        self.deletion.report()
     }
 
     /// Whether a parse that uses the deletion filter (`tails`) holds one star per gap.
     pub(crate) fn star_sets(&self, tails: bool) -> StarSets {
-        StarSets::decide(tails && self.deletion_tails.acts())
+        self.deletion.star_sets(tails)
     }
 
     /// Whether roots from outside the grammar, which hold the segments `held`, leave every deletion's tail test true.
     pub fn deletion_tails_admit(&self, held: &pg_shape::CdBits) -> bool {
-        !self.prules.iter().any(|p| match p {
-            PruleCacheEntry::Rewrite(r) => r
-                .subrules
-                .iter()
-                .filter_map(|s| s.tail.as_ref())
-                .any(|t| t.limits_any(held)),
-            PruleCacheEntry::Metathesis(_) => false,
-        })
+        self.deletion.admits(&self.prules, held)
     }
 
     /// Compile every matcher this grammar's rules/allomorphs/environments need, exactly once —
@@ -253,32 +245,31 @@ impl RuleCache {
     /// the full per-site rationale.
     pub fn build(g: &Grammar) -> RuleCache {
         let tables = OwningTables::build(g);
-        let star_facts = rewrite::deletion_star::StarFacts::of(g);
-        let mut prules: Vec<PruleCacheEntry> = g
-            .prules
-            .iter()
-            .enumerate()
-            .map(|(idx, rule)| {
-                let pid = PRuleId(idx as u32);
-                // `None` means either an orphaned prule (provably dead code, never walked by `crate::stratum`) or a no-strata test fixture, where `TableId(0)` is the correct, not-a-guess answer.
-                let table = tables.prule(pid).unwrap_or(TableId(0));
-                match rule {
-                    PhonRuleDef::Rewrite(r) => PruleCacheEntry::Rewrite(
-                        rewrite::prule_cache::build_prule_cache(g, table, r, star_facts.as_ref()),
-                    ),
-                    PhonRuleDef::Metathesis(r) => PruleCacheEntry::Metathesis(Box::new(
-                        metathesis::build_meta_cache(g, table, r),
-                    )),
-                }
-            })
-            .collect();
         let allomorphs = g
             .allomorph_owners
             .iter()
             .map(|owner| build_allomorph_cache(g, &tables, owner))
             .collect::<Vec<_>>();
         let facts = crate::grammar_facts::GrammarFacts::build(g, &allomorphs);
-        let deletion_tails = rewrite::deletion_tail::install(g, &mut prules, &facts);
+        let (prules, deletion) = DeletionPlan::build(g, &facts, |star_facts| {
+            g.prules
+                .iter()
+                .enumerate()
+                .map(|(idx, rule)| {
+                    let pid = PRuleId(idx as u32);
+                    // `None` means either an orphaned prule (provably dead code, never walked by `crate::stratum`) or a no-strata test fixture, where `TableId(0)` is the correct, not-a-guess answer.
+                    let table = tables.prule(pid).unwrap_or(TableId(0));
+                    match rule {
+                        PhonRuleDef::Rewrite(r) => PruleCacheEntry::Rewrite(
+                            rewrite::prule_cache::build_prule_cache(g, table, r, star_facts),
+                        ),
+                        PhonRuleDef::Metathesis(r) => PruleCacheEntry::Metathesis(Box::new(
+                            metathesis::build_meta_cache(g, table, r),
+                        )),
+                    }
+                })
+                .collect()
+        });
         let compounds = g
             .mrules
             .iter()
@@ -304,7 +295,7 @@ impl RuleCache {
         let partial_lookahead = PartialRuleLookAhead::build(g);
         let mut cache = RuleCache {
             prules,
-            deletion_tails,
+            deletion,
             allomorphs,
             compounds,
             templates: RequiredSlotTables::default(),

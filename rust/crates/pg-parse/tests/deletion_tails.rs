@@ -1889,7 +1889,7 @@ fn nonhead_exit_caps_order_inside_against_leaks() {
     let (flag_on, flag_off) = both(&make(true, false));
     let base = compare_multiset("base", &base_on, &base_off, &ws);
     let flagged = compare_multiset("inflect only", &flag_on, &flag_off, &ws);
-    // Compare against flag-off with the same normal-word derivational rule `md`; the direct `fits` cap check lives in `pg-rules::rewrite::suffix_order::tests`.
+    // Compare against flag-off with the same normal-word derivational rule `md`; the direct `fits` cap check lives in `pg-rules::rewrite::deletion::suffix_order::tests`.
     assert!(
         flagged.work.0 < flagged.work.1,
         "must still prune: {:?}",
@@ -2136,6 +2136,7 @@ fn nonhead_prefix_or_null_supplying_compound_pos_keeps_outermost_suffix() {
         &["n", "v"],
     );
     let (on, off) = both(&g);
+    assert!(on.deletion_tail_report().acts());
     let mut ws = words("ktai", LONGEST);
     ws.push("tkiti".into());
     compare_multiset("derive prefix pos", &on, &off, &ws);
@@ -2153,6 +2154,7 @@ fn nonhead_prefix_or_null_supplying_compound_pos_keeps_outermost_suffix() {
         &["n", "v"],
     );
     let (on_null, off_null) = both(&g_null);
+    assert!(on_null.deletion_tail_report().acts());
     let mut ws_null = words("ktai", LONGEST);
     ws_null.push("kiti".into());
     compare_multiset("derive null pos", &on_null, &off_null, &ws_null);
@@ -2172,6 +2174,7 @@ fn nonhead_prefix_or_null_supplying_compound_pos_keeps_outermost_suffix() {
         &["n", "v"],
     );
     let (on_infl, off_infl) = both(&g_infl);
+    assert!(on_infl.deletion_tail_report().acts());
     compare_multiset("inflect prefix pos", &on_infl, &off_infl, &ws);
     assert_has_morphemes(&on_infl, "tkiti", &["eka", "mnf", "mpf", "eti"]);
 }

@@ -2,7 +2,7 @@
 //!
 //! A reader takes a [`StarSets`] value: the positions an environment is tested from ([`Ends`]) and the variable
 //! matcher's [`Pass`] both need one, so a new reader cannot leave sets out by omission. Only [`StarSets::decide`] turns sets on.
-use super::mut_shape::{full_mask, MutNode, MutShape};
+use crate::rewrite::mut_shape::{full_mask, MutNode, MutShape};
 use pg_fst::Segment;
 use pg_grammar_model::model::Grammar;
 use pg_shape::{CdBits, CdSet, NodeKind, NO_CHAR_DEF};
@@ -13,16 +13,16 @@ pub(crate) struct StarSets(bool);
 
 /// Where the two environments of a target or a deletion site are tested from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Ends {
+pub(in crate::rewrite) struct Ends {
     /// The left environment ends before this segment.
-    pub(super) left: usize,
+    pub(in crate::rewrite) left: usize,
     /// The right environment starts at this segment.
-    pub(super) right: usize,
+    pub(in crate::rewrite) right: usize,
 }
 
 impl Ends {
     /// For a target no star can hold part of the context of: synthesis, and a gap beside whole nodes.
-    pub(super) fn whole(s: usize, e: usize) -> Ends {
+    pub(in crate::rewrite) fn whole(s: usize, e: usize) -> Ends {
         Ends { left: s, right: e }
     }
 }
@@ -35,7 +35,7 @@ pub(crate) enum Pass {
 }
 
 impl Pass {
-    pub(super) fn is_synthesis(self) -> bool {
+    pub(in crate::rewrite) fn is_synthesis(self) -> bool {
         self == Pass::Synthesis
     }
 
@@ -44,17 +44,17 @@ impl Pass {
     }
 
     /// Whether `bits` are several values a set holds, so "differs from them" rules nothing out.
-    pub(super) fn several(self, bits: u64) -> bool {
+    pub(in crate::rewrite) fn several(self, bits: u64) -> bool {
         self.sets() && bits.count_ones() > 1
     }
 
     /// Whether the next constraint may read this segment again.
-    pub(super) fn rereads(self, segment: &Segment) -> bool {
+    pub(in crate::rewrite) fn rereads(self, segment: &Segment) -> bool {
         self.sets() && segment.iterative
     }
 
     /// Whether the next constraint may read this node again.
-    pub(super) fn rereads_node(self, node: &MutNode) -> bool {
+    pub(in crate::rewrite) fn rereads_node(self, node: &MutNode) -> bool {
         self.sets() && node.iterative
     }
 }
@@ -82,7 +82,7 @@ impl StarSets {
     }
 
     /// The ends of the target `s..e`: a star the target came from can also hold what stands beside it.
-    pub(super) fn around(self, segs: &[Segment], s: usize, e: usize) -> Ends {
+    pub(in crate::rewrite) fn around(self, segs: &[Segment], s: usize, e: usize) -> Ends {
         Ends {
             left: s + usize::from(Self::is_star(segs, s)),
             right: e - usize::from(Self::is_star(segs, e - 1)),
@@ -90,7 +90,7 @@ impl StarSets {
     }
 
     /// The ends of a deletion undone after segment `site`: inside a star, the star is on both sides.
-    pub(super) fn after(self, segs: &[Segment], site: usize) -> Ends {
+    pub(in crate::rewrite) fn after(self, segs: &[Segment], site: usize) -> Ends {
         Ends {
             left: site + 1,
             right: site + usize::from(!self.shared(segs, site)),
@@ -98,13 +98,13 @@ impl StarSets {
     }
 
     /// Whether `n` is a star that stands for a set, so what it holds can stand on both sides of a restored segment.
-    pub(super) fn holds(self, n: &MutNode) -> bool {
+    pub(in crate::rewrite) fn holds(self, n: &MutNode) -> bool {
         self.0 && !n.deleted && n.kind == NodeKind::Segment && n.optional && n.iterative
     }
 
     /// Puts the segments of `nodes` into the star of the gap at `at`, making one if there is none; whether that added
     /// anything. Only for sets.
-    pub(super) fn restore(
+    pub(in crate::rewrite) fn restore(
         self,
         g: &Grammar,
         ms: &mut MutShape,
