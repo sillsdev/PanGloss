@@ -469,6 +469,116 @@ fn grammar_digest_includes_citation_form_with_strata() {
 }
 
 #[test]
+fn grammar_digest_ignores_homograph_and_missing_lexeme_without_strata() {
+    for strata in [None, Some("   ".to_string())] {
+        let mut base = sample_snapshot();
+        base.morphology.parser_parameters.strata = strata;
+        let base_digest = base.grammar_digest();
+        let base_hash = base.grammar_hash();
+        let entry_guid = base.lexicon.entries[0].guid.clone();
+
+        let mut with_homograph = base.clone();
+        with_homograph
+            .lexicon
+            .homograph_numbers
+            .insert(entry_guid.clone(), 2);
+        assert_eq!(
+            with_homograph.grammar_digest(),
+            base_digest,
+            "homograph_numbers must not move grammar_digest when strata is unset/blank"
+        );
+        assert_eq!(with_homograph.grammar_hash(), base_hash);
+
+        let mut with_missing = base.clone();
+        with_missing
+            .lexicon
+            .missing_lexeme_forms
+            .insert(entry_guid.clone());
+        assert_eq!(
+            with_missing.grammar_digest(),
+            base_digest,
+            "missing_lexeme_forms must not move grammar_digest when strata is unset/blank"
+        );
+        assert_eq!(with_missing.grammar_hash(), base_hash);
+
+        let mut with_both = with_homograph.clone();
+        with_both.lexicon.missing_lexeme_forms.insert(entry_guid);
+        assert_eq!(with_both.grammar_digest(), base_digest);
+        assert_eq!(with_both.grammar_hash(), base_hash);
+    }
+}
+
+#[test]
+fn grammar_digest_includes_homograph_and_missing_lexeme_with_strata() {
+    let mut base = sample_snapshot();
+    base.morphology.parser_parameters.strata = Some("(xuma2)".to_string());
+    let base_digest = base.grammar_digest();
+    let base_hash = base.grammar_hash();
+    let entry_guid = base.lexicon.entries[0].guid.clone();
+    let other_guid = "aaaaaaaa-0000-0000-0000-000000000002".to_string();
+
+    let mut homograph_2 = base.clone();
+    homograph_2
+        .lexicon
+        .homograph_numbers
+        .insert(entry_guid.clone(), 2);
+    let d_h2 = homograph_2.grammar_digest();
+    assert_ne!(
+        d_h2, base_digest,
+        "homograph_numbers must move grammar_digest when strata is set"
+    );
+    assert_eq!(homograph_2.grammar_hash(), base_hash);
+
+    let mut homograph_3 = base.clone();
+    homograph_3
+        .lexicon
+        .homograph_numbers
+        .insert(entry_guid.clone(), 3);
+    let d_h3 = homograph_3.grammar_digest();
+    assert_ne!(
+        d_h3, d_h2,
+        "changing a homograph number must move grammar_digest when strata is set"
+    );
+    assert_eq!(homograph_3.grammar_hash(), base_hash);
+
+    let mut cleared_h = homograph_2.clone();
+    cleared_h.lexicon.homograph_numbers.clear();
+    assert_eq!(cleared_h.grammar_digest(), base_digest);
+
+    let mut missing_1 = base.clone();
+    missing_1
+        .lexicon
+        .missing_lexeme_forms
+        .insert(entry_guid.clone());
+    let d_m1 = missing_1.grammar_digest();
+    assert_ne!(
+        d_m1, base_digest,
+        "missing_lexeme_forms must move grammar_digest when strata is set"
+    );
+    assert_eq!(missing_1.grammar_hash(), base_hash);
+
+    let mut missing_2 = base.clone();
+    missing_2.lexicon.missing_lexeme_forms.insert(other_guid);
+    let d_m2 = missing_2.grammar_digest();
+    assert_ne!(
+        d_m2, d_m1,
+        "changing missing_lexeme_forms must move grammar_digest when strata is set"
+    );
+    assert_eq!(missing_2.grammar_hash(), base_hash);
+
+    let mut cleared_m = missing_1.clone();
+    cleared_m.lexicon.missing_lexeme_forms.clear();
+    assert_eq!(cleared_m.grammar_digest(), base_digest);
+
+    let mut both = homograph_2;
+    both.lexicon.missing_lexeme_forms.insert(entry_guid);
+    let d_both = both.grammar_digest();
+    assert_ne!(d_both, d_h2);
+    assert_ne!(d_both, d_m1);
+    assert_eq!(both.grammar_hash(), base_hash);
+}
+
+#[test]
 fn grammar_hash_is_a_64_char_hex_digest() {
     let snap = sample_snapshot();
     let hash = snap.grammar_hash();
@@ -1027,12 +1137,12 @@ const LEFT_OUT_OF_DIGEST: &[(&str, &str, &str)] = &[
     (
         "lexicon",
         "homographNumbers",
-        "display homograph numbers on entries; no rule, token or spelling reads them",
+        "display homograph numbers on entries; left out unless Strata is set, where entry short names append them",
     ),
     (
         "lexicon",
         "missingLexemeForms",
-        "tracks entries whose LexemeFormOA was absent or rejected for display metadata only; no rule, token or spelling reads it",
+        "tracks entries whose LexemeFormOA was absent or rejected; left out unless Strata is set, where entry short names read it",
     ),
     ("wfiGlosses", "", "optional human-approved wordform display glosses; no rule, token or spelling reads them"),
     ("semanticDomains", "", "optional FieldWorks semantic-domain lookup table; no rule, token or spelling reads it"),
