@@ -3495,11 +3495,22 @@
                     "stem",
                     "classes",
                     "parse",
-                    "detail"
+                    "detail",
+                    "suggestedGlosses",
+                    "likelyProperNoun"
+                  ],
+                  "likelyProperNoun": [
+                    "entityType",
+                    "confidence"
                   ],
                   "parse": [
                     "morphemes",
                     "rootIndex"
+                  ],
+                  "suggestedGloss": [
+                    "gloss",
+                    "confidence",
+                    "semanticDomain"
                   ]
                 },
                 "classInfo": {
@@ -3538,6 +3549,7 @@
                   ],
                   "keyedBy": "parse.morphemes[] (non-root), byte for byte"
                 },
+                "morphlm": true,
                 "readOnly": true,
                 "reasons": [
                   "already_parses",
@@ -3621,6 +3633,7 @@
                   "timeoutMs": 10000,
                   "wordChars": 64
                 },
+                "morphlm": true,
                 "readOnly": true,
                 "reasons": [
                   "document_unknown"

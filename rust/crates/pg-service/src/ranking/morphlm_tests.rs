@@ -525,10 +525,12 @@ fn morphlm_rejects_oversized_workspace_before_allocation() {
     cfg.d_model = 256;
     cfg.n_heads = 8;
     cfg.d_ff = 1024;
-    cfg.max_seq_len = 8192;
+    // Passes `ModelConfig::validate()` (<= 128 MiB) while exceeding `MAX_POOLED_WORKSPACE_BYTES` (16 MiB).
+    cfg.max_seq_len = 1024;
+    let ws_bytes = cfg.try_workspace_bytes().expect("workspace bytes");
     assert!(
-        cfg.try_workspace_bytes().expect("workspace bytes") > 16 * 1024 * 1024,
-        "test config must exceed MAX_POOLED_WORKSPACE_BYTES"
+        ws_bytes > 16 * 1024 * 1024 && ws_bytes < 128 * 1024 * 1024,
+        "test config must fall between 16 MiB and 128 MiB, got {ws_bytes}"
     );
     let mut model = MorphLm::synthetic(cfg, 23, Precision::I8);
     model.grammar_hash = expected_grammar;
@@ -537,8 +539,8 @@ fn morphlm_rejects_oversized_workspace_before_allocation() {
     let err = MorphLmRuntime::from_bytes_verified(&bytes, &expected_grammar, &expected_vocab)
         .expect_err("oversized workspace must be rejected before allocation");
     assert!(
-        err.to_string().contains("workspace size"),
-        "unexpected error: {err}"
+        err.to_string().contains("16777216"),
+        "expected allocate_checked_workspace 16 MiB limit error, got: {err}"
     );
     let (rt, report) =
         crate::ranking::load_verified_morphlm(&bytes, bytes.len(), &source.semantic_hash, &grammar);
@@ -549,7 +551,7 @@ fn morphlm_rejects_oversized_workspace_before_allocation() {
         report
             .message
             .as_deref()
-            .is_some_and(|m| m.contains("workspace size")),
+            .is_some_and(|m| m.contains("16777216")),
         "unexpected report: {report:?}"
     );
 }
