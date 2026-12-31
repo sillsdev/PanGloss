@@ -221,7 +221,7 @@ function Join-FragmentBullets([string[]]$Plain, [string[]]$Semantic, [string[]]$
 }
 
 function Remove-OldReleaseBinaries([string]$CacheRoot, [string]$KeepTag, [int]$Keep = 5) {
-    # Keep the active release tag and newest versioned cache directories; ignore other entries.
+    # Keep the active release tag plus the newest $Keep other versioned cache directories; ignore other entries.
     if (-not (Test-Path -LiteralPath $CacheRoot -PathType Container)) { return }
     $versioned = @(Get-ChildItem -LiteralPath $CacheRoot -Directory | Where-Object {
         $_.Name -match '^v(?<ver>[0-9]+\.[0-9]+\.[0-9]+)$'
@@ -230,9 +230,12 @@ function Remove-OldReleaseBinaries([string]$CacheRoot, [string]$KeepTag, [int]$K
     } | Sort-Object -Property Version -Descending)
     $keepNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     if ($KeepTag) { [void]$keepNames.Add($KeepTag) }
+    $otherKept = 0
     foreach ($item in $versioned) {
-        if ($keepNames.Count -ge $Keep) { break }
+        if ($item.Dir.Name -eq $KeepTag) { continue }
+        if ($otherKept -ge $Keep) { break }
         [void]$keepNames.Add($item.Dir.Name)
+        $otherKept++
     }
     foreach ($item in $versioned) {
         if ($keepNames.Contains($item.Dir.Name)) { continue }

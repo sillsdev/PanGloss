@@ -125,6 +125,24 @@ foreach ($bin in @($Before, $After)) {
     if (-not $bin -or -not (Test-Path -LiteralPath $bin -PathType Leaf)) { Write-Host "[release-corpus] binary not found: $bin" -ForegroundColor Red; exit 2 }
 }
 
+function Test-SupportsMaxWords([string]$Binary) {
+    try {
+        $raw = (& $Binary --describe 2>$null | Out-String)
+        if ($LASTEXITCODE -ne 0 -or -not $raw.Trim()) { return $false }
+        $doc = $raw | ConvertFrom-Json -ErrorAction Stop
+        $batch = @($doc.commands | Where-Object { $_.name -eq 'batch' })
+        if ($batch.Count -eq 0) { return $false }
+        return (@($batch[0].flags | Where-Object { $_.name -eq '--max-words' }).Count -gt 0)
+    } catch {
+        return $false
+    }
+}
+
+$supportsMaxWords = @{}
+foreach ($bin in @($Before, $After)) {
+    if (-not $supportsMaxWords.ContainsKey($bin)) { $supportsMaxWords[$bin] = Test-SupportsMaxWords $bin }
+}
+
 $python = if (Get-Command python3 -ErrorAction SilentlyContinue) { 'python3' } else { 'python' }
 $compare = Join-Path $PSScriptRoot 'parse_compare.py'
 if (-not $OutDir) { $OutDir = Join-Path ([IO.Path]::GetTempPath()) "pangloss-release-corpus-$PID" }
@@ -132,12 +150,15 @@ $undeclaredTotal = 0
 $staleTotal = 0
 foreach ($n in $names) {
     $l = $cfg[$n]
+    $extraArgs = @("$($l.args)" -split '\s+' | Where-Object { $_ })
+    $hasMaxWords = @($extraArgs | Where-Object { $_ -eq '--max-words' -or $_ -like '--max-words=*' }).Count -gt 0
     $dir = if ($l.public) { Join-Path $OutDir $n } else { Join-Path $l.work_dir 'release-corpus-run' }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $tsv = @{}
     foreach ($side in @(@('before', $Before), @('after', $After))) {
         $out = Join-Path $dir "$($side[0]).tsv"
-        $batchArgs = @('batch', '--threads=2', '--max-words', 'all', '--out', $out) + @("$($l.args)" -split '\s+' | Where-Object { $_ }) + @($l.grammar, $l.words)
+        $maxWordsArgs = if ($supportsMaxWords[$side[1]] -and -not $hasMaxWords) { @('--max-words', 'all') } else { @() }
+        $batchArgs = @('batch', '--threads=2') + $maxWordsArgs + @('--out', $out) + $extraArgs + @($l.grammar, $l.words)
         & $side[1] @batchArgs *> (Join-Path $dir "$($side[0]).log")
         if ($LASTEXITCODE -ne 0) { Write-Host "[release-corpus] ${n}: $($side[0]) batch failed (exit $LASTEXITCODE)" -ForegroundColor Red; if (-not $l.public) { Remove-Item -LiteralPath $dir -Recurse -Force }; exit 1 }
         $tsv[$side[0]] = $out

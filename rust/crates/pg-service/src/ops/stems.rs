@@ -963,7 +963,7 @@ fn preview(
         signatures: std::slice::from_ref(&id),
     };
     let morpher = match lexicon
-        .preview_morpher_bounded(&[candidate], |steps| run.bounds.stop_now(steps))
+        .preview_morpher_bounded(&[candidate], |steps| preview_stop(run, steps))
         .map_err(preview_error)?
     {
         Ok(morpher) => morpher,
@@ -990,6 +990,10 @@ fn preview(
         None => (None, Vec::new()),
     };
     Ok((answer(run, parse), non_root))
+}
+
+fn preview_stop(run: &Run<'_>, steps: usize) -> Option<StopReason> {
+    run.request_ended().or_else(|| run.bounds.stop_now(steps))
 }
 
 /// Answers one `stems` request for grammar slot `slot_idx`.
@@ -1342,5 +1346,30 @@ mod tests {
         };
         assert_eq!(offered(0.0), ["V", "N"]);
         assert_eq!(offered(1.0), ["N"]);
+    }
+
+    #[test]
+    fn preview_stop_honors_request_timeout_without_bounds_deadline() {
+        let cancel = crate::CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let run = super::Run {
+            bounds: &bounds,
+            started: std::time::Instant::now() - std::time::Duration::from_millis(5),
+            timeout: std::time::Duration::from_millis(1),
+            stop: None,
+            limits: Vec::new(),
+        };
+        assert_eq!(
+            super::preview_stop(&run, 1),
+            Some(crate::StopReason::Deadline)
+        );
+        let active = super::Run {
+            bounds: &bounds,
+            started: std::time::Instant::now(),
+            timeout: std::time::Duration::from_secs(60),
+            stop: None,
+            limits: Vec::new(),
+        };
+        assert_eq!(super::preview_stop(&active, 1), None);
     }
 }

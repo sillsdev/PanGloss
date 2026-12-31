@@ -243,6 +243,36 @@ Test-Case 'the populate lock is exclusive against sweeps and populates, and shar
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }
 
+Test-Case 'sweep omits --max-words all when manifest args already include --max-words' {
+    $f = New-SweepFixture
+    & pwsh -NoProfile -File $populate -Name syn -Grammar (Join-Path $f.Src 'g.xml') -Words (Join-Path $f.Src 'w.txt') -Root $f.Root -RepoRoot $f.Repo | Out-Null
+    $manifestPath = Join-Path $f.Repo 'rust\tools\sweep-manifest.json'
+    $m = Get-Content -Raw $manifestPath | ConvertFrom-Json
+    $m.entries[0].args = @('--max-words', '2')
+    ConvertTo-Json -Depth 6 $m | Set-Content -LiteralPath $manifestPath
+    $argLog = Join-Path $f.Src 'args.log'
+    $bin = Join-Path $f.Src 'fake.ps1'
+    Set-Content -LiteralPath $bin -Value @"
+Add-Content -LiteralPath '$argLog' -Value (`$args -join ' ')
+`$out = `$args[(`$args.IndexOf('--out')) + 1]
+Set-Content -LiteralPath `$out -Value "0`ta`t1`tok`tr1`t0`n1`tb`t1`tok`tr1`t0"
+exit 0
+"@
+    & pwsh -NoProfile -File $sweep -Before $bin -After $bin -CorpusRoot $f.Root -RepoRoot $f.Repo -OutDir (Join-Path $f.Src 'o') | Out-Null
+    Assert-Equal 0 $LASTEXITCODE
+    foreach ($line in Get-Content -LiteralPath $argLog) {
+        Assert-Equal 1 ([regex]::Matches($line, '--max-words').Count) "duplicate --max-words: $line"
+        Assert-True ($line -match '--max-words 2') "expected caller --max-words 2: $line"
+    }
+}
+
+Test-Case 'compare-hermitcrab omits --max-words all when extraArgs already includes --max-words' {
+    $cmp = Join-Path $PSScriptRoot '..\..\..\tools\bench\compare-hermitcrab.ps1'
+    $text = Get-Content -Raw -LiteralPath $cmp
+    Assert-True ($text -match '\$hasMaxWords\s*=') 'compare-hermitcrab must guard --max-words all with $hasMaxWords'
+    Assert-True ($text -match '\$maxWordsArgs\s*=') 'compare-hermitcrab must pass $maxWordsArgs'
+}
+
 Remove-Item -Recurse -Force $fakeRepo -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force $corpusRoot -ErrorAction SilentlyContinue
 

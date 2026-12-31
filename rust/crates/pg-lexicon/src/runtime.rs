@@ -403,7 +403,7 @@ impl SuppliedLexiconRuntime {
             .expect("infallible stop callback never fires"))
     }
 
-    /// Bounded variant of [`Self::preview_morpher`] that layers only `candidates` over the snapshot's overlay.
+    /// Bounded variant of `Self::preview_morpher` that layers only `candidates` over the snapshot's overlay.
     pub fn preview_morpher_bounded<S>(
         &self,
         candidates: &[PreviewCandidate<'_>],
@@ -411,8 +411,10 @@ impl SuppliedLexiconRuntime {
     ) -> Result<Result<Morpher, S>, StructuredError> {
         let snapshot = self.snapshot();
         let mut extra = Vec::new();
+        let mut steps: usize = 0;
         for (index, candidate) in candidates.iter().enumerate() {
-            if let Some(stopped) = check_stop(index + 1) {
+            steps = steps.saturating_add(1);
+            if let Some(stopped) = check_stop(steps) {
                 return Ok(Err(stopped));
             }
             check_stem(candidate.stem)?;
@@ -425,6 +427,10 @@ impl SuppliedLexiconRuntime {
                 ));
             }
             for signature in candidate.signatures {
+                steps = steps.saturating_add(1);
+                if let Some(stopped) = check_stop(steps) {
+                    return Ok(Err(stopped));
+                }
                 let resolved = self
                     .catalog
                     .resolved(signature)
@@ -445,14 +451,17 @@ impl SuppliedLexiconRuntime {
             Arc::clone(snapshot.overlay()),
             &self.grammar,
             extra,
-            &mut check_stop,
+            |_| {
+                steps = steps.saturating_add(1);
+                check_stop(steps)
+            },
         )
         .map_err(|message| error("invalid_overlay", message))?
         {
             Ok(overlay) => overlay,
             Err(stopped) => return Ok(Err(stopped)),
         };
-        if let Some(stopped) = check_stop(0) {
+        if let Some(stopped) = check_stop(steps) {
             return Ok(Err(stopped));
         }
         let base = match &self.shared_base {

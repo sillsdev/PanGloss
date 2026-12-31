@@ -1002,12 +1002,6 @@ fn omitted_max_words_stays_all_for_full_list_flags() {
     let cases: Vec<Vec<&str>> = vec![
         vec!["--stats"],
         vec!["--work-columns"],
-        vec![
-            "--analyses",
-            analyses.to_str().unwrap(),
-            "--result-cache",
-            cache.to_str().unwrap(),
-        ],
         vec!["--screen-first", "check"],
     ];
     for flags in cases {
@@ -1019,4 +1013,31 @@ fn omitted_max_words_stays_all_for_full_list_flags() {
         );
         assert!(!err.contains("MAXWORDS"), "{flags:?}: {err}");
     }
+
+    // Distinct words ensure result-cache misses exceed 1,000 instead of deduplicating to 1.
+    let alphabet = ['a', 't', 'k', 'K', 'é'];
+    let distinct: String = (0..1005)
+        .map(|mut n| {
+            let mut w = String::with_capacity(6);
+            for _ in 0..5 {
+                w.push(alphabet[n % alphabet.len()]);
+                n /= alphabet.len();
+            }
+            w.push('\n');
+            w
+        })
+        .collect();
+    let cache_flags = [
+        "--analyses",
+        analyses.to_str().unwrap(),
+        "--result-cache",
+        cache.to_str().unwrap(),
+    ];
+    let (rows, err) = ok(dir.path(), GRAMMAR, &distinct, &cache_flags);
+    assert_eq!(rows.len(), 1005, "{cache_flags:?}");
+    assert!(
+        rows.iter().all(|r| r[3] != "NOTPARSED"),
+        "{cache_flags:?}: default limit must stay all"
+    );
+    assert!(!err.contains("MAXWORDS"), "{cache_flags:?}: {err}");
 }

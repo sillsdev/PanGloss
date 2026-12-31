@@ -1112,11 +1112,16 @@ fn preview_morpher_bounded_respects_stop_and_matches_flat_lexicon() {
         .unwrap();
     assert!(matches!(stopped, Err("stop")));
 
-    // One-step cap allows a single 1-root preview.
+    // Stop callback receives strictly monotonic cumulative steps across candidate, signature, and insert loops.
+    let mut seen = Vec::new();
     let one = rt
-        .preview_morpher_bounded(&[candidate], |steps| (steps > 1).then_some("limit"))
+        .preview_morpher_bounded(&[candidate], |steps| {
+            seen.push(steps);
+            None::<&str>
+        })
         .unwrap()
         .unwrap();
+    assert_eq!(seen, vec![1, 2, 3, 3]);
     let flat = rt.preview_morpher(&[candidate]).unwrap();
     for word in ["a", "b", "ab"] {
         assert_eq!(
