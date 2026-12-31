@@ -962,9 +962,16 @@ fn preview(
         stem: &stem,
         signatures: std::slice::from_ref(&id),
     };
-    let morpher = lexicon
-        .preview_morpher(&[candidate])
-        .map_err(preview_error)?;
+    let morpher = match lexicon
+        .preview_morpher_bounded(&[candidate], |steps| run.bounds.stop_now(steps))
+        .map_err(preview_error)?
+    {
+        Ok(morpher) => morpher,
+        Err(stopped) => {
+            run.stop = Some(stopped);
+            return Ok((answer(run, None), Vec::new()));
+        }
+    };
     let Some(outcome) = run.parse(&morpher, word, &ParseOptions::default(), None) else {
         return Ok((answer(run, None), Vec::new()));
     };

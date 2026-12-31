@@ -42,25 +42,37 @@ pub(crate) const EARLY_ROOT_CHECK_WORDS: usize = 1024;
 /// Default counted per-word parser-state allowance, in bytes.
 pub const DEFAULT_WORD_MEM_CAP_BYTES: usize = 100 * 1024 * 1024;
 
+/// Shared grammar-derived tables reused without rebuilding when a parser adds an overlay.
+#[derive(Clone)]
+struct SharedGrammarData {
+    cache: Arc<RuleCache>,
+    root_annotations: Arc<root_annotations::RootAnnotations>,
+    final_template_facts: Arc<pg_grammar_model::model::partial_facts::FinalTemplatePruneFacts>,
+    partial_aware_reach: Arc<[Option<u64>]>,
+    root_index: Arc<RootAllomorphIndex>,
+    lexical_patterns: Arc<[(AllomorphId, LexEntryId)]>,
+    can_owe_partial: bool,
+}
+
 /// The compiled parser for one grammar: the immutable grammar plus its per-stratum root-allomorph
 /// tries (C# `Morpher`, built once, parses many words).
 pub struct Morpher {
     g: Arc<Grammar>,
-    final_template_facts: pg_grammar_model::model::partial_facts::FinalTemplatePruneFacts,
+    final_template_facts: Arc<pg_grammar_model::model::partial_facts::FinalTemplatePruneFacts>,
     always_enforce_final_templates: bool,
     prune_final_templates: bool,
     /// Per stratum: the part-of-speech reach of its partial rules (`pg_rules::stratum::partial_rule_pos_reach`) when the partial-aware final-template refusal applies there, else `None`. Built once with the parser and read only under `prune_final_templates`.
-    partial_aware_reach: Vec<Option<u64>>,
+    partial_aware_reach: Arc<[Option<u64>]>,
     /// True when the grammar has a final template, a partial rule, and disjoint slot/ordinary rule sets.
     can_owe_partial: bool,
     /// The output size from which the last-analysed stratum drops the alternatives of a word no root matches; `None` never does.
     early_root_check_from: Option<usize>,
-    root_index: RootAllomorphIndex,
+    root_index: Arc<RootAllomorphIndex>,
     /// All four root-trie annotation tables built once under one shared byte budget.
     root_annotations: Arc<root_annotations::RootAnnotations>,
     overlay: Option<Arc<SuppliedRootOverlay>>,
     /// Every `IsPattern` root allomorph across every stratum, in document order; read only by guess.
-    lexical_patterns: Vec<(AllomorphId, LexEntryId)>,
+    lexical_patterns: Arc<[(AllomorphId, LexEntryId)]>,
     /// Per-word work cap; `usize::MAX` means uncapped.
     pub(crate) work_cap: usize,
     /// Limit on one bounded generation run, work steps and seed choices alike; parsing never reads it.
@@ -125,56 +137,75 @@ fn partial_aware_reach(
 impl Morpher {
     /// Build the parser: one root-allomorph trie per stratum (C# `Morpher` ctor, Morpher.cs:35-48).
     pub fn new(grammar: Arc<Grammar>, work_cap: usize) -> Self {
-        let cache = Arc::new(RuleCache::build(&grammar));
-        Self::with_rule_cache(grammar, work_cap, cache, None)
-    }
-
-    /// [`new`](Self::new) over a rule cache (and optional root annotations) already built from this same grammar, so a second parser over it pays no compile.
-    fn with_rule_cache(
-        grammar: Arc<Grammar>,
-        work_cap: usize,
-        cache: Arc<RuleCache>,
-        root_annotations: Option<Arc<root_annotations::RootAnnotations>>,
-    ) -> Self {
         let g: &Grammar = &grammar;
-        let final_template_facts = g
-            .final_template_prune_facts()
-            .unwrap_or_else(|err| panic!("invalid Grammar for Morpher::new: {err}"));
-        let partial_aware_reach = partial_aware_reach(g, &final_template_facts);
+        let cache = Arc::new(RuleCache::build(g));
+        let final_template_facts = Arc::new(
+            g.final_template_prune_facts()
+                .unwrap_or_else(|err| panic!("invalid Grammar for Morpher::new: {err}")),
+        );
+        let partial_aware_reach = Arc::from(partial_aware_reach(g, &final_template_facts));
         let can_owe_partial = final_template_facts.slot_rules_disjoint_from_mrules()
             && final_template_facts.partial_rule_count() > 0
             && g.templates.iter().any(|t| t.is_final);
-        let root_index = RootAllomorphIndex::build(g);
-        let root_annotations = root_annotations.unwrap_or_else(|| {
-            Arc::new(root_annotations::RootAnnotations::build(
-                g,
-                &cache,
-                &root_index,
-            ))
-        });
-        Morpher {
-            g: Arc::clone(&grammar),
-            final_template_facts,
-            always_enforce_final_templates: g.always_enforce_final_templates,
-            prune_final_templates: true,
-            partial_aware_reach,
-            can_owe_partial,
-            early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
-            root_index,
+        let root_index = Arc::new(RootAllomorphIndex::build(g));
+        let root_annotations = Arc::new(root_annotations::RootAnnotations::build(
+            g,
+            &cache,
+            &root_index,
+        ));
+        let lexical_patterns = Arc::from(collect_lexical_patterns(g));
+        let shared = SharedGrammarData {
+            cache,
             root_annotations,
+            final_template_facts,
+            partial_aware_reach,
+            root_index,
+            lexical_patterns,
+            can_owe_partial,
+        };
+        Self::from_shared(grammar, work_cap, shared)
+    }
+
+    fn shared_grammar_data(&self) -> SharedGrammarData {
+        SharedGrammarData {
+            cache: Arc::clone(&self.cache),
+            root_annotations: Arc::clone(&self.root_annotations),
+            final_template_facts: Arc::clone(&self.final_template_facts),
+            partial_aware_reach: Arc::clone(&self.partial_aware_reach),
+            root_index: Arc::clone(&self.root_index),
+            lexical_patterns: Arc::clone(&self.lexical_patterns),
+            can_owe_partial: self.can_owe_partial,
+        }
+    }
+
+    fn from_shared(grammar: Arc<Grammar>, work_cap: usize, shared: SharedGrammarData) -> Self {
+        let always_enforce_final_templates = grammar.always_enforce_final_templates;
+        let max_stem_count = grammar.max_stem_count;
+        let merge_equivalent_analyses = grammar.merge_equivalent_analyses;
+        let guess_roots = grammar.guess_roots;
+        Morpher {
+            g: grammar,
+            final_template_facts: shared.final_template_facts,
+            always_enforce_final_templates,
+            prune_final_templates: true,
+            partial_aware_reach: shared.partial_aware_reach,
+            can_owe_partial: shared.can_owe_partial,
+            early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
+            root_index: shared.root_index,
+            root_annotations: shared.root_annotations,
             head_gate_enabled: true,
             required_root_gate_enabled: true,
             overlay: None,
-            lexical_patterns: collect_lexical_patterns(g),
+            lexical_patterns: shared.lexical_patterns,
             work_cap,
             generation_cap: work_cap,
             word_timeout: None,
             capture_cap: Some(pg_fst::work::DEFAULT_RETAINED_CAP_BYTES),
             word_mem_cap: Some(DEFAULT_WORD_MEM_CAP_BYTES),
             memo_cap_bytes: Some(pg_fst::work::DEFAULT_MEMO_CAP_BYTES),
-            cache,
+            cache: shared.cache,
             lookup_replay: Some(crate::lookup_replay::LookupReplay::new()),
-            max_stem_count: g.max_stem_count,
+            max_stem_count,
             prune_disagreeing_copies: true,
             compound_rows: true,
             deletion_tails: true,
@@ -185,8 +216,8 @@ impl Morpher {
                 Ok("shadow") => RequiredSlotLookahead::Shadow,
                 _ => RequiredSlotLookahead::On,
             },
-            merge_equivalent_analyses: g.merge_equivalent_analyses,
-            guess_roots: g.guess_roots,
+            merge_equivalent_analyses,
+            guess_roots,
         }
     }
 
@@ -250,12 +281,8 @@ impl Morpher {
         work_cap: usize,
         overlay: Arc<SuppliedRootOverlay>,
     ) -> Self {
-        let mut morpher = Self::with_rule_cache(
-            Arc::clone(&base.g),
-            work_cap,
-            Arc::clone(&base.cache),
-            Some(Arc::clone(&base.root_annotations)),
-        );
+        let mut morpher =
+            Self::from_shared(Arc::clone(&base.g), work_cap, base.shared_grammar_data());
         morpher.set_overlay(overlay);
         morpher
     }
@@ -389,7 +416,25 @@ mod sharing_tests {
         let shared = config.build_with_overlay_sharing(&base, Arc::clone(&overlay));
         let unshared = config.build_with_overlay(Arc::clone(&grammar), overlay);
         assert!(Arc::ptr_eq(&shared.cache, &base.cache));
+        assert!(Arc::ptr_eq(
+            &shared.root_annotations,
+            &base.root_annotations
+        ));
+        assert!(Arc::ptr_eq(
+            &shared.final_template_facts,
+            &base.final_template_facts
+        ));
+        assert!(Arc::ptr_eq(
+            &shared.partial_aware_reach,
+            &base.partial_aware_reach
+        ));
+        assert!(Arc::ptr_eq(&shared.root_index, &base.root_index));
+        assert!(Arc::ptr_eq(
+            &shared.lexical_patterns,
+            &base.lexical_patterns
+        ));
         assert!(!Arc::ptr_eq(&unshared.cache, &base.cache));
+        assert!(!Arc::ptr_eq(&unshared.root_index, &base.root_index));
         for word in ["a", "b", "ab"] {
             let a = shared.parse_word(word);
             let b = unshared.parse_word(word);
@@ -417,6 +462,7 @@ mod sharing_tests {
                     b.work_steps,
                 )
             );
+            assert_eq!(shared.deletion_tails_hold(), unshared.deletion_tails_hold());
         }
     }
 }
