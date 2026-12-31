@@ -1,1 +1,0 @@
-- Include `lexicon.homographNumbers` and `lexicon.missingLexemeForms` in `Snapshot::grammar_digest()` when `morphology.parserParameters.strata` is set (keeping them out when `Strata` is unset or blank so default-strata digests stay unchanged) so Strata-matching changes invalidate digest-keyed caches (#2064).
