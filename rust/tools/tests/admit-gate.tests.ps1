@@ -20,28 +20,40 @@ Test-Case 'the bound parameters become the same command line, switches by name a
 }
 
 Test-Case 'a heavy run is wrapped in stile run with the class and returns stile exit code' {
-    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null; $env:PANGLOSS_PREFLIGHT_DONE = $null; $env:PANGLOSS_STILE_MEMORY_MAX = $null
-    $f = New-FakeStile 7
-    $code = & { Invoke-PgUnderStileRun -Bound @{ Mode = 'build' } -Mode build -Class urgent -ScriptPath '/x/pg.ps1' -Runner $f.Runner } 6>&1 | Where-Object { $_ -is [int] }
-    Assert-Equal 7 $code
-    Assert-Equal 1 $f.Calls.Count
-    Assert-Equal 'run --class urgent --name pg-build --memory-max 16G -- pwsh -NoProfile -File /x/pg.ps1 -Mode build' ($f.Calls[0] -join ' ')
-    Assert-Equal '1' $f.Marker[0] 'the re-run carries PANGLOSS_ADMITTED=1'
-    Assert-True (-not $env:PANGLOSS_ADMITTED) 'the marker does not outlive the call'
-    Assert-True (-not $env:PANGLOSS_PREFLIGHT_DONE) 'preflight marker is not set unless requested'
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null; $env:PANGLOSS_PREFLIGHT_DONE = $null
+    $old = $env:PANGLOSS_STILE_MEMORY_MAX
+    try {
+        $env:PANGLOSS_STILE_MEMORY_MAX = $null
+        $f = New-FakeStile 7
+        $code = & { Invoke-PgUnderStileRun -Bound @{ Mode = 'build' } -Mode build -Class urgent -ScriptPath '/x/pg.ps1' -Runner $f.Runner } 6>&1 | Where-Object { $_ -is [int] }
+        Assert-Equal 7 $code
+        Assert-Equal 1 $f.Calls.Count
+        Assert-Equal 'run --class urgent --name pg-build --memory-max 16G -- pwsh -NoProfile -File /x/pg.ps1 -Mode build' ($f.Calls[0] -join ' ')
+        Assert-Equal '1' $f.Marker[0] 'the re-run carries PANGLOSS_ADMITTED=1'
+        Assert-True (-not $env:PANGLOSS_ADMITTED) 'the marker does not outlive the call'
+        Assert-True (-not $env:PANGLOSS_PREFLIGHT_DONE) 'preflight marker is not set unless requested'
+    } finally { $env:PANGLOSS_STILE_MEMORY_MAX = $old }
 }
 
-Test-Case 'PANGLOSS_STILE_MEMORY_MAX overrides or disables --memory-max on stile run' {
+Test-Case 'PANGLOSS_STILE_MEMORY_MAX overrides, defaults on blank, and disables on off/none' {
     $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null; $env:PANGLOSS_PREFLIGHT_DONE = $null
     $old = $env:PANGLOSS_STILE_MEMORY_MAX
     try {
         $f = New-FakeStile 0
-        $env:PANGLOSS_STILE_MEMORY_MAX = '12G'
-        $null = Invoke-PgUnderStileRun -Bound @{ Mode = 'test' } -Mode test -ScriptPath '/x/pg.ps1' -Runner $f.Runner 6>&1
-        Assert-Equal 'run --class normal --name pg-test --memory-max 12G -- pwsh -NoProfile -File /x/pg.ps1 -Mode test' ($f.Calls[0] -join ' ')
-        $env:PANGLOSS_STILE_MEMORY_MAX = 'off'
-        $null = Invoke-PgUnderStileRun -Bound @{ Mode = 'test' } -Mode test -ScriptPath '/x/pg.ps1' -Runner $f.Runner 6>&1
-        Assert-Equal 'run --class normal --name pg-test -- pwsh -NoProfile -File /x/pg.ps1 -Mode test' ($f.Calls[1] -join ' ')
+        $cases = @(
+            @{ Val = '12G'; Expected = '--memory-max 12G '; Log = '--memory-max 12G' }
+            @{ Val = ''; Expected = '--memory-max 16G '; Log = '--memory-max 16G' }
+            @{ Val = '   '; Expected = '--memory-max 16G '; Log = '--memory-max 16G' }
+            @{ Val = 'off'; Expected = ''; Log = '--memory-max off' }
+            @{ Val = 'OFF'; Expected = ''; Log = '--memory-max off' }
+            @{ Val = 'none'; Expected = ''; Log = '--memory-max off' }
+        )
+        for ($i = 0; $i -lt $cases.Count; $i++) {
+            $env:PANGLOSS_STILE_MEMORY_MAX = $cases[$i].Val
+            $out = (Invoke-PgUnderStileRun -Bound @{ Mode = 'test' } -Mode test -ScriptPath '/x/pg.ps1' -Runner $f.Runner 6>&1 | ForEach-Object { "$_" }) -join "`n"
+            Assert-Equal "run --class normal --name pg-test $($cases[$i].Expected)-- pwsh -NoProfile -File /x/pg.ps1 -Mode test" ($f.Calls[$i] -join ' ') "val=[$($cases[$i].Val)]"
+            Assert-True ($out.Contains($cases[$i].Log)) "log must contain $($cases[$i].Log) for val=[$($cases[$i].Val)]"
+        }
     } finally { $env:PANGLOSS_STILE_MEMORY_MAX = $old }
 }
 

@@ -2364,7 +2364,7 @@ function Invoke-PgUnderStileRun {
         [Parameter(Mandatory)][hashtable]$Bound,
         [string]$Mode = '',
         [ValidateSet('urgent', 'normal', 'background')][string]$Class = 'normal',
-        [string]$MemoryMax = $(if ($null -ne $env:PANGLOSS_STILE_MEMORY_MAX) { $env:PANGLOSS_STILE_MEMORY_MAX } else { '16G' }),
+        [string]$MemoryMax = $(if (-not [string]::IsNullOrWhiteSpace($env:PANGLOSS_STILE_MEMORY_MAX)) { $env:PANGLOSS_STILE_MEMORY_MAX.Trim() } else { '16G' }),
         [string]$ScriptPath = (Join-Path $PSScriptRoot 'pg.ps1'),
         [scriptblock]$Runner = $null,
         [switch]$PreflightDone
@@ -2380,10 +2380,13 @@ function Invoke-PgUnderStileRun {
         # Lines stream out as strings and the exit code is the one [int] at the end; see the pass-through below.
         $Runner = { param($StileArgs) & stile @StileArgs 2>&1 | ForEach-Object { "$_" }; [int]$LASTEXITCODE }
     }
+    $memMaxTrimmed = if (-not [string]::IsNullOrWhiteSpace($MemoryMax)) { $MemoryMax.Trim() } else { '16G' }
+    $memMaxOff = $memMaxTrimmed -in @('off', 'none')
     $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode")
-    if ($MemoryMax -and $MemoryMax -ne 'off') { $stileArgs += @('--memory-max', $MemoryMax) }
+    if (-not $memMaxOff) { $stileArgs += @('--memory-max', $memMaxTrimmed) }
     $stileArgs += @('--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
-    Write-Host "[pg] stile run --class $Class for -Mode $Mode"
+    $memMaxLabel = if ($memMaxOff) { 'off' } else { $memMaxTrimmed }
+    Write-Host "[pg] stile run --class $Class --memory-max $memMaxLabel for -Mode $Mode"
     $prevAdmitted = $env:PANGLOSS_ADMITTED
     $prevPreflight = $env:PANGLOSS_PREFLIGHT_DONE
     $env:PANGLOSS_ADMITTED = '1'
