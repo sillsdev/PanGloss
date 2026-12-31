@@ -364,11 +364,16 @@ function Get-ChangedPaths {
     @(& git -C $RepoRoot diff --name-only --no-renames $mb) + @(& git -C $RepoRoot ls-files --others --exclude-standard) | Where-Object { $_ } | Sort-Object -Unique
 }
 
+function Split-PackageList {
+    <# .DESCRIPTION The crate names of a -Package value: each element split on commas, blanks and repeats dropped. #>
+    param([string[]]$Package = @())
+    @($Package | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+}
+
 function Get-ExplicitPackageNames {
     <# .DESCRIPTION Package names a test run is scoped to by -Package and by -p/--package/--package= in ExtraArgs (stops at `--`). #>
-    param([string]$Package = '', [string[]]$ExtraArgs = @())
-    $names = @()
-    if ($Package) { $names += $Package }
+    param([string[]]$Package = @(), [string[]]$ExtraArgs = @())
+    $names = @($Package | Where-Object { $_ })
     for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
         $arg = $ExtraArgs[$i]
         if ($arg -eq '--') { break }
@@ -396,7 +401,7 @@ function Get-DoctestInvocation {
     #>
     param(
         [Parameter(Mandatory)][int]$TestThreads,
-        [string]$Package = '',
+        [string[]]$Package = @(),
         [string]$Filter = '',
         [bool]$FailFast = $false,
         [string[]]$ExtraArgs = @(),
@@ -444,7 +449,7 @@ function Get-CargoTestInvocation {
         [ValidateSet('test', 'corpus-test', 'conformance-test')][Parameter(Mandatory)][string]$Mode,
         [Parameter(Mandatory)][bool]$UseNextest,
         [Parameter(Mandatory)][int]$TestThreads,
-        [string]$Package = '',
+        [string[]]$Package = @(),
         [string]$TestTarget = '',
         [string]$Filter = '',
         [bool]$FailFast = $false,
@@ -462,7 +467,7 @@ function Get-CargoTestInvocation {
     }
 
     $cargoArgs += '--locked'
-    if ($Package) { $cargoArgs += @('-p', $Package) }
+    foreach ($name in $Package) { if ($name) { $cargoArgs += @('-p', $name) } }
     if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
 
     $cargoExtraArgs = @()
@@ -1164,6 +1169,7 @@ $script:ExitCodeOracleDivergence = 26
 $script:ExitCodeReleaseArtifactNotExported = 28
 # Clippy (or the type-check under it) failed before tests or a build started; CI's clippy job would fail the same tree.
 $script:ExitCodeLint = 40
+$script:ExitCodeLedger = 42
 . "$PSScriptRoot\_test-tmp.ps1"
 
 function Remove-StalePgRunTempRoots {
@@ -2337,7 +2343,8 @@ function ConvertTo-PgArgumentList {
         $v = $Bound[$key]
         if ($v -is [switch]) { if ($v.IsPresent) { $list.Add("-$key") }; continue }
         $list.Add("-$key")
-        foreach ($item in @($v)) { $list.Add("$item") }
+        # `pwsh -File` binds one string per parameter, so a list travels comma-joined.
+        $list.Add((@($v) -join ','))
     }
     foreach ($x in @($Bound['ExtraArgs'])) { if ($null -ne $x) { $list.Add("$x") } }
     return @($list)
