@@ -33,7 +33,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `stats-cache` | cache maintenance (not in USAGE) | 0.21.0 | | none | stable |
 | `phonology-examples` | request, save, check phonology examples | 0.8.5 | `pangloss.phonology-examples` 3 | M | stable |
 | `generate` | HC XML ids; `--request`, `--requests` JSONL (0.35.3); `--out`, `target`/`cell` rows (batch only) | 0.29.0 | request schemaVersion 1 (`docs/generation.md`) | M (via serve), L; `--requests`: Motif caller planned (motif#278) | stable; `--out`, `target`/`cell`, `--trace-all` experimental |
-| `why-not` | first failing constraint | 0.28.0 | `pangloss.whynot` 2, `pangloss.whynot-rows` 1 ([why-not.md](why-not.md)) | M | stable |
+| `why-not` | first failing constraint (`--expect-json` accepts `choice.guid.allomorph_guid` and optional `allomorph_pass`, advertised by `interfaces.whyNot.expectAllomorphGuid`) | 0.28.0 | `pangloss.whynot` 2, `pangloss.whynot-rows` 1 ([why-not.md](why-not.md)) | M | stable |
 | `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `pangloss.text-analysis` 3 (`docs/text-analysis-format.md`) | none | experimental |
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
 | `translate-diff` | compare word translations between two grammars or packs over a word list | unreleased | `pangloss.translate-diff` 1; output `--out <path>` | D | experimental |

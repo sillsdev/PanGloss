@@ -845,6 +845,7 @@ fn describe_declares_the_why_not_capability() {
     assert_eq!(c["ids"], "grammar-xml");
     assert_eq!(c["suiteRows"], true);
     assert_eq!(c["expectGuidChoices"], true, "{v}");
+    assert_eq!(c["expectAllomorphGuid"], true, "{v}");
     let kinds: Vec<&str> = c["kinds"]
         .as_array()
         .unwrap()
@@ -1142,6 +1143,96 @@ fn a_json_choice_whose_id_and_guid_disagree_is_an_error() {
         "{}",
         stderr(&o)
     );
+}
+
+#[test]
+fn a_json_choice_with_allomorph_guid_pins_the_form_and_optional_pass() {
+    let prefix = fw_guid("000000000200", "000000000202");
+    let root_da = format!(
+        r#"{{"entry_guid":"{FW}000000000100","msa_guid":"{FW}000000000102","allomorph_guid":"{FW}000000000101"}}"#
+    );
+    let r = fw_results(
+        "tada",
+        &format!(r#"[[[{{"guid":{prefix}}}],[{{"guid":{root_da}}}]]]"#),
+    );
+    assert_eq!(r[0]["failure"]["kind"], "adhoc_prohibition", "{r:?}");
+    assert_eq!(
+        r[0]["failure"]["object"]["guid"],
+        format!("{FW}0000000009a1")
+    );
+    assert_eq!(
+        r[0]["expect"][1][0]["guid"]["allomorph_guid"],
+        format!("{FW}000000000101")
+    );
+
+    let root_da_pass0 = format!(
+        r#"{{"entry_guid":"{FW}000000000100","msa_guid":"{FW}000000000102","allomorph_guid":"{FW}000000000101","allomorph_pass":0}}"#
+    );
+    let r = fw_results(
+        "tada",
+        &format!(r#"[[[{{"guid":{prefix}}}],[{{"guid":{root_da_pass0}}}]]]"#),
+    );
+    assert_eq!(r[0]["failure"]["kind"], "adhoc_prohibition", "{r:?}");
+
+    let root_dat = format!(
+        r#"{{"entry_guid":"{FW}000000000100","msa_guid":"{FW}000000000102","allomorph_guid":"{FW}000000000111"}}"#
+    );
+    let r = fw_results(
+        "tada",
+        &format!(r#"[[[{{"guid":{prefix}}}],[{{"guid":{root_dat}}}]]]"#),
+    );
+    assert_eq!(r[0]["result"], "unknown", "{r:?}");
+    assert_eq!(r[0]["stop"], "unclassified_failure", "{r:?}");
+    let r = fw_results(
+        "tadat",
+        &format!(r#"[[[{{"guid":{prefix}}}],[{{"guid":{root_dat}}}]]]"#),
+    );
+    assert_eq!(r[0]["failure"]["kind"], "adhoc_prohibition", "{r:?}");
+    assert_eq!(
+        r[0]["failure"]["object"]["guid"],
+        format!("{FW}0000000009a2")
+    );
+}
+
+#[test]
+fn a_json_choice_with_invalid_allomorph_guid_or_pass_is_an_error() {
+    let prefix = fw_guid("000000000200", "000000000202");
+    for (bad, want) in [
+        (
+            format!(
+                r#"[[[{{"guid":{{"entry_guid":"{FW}000000000100","msa_guid":"{FW}000000000102","allomorph_pass":0}}}}]]]"#
+            ),
+            "allomorph_pass requires guid.allomorph_guid",
+        ),
+        (
+            format!(
+                r#"[[[{{"allomorph":"x","guid":{{"entry_guid":"{FW}000000000100","msa_guid":"{FW}000000000102","allomorph_guid":"{FW}000000000101"}}}}]]]"#
+            ),
+            "cannot set both `allomorph` and `guid.allomorph_guid`",
+        ),
+        (
+            format!(
+                r#"[[[{{"guid":{{"entry_guid":"{FW}000000000100","msa_guid":"{FW}000000000102","allomorph_guid":"{FW}00000000dead"}}}}]]]"#
+            ),
+            "unknown allomorph_guid",
+        ),
+        (
+            format!(
+                r#"[[[{{"guid":{{"entry_guid":"{FW}000000000100","msa_guid":"{FW}000000000102","allomorph_guid":"{FW}000000000201"}}}}]]]"#
+            ),
+            "does not belong to morpheme",
+        ),
+        (
+            format!(
+                r#"[[[{{"guid":{prefix}}}],[{{"guid":{{"entry_guid":"{FW}000000000100","msa_guid":"{FW}000000000102","allomorph_guid":"{FW}000000000101","allomorph_pass":1}}}}]]]"#
+            ),
+            "allomorph_pass 1 is out of range",
+        ),
+    ] {
+        let o = fw_why_not("tada", &bad);
+        assert!(!o.status.success(), "{bad}");
+        assert!(stderr(&o).contains(want), "{bad}: {}", stderr(&o));
+    }
 }
 
 #[test]

@@ -12,7 +12,7 @@ impl Searcher<'_> {
             return false;
         };
         if self.morpheme_of_allomorph(root) != Some(root_pin.morpheme)
-            || root_pin.allomorph.is_some_and(|a| a != root)
+            || !root_pin.allows_allomorph(root)
         {
             return false;
         }
@@ -20,7 +20,7 @@ impl Searcher<'_> {
             .iter()
             .enumerate()
             .filter(|&(i, _)| i != root_index)
-            .map(|(_, p)| *p)
+            .map(|(_, p)| p.clone())
             .collect();
         let (rules, allomorphs) = (w.trail.rules(), w.trail.allomorphs());
         if rules.len() != want.len() || allomorphs.len() != rules.len() {
@@ -31,7 +31,8 @@ impl Searcher<'_> {
                 return false;
             };
             let Some(at) = want.iter().position(|p| {
-                p.morpheme == morpheme && p.allomorph.is_none_or(|a| Some(a) == allomorph)
+                p.morpheme == morpheme
+                    && allomorph.map_or(p.allomorphs.is_empty(), |a| p.allows_allomorph(a))
             }) else {
                 return false;
             };
@@ -125,7 +126,10 @@ impl Searcher<'_> {
             }),
             morphs: vec![
                 self.morph_ref(root_morpheme, Some(root))?,
-                self.morph_ref(rule_morpheme, pins.get(position?).and_then(|p| p.allomorph))?,
+                self.morph_ref(
+                    rule_morpheme,
+                    pins.get(position?).and_then(Pin::single_allomorph),
+                )?,
                 self.morph_ref(blocker_entry.morpheme, None)?,
             ],
             members: Vec::new(),
@@ -272,7 +276,10 @@ impl Searcher<'_> {
                 name: None,
             }),
             morphs: vec![
-                self.morph_ref(rule_morpheme, pins.get(position).and_then(|p| p.allomorph))?,
+                self.morph_ref(
+                    rule_morpheme,
+                    pins.get(position).and_then(Pin::single_allomorph),
+                )?,
                 self.morph_ref(root_morpheme, Some(root))?,
             ],
             members: Vec::new(),

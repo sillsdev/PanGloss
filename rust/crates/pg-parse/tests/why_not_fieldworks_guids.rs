@@ -149,6 +149,8 @@ fn a_guid_names_every_morpheme_sharing_its_entry_and_msa() {
     let guid = GuidRef {
         entry_guid: form("000000000100"),
         msa_guid: form("000000000102"),
+        allomorph_guid: None,
+        allomorph_pass: None,
     };
     let one = expand_guid(&g, &guid, None).unwrap();
     assert_eq!(one.len(), 1);
@@ -241,4 +243,266 @@ fn a_no_morph_match_sentence_quotes_no_raw_id() {
     let f = failure(&g, "ad", &["000000000102"]);
     assert_eq!(f.kind, FailureKind::NoMorphMatch);
     assert_no_raw_ids(&f.plain);
+}
+
+fn choice_with_allomorph_guid(
+    g: &Grammar,
+    msa: &str,
+    allomorph_guid: Option<&str>,
+    allomorph_pass: Option<u32>,
+) -> ExpectedMorph {
+    let mut morph = ExpectedMorph::new(key_of_msa(g, msa));
+    morph.guid = Some(GuidRef {
+        entry_guid: None,
+        msa_guid: None,
+        allomorph_guid: allomorph_guid.map(|s| format!("{GUID}{s}")),
+        allomorph_pass,
+    });
+    morph
+}
+
+fn ask_outcome(
+    g: &std::sync::Arc<Grammar>,
+    word: &str,
+    choices: Vec<ExpectedMorph>,
+) -> WhyNotOutcome {
+    let morpher = Morpher::new(std::sync::Arc::clone(g), 5_000_000);
+    let report = why_not(
+        &morpher,
+        &WhyNotRequest {
+            word,
+            candidates: vec![Candidate {
+                positions: choices.into_iter().map(|c| vec![c]).collect(),
+            }],
+            root_index: None,
+        },
+    )
+    .unwrap();
+    report.results[0].outcome.clone()
+}
+
+fn ask(g: &std::sync::Arc<Grammar>, word: &str, choices: Vec<ExpectedMorph>) -> FirstFailure {
+    match ask_outcome(g, word, choices) {
+        WhyNotOutcome::Rejected(f) => *f,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn assert_wrong_allomorph_not_attributed(outcome: WhyNotOutcome) {
+    match outcome {
+        WhyNotOutcome::Unknown(stop) => {
+            assert_eq!(
+                stop.reason,
+                pg_parse::why_not::StopReason::UnclassifiedFailure
+            );
+        }
+        WhyNotOutcome::Rejected(f) => assert_eq!(f.kind, FailureKind::NoMorphMatch, "{f:?}"),
+        other => panic!("expected wrong allomorph not to match prohibition: {other:?}"),
+    }
+}
+
+#[test]
+fn allomorph_guid_pins_an_allomorph_case_insensitively() {
+    let g = std::sync::Arc::new(grammar());
+    let f = ask(
+        &g,
+        "tada",
+        vec![
+            ExpectedMorph::new(key_of_msa(&g, "000000000202")),
+            choice_with_allomorph_guid(&g, "000000000102", Some("000000000101"), None),
+        ],
+    );
+    assert_eq!(f.kind, FailureKind::AdhocProhibition);
+    assert_eq!(f.object.as_ref().unwrap().guid, form("0000000009a1"));
+
+    let mut upper = choice_with_allomorph_guid(&g, "000000000102", Some("000000000101"), None);
+    upper.guid.as_mut().unwrap().allomorph_guid =
+        Some(format!("{GUID}000000000101").to_uppercase());
+    let f = ask(
+        &g,
+        "tada",
+        vec![ExpectedMorph::new(key_of_msa(&g, "000000000202")), upper],
+    );
+    assert_eq!(f.kind, FailureKind::AdhocProhibition);
+    assert_eq!(f.object.as_ref().unwrap().guid, form("0000000009a1"));
+
+    let wrong = ask_outcome(
+        &g,
+        "tada",
+        vec![
+            ExpectedMorph::new(key_of_msa(&g, "000000000202")),
+            choice_with_allomorph_guid(&g, "000000000102", Some("000000000111"), None),
+        ],
+    );
+    assert_wrong_allomorph_not_attributed(wrong);
+}
+
+#[test]
+fn allomorph_guid_matches_any_compiled_pass_and_allomorph_pass_narrows_it() {
+    let mut g = grammar();
+    let verb_key = key_of_msa(&g, "000000000102");
+    let verb_morpheme = g
+        .entries
+        .iter()
+        .find(|e| g.morphemes[e.morpheme.0 as usize].xml_key == verb_key)
+        .unwrap()
+        .morpheme;
+    let shared = "00000000-0000-0000-0000-00000000abcd";
+    let mut ids: Vec<usize> = g
+        .entries
+        .iter()
+        .filter(|e| e.morpheme == verb_morpheme)
+        .flat_map(|e| e.allomorphs.iter().map(|a| a.id.0 as usize))
+        .filter(|&i| {
+            g.allomorph_sources[i]
+                .form_guids
+                .iter()
+                .flatten()
+                .any(|fg| {
+                    fg == &format!("{GUID}000000000101") || fg == &format!("{GUID}000000000111")
+                })
+        })
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids.len(),
+        2,
+        "expected da and dat allomorphs on verb MSA: {ids:?}"
+    );
+    for &i in &ids {
+        g.allomorph_sources[i].form_guids = vec![Some(shared.to_string())];
+    }
+    let g = std::sync::Arc::new(g);
+    let prefix = || ExpectedMorph::new(key_of_msa(&g, "000000000202"));
+    let root = |pass| {
+        let mut morph = ExpectedMorph::new(key_of_msa(&g, "000000000102"));
+        morph.guid = Some(GuidRef {
+            entry_guid: None,
+            msa_guid: None,
+            allomorph_guid: Some(shared.to_string()),
+            allomorph_pass: pass,
+        });
+        morph
+    };
+
+    // Without allomorph_pass, either compiled pass matches.
+    let f_da = ask(&g, "tada", vec![prefix(), root(None)]);
+    assert_eq!(f_da.kind, FailureKind::AdhocProhibition);
+    assert_eq!(f_da.object.as_ref().unwrap().guid, form("0000000009a1"));
+    let f_dat = ask(&g, "tadat", vec![prefix(), root(None)]);
+    assert_eq!(f_dat.kind, FailureKind::AdhocProhibition);
+    assert_eq!(f_dat.object.as_ref().unwrap().guid, form("0000000009a2"));
+
+    // HCLoader compiles alternate forms before the lexeme form, so pass 0 is `dat` and pass 1 is `da`.
+    let p0_hit = ask(&g, "tadat", vec![prefix(), root(Some(0))]);
+    assert_eq!(p0_hit.kind, FailureKind::AdhocProhibition);
+    assert_eq!(p0_hit.object.as_ref().unwrap().guid, form("0000000009a2"));
+    assert_wrong_allomorph_not_attributed(ask_outcome(&g, "tada", vec![prefix(), root(Some(0))]));
+
+    assert_wrong_allomorph_not_attributed(ask_outcome(&g, "tadat", vec![prefix(), root(Some(1))]));
+    let p1_hit = ask(&g, "tada", vec![prefix(), root(Some(1))]);
+    assert_eq!(p1_hit.kind, FailureKind::AdhocProhibition);
+    assert_eq!(p1_hit.object.as_ref().unwrap().guid, form("0000000009a1"));
+
+    let morpher = Morpher::new(std::sync::Arc::clone(&g), 5_000_000);
+    let err = why_not(
+        &morpher,
+        &WhyNotRequest {
+            word: "tada",
+            candidates: vec![Candidate {
+                positions: vec![vec![prefix()], vec![root(Some(2))]],
+            }],
+            root_index: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            WhyNotError::AllomorphPassOutOfRange {
+                pass: 2,
+                passes: 2,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn allomorph_guid_rejects_unknown_wrong_morpheme_pass_without_guid_and_conflicts() {
+    let g = std::sync::Arc::new(grammar());
+    let morpher = Morpher::new(std::sync::Arc::clone(&g), 5_000_000);
+    let check = |choice: ExpectedMorph| {
+        why_not(
+            &morpher,
+            &WhyNotRequest {
+                word: "da",
+                candidates: vec![Candidate {
+                    positions: vec![vec![choice]],
+                }],
+                root_index: None,
+            },
+        )
+        .unwrap_err()
+    };
+
+    assert!(matches!(
+        check(choice_with_allomorph_guid(
+            &g,
+            "000000000102",
+            Some("00000000dead"),
+            None
+        )),
+        WhyNotError::UnknownAllomorphGuid { .. }
+    ));
+    assert!(matches!(
+        check(choice_with_allomorph_guid(
+            &g,
+            "000000000102",
+            Some("000000000201"),
+            None
+        )),
+        WhyNotError::AllomorphNotOfMorpheme { .. }
+    ));
+    assert!(matches!(
+        check(choice_with_allomorph_guid(
+            &g,
+            "000000000102",
+            None,
+            Some(0)
+        )),
+        WhyNotError::AllomorphPassWithoutGuid
+    ));
+    let mut both = choice_with_allomorph_guid(&g, "000000000102", Some("000000000101"), None);
+    both.allomorph = Some("any-key".to_string());
+    assert!(matches!(
+        check(both),
+        WhyNotError::ConflictingAllomorphPin { .. }
+    ));
+}
+
+#[test]
+fn expand_guid_refuses_allomorph_guid_when_guid_names_multiple_morphemes() {
+    let mut g = grammar();
+    let guid = GuidRef {
+        entry_guid: form("000000000100"),
+        msa_guid: form("000000000102"),
+        allomorph_guid: form("000000000101"),
+        allomorph_pass: None,
+    };
+    let one = expand_guid(&g, &guid, None).unwrap();
+    assert_eq!(one.len(), 1);
+    let mut twin = g
+        .morphemes
+        .iter()
+        .find(|m| m.xml_key == one[0].morpheme)
+        .unwrap()
+        .clone();
+    twin.xml_key = "twin".into();
+    g.morphemes.push(twin);
+    assert!(matches!(
+        expand_guid(&g, &guid, None),
+        Err(WhyNotError::AmbiguousGuidAllomorph { morphemes: 2, .. })
+    ));
 }

@@ -115,6 +115,8 @@ fn parse_expect_guid(spec: &str) -> Result<Vec<Vec<GuidRef>>, String> {
                     Some((e, m)) if !e.is_empty() && !m.is_empty() => Ok(GuidRef {
                         entry_guid: Some(e.to_string()),
                         msa_guid: Some(m.to_string()),
+                        allomorph_guid: None,
+                        allomorph_pass: None,
                     }),
                     _ => Err(crate::cli_error::usage(format!(
                         "--expect-guid choice `{choice}` must be entry_guid:msa_guid"
@@ -138,6 +140,18 @@ fn read_expect_json(source: &str) -> Result<Vec<Vec<Vec<JsonChoice>>>, String> {
     let candidates = serde_json::from_str::<Vec<Vec<Vec<JsonChoice>>>>(&text)
         .map_err(|e| crate::cli_error::usage(format!("--expect-json must be an array of candidates, each an array of positions, each an array of {{\"morpheme\":\"id\"}} or {{\"guid\":{{\"entry_guid\":..,\"msa_guid\":..}}}} choices: {e}")))?;
     for choice in candidates.iter().flatten().flatten() {
+        if let Some(g) = &choice.guid {
+            if g.allomorph_pass.is_some() && g.allomorph_guid.is_none() {
+                return Err(crate::cli_error::usage(
+                    "--expect-json choice.guid.allomorph_pass requires guid.allomorph_guid",
+                ));
+            }
+            if choice.allomorph.is_some() && g.allomorph_guid.is_some() {
+                return Err(crate::cli_error::usage(
+                    "--expect-json choice cannot set both `allomorph` and `guid.allomorph_guid`",
+                ));
+            }
+        }
         match (&choice.morpheme, &choice.guid) {
             (None, None) => return Err(crate::cli_error::usage("--expect-json choice needs a `morpheme` id or a `guid`")),
             (None, Some(g)) if g.entry_guid.is_none() || g.msa_guid.is_none() => {

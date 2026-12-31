@@ -29,6 +29,7 @@ fn engine_morpheme(g: &Grammar, text: &str, guid: Option<&GuidRef>) -> Result<St
         if let Some(GuidRef {
             entry_guid: Some(e),
             msa_guid: Some(m),
+            ..
         }) = guid
         {
             let named = resolve_guid(g, e, m);
@@ -153,6 +154,8 @@ fn answer_line(g: &Grammar, morpher: &Morpher, line: &str) -> Value {
                 .get("msa_guid")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            allomorph_guid: None,
+            allomorph_pass: None,
         };
         let guid = (guid.entry_guid.is_some() || guid.msa_guid.is_some()).then_some(guid);
         let id = match engine_morpheme(g, text, guid.as_ref()) {
@@ -301,6 +304,8 @@ mod tests {
             guid: Some(GuidRef {
                 entry_guid: Some("e".into()),
                 msa_guid: None,
+                allomorph_guid: None,
+                allomorph_pass: None,
             }),
             form_guid: Some("f".into()),
         };

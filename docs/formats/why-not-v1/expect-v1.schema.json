@@ -52,7 +52,49 @@
                       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     }
                   ]
+                },
+                "allomorph_guid": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    }
+                  ]
+                },
+                "allomorph_pass": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  ]
                 }
+              },
+              "if": {
+                "properties": {
+                  "allomorph_pass": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "allomorph_pass"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "allomorph_guid": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "allomorph_guid"
+                ]
               }
             }
           ]
