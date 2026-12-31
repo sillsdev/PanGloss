@@ -45,3 +45,10 @@ match = { argv_any = [["find", "/"], ["find", "C:"], ["find", "C:/"], ["find", '
 allow_env = "PANGLOSS_ALLOW_ROOT_FIND"
 use = "find <folder>, or git ls-files"
 why = "A search from the root of the disk reads every build folder and runs for many minutes."
+
+[[guard.write_rules]]
+id = "G-LARGE-WRITE"
+max_lines = 500
+allow_env = "PANGLOSS_ALLOW_LARGE_WRITE"
+use = "edit the part that changes, or split the file by concept"
+why = "Rewriting a large file in one call re-emits every line and silently drops code (#975)."
