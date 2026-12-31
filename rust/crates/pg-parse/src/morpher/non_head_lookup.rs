@@ -20,7 +20,7 @@ pub(super) struct MorpherLookup<'m> {
     pub(super) guess_roots_active: bool,
 }
 
-impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
+impl pg_rules::stratum::RootOracle for MorpherLookup<'_> {
     fn search(
         &self,
         st: StratumId,
@@ -35,6 +35,55 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             .search_roots(st, shape, stats, self.search_cache)
     }
 
+    fn head_root_at_edge(
+        &self,
+        st: StratumId,
+        rule: MRuleId,
+        shape: &dyn Fn() -> pg_shape::Shape,
+    ) -> Option<bool> {
+        if !self.gate_heads {
+            return None;
+        }
+        let m = self.morpher;
+        let overlay = m.overlay.as_deref();
+        let census = pg_rules::branch_census::enabled();
+        let start = census.then(|| {
+            (
+                pg_rules::branch_census::active_work_steps(),
+                pg_rules::branch_census::Timer::start(),
+            )
+        });
+        let ans = m.root_annotations.head_gate.root_at_edge(
+            &m.g,
+            &m.root_index,
+            overlay,
+            st,
+            rule,
+            shape,
+        );
+        if let Some(((work0, t0), value)) = start.zip(ans) {
+            pg_rules::branch_census::record_gate_head(
+                pg_rules::branch_census::active_work_steps().saturating_sub(work0),
+                t0.ns(),
+                !value,
+            );
+        }
+        ans
+    }
+
+    fn has_extra_roots_in(&self, st: StratumId) -> bool {
+        self.morpher
+            .overlay
+            .as_ref()
+            .is_some_and(|overlay| overlay.has_roots_in(st))
+    }
+
+    fn has_external_roots(&self) -> bool {
+        self.morpher.overlay.is_some() || self.guess_roots_active
+    }
+}
+
+impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
     fn eligible_prefix_ends(
         &self,
         st: StratumId,
@@ -138,42 +187,6 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         })
     }
 
-    fn head_root_at_edge(
-        &self,
-        st: StratumId,
-        rule: MRuleId,
-        shape: &dyn Fn() -> pg_shape::Shape,
-    ) -> Option<bool> {
-        if !self.gate_heads {
-            return None;
-        }
-        let m = self.morpher;
-        let overlay = m.overlay.as_deref();
-        let census = pg_rules::branch_census::enabled();
-        let start = census.then(|| {
-            (
-                pg_rules::branch_census::active_work_steps(),
-                pg_rules::branch_census::Timer::start(),
-            )
-        });
-        let ans = m.root_annotations.head_gate.root_at_edge(
-            &m.g,
-            &m.root_index,
-            overlay,
-            st,
-            rule,
-            shape,
-        );
-        if let Some(((work0, t0), value)) = start.zip(ans) {
-            pg_rules::branch_census::record_gate_head(
-                pg_rules::branch_census::active_work_steps().saturating_sub(work0),
-                t0.ns(),
-                !value,
-            );
-        }
-        ans
-    }
-
     fn required_root_rules(
         &self,
         st: StratumId,
@@ -255,17 +268,6 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             stratum: st,
             search_cache: self.search_cache,
         }))
-    }
-
-    fn has_extra_roots_in(&self, st: StratumId) -> bool {
-        self.morpher
-            .overlay
-            .as_ref()
-            .is_some_and(|overlay| overlay.has_roots_in(st))
-    }
-
-    fn has_external_roots(&self) -> bool {
-        self.morpher.overlay.is_some() || self.guess_roots_active
     }
 }
 

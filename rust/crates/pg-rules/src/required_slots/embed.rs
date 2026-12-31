@@ -179,7 +179,7 @@ impl SegIndex {
         let mut before = 0u8;
         for (ord, seg) in segs.iter().enumerate() {
             non_opt_before[ord] = before;
-            if is_star(seg) {
+            if seg.is_star() {
                 star_mask |= 1u64 << ord;
             }
             if !seg.optional {
@@ -454,11 +454,11 @@ pub(super) fn embeds(
             }
             while next < front && unifiable(seg, &constraints[sequence[next].0 as usize])? {
                 if next + 1 == allomorph.pre {
-                    prefix_end = ordinal as isize - isize::from(is_star(seg));
+                    prefix_end = ordinal as isize - isize::from(seg.is_star());
                 }
                 forward_end = ordinal as isize;
                 next += 1;
-                if !is_star(seg) {
+                if !seg.is_star() {
                     break;
                 }
             }
@@ -475,7 +475,7 @@ pub(super) fn embeds(
     let mut after = 0;
     for ordinal in (0..segs.len()).rev() {
         let seg = &segs[ordinal];
-        let used = (ordinal as isize) < forward_end + isize::from(!is_star(seg));
+        let used = (ordinal as isize) < forward_end + isize::from(!seg.is_star());
         if taken >= allomorph.post || ordinal as isize <= walk.lo || used {
             break;
         }
@@ -489,9 +489,9 @@ pub(super) fn embeds(
                     &constraints[sequence[sequence.len() - 1 - taken].0 as usize],
                 )?
             {
-                suffix_start = ordinal as isize + isize::from(is_star(seg));
+                suffix_start = ordinal as isize + isize::from(seg.is_star());
                 taken += 1;
-                if !is_star(seg) {
+                if !seg.is_star() {
                     break;
                 }
             }
@@ -504,11 +504,6 @@ pub(super) fn embeds(
         prefix_end,
         suffix_start,
     }))
-}
-
-/// Whether the matcher may read this node again (divergence 141).
-fn is_star(seg: &Segment) -> bool {
-    seg.iterative && seg.optional
 }
 
 /// Lowest segment ordinal matching `cid`, or `Some(None)` if none matches, or `None` on budget exhaustion.

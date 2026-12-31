@@ -1010,7 +1010,7 @@ fn untruncate_or_reread<'p>(
 
 /// A restored deletion that any number of copies may stand for.
 pub(super) fn is_star(shape: &Shape, node: usize) -> bool {
-    shape.flags(node).is_iterative() && shape.flags(node).is_optional()
+    shape.flags(node).is_star()
 }
 
 /// A copied part keeps every deletion star next to its span: a star minus the copies an affix or a neighbouring part took is still a star, so the stem may hold copies too (generation truth: any split of the copies between the morphemes that meet there). A star a reduplicant's second copy read (`claimed_nodes`) is that copy's, and taking it too would give back the input shape.

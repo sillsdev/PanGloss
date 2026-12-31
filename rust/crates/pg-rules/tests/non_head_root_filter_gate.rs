@@ -400,7 +400,7 @@ struct CountingLookup {
     searches: std::sync::atomic::AtomicUsize,
 }
 
-impl pg_rules::stratum::NonHeadLookup for CountingLookup {
+impl pg_rules::stratum::RootOracle for CountingLookup {
     fn search(
         &self,
         _stratum: StratumId,
@@ -418,7 +418,9 @@ impl pg_rules::stratum::NonHeadLookup for CountingLookup {
             Vec::new()
         }
     }
+}
 
+impl pg_rules::stratum::NonHeadLookup for CountingLookup {
     fn eligible_prefix_ends(
         &self,
         _stratum: StratumId,
@@ -544,7 +546,7 @@ fn bare_prefix_batch_walks_once_across_multiple_bare_rules_and_keeps_parity() {
         single_calls: std::sync::atomic::AtomicUsize,
         searches: std::sync::atomic::AtomicUsize,
     }
-    impl pg_rules::stratum::NonHeadLookup for BatchCountingLookup {
+    impl pg_rules::stratum::RootOracle for BatchCountingLookup {
         fn search(
             &self,
             _stratum: StratumId,
@@ -562,6 +564,9 @@ fn bare_prefix_batch_walks_once_across_multiple_bare_rules_and_keeps_parity() {
                 Vec::new()
             }
         }
+    }
+
+    impl pg_rules::stratum::NonHeadLookup for BatchCountingLookup {
         fn eligible_prefix_ends(
             &self,
             _stratum: StratumId,

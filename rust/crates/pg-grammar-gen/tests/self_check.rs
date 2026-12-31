@@ -71,7 +71,6 @@ fn table_count_three_still_loads() {
         scale: ScaleKnobs {
             entries_per_stratum: 2,
             segment_inventory: 2,
-            ..ScaleKnobs::default()
         },
         construct: ConstructKnobs {
             table_count: 3,
@@ -94,7 +93,6 @@ fn circumfix_recipe_loads_and_is_deterministic() {
         scale: ScaleKnobs {
             entries_per_stratum: 3,
             segment_inventory: 5,
-            ..ScaleKnobs::default()
         },
         construct: ConstructKnobs {
             table_count: 1,
@@ -125,7 +123,6 @@ fn circumfix_recipe_with_multiple_rules_loads() {
         scale: ScaleKnobs {
             entries_per_stratum: 2,
             segment_inventory: 6,
-            ..ScaleKnobs::default()
         },
         construct: ConstructKnobs {
             table_count: 1,
@@ -382,7 +379,6 @@ fn oracle_sweep_on_circumfix_recipe_is_non_vacuous() {
         scale: ScaleKnobs {
             entries_per_stratum: 2,
             segment_inventory: 5,
-            ..ScaleKnobs::default()
         },
         construct: ConstructKnobs {
             table_count: 1,

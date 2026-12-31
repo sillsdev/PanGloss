@@ -459,7 +459,7 @@ fn run_occurs(segs: &[Segment], run: &[Vec<u64>]) -> bool {
     for seg in segs {
         next.fill(false);
         next[0] = true;
-        let star = seg.iterative && seg.optional;
+        let star = seg.is_star();
         for r in 0..rlen {
             if dp[r] && flat_unifiable(&seg.lanes, &run[r]) {
                 next[r + 1] = true;

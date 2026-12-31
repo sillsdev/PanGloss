@@ -73,7 +73,7 @@ impl StarSets {
 
     /// Whether segment `i` is a star that can stand for zero or more segments beside a rule's target.
     fn is_star(segs: &[Segment], i: usize) -> bool {
-        segs[i].optional && segs[i].iterative
+        segs[i].is_star()
     }
 
     /// Whether segment `i` is a star a rule may read on both sides of, and as, its target.

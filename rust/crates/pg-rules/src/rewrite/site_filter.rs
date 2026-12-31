@@ -246,11 +246,7 @@ fn may_apply(
     for i in 0..shape.len() {
         let flags = shape.flags(i);
         let (read, skippable, repeats) = match shape.kind(i) {
-            NodeKind::Segment => (
-                true,
-                flags.is_optional(),
-                flags.is_optional() && flags.is_iterative(),
-            ),
+            NodeKind::Segment => (true, flags.is_optional(), flags.is_star()),
             kind => (boundaries && kind == NodeKind::Boundary, true, false),
         };
         readable |= u64::from(read) << i;

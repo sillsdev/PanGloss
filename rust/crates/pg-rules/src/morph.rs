@@ -36,7 +36,7 @@ use self::analysis_compound::{ana_compound, ana_compound_cached, ana_compound_ca
 use self::analysis_realizational::{
     ana_realizational, ana_realizational_cached, ana_realizational_cached_traced,
 };
-use self::dispatch_shape::Dispatched;
+use self::dispatch_shape::{DispatchShape, Dispatched};
 use self::synthesis_affix::{synth_affix, synth_affix_cached};
 use self::synthesis_compound::{synth_compound, synth_compound_cached};
 use self::synthesis_realizational::{synth_realizational, synth_realizational_cached};
@@ -448,6 +448,7 @@ pub(crate) fn analyze_stats(
 
 /// The `crate::cache::RuleCache`-aware sibling of `analyze`. See `synthesize_cached`'s doc
 /// for the `mrid`/`rule` correspondence contract.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn analyze_cached(
     g: &Grammar,
@@ -469,6 +470,7 @@ pub(crate) fn analyze_cached(
         prune_disagreeing_copies,
         graph,
         false,
+        None,
     )
 }
 
@@ -545,7 +547,7 @@ pub(crate) fn analyze_cached_non_head(
     rule: &MorphRuleDef,
     cache: &crate::cache::RuleCache,
 ) -> Vec<Word> {
-    analyze_cached_mode(g, mrid, word, rule, cache, None, false, None, true)
+    analyze_cached_mode(g, mrid, word, rule, cache, None, false, None, true, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -559,6 +561,7 @@ fn analyze_cached_mode(
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
     is_non_head: bool,
+    dispatch: Option<&DispatchShape<'_>>,
 ) -> Vec<Word> {
     match rule {
         MorphRuleDef::AffixProcess(def) => {
@@ -598,7 +601,8 @@ fn analyze_cached_mode(
                     cache,
                     mstats,
                     prune_disagreeing_copies,
-                    graph
+                    graph,
+                    dispatch,
                 )
             )
         }
@@ -621,6 +625,7 @@ pub(crate) fn analyze_cached_with_root_filter(
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
     compound_memos: Option<&CompoundMemos>,
+    dispatch: Option<&DispatchShape<'_>>,
 ) -> Vec<Word> {
     match rule {
         MorphRuleDef::AffixProcess(def) => {
@@ -670,7 +675,8 @@ pub(crate) fn analyze_cached_with_root_filter(
                     cache,
                     mstats,
                     prune_disagreeing_copies,
-                    graph
+                    graph,
+                    dispatch,
                 )
             )
         }
@@ -722,6 +728,7 @@ pub(crate) fn analyze_cached_traced(
     parent: TraceHandle,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    dispatch: Option<&DispatchShape<'_>>,
 ) -> Vec<Word> {
     let mode = trace.mode();
     // `analyzer.rs` already ran `exclude_anywhere::reject_rule` for non-tree invocations before calling here.
@@ -762,7 +769,7 @@ pub(crate) fn analyze_cached_traced(
                 )
             );
         }
-        return analyze_cached(
+        return analyze_cached_mode(
             g,
             mrid,
             word,
@@ -771,6 +778,8 @@ pub(crate) fn analyze_cached_traced(
             mstats,
             prune_disagreeing_copies,
             graph,
+            false,
+            dispatch,
         );
     }
     match rule {
@@ -810,6 +819,7 @@ pub(crate) fn analyze_cached_traced(
                 parent,
                 prune_disagreeing_copies,
                 graph,
+                dispatch,
             )
         ),
     }
@@ -881,6 +891,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
             prune_disagreeing_copies,
             graph,
             compound_memos,
+            dispatch,
         );
     }
     match rule {
@@ -927,6 +938,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 parent,
                 prune_disagreeing_copies,
                 graph,
+                dispatch,
             )
         ),
     }

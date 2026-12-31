@@ -20,7 +20,7 @@ Head lookup stays restricted to the compounding rule's own stratum (`root_stratu
 
 ## Rust site
 
-- `pg-rules/src/stratum.rs` (`NonHeadLookup::has_extra_roots_in`, `SelectedLookup`)
+- `pg-rules/src/stratum.rs` (`RootOracle::has_extra_roots_in`, `SelectedLookup`)
 - `pg-rules/src/morph/analysis_non_head.rs` (`active_non_head_strata`, `non_head_prefix_walk`, `FirstMembers`)
 - `pg-rules/src/morph/analysis_compound.rs` (`ana_compound_subrule_pass`)
 - `pg-rules/src/morph/affixed_non_head.rs` (`Filter::root_ends`, `readings_of`)

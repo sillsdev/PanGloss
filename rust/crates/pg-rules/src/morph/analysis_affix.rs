@@ -483,7 +483,7 @@ fn run_matches_span(nodes: &[CompileNode], segs: &[Segment], repeat_stars: bool)
         }
         nfa.step_into(&cur, &seg.lanes, &mut next);
         nfa.eps_close(&mut next, &mut stack);
-        if repeat_stars && seg.iterative && seg.optional {
+        if repeat_stars && seg.is_star() {
             loop {
                 more.copy_from_slice(&next);
                 nfa.step_into(&next, &seg.lanes, &mut more);

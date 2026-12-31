@@ -107,7 +107,7 @@ impl AffixTrie {
                 }
                 if flat_unifiable(&seg.lanes, lanes) {
                     reach((*target, at + 1));
-                    if is_star(seg) {
+                    if seg.is_star() {
                         reach((*target, at));
                     }
                 }
@@ -117,14 +117,10 @@ impl AffixTrie {
     }
 }
 
-fn is_star(seg: &Segment) -> bool {
-    seg.optional && seg.iterative
-}
-
 /// `at` moved back over the deletion stars before it, but not before `floor`: a stem that meets an affix at a star keeps the star too.
 fn before_stars(segs: &[Segment], at: usize, floor: usize) -> usize {
     let mut at = at;
-    while at > floor && is_star(&segs[at - 1]) {
+    while at > floor && segs[at - 1].is_star() {
         at -= 1;
     }
     at
@@ -312,7 +308,7 @@ impl AffixTable {
         }
         // A copy that ends before a run of stars keeps them, so what can end after the run can end before it.
         for e in (0..segs.len()).rev() {
-            if is_star(&segs[e]) {
+            if segs[e].is_star() {
                 let (head, tail) = out.split_at_mut(e + 1);
                 head[e].union(&tail[0]);
             }

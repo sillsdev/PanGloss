@@ -115,8 +115,9 @@ fn analyze_path(g: &Grammar, word: &Word, stats: &StatsCollector, path: usize, i
         2 => {
             let trace = TreeTraceSink::new();
             let parent = trace.analyze_word(word);
-            let outputs =
-                analyze_cached_traced(g, id, word, rule, &cache, ctx, &trace, parent, false, None);
+            let outputs = analyze_cached_traced(
+                g, id, word, rule, &cache, ctx, &trace, parent, false, None, None,
+            );
             assert!(trace.is_tracing());
             outputs
         }
@@ -155,6 +156,98 @@ fn realizational_analysis_observes_exact_pass_and_block_in_every_path() {
             );
         }
     }
+}
+
+#[test]
+fn realizational_analysis_reuses_dispatch_shape_segments() {
+    let g = pg_grammar::load(REAL_XML).unwrap();
+    let cache = RuleCache::build(&g);
+    let id = MRuleId(0);
+    let rule = &g.mrules[id.0 as usize];
+    let MorphRuleDef::Realizational(def) = rule else {
+        panic!("real rule")
+    };
+    let mut word = Word::new(ShapeBuilder::new().finish(), StratumId(0));
+    word.real_fs = g.fs_interner.get(def.real_fs).clone();
+    let stats = StatsCollector::new(&g);
+    let ctx = Some(MRuleStatsCtx {
+        stats: &stats,
+        stratum: StratumId(0),
+        id,
+        direction: StatsDirection::Analysis,
+    });
+    let dispatch = dispatch_shape::DispatchShape::new(None);
+    let noop = crate::trace::NoopSink;
+    let trace = TreeTraceSink::new();
+    let parent = trace.analyze_word(&word);
+    let root_filter = |_: StratumId, _: &pg_shape::Shape, _: Option<&StatsCollector>| Vec::new();
+
+    // First call populates `dispatch`'s segment cache; the remaining three must reuse it.
+    let _ = analyze_cached_traced(
+        &g,
+        id,
+        &word,
+        rule,
+        &cache,
+        ctx,
+        &noop,
+        crate::trace::TraceHandle::DUMMY,
+        false,
+        None,
+        Some(&dispatch),
+    );
+    let _ = analyze_cached_traced(
+        &g,
+        id,
+        &word,
+        rule,
+        &cache,
+        ctx,
+        &trace,
+        parent,
+        false,
+        None,
+        Some(&dispatch),
+    );
+    let _ = analyze_cached_with_root_filter_traced(
+        &g,
+        id,
+        &word,
+        rule,
+        &cache,
+        &root_filter,
+        ctx,
+        &noop,
+        crate::trace::TraceHandle::DUMMY,
+        false,
+        None,
+        None,
+        Some(&dispatch),
+        None,
+    );
+    let _ = analyze_cached_with_root_filter_traced(
+        &g,
+        id,
+        &word,
+        rule,
+        &cache,
+        &root_filter,
+        ctx,
+        &trace,
+        parent,
+        false,
+        None,
+        None,
+        Some(&dispatch),
+        None,
+    );
+
+    let segs_of_builds: u64 = stats
+        .prune_rows()
+        .iter()
+        .map(|row| row.counters.segs_of_builds)
+        .sum();
+    assert_eq!(segs_of_builds, 1);
 }
 
 fn inverse_grammar(output_compatible: bool, compound: bool, output_only: bool) -> Grammar {

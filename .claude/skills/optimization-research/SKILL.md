@@ -15,7 +15,7 @@ This skill ends where `land-an-optimization` begins. Never skip the ledger: idea
 ## Guardrails (read first)
 
 - Parses must not change versus C# HermitCrab (`AGENTS.md`, "Oracle hierarchy and conformance"). Every idea needs an argument for why it cannot change a parse.
-- A memo, cache or retained state beyond the four owner-approved exceptions (`AGENTS.md`, `docs/development/memoization-exceptions.md`) needs owner approval first. Research may
+- A memo, cache or retained state beyond the seven owner-approved exceptions (`AGENTS.md`, `docs/development/memoization-exceptions.md`) needs owner approval first. Research may
   describe one; do not build it. Mark the ledger entry `Memo/cache? yes`.
 - No FST work unless the owner asks. This skill is about HermitCrab analysis and synthesis.
 - Synthetic data only on GitHub (issues, comments, PRs, the ledger): invented lexemes, never real-language words, project names or paths

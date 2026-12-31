@@ -39,6 +39,11 @@ impl Segment {
         self.explicit_full = explicit_full;
         self
     }
+    /// Whether this segment is an optional Kleene-star node.
+    #[inline]
+    pub fn is_star(&self) -> bool {
+        self.iterative && self.optional
+    }
 }
 
 /// A match result (C# `FstResult`, acceptor projection). `registers` is the flat `register_count * 2` scaffold; use `Fst::get_offsets` to read a group span.

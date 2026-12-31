@@ -869,6 +869,7 @@ mod tests {
             TraceHandle::DUMMY,
             true,
             None,
+            None,
         );
         assert_eq!(
             REJECT_RULE_CALLS.with(|c| c.get()),

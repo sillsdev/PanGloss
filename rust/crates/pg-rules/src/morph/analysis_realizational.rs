@@ -1,4 +1,5 @@
 use super::analysis_affix::{ana_allomorph_matches, build_ana_affix_lhs, AnalysisLhs};
+use super::dispatch_shape::DispatchShape;
 use super::transfer::segs_of;
 use super::{
     record_analysis_reach, record_analysis_segs_of, record_mrule_invocation_end,
@@ -11,6 +12,7 @@ use crate::word::Word;
 use pg_featstruct::{unify, FeatureStruct};
 use pg_fst::{Fst, Segment};
 use pg_grammar_model::model::{AffixAllomorphDef, Grammar, MRuleId, RealizationalRuleDef, TableId};
+use std::borrow::Cow;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
@@ -24,6 +26,7 @@ pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
     parent: TraceHandle,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    dispatch: Option<&DispatchShape<'_>>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let Some(real_fs) = ana_real_fs(g, rule.real_fs, word, mstats) else {
@@ -50,8 +53,14 @@ pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
         Consult::Replay(_) => unreachable!("an observed application re-runs the match"),
     };
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
-    let (segs, node_of) = segs_of(g, table, &word.shape, false);
-    record_analysis_segs_of(mstats);
+    let (segments, built) = match dispatch {
+        Some(d) => d.segments(g, table, &word.shape),
+        None => (Cow::Owned(segs_of(g, table, &word.shape, false)), true),
+    };
+    if built {
+        record_analysis_segs_of(mstats);
+    }
+    let (segs, node_of) = (&segments.0, &segments.1);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
@@ -71,8 +80,8 @@ pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
                 allo,
                 lhs,
                 fst,
-                &segs,
-                &node_of,
+                segs,
+                node_of,
                 &real_fs,
                 prune_disagreeing_copies,
             )
@@ -176,6 +185,7 @@ pub(super) fn ana_realizational_cached<const COLLECT_STATS: bool>(
     mstats: Option<MRuleStatsCtx>,
     prune_disagreeing_copies: bool,
     graph: Option<&ShapeGraph>,
+    dispatch: Option<&DispatchShape<'_>>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let Some(real_fs) = ana_real_fs(g, rule.real_fs, word, mstats) else {
@@ -197,8 +207,14 @@ pub(super) fn ana_realizational_cached<const COLLECT_STATS: bool>(
         Consult::Run(run) => run,
     };
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
-    let (segs, node_of) = segs_of(g, table, &word.shape, false);
-    record_analysis_segs_of(mstats);
+    let (segments, built) = match dispatch {
+        Some(d) => d.segments(g, table, &word.shape),
+        None => (Cow::Owned(segs_of(g, table, &word.shape, false)), true),
+    };
+    if built {
+        record_analysis_segs_of(mstats);
+    }
+    let (segs, node_of) = (&segments.0, &segments.1);
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
@@ -218,8 +234,8 @@ pub(super) fn ana_realizational_cached<const COLLECT_STATS: bool>(
             allo,
             lhs,
             fst,
-            &segs,
-            &node_of,
+            segs,
+            node_of,
             &real_fs,
             prune_disagreeing_copies,
         ));

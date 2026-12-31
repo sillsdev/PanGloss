@@ -42,6 +42,39 @@ use phonological_stratum::synthesize_phonological_stratum_traced;
 use synthesis::{has_remaining_rules_from_stratum, synth_apply_mrules, synth_apply_templates};
 use synthesis_slots::{cut_synthesis, insert_synthesis_word};
 
+/// Root-existence and root-lookup queries over a lexicon and any overlay roots.
+pub trait RootOracle {
+    /// Every root allomorph in `stratum` matching `shape`.
+    fn search(
+        &self,
+        stratum: StratumId,
+        shape: &Shape,
+        stats: Option<&StatsCollector>,
+    ) -> Vec<crate::word::ResolvedRoot>;
+
+    /// Whether some root that `rule`, met in `stratum`, could accept as its head can start `shape`, the head a split leaves. `Some(false)` is a promise that no analysis of that head reaches a word; `None` means no answer, and the split is kept (`compound_head_gate`).
+    fn head_root_at_edge(
+        &self,
+        _stratum: StratumId,
+        _rule: pg_grammar_model::model::MRuleId,
+        _shape: &dyn Fn() -> Shape,
+    ) -> Option<bool> {
+        None
+    }
+
+    /// Whether roots outside `Grammar::strata[stratum].entries` (supplied overlay roots) live in `stratum`.
+    fn has_extra_roots_in(&self, _stratum: StratumId) -> bool {
+        false
+    }
+
+    /// Whether supplied overlay roots or root guessing may introduce categories outside `Grammar::entries`; defaults to `true` (fail-closed).
+    fn has_external_roots(&self) -> bool {
+        true
+    }
+}
+
+/// The lexicon as a compounding rule's non-head lookup: `RootOracle` queries plus prefix-walk and rule-gate hooks.
+///
 /// Lexicon access injected so compounding analysis can prune non-heads against the lexicon without
 /// `pg-rules` depending on `pg-parse` (the dependency runs the other way). `search` matches
 /// `RootAllomorphIndex::search`'s return shape, so `pg-parse` hands its own method straight in.
@@ -53,14 +86,7 @@ use synthesis_slots::{cut_synthesis, insert_synthesis_word};
 /// so it may keep that parse's answers.
 ///
 /// A plain closure `Fn(StratumId, &Shape, Option<&StatsCollector>) -> Vec<ResolvedRoot>` is a lookup with no prefix answer.
-pub trait NonHeadLookup {
-    fn search(
-        &self,
-        stratum: StratumId,
-        shape: &Shape,
-        stats: Option<&StatsCollector>,
-    ) -> Vec<crate::word::ResolvedRoot>;
-
+pub trait NonHeadLookup: RootOracle {
     /// For a compounding rule whose non-head must unify with `non_head_required` and share a feature with `non_head_prod` (or any root, when it is empty): element `k` says whether some root of `stratum`'s lexicon that does both can match the first `k` segments of `shape`.
     /// `None` means no answer, and the caller must search every split as it always did (also when the work budget ran out, or roots the grammar does not own are in play).
     /// A `false` is a promise: `search` on any verbatim copy of that prefix returns no root the rule would keep.
@@ -95,16 +121,6 @@ pub trait NonHeadLookup {
         _start: usize,
         _wanted: u64,
     ) -> Option<RootEnds> {
-        None
-    }
-
-    /// Whether some root that `rule`, met in `stratum`, could accept as its head can start `shape`, the head a split leaves. `Some(false)` is a promise that no analysis of that head reaches a word; `None` means no answer, and the split is kept (`compound_head_gate`).
-    fn head_root_at_edge(
-        &self,
-        _stratum: StratumId,
-        _rule: pg_grammar_model::model::MRuleId,
-        _shape: &dyn Fn() -> Shape,
-    ) -> Option<bool> {
         None
     }
 
@@ -154,16 +170,6 @@ pub trait NonHeadLookup {
     fn admits_rule(&self, _rule: RuleRef) -> bool {
         true
     }
-
-    /// Whether roots outside `Grammar::strata[stratum].entries` (supplied overlay roots) live in `stratum`.
-    fn has_extra_roots_in(&self, _stratum: StratumId) -> bool {
-        false
-    }
-
-    /// Whether supplied overlay roots or root guessing may introduce categories outside `Grammar::entries`; defaults to `true` (fail-closed).
-    fn has_external_roots(&self) -> bool {
-        true
-    }
 }
 
 /// `inner`'s answers with the parse's rule selector attached.
@@ -172,7 +178,7 @@ pub(crate) struct SelectedLookup<'a> {
     pub(crate) rule_filter: RuleFilter<'a>,
 }
 
-impl NonHeadLookup for SelectedLookup<'_> {
+impl RootOracle for SelectedLookup<'_> {
     fn search(
         &self,
         stratum: StratumId,
@@ -182,6 +188,25 @@ impl NonHeadLookup for SelectedLookup<'_> {
         self.inner.search(stratum, shape, stats)
     }
 
+    fn head_root_at_edge(
+        &self,
+        stratum: StratumId,
+        rule: pg_grammar_model::model::MRuleId,
+        shape: &dyn Fn() -> Shape,
+    ) -> Option<bool> {
+        self.inner.head_root_at_edge(stratum, rule, shape)
+    }
+
+    fn has_extra_roots_in(&self, stratum: StratumId) -> bool {
+        self.inner.has_extra_roots_in(stratum)
+    }
+
+    fn has_external_roots(&self) -> bool {
+        self.inner.has_external_roots()
+    }
+}
+
+impl NonHeadLookup for SelectedLookup<'_> {
     fn eligible_prefix_ends(
         &self,
         stratum: StratumId,
@@ -211,15 +236,6 @@ impl NonHeadLookup for SelectedLookup<'_> {
         wanted: u64,
     ) -> Option<RootEnds> {
         self.inner.root_ends(stratum, rule, shape, start, wanted)
-    }
-
-    fn head_root_at_edge(
-        &self,
-        stratum: StratumId,
-        rule: pg_grammar_model::model::MRuleId,
-        shape: &dyn Fn() -> Shape,
-    ) -> Option<bool> {
-        self.inner.head_root_at_edge(stratum, rule, shape)
     }
 
     fn required_root_rules(
@@ -257,14 +273,6 @@ impl NonHeadLookup for SelectedLookup<'_> {
 
     fn admits_rule(&self, rule: RuleRef) -> bool {
         (self.rule_filter)(rule)
-    }
-
-    fn has_extra_roots_in(&self, stratum: StratumId) -> bool {
-        self.inner.has_extra_roots_in(stratum)
-    }
-
-    fn has_external_roots(&self) -> bool {
-        self.inner.has_external_roots()
     }
 }
 
@@ -329,7 +337,7 @@ pub trait PrefixRoots {
     ) -> Option<Vec<crate::word::ResolvedRoot>>;
 }
 
-impl<F> NonHeadLookup for F
+impl<F> RootOracle for F
 where
     F: Fn(StratumId, &Shape, Option<&StatsCollector>) -> Vec<crate::word::ResolvedRoot> + Sync,
 {
@@ -341,6 +349,11 @@ where
     ) -> Vec<crate::word::ResolvedRoot> {
         self(stratum, shape, stats)
     }
+}
+
+impl<F> NonHeadLookup for F where
+    F: Fn(StratumId, &Shape, Option<&StatsCollector>) -> Vec<crate::word::ResolvedRoot> + Sync
+{
 }
 
 pub type NonHeadRootFilter<'a> = &'a dyn NonHeadLookup;

@@ -133,13 +133,13 @@ impl<'f> Transduce<'f> {
     #[inline(always)]
     fn is_star_at(&self, p: usize) -> bool {
         let s = &self.segs[p];
-        s.iterative && s.optional && !self.cleared.is_some_and(|c| c.contains(p))
+        s.is_star() && !self.cleared.is_some_and(|c| c.contains(p))
     }
 
     /// `is_star_at` for the segment at traversal index `j`, whose segment the caller already holds.
     #[inline(always)]
     fn is_star_seg(&self, j: usize, seg: &Segment) -> bool {
-        seg.iterative && seg.optional && !self.cleared.is_some_and(|c| c.contains(self.phys(j)))
+        seg.is_star() && !self.cleared.is_some_and(|c| c.contains(self.phys(j)))
     }
 
     /// `is_star_at` for the segment at traversal index `j`.
