@@ -4,12 +4,13 @@ use pg_grammar_model::model::{
     MorphemeCoOccurrenceRuleDef, MorphemeId,
 };
 
-/// Generic co-occurrence walk; `others` is consumed left-to-right, positionally, not as a set.
+/// Whether `others` stand around the occurrence of `key` at `anchor`; consumed positionally, not as a set.
 fn co_occurs<T: Copy + PartialEq>(
     key: T,
     others: &[T],
     adjacency: CoOccurrenceAdjacency,
     morph_list: &[T],
+    anchor: Option<usize>,
 ) -> bool {
     let mut rest: Vec<T> = others.to_vec();
     match adjacency {
@@ -21,11 +22,8 @@ fn co_occurs<T: Copy + PartialEq>(
             }
         }
         CoOccurrenceAdjacency::SomewhereToLeft | CoOccurrenceAdjacency::AdjacentToLeft => {
-            for i in 0..morph_list.len() {
+            for i in 0..anchor.unwrap_or(morph_list.len()) {
                 let cur = morph_list[i];
-                if key == cur {
-                    break;
-                }
                 if !rest.is_empty() && rest[0] == cur {
                     if adjacency == CoOccurrenceAdjacency::AdjacentToLeft {
                         if i == morph_list.len() - 1 {
@@ -45,11 +43,8 @@ fn co_occurs<T: Copy + PartialEq>(
             }
         }
         CoOccurrenceAdjacency::SomewhereToRight | CoOccurrenceAdjacency::AdjacentToRight => {
-            for i in (0..morph_list.len()).rev() {
+            for i in (anchor.map_or(0, |a| a + 1)..morph_list.len()).rev() {
                 let cur = morph_list[i];
-                if key == cur {
-                    break;
-                }
                 if !rest.is_empty() && *rest.last().unwrap() == cur {
                     if adjacency == CoOccurrenceAdjacency::AdjacentToRight {
                         if i == 0 {
@@ -72,7 +67,7 @@ fn co_occurs<T: Copy + PartialEq>(
     rest.is_empty()
 }
 
-/// `require` passes iff `co_occurs`; `exclude` passes iff it does not.
+/// An `exclude` rule fails if any occurrence of `key` has `others` around it (gh-2091, unlike C#); a `require` rule is judged, as in C#, at the first occurrence met in scan direction.
 fn co_occurrence_rule_ok<T: Copy + PartialEq>(
     require: bool,
     key: T,
@@ -80,11 +75,21 @@ fn co_occurrence_rule_ok<T: Copy + PartialEq>(
     adjacency: CoOccurrenceAdjacency,
     morph_list: &[T],
 ) -> bool {
-    let co = co_occurs(key, others, adjacency, morph_list);
+    let at = |anchor| co_occurs(key, others, adjacency, morph_list, anchor);
+    let mut occurrences = (0..morph_list.len()).filter(|&i| morph_list[i] == key);
     if require {
-        co
+        let anchor = match adjacency {
+            CoOccurrenceAdjacency::SomewhereToRight | CoOccurrenceAdjacency::AdjacentToRight => {
+                occurrences.next_back()
+            }
+            _ => occurrences.next(),
+        };
+        at(anchor)
     } else {
-        !co
+        match occurrences.next() {
+            None => !at(None),
+            Some(first) => !at(Some(first)) && !occurrences.any(|i| at(Some(i))),
+        }
     }
 }
 
@@ -205,5 +210,57 @@ pub(super) fn allomorph_co_occurrence_evidence(
             .map(TraceObject::Allomorph)
             .collect(),
         actual: actual.iter().copied().map(TraceObject::Allomorph).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use CoOccurrenceAdjacency::{
+        AdjacentToLeft, AdjacentToRight, Anywhere, SomewhereToLeft, SomewhereToRight,
+    };
+
+    const KEY: u32 = 1;
+    const OTHER: u32 = 2;
+    const FILL: u32 = 3;
+
+    fn excluded(adjacency: CoOccurrenceAdjacency, list: &[u32]) -> bool {
+        !co_occurrence_rule_ok(false, KEY, &[OTHER], adjacency, list)
+    }
+
+    #[test]
+    fn exclude_is_checked_at_every_occurrence_of_the_key() {
+        // The other stands beside only one of the two keys.
+        assert!(excluded(AdjacentToLeft, &[KEY, OTHER, KEY]));
+        assert!(excluded(SomewhereToLeft, &[KEY, OTHER, KEY]));
+        assert!(excluded(AdjacentToRight, &[KEY, OTHER, KEY]));
+        assert!(excluded(SomewhereToRight, &[KEY, OTHER, KEY]));
+        assert!(excluded(Anywhere, &[KEY, OTHER, KEY]));
+        assert!(excluded(SomewhereToLeft, &[KEY, OTHER, FILL, KEY]));
+        assert!(excluded(SomewhereToRight, &[KEY, FILL, OTHER, KEY]));
+        assert!(!excluded(AdjacentToLeft, &[KEY, OTHER, FILL, KEY]));
+        assert!(!excluded(AdjacentToRight, &[KEY, FILL, OTHER, KEY]));
+        assert!(!excluded(SomewhereToLeft, &[KEY, FILL, KEY]));
+        assert!(!excluded(SomewhereToRight, &[KEY, FILL, KEY]));
+    }
+
+    #[test]
+    fn a_single_key_keeps_its_side() {
+        assert!(excluded(AdjacentToLeft, &[OTHER, KEY]));
+        assert!(!excluded(AdjacentToLeft, &[KEY, OTHER]));
+        assert!(excluded(AdjacentToRight, &[KEY, OTHER]));
+        assert!(!excluded(AdjacentToRight, &[OTHER, KEY]));
+        assert!(!excluded(SomewhereToLeft, &[KEY, OTHER]));
+        assert!(!excluded(SomewhereToRight, &[OTHER, KEY]));
+    }
+
+    #[test]
+    fn require_is_still_judged_at_the_first_occurrence_in_scan_direction() {
+        let required =
+            |adjacency, list: &[u32]| co_occurrence_rule_ok(true, KEY, &[OTHER], adjacency, list);
+        assert!(!required(SomewhereToLeft, &[KEY, OTHER, KEY]));
+        assert!(!required(SomewhereToRight, &[KEY, OTHER, KEY]));
+        assert!(required(SomewhereToLeft, &[OTHER, KEY, KEY]));
+        assert!(required(SomewhereToRight, &[KEY, KEY, OTHER]));
     }
 }

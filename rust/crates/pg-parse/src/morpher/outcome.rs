@@ -200,25 +200,9 @@ impl Morpher {
         surface::to_regex_display(table, &w.shape)
     }
 
-    /// `Word.AllomorphsInMorphOrder`: distinct allomorphs in first-occurrence order; both the display string and the FFI ids project from this one traversal so they cannot disagree.
+    /// [`Word::allomorphs_in_morph_order`] as owned records; the display string and the FFI ids both project from it, so they cannot disagree.
     pub(crate) fn allomorphs_in_morph_order(&self, w: &Word) -> Vec<MorphRecord> {
-        let mut ms = w.morphs.clone();
-        ms.sort_by_key(|m| m.order);
-        let mut seen: Vec<(AllomorphId, Option<String>)> = Vec::new();
-        ms.into_iter()
-            .filter(|m| {
-                let key = (
-                    m.allomorph,
-                    pg_rules::word::runtime_id(m.runtime_root.as_deref()).map(str::to_owned),
-                );
-                if seen.contains(&key) {
-                    false
-                } else {
-                    seen.push(key);
-                    true
-                }
-            })
-            .collect()
+        w.allomorphs_in_morph_order().into_iter().cloned().collect()
     }
 
     /// The fewest morphemes any reading synthesised from the analysis word `aw` can have, the stems ranking key.

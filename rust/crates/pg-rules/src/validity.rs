@@ -802,9 +802,10 @@ fn allomorphs_valid_impl(
         ids.len()
     };
 
-    // Computed once: the same morph list is used for every morph checked in this loop.
-    let morph_list_allomorphs: Vec<AllomorphId> = sorted.iter().map(|m| m.allomorph).collect();
-    let morph_list_morphemes: Vec<MorphemeId> = sorted.iter().map(|m| m.morpheme).collect();
+    // One entry per application, so a split morph counts once and a repeated key is still seen (gh-2091).
+    let occurrences = w.applications_in_morph_order();
+    let morph_list_allomorphs: Vec<AllomorphId> = occurrences.iter().map(|m| m.allomorph).collect();
+    let morph_list_morphemes: Vec<MorphemeId> = occurrences.iter().map(|m| m.morpheme).collect();
 
     for (i, m) in sorted.iter().enumerate() {
         let owner_id = if m.allomorph == AllomorphId::GUESSED {
