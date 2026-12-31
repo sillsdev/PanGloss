@@ -128,6 +128,88 @@ fn to_json_without_provenance_omits_key_and_reparses() {
 }
 
 #[test]
+fn to_compact_json_minimal_provenance_is_compact_valid_and_preserves_hashes() {
+    let mut snapshot = sample_snapshot();
+    snapshot.phonology.descriptions.insert(
+        snapshot.phonology.phonemes[0].guid.clone(),
+        "Low central vowel".to_string(),
+    );
+    snapshot.conversion_provenance.source_inventory_status =
+        crate::SourceInventoryStatus::ImportedComplete;
+    snapshot.conversion_provenance.writing_systems_read = Some(true);
+    snapshot
+        .conversion_provenance
+        .source_census
+        .total_occurrences = 3;
+    snapshot
+        .conversion_provenance
+        .source_census
+        .class_occurrences
+        .insert("LexEntry".to_string(), 3);
+    let key = crate::InventoryKey::object(crate::InventoryKind::Entry, "entry-1");
+    snapshot
+        .conversion_provenance
+        .graph_to_snapshot
+        .authored
+        .insert(key.clone());
+    snapshot
+        .conversion_provenance
+        .source_objects
+        .push(crate::RawSourceObject {
+            ordinal: 1,
+            class_name: "LexEntry".to_string(),
+            raw_guid: "00000000-0000-0000-0000-000000000001".to_string(),
+            canonical_guid: Some("00000000-0000-0000-0000-000000000001".to_string()),
+            handled: true,
+            inventory_kind: Some(crate::InventoryKind::Entry),
+            retained: true,
+            duplicate: false,
+        });
+    snapshot
+        .conversion_provenance
+        .import_load_decisions
+        .push(crate::LoadDecision {
+            subject: key,
+            pipeline_stage: crate::LoadPipelineStage::Import,
+            decision_ordinal: 0,
+            context_key: String::new(),
+            disposition: crate::LoadDisposition::Represented,
+            loaded: Some(true),
+            reason_code: crate::LoadReasonCode::Represented,
+            effective_value_json: None,
+            issue_code: None,
+        });
+
+    let full_json = snapshot.to_json();
+    let minimal_json = snapshot.to_compact_json_minimal_provenance();
+    assert!(
+        !minimal_json.contains('\n'),
+        "expected compact single-line JSON"
+    );
+    assert!(minimal_json.len() < full_json.len());
+
+    let parsed: serde_json::Value = serde_json::from_str(&minimal_json).unwrap();
+    let prov = &parsed["conversionProvenance"];
+    assert_eq!(prov["schemaVersion"], 1);
+    assert_eq!(prov["sourceInventoryStatus"], "importedComplete");
+    assert_eq!(prov["writingSystemsRead"], true);
+    assert_eq!(prov["sourceCensus"]["totalOccurrences"], 3);
+    assert_eq!(prov["sourceObjects"], serde_json::json!([]));
+    assert_eq!(prov["importLoadDecisions"], serde_json::json!([]));
+    assert_eq!(prov["graphToSnapshot"]["authored"], serde_json::json!([]));
+
+    let reparsed = Snapshot::from_json(&minimal_json).expect("minimal snapshot parses");
+    assert!(reparsed.conversion_provenance.validate().is_ok());
+    assert_eq!(reparsed.phonology, snapshot.phonology);
+    assert_eq!(reparsed.grammar_hash(), snapshot.grammar_hash());
+    assert_eq!(reparsed.grammar_digest(), snapshot.grammar_digest());
+    assert_eq!(
+        reparsed.conversion_provenance.writing_systems_read,
+        Some(true)
+    );
+}
+
+#[test]
 fn grammar_hash_ignores_lexicon_homograph_numbers() {
     let mut snapshot = sample_snapshot();
     let before = snapshot.grammar_hash();

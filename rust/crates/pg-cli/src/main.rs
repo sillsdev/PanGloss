@@ -318,7 +318,7 @@ fn run_import(args: &[String]) -> Result<(), String> {
     }
     let read = pg_load::read_snapshot_with_extras(
         std::path::Path::new(fwdata_path),
-        // Neither --digest nor --no-provenance emits conversionProvenance, so a lean import suffices.
+        // Neither --digest nor --no-provenance emits full conversionProvenance, so a lean import suffices.
         if digest_only || no_provenance {
             pg_load::ImportDetail::Lean
         } else {
@@ -347,7 +347,7 @@ fn run_import(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let json = if no_provenance {
-        snapshot.to_json_without_provenance()
+        snapshot.to_compact_json_minimal_provenance()
     } else {
         snapshot.to_json()
     };

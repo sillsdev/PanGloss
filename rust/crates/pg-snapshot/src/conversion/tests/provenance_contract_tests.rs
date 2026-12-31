@@ -149,6 +149,78 @@ fn validate_accepts_version_one_with_a_resolved_status() {
 }
 
 #[test]
+fn minimal_for_compile_emits_valid_v1_stub_and_keeps_compile_digest_fields() {
+    let mut full = one_header_provenance(one_header_digest("LexEntry", SINGLE_HEADER_GUID));
+    let key = InventoryKey::object(InventoryKind::Entry, SINGLE_HEADER_GUID);
+    full.graph_to_snapshot.authored.insert(key.clone());
+    full.graph_to_snapshot.represented.insert(key.clone());
+    full.import_load_decisions.push(LoadDecision {
+        subject: key,
+        pipeline_stage: LoadPipelineStage::Import,
+        decision_ordinal: 0,
+        context_key: String::new(),
+        disposition: LoadDisposition::Represented,
+        loaded: Some(true),
+        reason_code: LoadReasonCode::Represented,
+        effective_value_json: None,
+        issue_code: None,
+    });
+    full.import_issues.push(ConversionIssue {
+        code: crate::ImportWarningCode::Unregistered("test.note".to_string()),
+        class: IssueClass::MigrationDifference,
+        source: None,
+        fatal: false,
+        message: "retained".to_string(),
+    });
+    full.writing_systems_read = Some(true);
+
+    let minimal = full.minimal_for_compile();
+    assert_eq!(minimal.schema_version, 1);
+    assert_eq!(
+        minimal.source_inventory_status,
+        SourceInventoryStatus::ImportedComplete
+    );
+    assert_eq!(minimal.source_census, full.source_census);
+    assert_eq!(minimal.import_issues, full.import_issues);
+    assert_eq!(minimal.writing_systems_read, Some(true));
+    assert!(minimal.source_objects.is_empty());
+    assert_eq!(minimal.graph_to_snapshot, ConversionInventory::default());
+    assert!(minimal.import_load_decisions.is_empty());
+    assert!(minimal.validate().is_ok());
+    assert!(minimal.is_minimal_stub());
+    assert!(!full.is_minimal_stub());
+
+    // A historical v1 snapshot carrying graphToSnapshot entries is not a minimal stub.
+    let mut historical_v1 = minimal;
+    historical_v1
+        .graph_to_snapshot
+        .authored
+        .insert(InventoryKey::object(
+            InventoryKind::Entry,
+            SINGLE_HEADER_GUID,
+        ));
+    assert!(!historical_v1.is_minimal_stub());
+}
+
+#[test]
+fn minimal_for_compile_keeps_v0_when_status_is_unknown() {
+    let unknown = ConversionProvenance {
+        schema_version: 0,
+        source_inventory_status: SourceInventoryStatus::Unknown,
+        writing_systems_read: None,
+        ..ConversionProvenance::default()
+    };
+    let minimal = unknown.minimal_for_compile();
+    assert_eq!(minimal.schema_version, 0);
+    assert_eq!(
+        minimal.source_inventory_status,
+        SourceInventoryStatus::Unknown
+    );
+    assert!(minimal.validate().is_ok());
+    assert!(!minimal.is_minimal_stub());
+}
+
+#[test]
 fn validate_accepts_current_provenance_with_one_row_per_header() {
     let provenance = one_header_provenance(one_header_digest("LexEntry", SINGLE_HEADER_GUID));
     assert!(provenance.validate().is_ok());
