@@ -1,1 +1,0 @@
-- Pass cooperative cancellation/deadline polling and a 250,000-step per-candidate cap into `suggest` and `classify` screening (`Screen::screen_with_stop` and `ScreenSession::screen_rejects_over`) so slow candidate screens stop promptly within the request deadline and fall back conservatively to `check` instead of overshooting or falsely rejecting words.

@@ -1,1 +1,0 @@
-- Add the read-only `intake` serve op returning per-token written form (NFC under default policy, plus active equivalences), locale-aware folded key, case verdict (`written`, `lowercase`, `titleCase`, `exact`), preserved caller offsets, raw encoding defects, and matched non-word rule ID without parsing (#1531).
