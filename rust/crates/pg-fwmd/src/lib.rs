@@ -4,8 +4,10 @@
 pub mod export;
 mod format;
 mod render;
+pub mod text_links;
 mod xml;
 
+pub use text_links::{merge_text_links, TextAnalysisRef, TextLinkData, TextSilfwRef};
 pub use xml::{is_safe_guid, GraphBuilder};
 
 use std::io::BufRead;
@@ -122,6 +124,33 @@ pub fn export_texts_from_reader<R: BufRead>(
 ) -> Result<ExportResult, ExportError> {
     let graph = xml::parse_reader(reader)?;
     Ok(render::export_graph(&graph, options, None, parser))
+}
+
+/// Streams a `.fwdata` or `.fwbackup` from `path` on demand and exports its interlinear texts along with extracted links and morpheme references.
+pub fn export_texts_and_links_from_path(
+    path: &Path,
+    options: &ExportOptions,
+    parser: Option<&dyn WordParser>,
+) -> Result<(ExportResult, Vec<TextLinkData>), ExportError> {
+    let (graph, discovered_name) = xml::parse_path(path)?;
+    Ok(render::export_graph_with_links(
+        &graph,
+        options,
+        discovered_name,
+        parser,
+    ))
+}
+
+/// Streams a `.fwdata` XML document from any buffered reader and exports its interlinear texts along with extracted links and morpheme references.
+pub fn export_texts_and_links_from_reader<R: BufRead>(
+    reader: R,
+    options: &ExportOptions,
+    parser: Option<&dyn WordParser>,
+) -> Result<(ExportResult, Vec<TextLinkData>), ExportError> {
+    let graph = xml::parse_reader(reader)?;
+    Ok(render::export_graph_with_links(
+        &graph, options, None, parser,
+    ))
 }
 
 /// Exports interlinear texts from an incrementally populated `GraphBuilder`.

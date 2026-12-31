@@ -632,3 +632,280 @@ fn export_fwmd_refuses_incompatible_flags_and_single_file_for_project() {
         .unwrap()
         .contains("cannot write 2 guide documents"));
 }
+
+fn full_project_with_texts_fwdata() -> &'static str {
+    r#"<?xml version="1.0" encoding="utf-8"?>
+<languageproject version="7000072">
+  <rt class="LangProject" guid="00000000-0000-4000-8000-000000000050">
+    <CurAnalysisWss><Uni>en</Uni></CurAnalysisWss>
+    <CurVernWss><Uni>qaa</Uni></CurVernWss>
+    <Texts><objsur guid="10000000-0000-4000-8000-000000000030" t="o" /></Texts>
+  </rt>
+  <rt class="PartOfSpeech" guid="20000000-0000-4000-8000-000000000001">
+    <Abbreviation><AUni ws="en">N</AUni></Abbreviation>
+  </rt>
+  <rt class="MoMorphType" guid="d7f713e8-e8cf-11d3-9764-00c04f186933">
+    <Name><AUni ws="en">stem</AUni></Name>
+  </rt>
+  <rt class="LexEntry" guid="21000000-0000-4000-8000-000000000001">
+    <CitationForm><AUni ws="qaa">kato</AUni></CitationForm>
+    <LexemeForm><objsur guid="30000000-0000-4000-8000-000000000001" t="o" /></LexemeForm>
+    <MorphoSyntaxAnalyses><objsur guid="40000000-0000-4000-8000-000000000001" t="o" /></MorphoSyntaxAnalyses>
+    <Senses><objsur guid="50000000-0000-4000-8000-000000000001" t="o" /></Senses>
+  </rt>
+  <rt class="MoStemAllomorph" guid="30000000-0000-4000-8000-000000000001" ownerguid="21000000-0000-4000-8000-000000000001">
+    <Form><AUni ws="qaa">kato</AUni></Form>
+    <MorphType><objsur guid="d7f713e8-e8cf-11d3-9764-00c04f186933" t="r" /></MorphType>
+  </rt>
+  <rt class="MoStemMsa" guid="40000000-0000-4000-8000-000000000001" ownerguid="21000000-0000-4000-8000-000000000001">
+    <PartOfSpeech><objsur guid="20000000-0000-4000-8000-000000000001" t="r" /></PartOfSpeech>
+  </rt>
+  <rt class="LexSense" guid="50000000-0000-4000-8000-000000000001" ownerguid="21000000-0000-4000-8000-000000000001">
+    <Gloss><AUni ws="en">cat</AUni></Gloss>
+    <MorphoSyntaxAnalysis><objsur guid="40000000-0000-4000-8000-000000000001" t="r" /></MorphoSyntaxAnalysis>
+  </rt>
+  <rt class="CmPossibilityList" guid="10000000-0000-4000-8000-000000000001">
+    <Name><AUni ws="en">Grammar Guide</AUni></Name>
+    <Possibilities><objsur guid="10000000-0000-4000-8000-000000000010" t="o" /></Possibilities>
+  </rt>
+  <rt class="CmPossibility" guid="10000000-0000-4000-8000-000000000010">
+    <Abbreviation><AUni ws="en">GDR-1</AUni></Abbreviation>
+    <Name><AUni ws="en">Nouns</AUni></Name>
+    <Discussion><objsur guid="20000000-0000-4000-8000-000000000002" t="o" /></Discussion>
+  </rt>
+  <rt class="StText" guid="20000000-0000-4000-8000-000000000002">
+    <Paragraphs><objsur guid="20000000-0000-4000-8000-000000000003" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="20000000-0000-4000-8000-000000000003">
+    <StyleRules><Prop namedStyle="Normal" /></StyleRules>
+    <Contents>
+      <Str>
+        <Run ws="en">Example: </Run>
+        <Run ws="en" externalLink="silfw://localhost/link?database%3ddemo%26tool%3dlexiconEdit%26guid%3d21000000-0000-4000-8000-000000000001%26tag%3d">kato</Run>
+      </Str>
+    </Contents>
+  </rt>
+  <rt class="RnResearchNbk" guid="30000000-0000-4000-8000-000000000001">
+    <Records><objsur guid="30000000-0000-4000-8000-000000000010" t="o" /></Records>
+  </rt>
+  <rt class="RnGenericRec" guid="30000000-0000-4000-8000-000000000010">
+    <Title><Str><Run ws="en">Check noun gloss</Run></Str></Title>
+    <Custom name="MotifIssueNumber"><Str><Run ws="en">1</Run></Str></Custom>
+    <Custom name="MotifIssueStatus"><Str><Run ws="en">open</Run></Str></Custom>
+  </rt>
+  <rt class="CmAgent" guid="60000000-0000-4000-8000-000000000001">
+    <Human val="true" />
+    <Approves><objsur guid="61000000-0000-4000-8000-000000000001" t="o" /></Approves>
+  </rt>
+  <rt class="WfiWordform" guid="70000000-0000-4000-8000-000000000001">
+    <Form><AUni ws="qaa">kato</AUni></Form>
+    <Analyses><objsur guid="71000000-0000-4000-8000-000000000001" t="o" /></Analyses>
+  </rt>
+  <rt class="WfiAnalysis" guid="71000000-0000-4000-8000-000000000001" ownerguid="70000000-0000-4000-8000-000000000001">
+    <Category><objsur guid="20000000-0000-4000-8000-000000000001" t="r" /></Category>
+    <Evaluations><objsur guid="61000000-0000-4000-8000-000000000001" t="r" /></Evaluations>
+    <Meanings><objsur guid="72000000-0000-4000-8000-000000000001" t="o" /></Meanings>
+    <MorphBundles>
+      <objsur guid="73000000-0000-4000-8000-000000000001" t="o" />
+      <objsur guid="73000000-0000-4000-8000-000000000002" t="o" />
+    </MorphBundles>
+  </rt>
+  <rt class="WfiGloss" guid="72000000-0000-4000-8000-000000000001" ownerguid="71000000-0000-4000-8000-000000000001">
+    <Form><AUni ws="en">cat</AUni></Form>
+  </rt>
+  <rt class="WfiMorphBundle" guid="73000000-0000-4000-8000-000000000001" ownerguid="71000000-0000-4000-8000-000000000001">
+    <Form><AUni ws="qaa">kato</AUni></Form>
+    <Gloss><AUni ws="en">cat</AUni></Gloss>
+    <Morph><objsur guid="30000000-0000-4000-8000-000000000001" t="r" /></Morph>
+    <Msa><objsur guid="40000000-0000-4000-8000-000000000001" t="r" /></Msa>
+    <Sense><objsur guid="50000000-0000-4000-8000-000000000001" t="r" /></Sense>
+  </rt>
+  <rt class="WfiMorphBundle" guid="73000000-0000-4000-8000-000000000002" ownerguid="71000000-0000-4000-8000-000000000001">
+    <Form><AUni ws="qaa">x</AUni></Form>
+    <Morph><objsur guid="deadbeef-0000-4000-8000-000000000099" t="r" /></Morph>
+  </rt>
+  <rt class="WfiWordform" guid="70000000-0000-4000-8000-000000000002">
+    <Form><AUni ws="qaa">pulo</AUni></Form>
+  </rt>
+  <rt class="PunctuationForm" guid="74000000-0000-4000-8000-000000000001">
+    <Form><Str><Run ws="qaa">.</Run></Str></Form>
+  </rt>
+  <rt class="Text" guid="10000000-0000-4000-8000-000000000030">
+    <Name><AUni ws="en">Cat Story</AUni></Name>
+    <Contents><objsur guid="80000000-0000-4000-8000-000000000001" t="o" /></Contents>
+  </rt>
+  <rt class="StText" guid="80000000-0000-4000-8000-000000000001">
+    <Paragraphs><objsur guid="81000000-0000-4000-8000-000000000001" t="o" /></Paragraphs>
+  </rt>
+  <rt class="StTxtPara" guid="81000000-0000-4000-8000-000000000001">
+    <Contents><Str><Run ws="qaa">kato pulo.</Run></Str></Contents>
+    <Segments><objsur guid="82000000-0000-4000-8000-000000000001" t="o" /></Segments>
+  </rt>
+  <rt class="Segment" guid="82000000-0000-4000-8000-000000000001">
+    <Analyses>
+      <objsur guid="72000000-0000-4000-8000-000000000001" t="r" />
+      <objsur guid="70000000-0000-4000-8000-000000000002" t="r" />
+      <objsur guid="74000000-0000-4000-8000-000000000001" t="r" />
+    </Analyses>
+    <FreeTranslation><AStr ws="en"><Run ws="en">A cat.</Run></AStr></FreeTranslation>
+    <LiteralTranslation><AStr ws="en"><Run ws="en">Cat pulo.</Run></AStr></LiteralTranslation>
+    <Notes><objsur guid="83000000-0000-4000-8000-000000000001" t="o" /></Notes>
+  </rt>
+  <rt class="Note" guid="83000000-0000-4000-8000-000000000001">
+    <Content>
+      <AStr ws="en">
+        <Run ws="en">Compare </Run>
+        <Run ws="en" externalLink="silfw://localhost/link?database%3ddemo%26tool%3dlexiconEdit%26guid%3d21000000-0000-4000-8000-000000000001%26tag%3d">noun entry</Run>
+      </AStr>
+    </Content>
+  </rt>
+</languageproject>"#
+}
+
+#[test]
+fn export_fwmd_project_includes_interlinear_texts_and_shared_morpheme_links() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata = dir.path().join("demo.fwdata");
+    std::fs::write(&fwdata, full_project_with_texts_fwdata()).unwrap();
+    let fwbackup = dir.path().join("demo.fwbackup");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&fwbackup).unwrap());
+        zip.start_file("demo.fwdata", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(full_project_with_texts_fwdata().as_bytes())
+            .unwrap();
+        zip.finish().unwrap();
+    }
+
+    let out_a = dir.path().join("out-a");
+    let out_b = dir.path().join("out-b");
+    let run_project = |project: &std::path::Path, out: &std::path::Path| -> Value {
+        let res = Command::new(BIN)
+            .args([
+                "export-fwmd",
+                project.to_str().unwrap(),
+                "--kind",
+                "project",
+                "--out",
+                out.to_str().unwrap(),
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(res.status.success(), "{res:?}");
+        serde_json::from_slice(&res.stdout).unwrap()
+    };
+
+    let doc_a = run_project(&fwdata, &out_a);
+    let doc_b = run_project(&fwbackup, &out_b);
+    assert_eq!(doc_a["texts"].as_array().unwrap().len(), 1);
+    assert_eq!(doc_a["guide"].as_array().unwrap().len(), 1);
+    assert_eq!(doc_a["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(doc_a["missingTargets"], doc_b["missingTargets"]);
+    assert_eq!(doc_a["links"], doc_b["links"]);
+    assert_eq!(doc_a["danglingLinks"], doc_b["danglingLinks"]);
+
+    for rel in [
+        "guide/10000000-0000-4000-8000-000000000010.fw.md",
+        "issues/30000000-0000-4000-8000-000000000010.fw.md",
+        "texts/10000000-0000-4000-8000-000000000030.fw.md",
+        "links.json",
+    ] {
+        assert_eq!(
+            std::fs::read(out_a.join(rel)).unwrap(),
+            std::fs::read(out_b.join(rel)).unwrap(),
+            "{rel} differed between .fwdata and .fwbackup"
+        );
+    }
+
+    let text_md =
+        std::fs::read_to_string(out_a.join("texts/10000000-0000-4000-8000-000000000030.fw.md"))
+            .unwrap();
+    let markers: Vec<&str> = text_md
+        .lines()
+        .filter_map(|line| line.strip_prefix('\\'))
+        .map(|rest| rest.split(['-', ' ']).next().unwrap())
+        .collect();
+    assert_eq!(
+        markers,
+        vec![
+            "tx", "mb", "lc", "ge", "ps", "wg", "wc", "ap", "ft", "lt", "nt", "wa", "am", "ms",
+            "sn"
+        ]
+    );
+    assert!(text_md.contains("\\tx-qaa  kato pulo ."), "{text_md}");
+    assert!(text_md.contains("\\ap  approved none *"), "{text_md}");
+
+    let links_doc: Value =
+        serde_json::from_str(&std::fs::read_to_string(out_a.join("links.json")).unwrap()).unwrap();
+    let links = links_doc["links"].as_array().unwrap();
+    assert!(links.iter().any(|l| {
+        l["kind"] == "silfw"
+            && l["origin"] == "authored"
+            && l["from"] == "10000000-0000-4000-8000-000000000030"
+            && l["to"] == "21000000-0000-4000-8000-000000000001"
+            && l["resolved"] == true
+    }));
+    assert!(links.iter().any(|l| {
+        l["kind"] == "shared-morpheme"
+            && l["origin"] == "derived"
+            && l["from"] == "71000000-0000-4000-8000-000000000001"
+            && l["to"] == "10000000-0000-4000-8000-000000000010"
+            && l["resolved"] == true
+    }));
+    assert!(links.iter().any(|l| {
+        l["kind"] == "text-analysis"
+            && l["origin"] == "derived"
+            && l["from"] == "10000000-0000-4000-8000-000000000030"
+            && l["to"] == "71000000-0000-4000-8000-000000000001"
+    }));
+    assert!(links.iter().any(|l| {
+        l["kind"] == "text-entry"
+            && l["origin"] == "derived"
+            && l["from"] == "10000000-0000-4000-8000-000000000030"
+            && l["to"] == "21000000-0000-4000-8000-000000000001"
+    }));
+    assert!(links_doc["danglingLinks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| {
+            l["kind"] == "text-allomorph"
+                && l["origin"] == "derived"
+                && l["to"] == "deadbeef-0000-4000-8000-000000000099"
+                && l["resolved"] == false
+        }));
+
+    // --kind links must match links.json written by --kind project byte for byte.
+    let links_only_path = dir.path().join("only-links.json");
+    let links_only = Command::new(BIN)
+        .args([
+            "export-fwmd",
+            fwdata.to_str().unwrap(),
+            "--kind",
+            "links",
+            "--out",
+            links_only_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(links_only.status.success(), "{links_only:?}");
+    assert_eq!(
+        std::fs::read(&links_only_path).unwrap(),
+        std::fs::read(out_a.join("links.json")).unwrap()
+    );
+
+    // Non-JSON stdout prints guide, issues, and texts and warns on missing targets.
+    let stdout_res = Command::new(BIN)
+        .args(["export-fwmd", fwdata.to_str().unwrap(), "--kind", "project"])
+        .output()
+        .unwrap();
+    assert!(stdout_res.status.success(), "{stdout_res:?}");
+    let stdout_text = String::from_utf8(stdout_res.stdout).unwrap();
+    assert!(stdout_text.contains("GDR-1"));
+    assert!(stdout_text.contains("BI-1"));
+    assert!(stdout_text.contains("# Cat Story"));
+    assert!(String::from_utf8_lossy(&stdout_res.stderr).contains("warning: missing allomorph"));
+}

@@ -133,6 +133,34 @@ impl Node {
         Some(concat_runs(self.child(tag)?.child("Str")?))
     }
 
+    /// Collects `(raw_url, run_text)` from `<Run>` elements carrying `externalLink`, `link`, or `objData` containing `silfw://`.
+    pub(crate) fn run_links(&self, tag: &str) -> Vec<(String, String)> {
+        let Some(field) = self.child(tag) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for container in &field.children {
+            if !matches!(container.tag.as_str(), "Str" | "AStr") {
+                continue;
+            }
+            for run in container.children_named("Run") {
+                let raw_url = run
+                    .attr("externalLink")
+                    .or_else(|| run.attr("link"))
+                    .map(str::to_string)
+                    .or_else(|| {
+                        run.attr("objData")
+                            .filter(|d| d.to_ascii_lowercase().contains("silfw://"))
+                            .map(str::to_string)
+                    });
+                if let Some(url) = raw_url {
+                    out.push((url, run.text.clone()));
+                }
+            }
+        }
+        out
+    }
+
     /// Reads `<Form>` regardless of whether a record uses `Str`, `Uni`, `AUni`, or `AStr`.
     pub(crate) fn any_form_text(&self, tag: &str, preferred_ws: &[String]) -> Option<String> {
         if let Some(s) = self.str_text(tag).filter(|s| !s.trim().is_empty()) {
@@ -419,10 +447,17 @@ impl GraphBuilder {
     }
 }
 
+fn kept_attr(key: &str) -> bool {
+    matches!(
+        key,
+        "val" | "guid" | "ws" | "externalLink" | "link" | "objData"
+    )
+}
+
 fn node_from_parts(tag: &str, attrs: &[(&str, &str)]) -> Node {
     let mut kept = Vec::new();
     for &(k, v) in attrs {
-        if matches!(k, "val" | "guid" | "ws") {
+        if kept_attr(k) {
             kept.push((k.to_string(), v.to_string()));
         }
     }
@@ -570,7 +605,7 @@ fn decode_elem(e: &BytesStart<'_>) -> Result<(String, Vec<(String, String)>), Ex
     for attr in e.attributes() {
         let attr = attr.map_err(|err| ExportError::Xml(err.to_string()))?;
         let key = String::from_utf8_lossy(attr.key.local_name().into_inner()).into_owned();
-        if matches!(key.as_str(), "val" | "guid" | "ws") {
+        if kept_attr(&key) {
             let value = attr
                 .unescape_value()
                 .map_err(|err| ExportError::Xml(err.to_string()))?

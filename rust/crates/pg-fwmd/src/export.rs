@@ -565,7 +565,7 @@ fn escape_leading_list_marker(text: &str) -> String {
     }
 }
 
-fn canonical_guid(raw: &str) -> String {
+pub(crate) fn canonical_guid(raw: &str) -> String {
     let s = raw
         .trim()
         .trim_start_matches('{')
@@ -585,7 +585,7 @@ fn canonical_guid(raw: &str) -> String {
     }
 }
 
-fn nfc(raw: &str) -> String {
+pub(crate) fn nfc(raw: &str) -> String {
     raw.nfc().collect()
 }
 
@@ -864,7 +864,7 @@ fn parse_quoted_url_attr(raw: &str) -> Option<(String, usize)> {
     None
 }
 
-fn percent_decode_simple(raw: &str) -> String {
+pub(crate) fn percent_decode_simple(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

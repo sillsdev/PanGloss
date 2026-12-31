@@ -8,6 +8,7 @@ use pg_fwmd::export::{
     self, ExportSource, ExportedDoc, GuideSection, IssueEntry, LinkEntry, LinkOrigin,
     ProjectExport, RichParagraph, RichRun, SilfwRef,
 };
+use pg_fwmd::{ExportOptions, ExportResult, ExportedText};
 use serde_json::{json, Value};
 
 use crate::export_fwmd_cmd::{fail, looks_like_file_path, SCHEMA, SCHEMA_VERSION};
@@ -192,6 +193,44 @@ fn write_doc_set(
     Ok(written)
 }
 
+fn write_text_set(
+    texts: &[ExportedText],
+    out: &Path,
+) -> Result<Vec<Option<PathBuf>>, (&'static str, String)> {
+    let mut written = vec![None; texts.len()];
+    std::fs::create_dir_all(out)
+        .map_err(|e| ("output_unwritable", format!("{}: {e}", out.display())))?;
+    for (idx, text) in texts.iter().enumerate() {
+        if !pg_fwmd::is_safe_guid(&text.guid) {
+            return Err((
+                crate::cli_error::BAD_REQUEST,
+                format!(
+                    "refusing to write unsafe text guid {:?} as a filename",
+                    text.guid
+                ),
+            ));
+        }
+        let target = out.join(format!("{}.fw.md", text.guid));
+        write_file(&target, text.markdown.as_bytes()).map_err(|msg| ("output_unwritable", msg))?;
+        written[idx] = Some(target);
+    }
+    Ok(written)
+}
+
+fn texts_json(texts: &[ExportedText], paths: &[Option<PathBuf>]) -> Vec<Value> {
+    texts
+        .iter()
+        .zip(paths.iter())
+        .map(|(text, path)| {
+            let mut value = serde_json::to_value(text).expect("exported text serializes");
+            if let (Some(obj), Some(p)) = (value.as_object_mut(), path) {
+                obj.insert("path".to_string(), Value::String(p.display().to_string()));
+            }
+            value
+        })
+        .collect()
+}
+
 fn docs_json(docs: &[ExportedDoc], paths: &[Option<PathBuf>]) -> Vec<Value> {
     docs.iter()
         .zip(paths.iter())
@@ -205,7 +244,11 @@ fn docs_json(docs: &[ExportedDoc], paths: &[Option<PathBuf>]) -> Vec<Value> {
         .collect()
 }
 
-fn warn_diagnostics(exported: &ProjectExport, findings: &[String]) {
+fn warn_diagnostics(
+    exported: &ProjectExport,
+    findings: &[String],
+    missing_targets: &[pg_fwmd::StaleTarget],
+) {
     for link in &exported.dangling_links {
         let label = link
             .text
@@ -214,6 +257,20 @@ fn warn_diagnostics(exported: &ProjectExport, findings: &[String]) {
         crate::grammar_health::echo_note(&format!(
             "pangloss export-fwmd: warning: dangling {} link from {} to {}{label}",
             link.kind, link.from, link.to
+        ));
+    }
+    for target in missing_targets {
+        let in_text = target
+            .text_guid
+            .as_deref()
+            .map_or(String::new(), |g| format!(" in text {g}"));
+        let ctx = target
+            .context
+            .as_deref()
+            .map_or(String::new(), |c| format!(": {c}"));
+        crate::grammar_health::echo_note(&format!(
+            "pangloss export-fwmd: warning: missing {} {} ({}){in_text}{ctx}",
+            target.kind, target.guid, target.reason
         ));
     }
     for finding in findings {
@@ -238,6 +295,17 @@ pub(crate) fn run(project: &Path, kind: &str, out: Option<&Path>, json: bool) ->
     let source = convert_to_export_source(&parsed);
     let mut exported = export::export_project(&source);
     merge_guide_child_dangling(&parsed, &mut exported);
+    let text_export = if matches!(kind, "links" | "project") {
+        match pg_fwmd::export_texts_and_links_from_path(project, &ExportOptions::default(), None) {
+            Ok((res, text_links)) => {
+                pg_fwmd::merge_text_links(&mut exported, &text_links, &parsed.known_objects);
+                Some(res)
+            }
+            Err(e) => return fail(json, crate::cli_error::BAD_REQUEST, &e.to_string()),
+        }
+    } else {
+        None
+    };
     let validation = match kind {
         "guide" => validate_docs(&exported.guide),
         "issues" => validate_docs(&exported.issues),
@@ -254,7 +322,15 @@ pub(crate) fn run(project: &Path, kind: &str, out: Option<&Path>, json: bool) ->
         "guide" => run_single_set("guide", &exported.guide, &exported, findings, out, json),
         "issues" => run_single_set("issues", &exported.issues, &exported, findings, out, json),
         "links" => run_links(&exported, findings, out, json),
-        "project" => run_project(&exported, findings, out, json),
+        "project" => run_project(
+            &exported,
+            text_export
+                .as_ref()
+                .expect("text export computed for project"),
+            findings,
+            out,
+            json,
+        ),
         _ => fail(
             json,
             crate::cli_error::BAD_REQUEST,
@@ -294,7 +370,7 @@ fn run_single_set(
             serde_json::to_string_pretty(&Value::Object(obj)).expect("JSON serializes")
         );
     } else {
-        warn_diagnostics(exported, findings);
+        warn_diagnostics(exported, findings, &[]);
         if out.is_none() {
             print_markdown_docs(docs);
         } else {
@@ -348,7 +424,7 @@ fn run_links(
             serde_json::to_string_pretty(&doc).expect("JSON serializes")
         );
     } else {
-        warn_diagnostics(exported, findings);
+        warn_diagnostics(exported, findings, &[]);
         if let Some(p) = written_path {
             println!("wrote {} ({} bytes)", p.display(), payload.len());
         } else {
@@ -360,11 +436,12 @@ fn run_links(
 
 fn run_project(
     exported: &ProjectExport,
+    text_export: &ExportResult,
     findings: &[String],
     out: Option<&Path>,
     json: bool,
 ) -> ExitCode {
-    let (guide_paths, issue_paths, links_path) = if let Some(out) = out {
+    let (guide_paths, issue_paths, text_paths, links_path) = if let Some(out) = out {
         if looks_like_file_path(out) {
             return fail(
                 json,
@@ -377,11 +454,16 @@ fn run_project(
         }
         let guide_dir = out.join("guide");
         let issues_dir = out.join("issues");
+        let texts_dir = out.join("texts");
         let guide_paths = match write_doc_set("guide", &exported.guide, &guide_dir) {
             Ok(paths) => paths,
             Err((code, msg)) => return fail(json, code, &msg),
         };
         let issue_paths = match write_doc_set("issues", &exported.issues, &issues_dir) {
+            Ok(paths) => paths,
+            Err((code, msg)) => return fail(json, code, &msg),
+        };
+        let text_paths = match write_text_set(&text_export.texts, &texts_dir) {
             Ok(paths) => paths,
             Err((code, msg)) => return fail(json, code, &msg),
         };
@@ -392,11 +474,17 @@ fn run_project(
         if let Err(msg) = write_file(&target, manifest.as_bytes()) {
             return fail(json, "output_unwritable", &msg);
         }
-        (guide_paths, issue_paths, Some((target, manifest.len())))
+        (
+            guide_paths,
+            issue_paths,
+            text_paths,
+            Some((target, manifest.len())),
+        )
     } else {
         (
             vec![None; exported.guide.len()],
             vec![None; exported.issues.len()],
+            vec![None; text_export.texts.len()],
             None,
         )
     };
@@ -414,6 +502,14 @@ fn run_project(
             "issues".to_string(),
             Value::Array(docs_json(&exported.issues, &issue_paths)),
         );
+        obj.insert(
+            "texts".to_string(),
+            Value::Array(texts_json(&text_export.texts, &text_paths)),
+        );
+        obj.insert(
+            "missingTargets".to_string(),
+            json!(text_export.missing_targets),
+        );
         obj.insert("links".to_string(), json!(exported.links));
         obj.insert("danglingLinks".to_string(), json!(exported.dangling_links));
         obj.insert("findings".to_string(), json!(findings));
@@ -428,12 +524,18 @@ fn run_project(
             serde_json::to_string_pretty(&Value::Object(obj)).expect("JSON serializes")
         );
     } else {
-        warn_diagnostics(exported, findings);
+        warn_diagnostics(exported, findings, &text_export.missing_targets);
         if out.is_none() {
             let mut all_docs = Vec::with_capacity(exported.guide.len() + exported.issues.len());
             all_docs.extend(exported.guide.iter().cloned());
             all_docs.extend(exported.issues.iter().cloned());
             print_markdown_docs(&all_docs);
+            for (idx, text) in text_export.texts.iter().enumerate() {
+                if !all_docs.is_empty() || idx > 0 {
+                    println!();
+                }
+                print!("{}", text.markdown);
+            }
         } else {
             for (doc, path) in exported.guide.iter().zip(guide_paths.iter()) {
                 if let Some(p) = path {
@@ -443,6 +545,11 @@ fn run_project(
             for (doc, path) in exported.issues.iter().zip(issue_paths.iter()) {
                 if let Some(p) = path {
                     println!("wrote {} ({} bytes)", p.display(), doc.markdown.len());
+                }
+            }
+            for (text, path) in text_export.texts.iter().zip(text_paths.iter()) {
+                if let Some(p) = path {
+                    println!("wrote {} ({} bytes)", p.display(), text.markdown.len());
                 }
             }
             if let Some((p, len)) = links_path {
