@@ -607,6 +607,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         node_parent,
                         self.cfg.prune_disagreeing_copies,
                         Some(self.budget.shape_graph()),
+                        dispatch,
                     ),
                     None => morph::analyze_stats(
                         self.g,

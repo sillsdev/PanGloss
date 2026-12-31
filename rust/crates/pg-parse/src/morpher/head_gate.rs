@@ -78,7 +78,7 @@ impl HeadGate {
         self.nodes.iter().map(|(_, _, n)| n.bytes()).sum()
     }
 
-    /// See `NonHeadLookup::head_root_at_edge`.
+    /// See `RootOracle::head_root_at_edge`.
     pub(super) fn root_at_edge(
         &self,
         g: &Grammar,

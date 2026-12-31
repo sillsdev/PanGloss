@@ -42,7 +42,7 @@ impl Segment {
     /// Whether this segment is an optional Kleene-star node.
     #[inline]
     pub fn is_star(&self) -> bool {
-        self.optional && self.iterative
+        self.iterative && self.optional
     }
 }
 

@@ -42,17 +42,6 @@ use phonological_stratum::synthesize_phonological_stratum_traced;
 use synthesis::{has_remaining_rules_from_stratum, synth_apply_mrules, synth_apply_templates};
 use synthesis_slots::{cut_synthesis, insert_synthesis_word};
 
-/// Lexicon access injected so compounding analysis can prune non-heads against the lexicon without
-/// `pg-rules` depending on `pg-parse` (the dependency runs the other way). `search` matches
-/// `RootAllomorphIndex::search`'s return shape, so `pg-parse` hands its own method straight in.
-///
-/// Only the lexicon *search* crosses the boundary — do not widen this beyond a raw shape search.
-/// The syntactic-FS and MPR-productivity checks that follow each matched root, the per-allomorph
-/// resolution, and the per-subrule dedup all stay on this side (`morph::resolve_non_head_roots`),
-/// because `Grammar` already carries everything they need. One lookup serves one parse on one thread,
-/// so it may keep that parse's answers.
-///
-/// A plain closure `Fn(StratumId, &Shape, Option<&StatsCollector>) -> Vec<ResolvedRoot>` is a lookup with no prefix answer.
 /// Root-existence and root-lookup queries over a lexicon and any overlay roots.
 pub trait RootOracle {
     /// Every root allomorph in `stratum` matching `shape`.
@@ -85,6 +74,18 @@ pub trait RootOracle {
 }
 
 /// The lexicon as a compounding rule's non-head lookup: `RootOracle` queries plus prefix-walk and rule-gate hooks.
+///
+/// Lexicon access injected so compounding analysis can prune non-heads against the lexicon without
+/// `pg-rules` depending on `pg-parse` (the dependency runs the other way). `search` matches
+/// `RootAllomorphIndex::search`'s return shape, so `pg-parse` hands its own method straight in.
+///
+/// Only the lexicon *search* crosses the boundary — do not widen this beyond a raw shape search.
+/// The syntactic-FS and MPR-productivity checks that follow each matched root, the per-allomorph
+/// resolution, and the per-subrule dedup all stay on this side (`morph::resolve_non_head_roots`),
+/// because `Grammar` already carries everything they need. One lookup serves one parse on one thread,
+/// so it may keep that parse's answers.
+///
+/// A plain closure `Fn(StratumId, &Shape, Option<&StatsCollector>) -> Vec<ResolvedRoot>` is a lookup with no prefix answer.
 pub trait NonHeadLookup: RootOracle {
     /// For a compounding rule whose non-head must unify with `non_head_required` and share a feature with `non_head_prod` (or any root, when it is empty): element `k` says whether some root of `stratum`'s lexicon that does both can match the first `k` segments of `shape`.
     /// `None` means no answer, and the caller must search every split as it always did (also when the work budget ran out, or roots the grammar does not own are in play).
