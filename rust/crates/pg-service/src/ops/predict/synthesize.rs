@@ -213,7 +213,10 @@ pub fn supplied_root_meta(
     (meta, stem_class)
 }
 
-fn extract_pos_abbr(grammar: &Grammar, fs: &pg_featstruct::FeatureStruct) -> Option<String> {
+pub(crate) fn extract_pos_abbr(
+    grammar: &Grammar,
+    fs: &pg_featstruct::FeatureStruct,
+) -> Option<String> {
     let pos_feat = grammar.syn_features.pos;
     let Some(pg_featstruct::FeatureValue::Symbolic(bits)) = fs.get(pos_feat) else {
         return None;

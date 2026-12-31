@@ -104,6 +104,9 @@ fn rank_and_filter(
             search_index: 0,
             from_grammar: false,
             from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
         });
     }
     let tried = kept.len() as u64;
@@ -163,6 +166,8 @@ pub(super) fn search_dictionary(
                 screened_out: 0,
                 candidates_made: 0,
                 weights: scorer.weights_used(),
+                counts_loaded: false,
+                scoring_basis: Default::default(),
                 screen: None,
             }
         };
@@ -270,6 +275,9 @@ pub(super) fn search_dictionary(
                     search_index: 0,
                     from_grammar: false,
                     from_override: true,
+                    log_prob: None,
+                    analyses: None,
+                    has_verdict: false,
                 };
                 found.suggestions.retain(|s| s.word != intended_nfc);
                 found.suggestions.insert(0, override_sugg);

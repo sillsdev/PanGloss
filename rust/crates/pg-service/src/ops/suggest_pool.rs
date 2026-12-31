@@ -6,8 +6,9 @@ use unicode_normalization::UnicodeNormalization;
 use web_time::Instant;
 
 use super::{
-    capitals, screen_state_of, search_grammar_slot, stage, suggest_dictionary, timeout_duration,
-    weights_of, Costing, ScreenState, SuggestAnswer, SuggestGroup, SuggestRequest, SuggestStatus,
+    capitals, readings, screen_state_of, search_grammar_slot, stage, suggest_dictionary,
+    timeout_duration, weights_of, Costing, ScoringBasis, ScreenState, SuggestAnswer, SuggestGroup,
+    SuggestRequest, SuggestStatus,
 };
 use crate::bounds::Bounds;
 use crate::candidates;
@@ -38,14 +39,7 @@ fn rerank_cached_answer(
         if group.source != Source::Grammar || group.status != SuggestStatus::Suggestions {
             continue;
         }
-        let slot_idx = group
-            .language
-            .as_deref()
-            .and_then(|tag| match session.spelling_source(tag) {
-                Some((_, SpellingSource::Grammar(idx))) => Some(idx),
-                _ => None,
-            })
-            .unwrap_or(0);
+        let slot_idx = grammar_slot_of(session, group.language.as_deref());
         let counts_active = scorer.uses_word_shape_signals();
         let attested_active = scorer.uses_attested_word_counts();
         let doc_wc_active = scorer.uses_doc_word_counts();
@@ -76,6 +70,31 @@ fn rerank_cached_answer(
             ranking::rerank_suggest_group(session, slot_idx, group, bounds, active, &signals);
         });
     }
+}
+
+/// Gives a cached answer its readings from the verdict cache, which holds the verdicts the search took.
+fn attach_cached_readings(session: &Session, answer: &mut SuggestAnswer, bounds: &Bounds) {
+    for group in &mut answer.results {
+        let slot_idx = grammar_slot_of(session, group.language.as_deref());
+        readings::attach(
+            session.grammar_of(slot_idx),
+            &mut group.suggestions,
+            |word| {
+                let nfd: String = word.nfd().collect();
+                Some(session.check_word_bounded_of(slot_idx, &nfd, bounds))
+            },
+        );
+    }
+}
+
+/// The grammar slot that answered the group of `language`.
+fn grammar_slot_of(session: &Session, language: Option<&str>) -> usize {
+    language
+        .and_then(|tag| match session.spelling_source(tag) {
+            Some((_, SpellingSource::Grammar(idx))) => Some(idx),
+            _ => None,
+        })
+        .unwrap_or(0)
 }
 
 /// Runs `suggest` with the training counts it holds named: one set for the key, the search and the ranking.
@@ -157,6 +176,9 @@ pub(super) fn run_with_training(
                 &weights,
                 request.max_cost.map(CostTable::units_of),
             );
+            if request.include_analyses {
+                attach_cached_readings(session, &mut answer, bounds);
+            }
             return Ok(answer);
         }
     }
@@ -306,6 +328,8 @@ fn run_pooled_with_doc(
             screened_out: 0,
             candidates_made: 0,
             weights: scorer.weights_used(),
+            counts_loaded: false,
+            scoring_basis: ScoringBasis::default(),
             screen: None,
         });
     }

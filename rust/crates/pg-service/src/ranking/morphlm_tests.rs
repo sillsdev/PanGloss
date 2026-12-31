@@ -189,6 +189,7 @@ impl CandidateScorer for ReverseWordScorer {
             cost_units: base.base_cost_units.saturating_add(penalty),
             base_cost_units: base.base_cost_units,
             penalty_units: penalty,
+            log_prob: None,
         }
     }
 
@@ -216,6 +217,7 @@ impl CandidateScorer for ReverseWordScorer {
             cost_units: cached.base_cost_units.saturating_add(penalty),
             base_cost_units: cached.base_cost_units,
             penalty_units: penalty,
+            log_prob: None,
         }
         .tap_unused(signals)
     }

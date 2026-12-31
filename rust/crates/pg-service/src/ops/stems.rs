@@ -713,6 +713,8 @@ struct Ranked {
     class: StemClass,
     parse: StemParse,
     non_root: Vec<(String, u32)>,
+    /// The scorer's score of this reading; lower ranks first.
+    score: f64,
 }
 
 /// A reading's stem and class: a wildcard root's stem and class, or an authored lexical pattern's guess in the exact class of the pattern's entry when the catalog holds that class. A guess from a pattern whose class the catalog lacks gives none: every wildcard of its part of speech covers the stem.
@@ -808,10 +810,23 @@ fn propose(
         }
         let parsed = stem_parse(grammar, &stem, analysis)?;
         let key = (stem.clone(), class.id.clone());
-        if best
-            .get(&key)
-            .is_some_and(|kept| kept.parse.morphemes.len() <= parsed.parse.morphemes.len())
-        {
+        let score = rank.score_row(
+            &stem.nfc().collect::<String>(),
+            class.id.as_str(),
+            &analysis.morpheme_ids,
+        );
+        // Equal scores keep the reading with fewer morphemes, then the first.
+        if best.get(&key).is_some_and(|kept| {
+            kept.score
+                .total_cmp(&score)
+                .then(
+                    kept.parse
+                        .morphemes
+                        .len()
+                        .cmp(&parsed.parse.morphemes.len()),
+                )
+                .is_le()
+        }) {
             continue;
         }
         best.insert(
@@ -821,31 +836,22 @@ fn propose(
                 class: StemClass::new(grammar, class.clone()),
                 parse: parsed.parse,
                 non_root: parsed.non_root,
+                score,
             },
         );
     }
     // One choice per stem: its classes ranked best first by the scorer (`StemScorer`), the parse of the best. The whole word as the stem is just a stem whose classes are those that parse it whole (#1256). `best` already holds one entry per (stem, class), so two patterns offering the same pair were merged.
-    let rank_of = |pair: &Ranked| {
-        rank.score_row(
-            &pair.stem,
-            pair.class.signature.id.as_str(),
-            pair.parse.morphemes.len(),
-        )
-    };
-    let mut pairs: Vec<(f64, Ranked)> = best
-        .into_values()
-        .map(|pair| (rank_of(&pair), pair))
-        .collect();
-    pairs.sort_by(|(a_score, a), (b_score, b)| {
+    let mut pairs: Vec<Ranked> = best.into_values().collect();
+    pairs.sort_by(|a, b| {
         stem_scorer.cmp_rows(
-            (*a_score, a.class.signature.id.as_str(), &a.stem),
-            (*b_score, b.class.signature.id.as_str(), &b.stem),
+            (a.score, a.class.signature.id.as_str(), &a.stem),
+            (b.score, b.class.signature.id.as_str(), &b.stem),
         )
     });
     let mut choices: Vec<StemChoice> = Vec::new();
     let mut choice_non_root: Vec<Vec<(String, u32)>> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
-    for (_, pair) in pairs {
+    for pair in pairs {
         match at.get(&pair.stem) {
             Some(&index) => choices[index].classes.push(pair.class),
             None => {
@@ -1110,7 +1116,31 @@ pub(crate) fn run_slot_with_scorer(
     let wildcards = lexicon
         .wildcard_morpher(MAX_WILDCARD_SYNTH)
         .map_err(lexicon_error)?;
-    let signals = ranking::stems_signals(lexicon, doc_probs.as_ref());
+    let training = scorer
+        .uses_word_shape_signals()
+        .then(|| session.training_of(slot_idx))
+        .flatten();
+    let live_document = match &request.document_id {
+        Some(doc_id) if scorer.uses_word_shape_signals() && scorer.uses_document() => {
+            let mut docs = session
+                .documents()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let snapshot = docs
+                .rank_snapshot(doc_id, session, true, false)
+                .map_err(|e| super::document_stats::rank_document_error("stems", e))?;
+            (snapshot.slot_idx == slot_idx)
+                .then_some(snapshot.live_shape)
+                .flatten()
+        }
+        _ => None,
+    };
+    let signals = ranking::stems_signals(
+        lexicon,
+        doc_probs.as_ref(),
+        training.as_deref(),
+        live_document.as_ref(),
+    );
     let stem_scorer = scorer.prepare_stems(&signals);
     let mut results = Vec::with_capacity(words.len());
     let mut result_counts = if request.group_by_stem {

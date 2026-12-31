@@ -221,6 +221,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         requested_max_edits: 2,
         scorer,
         signals,
+        kept: None,
         policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
         stage2_accepted: 0,
@@ -329,6 +330,9 @@ fn a_partial_never_lists_more_than_max_suggestions() {
             search_index: 0,
             from_grammar: true,
             from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
         });
     }
     assert_eq!(search.snapshot().suggestions.len(), 2);

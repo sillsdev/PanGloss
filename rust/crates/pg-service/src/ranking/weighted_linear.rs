@@ -12,10 +12,10 @@ use super::scorer::{
 };
 use super::SignalStore;
 use crate::cost_table::UNIT;
-use crate::ops::suggest::{SuggestWeightsUsed, SuggestionKind};
+use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, SuggestionKind};
 use crate::suggest_weights::SuggestWeights;
 
-/// Fixed weights of a `stems` `(stem, class)` row score, in nats, tuned on held-out roots.
+/// Weights of a `stems` `(stem, class)` row score, in nats, tuned on held-out roots.
 pub(crate) struct StemWeights {
     /// Per morpheme in the reading: more affixes cost more.
     pub morpheme: f64,
@@ -29,6 +29,8 @@ pub(crate) struct StemWeights {
     pub shape_half_roots: f64,
     /// Added to the morpheme weight, times the square of the share of the shape model not yet earned, so a grammar with few roots orders by morpheme count first.
     pub few_roots_morpheme: f64,
+    /// Per nat of `-ln P(affixes | class)` under loaded counts, at least 0 so that `lower_bound` and `order_row` stay sound with it left out.
+    pub affix: f64,
     /// The order pairs are tried in under a cap (`order`): weight of the stem's whole cost under the root model.
     pub order_shape: f64,
     /// Weight of the stem's cost per character, so a long stem is not tried last only for its length.
@@ -45,13 +47,24 @@ impl StemWeights {
         whole_word: -2.5,
         shape_half_roots: 100.0,
         few_roots_morpheme: 100.0,
+        affix: 0.0,
         order_shape: 0.5,
         order_per_char: 8.0,
         order_whole_word: -10.0,
     };
+
+    /// The weights when word-shape counts are loaded: the affixes' own odds take over part of the flat morpheme price.
+    pub(crate) const COUNTED: Self = Self {
+        morpheme: 4.5,
+        class: 1.0,
+        shape: 3.0,
+        whole_word: -6.0,
+        affix: 1.25,
+        ..Self::FIXED
+    };
 }
 
-/// Default versioned linear scorer driven by `default.toml` for `suggest`/`predict` and `StemWeights::FIXED` for `stems`.
+/// Default versioned linear scorer driven by `default.toml` for `suggest`/`predict` and [`StemWeights`] for `stems`.
 #[derive(Debug, Clone)]
 pub struct WeightedLinearScorer {
     weights: Arc<SuggestWeights>,
@@ -117,6 +130,7 @@ impl WeightedLinearScorer {
                 cost_units: cached.base_cost_units,
                 base_cost_units: cached.base_cost_units,
                 penalty_units: 0,
+                log_prob: None,
             };
         }
         let cost = self
@@ -134,16 +148,16 @@ impl WeightedLinearScorer {
             cost_units: cost,
             base_cost_units: cached.base_cost_units,
             penalty_units,
+            log_prob: None,
         }
     }
 
-    fn frequency_penalty(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> u64 {
+    /// The word's probability under the word-shape counts, blended by the document weight; `None` without one.
+    fn word_prior(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> Option<f64> {
         if !self.weights.counts_weigh() || readings.is_empty() {
-            return 0;
+            return None;
         }
-        let Some((p_train, p_doc)) = signals.word_probabilities(readings) else {
-            return 0;
-        };
+        let (p_train, p_doc) = signals.word_probabilities(readings)?;
         let w = self.weights.frequency.document_weight;
         let p = match (p_train, p_doc) {
             (Some(pt), Some(pd)) => Some((1.0 - w) * pt + w * pd),
@@ -151,7 +165,15 @@ impl WeightedLinearScorer {
             (None, Some(pd)) => Some(pd),
             (None, None) => None,
         };
-        p.map_or(0, |prob| {
+        p.filter(|p| *p > 0.0 && p.is_finite())
+    }
+
+    fn frequency_penalty(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> u64 {
+        self.penalty_of(self.word_prior(readings, signals))
+    }
+
+    fn penalty_of(&self, prior: Option<f64>) -> u64 {
+        prior.map_or(0, |prob| {
             ((-prob.ln()).max(0.0) * self.weights.frequency.units_per_nat)
                 .round()
                 .min(f64::from(u32::MAX)) as u64
@@ -247,6 +269,17 @@ impl CandidateScorer for WeightedLinearScorer {
         self.weights.counts_weigh()
     }
 
+    fn scoring_basis(&self, signals: &SignalStore<'_>) -> ScoringBasis {
+        let shape = self.weights.counts_weigh();
+        ScoringBasis {
+            training_shape: shape && signals.has_training_shape(),
+            word_counts: self.uses_attested_word_counts() && signals.has_attested_word_counts(),
+            document_shape: shape && signals.has_document_shape(),
+            document_words: self.uses_doc_word_counts() && signals.has_doc_word_counts(),
+            morph_lm: false,
+        }
+    }
+
     fn wants_document_class_probabilities(&self) -> bool {
         self.effective_stem_doc_weight() > 0.0
     }
@@ -324,6 +357,7 @@ impl CandidateScorer for WeightedLinearScorer {
                 cost_units: cost.saturating_add(max_bonus),
                 base_cost_units: cost,
                 penalty_units: 0,
+                log_prob: None,
             };
         }
         let base = self.weights.score(
@@ -332,7 +366,8 @@ impl CandidateScorer for WeightedLinearScorer {
             features.raw_edit_cost_units,
             features.script_swapped,
         );
-        let penalty = self.frequency_penalty(features.readings, signals);
+        let prior = self.word_prior(features.readings, signals);
+        let penalty = self.penalty_of(prior);
         let shift = if features.kind == SuggestionKind::Script {
             max_bonus
         } else {
@@ -354,6 +389,7 @@ impl CandidateScorer for WeightedLinearScorer {
             cost_units: cost,
             base_cost_units: base,
             penalty_units: penalty,
+            log_prob: prior.map(f64::ln),
         }
     }
 
@@ -391,6 +427,7 @@ impl CandidateScorer for WeightedLinearScorer {
             cost_units: cost,
             base_cost_units: base,
             penalty_units,
+            log_prob: None,
         }
     }
 
@@ -400,20 +437,24 @@ impl CandidateScorer for WeightedLinearScorer {
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
         let max_bonus = self.max_surface_word_bonus(signals);
+        let prior = self.word_prior(cached.readings, signals);
+        let log_prob = prior.map(f64::ln);
         if !cached.from_grammar || cached.kind == SuggestionKind::Script {
             return SuggestScore {
                 cost_units: cached.base_cost_units.saturating_add(max_bonus),
                 base_cost_units: cached.base_cost_units,
                 penalty_units: 0,
+                log_prob: log_prob.filter(|_| cached.from_grammar),
             };
         }
-        let penalty = self.frequency_penalty(cached.readings, signals);
+        let penalty = self.penalty_of(prior);
         let bonus = self.surface_word_bonus(cached.word, signals);
         if penalty == 0 && bonus == 0 && max_bonus == 0 {
             return SuggestScore {
                 cost_units: cached.base_cost_units,
                 base_cost_units: cached.base_cost_units,
                 penalty_units: 0,
+                log_prob,
             };
         }
         let cost = self
@@ -431,6 +472,7 @@ impl CandidateScorer for WeightedLinearScorer {
             cost_units: cost,
             base_cost_units: cached.base_cost_units,
             penalty_units: penalty,
+            log_prob,
         }
     }
 
@@ -438,6 +480,7 @@ impl CandidateScorer for WeightedLinearScorer {
         Box::new(LinearStemScorer::from_signals(
             signals,
             self.effective_stem_doc_weight(),
+            self.weights.counts_weigh(),
         ))
     }
 
@@ -467,8 +510,12 @@ impl CandidateScorer for WeightedLinearScorer {
     }
 }
 
-/// Linear stem scorer matching [`StemWeights::FIXED`] and optional live-document class blending.
-pub(crate) struct LinearStemScorer {
+/// Linear stem scorer under [`StemWeights`] with optional live-document class blending.
+pub(crate) struct LinearStemScorer<'a> {
+    /// The counts an affix surprise is read from, when any are loaded and weigh.
+    counts: Option<&'a SignalStore<'a>>,
+    document_weight: f64,
+    weights: StemWeights,
     shape: Option<Arc<StemShape>>,
     class_cost: HashMap<String, f64>,
     morpheme: f64,
@@ -476,9 +523,18 @@ pub(crate) struct LinearStemScorer {
     class_floor: f64,
 }
 
-impl LinearStemScorer {
-    fn from_signals(signals: &SignalStore<'_>, document_weight: f64) -> Self {
-        let w = &StemWeights::FIXED;
+impl<'a> LinearStemScorer<'a> {
+    fn from_signals(
+        signals: &'a SignalStore<'a>,
+        document_weight: f64,
+        counts_weigh: bool,
+    ) -> Self {
+        let counts = (counts_weigh && signals.has_word_shape_counts()).then_some(signals);
+        let w = if counts.is_some() {
+            StemWeights::COUNTED
+        } else {
+            StemWeights::FIXED
+        };
         let shape = signals.stem_shape().cloned();
         let signatures = signals.class_signatures();
         let total: f64 = signatures.iter().map(|s| s.entry_count as f64).sum();
@@ -503,6 +559,8 @@ impl LinearStemScorer {
         let roots = shape.as_ref().map_or(0.0, |s| s.roots() as f64);
         let earned = roots / (roots + w.shape_half_roots);
         Self {
+            counts,
+            document_weight: doc_weight,
             shape,
             class_cost,
             morpheme: w.morpheme + w.few_roots_morpheme * (1.0 - earned).powi(2),
@@ -512,11 +570,12 @@ impl LinearStemScorer {
             } else {
                 0.0
             },
+            weights: w,
         }
     }
 }
 
-impl StemScorer for LinearStemScorer {
+impl StemScorer for LinearStemScorer<'_> {
     fn score_row(&self, features: &StemFeatures<'_>) -> f64 {
         let class = self
             .class_cost
@@ -524,19 +583,30 @@ impl StemScorer for LinearStemScorer {
             .copied()
             .expect("every wildcard class is a class of the catalog");
         let whole = if features.is_whole_word {
-            StemWeights::FIXED.whole_word
+            self.weights.whole_word
         } else {
             0.0
         };
         let shape_cost = self.shape.as_ref().map_or(0.0, |s| s.cost(features.stem));
+        let affixes = self
+            .counts
+            .and_then(|counts| {
+                counts.stem_affix_surprise(
+                    features.class_id,
+                    features.morpheme_ids,
+                    self.document_weight,
+                )
+            })
+            .map_or(0.0, |surprise| self.weights.affix * surprise);
         self.morpheme * features.morphemes as f64
-            + StemWeights::FIXED.class * class
+            + self.weights.class * class
             + self.shape_weight * shape_cost
             + whole
+            + affixes
     }
 
     fn order_row(&self, features: &StemFeatures<'_>) -> f64 {
-        let w = &StemWeights::FIXED;
+        let w = &self.weights;
         let class = self
             .class_cost
             .get(features.class_id)
@@ -556,7 +626,7 @@ impl StemScorer for LinearStemScorer {
     }
 
     fn order_bound(&self, floor_morphemes: usize) -> f64 {
-        let w = &StemWeights::FIXED;
+        let w = &self.weights;
         let min = self.shape.as_ref().map_or(0.0, |s| s.min_symbol_cost());
         self.morpheme * floor_morphemes as f64
             + w.class * self.class_floor
@@ -569,7 +639,7 @@ impl StemScorer for LinearStemScorer {
     }
 
     fn lower_bound(&self, floor_morphemes: usize) -> f64 {
-        let w = &StemWeights::FIXED;
+        let w = &self.weights;
         let min = self.shape.as_ref().map_or(0.0, |s| s.min_symbol_cost());
         self.morpheme * floor_morphemes as f64
             + w.class * self.class_floor

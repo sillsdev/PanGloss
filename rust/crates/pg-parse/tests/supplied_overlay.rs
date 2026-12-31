@@ -698,8 +698,8 @@ fn settled_parse(
 struct FewestMorphemes;
 
 impl pg_parse::SettleRank for FewestMorphemes {
-    fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
-        morphemes as f64
+    fn score(&self, _stem: &str, _realization_id: &str, ids: &[u32]) -> f64 {
+        ids.len() as f64
     }
     fn order(&self, _stem: &str, _realization_id: &str, floor: usize) -> f64 {
         floor as f64
@@ -738,8 +738,8 @@ fn stem_classes(out: &pg_parse::ParseOutcome) -> Vec<(String, String)> {
 struct ClassMajor;
 
 impl pg_parse::SettleRank for ClassMajor {
-    fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
-        morphemes as f64
+    fn score(&self, _stem: &str, _realization_id: &str, ids: &[u32]) -> f64 {
+        ids.len() as f64
     }
     fn order(&self, _stem: &str, realization_id: &str, floor: usize) -> f64 {
         let class: usize = realization_id
@@ -900,8 +900,8 @@ const DELETION: &str = r####"<HermitCrabInput><Language><Name>StemsDeletion</Nam
 struct LongestFirst;
 
 impl pg_parse::SettleRank for LongestFirst {
-    fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
-        morphemes as f64
+    fn score(&self, _stem: &str, _realization_id: &str, ids: &[u32]) -> f64 {
+        ids.len() as f64
     }
     fn order(&self, stem: &str, realization_id: &str, floor: usize) -> f64 {
         let class: usize = realization_id
@@ -958,8 +958,8 @@ fn the_hidden_stem_budget_is_its_own_under_the_new_order() {
 struct SettlesAtOnce;
 
 impl pg_parse::SettleRank for SettlesAtOnce {
-    fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
-        morphemes as f64
+    fn score(&self, _stem: &str, _realization_id: &str, ids: &[u32]) -> f64 {
+        ids.len() as f64
     }
     fn order(&self, _stem: &str, realization_id: &str, floor: usize) -> f64 {
         ClassMajor.order(_stem, realization_id, floor)

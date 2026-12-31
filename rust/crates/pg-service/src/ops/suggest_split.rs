@@ -349,6 +349,9 @@ impl Search<'_> {
             search_index: 0,
             from_grammar: false,
             from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
         });
         true
     }

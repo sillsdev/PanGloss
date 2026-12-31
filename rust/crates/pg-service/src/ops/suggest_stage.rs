@@ -242,6 +242,8 @@ impl Search<'_> {
             screened_out: self.screened_out,
             candidates_made: self.made,
             weights: self.scorer.weights_used(),
+            counts_loaded: self.scorer.scoring_basis(self.signals).counts_loaded(),
+            scoring_basis: self.scorer.scoring_basis(self.signals),
             screen: self.session.is_multi_grammar().then_some(self.screen),
         };
         super::capitals::apply(&mut group, self.typed, self.bounds);
@@ -362,6 +364,7 @@ pub(super) fn keep(session: &Session, key: SuggestKey, answer: &SuggestAnswer) {
             for suggestion in &mut group.suggestions {
                 suggestion.cost_units = suggestion.base_cost_units;
                 suggestion.penalty_units = 0;
+                suggestion.analyses = None;
             }
         }
     }

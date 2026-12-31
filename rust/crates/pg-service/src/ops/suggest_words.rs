@@ -131,6 +131,9 @@ pub(super) fn scan_until(
             search_index: 0,
             from_grammar: false,
             from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
         });
     }
     (finish(found), false)
@@ -197,6 +200,9 @@ mod tests {
             search_index: 0,
             from_grammar: source.is_none(),
             from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
         }
     }
 

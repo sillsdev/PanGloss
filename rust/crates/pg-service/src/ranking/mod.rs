@@ -164,13 +164,17 @@ pub(crate) fn suggest_signals<'a>(
         .with_spelling_marks(Some(bounds.marks()))
 }
 
-/// Builds a read-only [`SignalStore`] for one `stems` request from the slot's lexicon and
-/// optional live open-document class probabilities.
+/// Builds a read-only [`SignalStore`] for one `stems` request from the slot's lexicon, its
+/// training and open-document counts, and optional live open-document class probabilities.
 pub(crate) fn stems_signals<'a>(
     lexicon: &'a SuppliedLexiconRuntime,
     doc_probs: Option<&'a HashMap<String, f64>>,
+    training: Option<&'a Training>,
+    live_document: Option<&'a LiveShape>,
 ) -> SignalStore<'a> {
     SignalStore::empty()
+        .with_training(training)
+        .with_live_document(live_document)
         .with_stem_shape(Some(lexicon.stem_shape()))
         .with_class_signatures(lexicon.catalog().signatures())
         .with_doc_class_probs(doc_probs.map(Cow::Borrowed))
@@ -193,11 +197,10 @@ pub(crate) fn rerank_suggest_group(
             if suggestion.from_override {
                 suggestion.penalty_units = 0;
                 suggestion.cost_units = 0;
+                suggestion.log_prob = None;
                 continue;
             }
-            let check_readings = need_readings
-                && suggestion.from_grammar
-                && suggestion.kind != crate::ops::suggest::SuggestionKind::Script;
+            let check_readings = need_readings && suggestion.from_grammar;
             let verdict = check_readings.then(|| {
                 let nfd: String = suggestion.word.nfd().collect();
                 session.check_word_bounded_of(slot_idx, &nfd, bounds)
@@ -220,6 +223,7 @@ pub(crate) fn rerank_suggest_group(
             );
             suggestion.penalty_units = score.penalty_units;
             suggestion.cost_units = score.cost_units;
+            suggestion.log_prob = score.log_prob;
         }
     }
     scorer.sort_suggest(&mut group.suggestions);

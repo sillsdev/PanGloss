@@ -4,7 +4,7 @@
 //! screen proves unparsable is skipped without a parse. This module owns the request, the language order, the
 //! total deadline and what the answer says about how far the search got.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
 use std::sync::Arc;
 
@@ -32,15 +32,16 @@ use crate::ranking::{
 use crate::session::Session;
 use crate::suggest_weights::{SuggestWeights, Weights};
 use crate::verdict::{
-    casing_locale, judge_marked_with_case_eval, judge_with_case_eval_bounded, Status,
+    casing_locale, judge_marked_with_case_eval, judge_with_case_eval_bounded, Status, WordVerdict,
 };
 use crate::{ScriptChange, Source, StopReason};
 
 pub use super::suggest_screen::ScreenState;
 pub use super::suggest_types::{
-    describe, SuggestAnswer, SuggestGroup, SuggestRequest, SuggestStatus, SuggestWeightsUsed,
-    Suggestion, SuggestionKind, DEFAULT_SUGGESTIONS, DEFAULT_TIMEOUT_MS, MAX_CANDIDATES, MAX_EDITS,
-    MAX_MAX_COST, MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
+    describe, ScoringBasis, SuggestAnswer, SuggestGroup, SuggestMorph, SuggestReading,
+    SuggestRequest, SuggestStatus, SuggestWeightsUsed, Suggestion, SuggestionKind,
+    DEFAULT_SUGGESTIONS, DEFAULT_TIMEOUT_MS, MAX_CANDIDATES, MAX_EDITS, MAX_MAX_COST,
+    MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
 };
 
 /// Maps `timeoutMs` to a `Duration`; `0` means no wall-clock deadline (`Duration::MAX`).
@@ -126,6 +127,8 @@ struct Search<'a> {
     stage: Option<&'a stage::Stage>,
     scorer: &'a dyn CandidateScorer,
     signals: &'a SignalStore<'a>,
+    /// The verdicts of accepted words, held for this search when readings were asked for, so none is parsed again.
+    kept: Option<HashMap<String, Arc<WordVerdict>>>,
     policy: SuggestSearchPolicy,
     /// The first stage whose candidates the search has not finished.
     stage_now: usize,
@@ -184,6 +187,7 @@ impl<'a> Search<'a> {
             stage: screening.stage,
             scorer: screening.scorer,
             signals: screening.signals,
+            kept: None,
             policy,
             stage_now: 0,
             stage2_accepted: 0,
@@ -526,6 +530,9 @@ impl<'a> Search<'a> {
             return Some(None);
         }
         let word_nfc: String = candidate.word.nfc().collect();
+        if let Some(kept) = &mut self.kept {
+            kept.insert(word_nfc.clone(), Arc::clone(&verdict));
+        }
         let score = self.scorer.score_suggest(
             &SuggestFeatures {
                 word: &word_nfc,
@@ -631,6 +638,9 @@ impl<'a> Search<'a> {
                     search_index: 0,
                     from_grammar: true,
                     from_override: false,
+                    log_prob: score.log_prob,
+                    analyses: None,
+                    has_verdict: true,
                 });
                 if self.stage_now == 2 {
                     self.stage2_accepted += 1;
@@ -680,6 +690,9 @@ use pool::run_with_training;
 
 #[path = "suggest_overrides.rs"]
 mod overrides;
+
+#[path = "suggest_readings.rs"]
+mod readings;
 
 #[path = "suggest_capitals.rs"]
 mod capitals;
@@ -737,6 +750,7 @@ fn search_language(
     let mut search = Search::new(session, slot_idx, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
     search.typed = sent;
+    search.kept = request.include_analyses.then(HashMap::new);
     search.max_edits = max_edits;
     search.requested_max_edits = requested_max_edits;
     search.work = request.max_candidates;
@@ -770,11 +784,17 @@ fn search_language(
             search.found.truncate(search.max);
             search.more_after_full = true;
         }
+        if let Some(kept) = &search.kept {
+            readings::attach(session.grammar_of(slot_idx), &mut search.found, |word| {
+                kept.get(word).cloned()
+            });
+        }
         let stop_reason = search
             .stop
             .or(search.pool_cut)
             .or(search.more_after_full.then_some(StopReason::MaxSuggestions));
         let complete = stop_reason.is_none();
+        let scoring_basis = search.scorer.scoring_basis(search.signals);
         let status = match status {
             SuggestStatus::Accepted | SuggestStatus::Ignored => status,
             _ if search.found.is_empty() => SuggestStatus::None,
@@ -794,6 +814,8 @@ fn search_language(
             screened_out: search.screened_out,
             candidates_made: search.made,
             weights: search.scorer.weights_used(),
+            counts_loaded: scoring_basis.counts_loaded(),
+            scoring_basis,
             screen: session.is_multi_grammar().then_some(search.screen),
         }
     };
@@ -1108,3 +1130,7 @@ mod ball_tests;
 #[cfg(test)]
 #[path = "suggest_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "suggest_readings_tests.rs"]
+mod readings_tests;
