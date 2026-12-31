@@ -98,6 +98,21 @@ fn pos(g: &Grammar, fs: FsId) -> Option<u64> {
     }
 }
 
+/// Input PoS bits from which applying rule `r` can yield a PoS meeting `goal`.
+fn can_reach(g: &Grammar, r: MRuleId, goal: u64) -> u64 {
+    let (required, out) = match &g.mrules[r.0 as usize] {
+        MorphRuleDef::AffixProcess(d) => (pos(g, d.required_syn_fs), pos(g, d.out_syn_fs)),
+        MorphRuleDef::Realizational(d) => (pos(g, d.required_syn_fs), None),
+        MorphRuleDef::Compounding(d) => (pos(g, d.head_required_syn_fs), pos(g, d.out_syn_fs)),
+    };
+    let req = required.unwrap_or(ANY);
+    match out {
+        Some(o) if o & goal != 0 => req,
+        Some(_) => 0,
+        None => req & goal,
+    }
+}
+
 /// The parts of speech left when rule `r` applies to a word with `word`; `None` when it cannot.
 fn after(g: &Grammar, r: MRuleId, word: u64) -> Option<u64> {
     let (required, out) = match &g.mrules[r.0 as usize] {
@@ -113,6 +128,81 @@ fn after(g: &Grammar, r: MRuleId, word: u64) -> Option<u64> {
 pub(super) struct SuffixOrder {
     pub(super) uses: Vec<Use>,
     pub(super) inside: Vec<Bits>,
+}
+
+/// What a head-final compounding rule with non-head affixation lets end a non-head, and everything that can stand inside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NonHeadExit {
+    pub(super) outermost: Bits,
+    pub(super) allowed: Bits,
+}
+
+/// Deduplicated non-head exits for head-final compounding rules that allow affixation.
+pub(super) fn non_head_exits(g: &Grammar, order: &SuffixOrder) -> Vec<NonHeadExit> {
+    let mut exits: Vec<NonHeadExit> = Vec::new();
+    let is_affix =
+        |rule: MRuleId| matches!(g.mrules[rule.0 as usize], MorphRuleDef::AffixProcess(_));
+    for (st, sd) in g.strata.iter().enumerate() {
+        for &mrid in &sd.mrules {
+            let MorphRuleDef::Compounding(c) = &g.mrules[mrid.0 as usize] else {
+                continue;
+            };
+            if !c.inflect_before_compounding && !c.derive_before_compounding {
+                continue;
+            }
+            let mut allowed = Bits::of(order.uses.len());
+            for (i, u) in order.uses.iter().enumerate() {
+                let ok = is_affix(u.rule)
+                    && match u.site {
+                        Site::Rule { stratum } => stratum == st && c.derive_before_compounding,
+                        Site::Slot {
+                            stratum, template, ..
+                        } => {
+                            stratum == st
+                                && c.inflect_before_compounding
+                                && !g.templates[template.0 as usize].is_final
+                        }
+                    };
+                if ok {
+                    allowed.insert(i);
+                }
+            }
+            // Expand target backward over allowed non-suffixing rules (prefix or null) that can supply the compound's PoS after the outermost suffix.
+            let mut goal = pos(g, c.non_head_required_syn_fs).unwrap_or(ANY);
+            loop {
+                let mut next = goal;
+                for i in allowed.iter() {
+                    let u = &order.uses[i];
+                    if u.bare {
+                        next |= can_reach(g, u.rule, goal);
+                    }
+                }
+                if next == goal {
+                    break;
+                }
+                goal = next;
+            }
+            let mut outermost = Bits::of(order.uses.len());
+            for i in allowed.iter() {
+                let u = &order.uses[i];
+                if !u.suffix {
+                    continue;
+                }
+                // Pass ANY because template_admits checks unifiability and forwards the word's PoS unchanged.
+                if after(g, u.rule, ANY).is_some_and(|p| p & goal != 0) {
+                    outermost.insert(i);
+                }
+            }
+            if outermost.is_empty() {
+                continue;
+            }
+            let exit = NonHeadExit { outermost, allowed };
+            if !exits.contains(&exit) {
+                exits.push(exit);
+            }
+        }
+    }
+    exits
 }
 
 impl SuffixOrder {
@@ -262,4 +352,75 @@ fn next_suffixes(g: &Grammar, uses: &[Use], site: Site, pos: u64) -> HashSet<usi
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::mut_shape::MutNode;
+    use crate::cache::RuleCache;
+    use pg_grammar_model::chardef::CharDefId;
+    use pg_grammar_model::model::PRuleId;
+    use pg_shape::{CdSet, NodeKind};
+    use std::sync::Arc;
+
+    fn seg_node(g: &pg_grammar_model::model::Grammar, ch: &str) -> MutNode {
+        let table = &g.char_tables[0];
+        let (id, cd) = table
+            .iter()
+            .find(|(_, cd)| cd.representations().first().map(String::as_str) == Some(ch))
+            .unwrap();
+        MutNode {
+            kind: NodeKind::Segment,
+            char_def: id.0,
+            from_input: true,
+            cd_set: CdSet::Unrestricted,
+            lanes: cd.feature_lanes().to_vec(),
+            explicit_full: Vec::new(),
+            generated_full: Vec::new(),
+            unresolved_variables: Vec::new(),
+            optional: false,
+            iterative: false,
+            deleted: false,
+            dirty: false,
+            input_key: None,
+            replaced_key: None,
+            restored_by: 0,
+            pinned: false,
+        }
+    }
+
+    fn leak_grammar(inflect: bool, derive: bool) -> Arc<pg_grammar_model::model::Grammar> {
+        let xml = format!(
+            r#"<HermitCrabInput><Language><Name>Leak</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>Main</Name><SegmentDefinitions><SegmentDefinition id="ck"><Representations><Representation>k</Representation></Representations></SegmentDefinition><SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations></SegmentDefinition><SegmentDefinition id="cx"><Representations><Representation>x</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass></NaturalClasses><PhonologicalRuleDefinitions><PhonologicalRule id="p0" multipleApplicationOrder="leftToRightIterative"><Name>p0</Name><PhoneticInput><PhoneticSequence><Segment segment="ca"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="ci"/></PhoneticSequence></PhoneticOutput><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="cx"/></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule><PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative"><Name>p1</Name><PhoneticInput><PhoneticSequence><Segment segment="cx"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence/></PhoneticOutput><Environment/></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions><Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="md c" phonologicalRules="p0 p1"><Name>S0</Name><MorphologicalRuleDefinitions><MorphologicalRule id="md" requiredPartsOfSpeech="n" outputPartOfSpeech="n" partial="false" multipleApplication="1"><Name>md</Name><MorphologicalSubrules><MorphologicalSubrule id="mds"><MorphologicalInput><PhoneticSequence id="mdb"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="mdb"/><InsertSegments><PhoneticShape>x</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>md</MorphemeId></MorphologicalRule><MorphologicalRule id="mnf" requiredPartsOfSpeech="n" outputPartOfSpeech="n" partial="false" multipleApplication="1"><Name>mnf</Name><MorphologicalSubrules><MorphologicalSubrule id="mnfs"><MorphologicalInput><PhoneticSequence id="mnfb"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="mnfb"/><InsertSegments><PhoneticShape>k</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>mnf</MorphemeId></MorphologicalRule><CompoundingRule id="c" headPartsOfSpeech="n" nonHeadPartsOfSpeech="n" outputPartOfSpeech="n" inflectBeforeCompounding="{inflect}" deriveBeforeCompounding="{derive}"><Name>c</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="ch"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="cn"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="cn"/><CopyFromInput index="ch"/></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule></MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech="n" final="false"><Name>TNF</Name><Slot morphologicalRules="mnf" optional="true"><Name>0</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries><LexicalEntry id="eak" partOfSpeech="n" partial="false"><Allomorphs><Allomorph id="aak"><PhoneticShape>ak</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ak</MorphemeId></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#
+        );
+        Arc::new(pg_grammar::load(&xml).unwrap())
+    }
+
+    #[test]
+    fn deletion_tail_nonhead_exit_caps_order_inside_against_leaks() {
+        let find_x = |g: &pg_grammar_model::model::Grammar| -> u32 {
+            g.char_tables[0]
+                .iter()
+                .find(|(_, cd)| cd.representations().first().map(String::as_str) == Some("x"))
+                .map(|(CharDefId(id), _)| id)
+                .unwrap()
+        };
+        let check_fits = |inflect: bool, derive: bool| -> (bool, bool) {
+            let g = leak_grammar(inflect, derive);
+            let cache = RuleCache::build(&g);
+            let tail = cache.prule_rewrite(PRuleId(1)).subrules[0]
+                .tail
+                .as_ref()
+                .expect("tail installed");
+            // Trailing `a` stops the end-of-word state, so gap 1 before `k` is reachable only via `anywhere`.
+            let nodes = vec![seg_node(&g, "i"), seg_node(&g, "k"), seg_node(&g, "a")];
+            let fits = tail.fits(&g.char_tables[0], &nodes);
+            let x = find_x(&g);
+            (fits[1].contains(x), fits[2].contains(x))
+        };
+        assert_eq!(check_fits(false, false), (false, false));
+        assert_eq!(check_fits(true, false), (false, false));
+        assert_eq!(check_fits(false, true), (true, true));
+        assert_eq!(check_fits(true, true), (true, true));
+    }
 }
