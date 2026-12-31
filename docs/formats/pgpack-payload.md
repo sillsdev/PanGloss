@@ -2,7 +2,7 @@
 
 The container (magic, section directory, gzip flag, digest) is version 2 and is documented in `pg-pack` (`rust/crates/pg-pack/src/format/v2.rs`). This page covers what the `RUNT` and `META` sections hold, after gunzipping.
 
-The manifest's `requiredRuntimeFeatures.payloadFormatVersion` names the payload format. It is not the container version.
+The manifest's `required_runtime_features.payload_format_version` names the payload format. It is not the container version.
 
 | Format | `RUNT` | `META` |
 |---|---|---|
@@ -27,4 +27,4 @@ META  "PGGR" | version u32 LE (= 2) | JSON with references
 
 Expanding the references gives back the format 1 bytes exactly, so `grammarId`, the semantic hash, the writing-system digest and every id a host sees are the same in both formats. A table index never leaves the loader.
 
-The section byte limits (`PackLimits`) apply to the stored section and again to its expanded JSON.
+The section byte limits (`PackLimits`) apply to the stored section and again to its expanded JSON. The total unpacked limit (`max_total_unpacked_bytes`) also counts the bytes expansion adds.

@@ -124,11 +124,11 @@ fn signature_state_is_independent_of_runtime_feature_compatibility() {
 }
 
 #[test]
-fn provided_runtime_features_declares_this_containers_own_version() {
+fn provided_runtime_features_declares_the_written_payload_format() {
     let provided = provided_runtime_features();
     assert!(provided
         .payload_format_versions
-        .contains(&pg_pack::CONTAINER_VERSION));
+        .contains(&pg_service::RUNTIME_PAYLOAD_FORMAT_VERSION));
     assert!(provided
         .runtime_operations
         .contains(&OP_REDUPLICATION_PEEL.to_string()));

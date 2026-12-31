@@ -137,7 +137,13 @@ pub(crate) fn expand_runtime(
         None => return Err(truncated()),
     }
     let (count, rest) = rest.split_first_chunk::<4>().ok_or_else(truncated)?;
-    let len = usize::try_from(u32::from_le_bytes(*count))
+    let count = u32::from_le_bytes(*count);
+    if usize::try_from(count).map_or(true, |count| count > MAX_GUIDS) {
+        return Err(PackPayloadError::DecodeRuntime(format!(
+            "GUID table holds {count} entries, more than {MAX_GUIDS}"
+        )));
+    }
+    let len = usize::try_from(count)
         .ok()
         .and_then(|count| count.checked_mul(GUID_LEN))
         .filter(|&len| len <= rest.len())
@@ -177,7 +183,18 @@ pub(crate) fn expand_metadata<'a>(
 fn expand(body: &[u8], table: &GuidTable<'_>, max_bytes: u64) -> Result<Vec<u8>, String> {
     let max = usize::try_from(max_bytes).unwrap_or(usize::MAX);
     let over = || format!("expanded payload exceeds {max_bytes} bytes");
-    let refs = body.iter().filter(|&&b| b == MARK).count();
+    let mut refs = 0usize;
+    let mut at = 0;
+    while at < body.len() {
+        if body[at] != MARK {
+            at += 1;
+        } else if at + REF_LEN <= body.len() {
+            refs += 1;
+            at += REF_LEN;
+        } else {
+            return Err("truncated GUID reference".to_string());
+        }
+    }
     let len = refs
         .checked_mul(GUID_TEXT_LEN - REF_LEN)
         .and_then(|grown| grown.checked_add(body.len()))
@@ -272,5 +289,36 @@ mod tests {
             expand_runtime(&future, u64::MAX),
             Err(PackPayloadError::UnsupportedRuntimeFormat { found: 3 })
         ));
+    }
+
+    #[test]
+    fn a_mark_byte_inside_an_index_is_not_counted_as_a_reference() {
+        let guid = |n: usize| format!("00000000-0000-0000-0000-{n:012x}");
+        for slot in [1, 16513] {
+            let distinct: String = (0..=slot).map(guid).collect();
+            let meta = format!(r#""{}""#, guid(slot));
+            let (runtime2, meta2) =
+                intern_pack_guids(distinct.as_bytes(), meta.as_bytes()).unwrap();
+            let (_, table) = expand_runtime(&runtime2, u64::MAX).unwrap();
+
+            let exact = meta.len() as u64;
+            let expanded = expand_metadata(&meta2, table.as_ref(), exact).unwrap();
+            assert_eq!(expanded, meta.as_bytes(), "slot {slot}");
+            assert!(expand_metadata(&meta2, table.as_ref(), exact - 1).is_err());
+        }
+    }
+
+    #[test]
+    fn a_table_larger_than_a_reference_can_index_is_refused() {
+        let count = MAX_GUIDS + 1;
+        let mut runtime = TABLE_MAGIC.to_vec();
+        runtime.extend_from_slice(&VERSION.to_le_bytes());
+        runtime.extend_from_slice(&u32::try_from(count).unwrap().to_le_bytes());
+        runtime.resize(runtime.len() + count * GUID_LEN, 0);
+        let Err(PackPayloadError::DecodeRuntime(detail)) = expand_runtime(&runtime, u64::MAX)
+        else {
+            panic!("an oversized GUID table must be refused");
+        };
+        assert!(detail.contains("GUID table holds"), "{detail}");
     }
 }

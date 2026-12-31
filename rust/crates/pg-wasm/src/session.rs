@@ -191,7 +191,25 @@ impl PanGlossSessionBuilder {
             read.total_unpacked_bytes,
             max_session_unpacked,
         )?;
-        let bundle = pg_service::decode_pack_bundle(&read, &limits).map_err(payload_error)?;
+        let bundle = pg_service::decode_pack_bundle(&read, &limits).map_err(|e| match e {
+            pg_service::PackPayloadError::TotalUnpackedExceedsLimit { declared, .. }
+                if session_tighter =>
+            {
+                limit_error(
+                    "addPack: unpacked",
+                    // `charge_unpacked` above already counted this pack's stored sections.
+                    self.unpacked_bytes
+                        .saturating_add(declared - read.total_unpacked_bytes),
+                    max_session_unpacked,
+                )
+            }
+            other => payload_error(other),
+        })?;
+        self.charge_unpacked(
+            "addPack: unpacked",
+            bundle.total_unpacked_bytes - read.total_unpacked_bytes,
+            max_session_unpacked,
+        )?;
         self.pending.push(Pending::Pack {
             bundle: Box::new(bundle),
             language: language_override,
@@ -595,5 +613,49 @@ mod tests {
             .expect("compressed pack must be refused against unpacked session budget");
         assert_eq!(err.code, "session_limit_exceeded");
         assert_eq!(err.details["limit"], serde_json::json!(budget));
+    }
+
+    /// `screen.pgpack` as payload format 2, with `META` text that one GUID repeats.
+    fn guid_heavy_pack() -> Vec<u8> {
+        const GUID: &str = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+        let limits = pg_pack::PackLimits::untrusted_wasm();
+        let read = pg_pack::read_pack_with_limits(&fixture("screen.pgpack"), limits).unwrap();
+        let mut meta: serde_json::Value =
+            serde_json::from_slice(read.meta_payload.as_deref().unwrap()).unwrap();
+        meta["senseGlosses"] = serde_json::json!({ "s": GUID.repeat(100) });
+        let meta = serde_json::to_vec(&meta).unwrap();
+        let (runt, meta) = pg_service::intern_pack_guids(&read.runtime_payload, &meta).unwrap();
+
+        let mut manifest = read.manifest.clone();
+        manifest.required_runtime_features.payload_format_version =
+            pg_service::RUNTIME_PAYLOAD_FORMAT_VERSION;
+        manifest.package_fingerprint =
+            pg_pack::fingerprint_v2_hex(&runt, b"", Some(&meta), None, None);
+        let sections = pg_pack::PackV2Sections {
+            meta_payload: Some(&meta),
+            ..pg_pack::PackV2Sections::minimal(&runt, b"")
+        };
+        pg_pack::write_pack_v2(&manifest, &sections).unwrap()
+    }
+
+    #[test]
+    fn session_unpacked_limit_counts_guid_expansion() {
+        let pack = guid_heavy_pack();
+        let limits = pg_pack::PackLimits::untrusted_wasm();
+        let stored = pg_pack::read_pack_with_limits(&pack, limits)
+            .unwrap()
+            .total_unpacked_bytes;
+        let session = PanGlossSessionBuilder::new()
+            .pack_with_budget(&pack, Some("aa".into()), limits, u64::MAX)
+            .unwrap();
+        let expanded = session.unpacked_bytes;
+        assert!(expanded > stored);
+
+        let err = PanGlossSessionBuilder::new()
+            .pack_with_budget(&pack, Some("aa".into()), limits, expanded - 1)
+            .err()
+            .expect("expanded bytes must count against the session budget");
+        assert_eq!(err.code, "session_limit_exceeded");
+        assert_eq!(err.details["got"], serde_json::json!(expanded));
     }
 }
