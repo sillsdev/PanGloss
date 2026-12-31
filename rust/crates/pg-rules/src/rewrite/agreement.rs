@@ -278,6 +278,14 @@ pub(super) fn apply_variable_bindings(
             if present && node.lanes[occ.feature] == mask {
                 node.generated_full.push(occ.feature as u32);
             }
+        } else if pass.is_synthesis() {
+            // An unbound output variable leaves the feature open instead of keeping the input value.
+            node.lanes[occ.feature] = full_mask(g, occ.feature);
+            node.generated_full.retain(|&f| f as usize != occ.feature);
+            let f = occ.feature as u32;
+            if !node.unresolved_variables.contains(&f) {
+                node.unresolved_variables.push(f);
+            }
         }
     }
 }
