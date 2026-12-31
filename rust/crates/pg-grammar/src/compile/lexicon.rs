@@ -408,7 +408,10 @@ fn lex_entry_form_eligibility<'a>(
         .collect()
 }
 
-fn lex_entry_form_reason(allo: &Allomorph, clitic: bool) -> Option<pg_snapshot::LoadReasonCode> {
+pub(super) fn lex_entry_form_reason(
+    allo: &Allomorph,
+    clitic: bool,
+) -> Option<pg_snapshot::LoadReasonCode> {
     if allo.is_abstract {
         return Some(pg_snapshot::LoadReasonCode::Abstract);
     }
@@ -865,7 +868,7 @@ fn build_variant_affix_rule(
     )
 }
 
-fn get_infl_types<'a>(
+pub(super) fn get_infl_types<'a>(
     variant_entry_types: &[String],
     infl_type_by_guid: &HashMap<&str, &'a LexEntryInflType>,
 ) -> Vec<Option<&'a LexEntryInflType>> {

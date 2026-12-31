@@ -1,19 +1,24 @@
 //! HC XML (`HermitCrabInput.dtd`) for a snapshot, laid out as `HCLoader.cs` builds the grammar; what XML cannot carry is a named refusal.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use pg_snapshot::{PhonologicalRule, Snapshot};
+use pg_snapshot::{LexEntryInflType, Snapshot};
 
+mod adhoc;
 mod affix_rules;
+mod circumfix;
 mod entries;
 mod ids;
+mod lexicon;
+mod metathesis;
 mod phonology;
 pub(super) mod refusal;
 mod strata;
 mod templates;
 mod text;
 
+use super::msa_merge::MsaMerge;
 use ids::FeatureIds;
 use refusal::{HcXmlExportError, HcXmlRefusal};
 use text::esc;
@@ -55,6 +60,15 @@ struct Exporter<'a> {
     ms: FeatureIds,
     ph: FeatureIds,
     seq: usize,
+    used_ids: HashSet<String>,
+    /// MSA guid to the XML ids of every morpheme written from it.
+    morpheme_ids: HashMap<String, Vec<String>>,
+    /// Allomorph guid to the XML ids of every allomorph written from it.
+    allomorph_ids: HashMap<String, Vec<String>>,
+    /// Guids of circumfix halves, which `HCLoader` registers no allomorph under.
+    circumfix_halves: HashSet<String>,
+    /// Template slot guid to the irregular-inflection types that fill it.
+    slot_infl_types: HashMap<&'a str, Vec<&'a LexEntryInflType>>,
 }
 
 impl<'a> Exporter<'a> {
@@ -83,6 +97,11 @@ impl<'a> Exporter<'a> {
             ms: FeatureIds::default(),
             ph: FeatureIds::default(),
             seq: 0,
+            used_ids: HashSet::new(),
+            morpheme_ids: HashMap::new(),
+            allomorph_ids: HashMap::new(),
+            circumfix_halves: HashSet::new(),
+            slot_infl_types: HashMap::new(),
         }
     }
 
@@ -98,8 +117,27 @@ impl<'a> Exporter<'a> {
         self.seq
     }
 
+    /// `base`, or `base` with the first free number appended.
+    fn unique_id(&mut self, base: String) -> String {
+        let mut id = base.clone();
+        let mut n = 1;
+        while !self.used_ids.insert(id.clone()) {
+            n += 1;
+            id = format!("{base}_{n}");
+        }
+        id
+    }
+
     fn run(&mut self) -> String {
         self.check_settings();
+        let merge = match MsaMerge::new(self.s) {
+            Ok(merge) => merge,
+            Err(e) => {
+                self.refuse("msa_merge_unsupported", e.to_string());
+                return String::new();
+            }
+        };
+        self.fill_slot_infl_types();
         let mut out = String::new();
         out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<HermitCrabInput>\n<Language>\n");
         let _ = writeln!(out, "<Name>{}</Name>", esc(&self.s.project.name));
@@ -117,8 +155,10 @@ impl<'a> Exporter<'a> {
         out.push_str(&classes);
         let (rules_xml, rule_ids) = self.phonological_rules();
         out.push_str(&rules_xml);
-        let strata = self.strata(&rule_ids);
+        let strata = self.strata(&rule_ids, &merge);
         out.push_str(&strata);
+        let co_occurrence = self.co_occurrence_rules(&merge);
+        out.push_str(&co_occurrence);
         out.push_str("</Language>\n</HermitCrabInput>\n");
         out
     }
@@ -170,49 +210,9 @@ impl<'a> Exporter<'a> {
                 "compound rules",
             ),
             (
-                !m.adhoc_prohibitions.is_empty()
-                    || m.adhoc_prohibition_groups
-                        .as_ref()
-                        .is_some_and(|g| !g.is_empty()),
-                "adhoc_prohibitions_unsupported",
-                "ad hoc prohibitions",
-            ),
-            (
-                !m.lex_entry_infl_types.is_empty(),
-                "infl_types_unsupported",
-                "irregular inflection types",
-            ),
-            (
-                self.s
-                    .lexicon
-                    .msa_equality
-                    .as_ref()
-                    .is_some_and(|e| !e.is_empty()),
-                "msa_equality_unsupported",
-                "explicit MSA equality",
-            ),
-            (
-                self.s
-                    .phonology
-                    .rules
-                    .iter()
-                    .any(|r| matches!(r, PhonologicalRule::Metathesis(_))),
-                "metathesis_unsupported",
-                "metathesis rules",
-            ),
-            (
                 !self.s.phonology.feature_constraints.is_empty(),
                 "feature_constraints_unsupported",
                 "phonological feature constraints (alpha variables)",
-            ),
-            (
-                self.s
-                    .lexicon
-                    .entries
-                    .iter()
-                    .any(|e| !e.entry_refs.is_empty()),
-                "entry_refs_unsupported",
-                "variant or complex-form entry references",
             ),
         ];
         let states_member_features = m.compound_rules.iter().any(|r| {

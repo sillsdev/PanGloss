@@ -9,6 +9,15 @@ use super::Exporter;
 use crate::compile::snapshot_text::{best_ws, format_form, ws_forms};
 use crate::nfd::nfd;
 
+/// Where one stem entry's parts come from; a variant takes its forms from `owner` and its analysis from `main`.
+#[derive(Clone, Copy)]
+pub(super) struct StemSource<'a> {
+    pub(super) owner: &'a LexEntry,
+    pub(super) main: &'a LexEntry,
+    pub(super) msa: &'a Msa,
+    pub(super) infl_type: Option<&'a LexEntryInflType>,
+}
+
 impl<'a> Exporter<'a> {
     pub(super) fn allomorph_environments(
         &mut self,
@@ -132,10 +141,15 @@ impl<'a> Exporter<'a> {
 
     pub(super) fn stem_entry(
         &mut self,
-        entry: &LexEntry,
-        msa: &Msa,
+        source: StemSource<'a>,
         stem_allos: &[&Allomorph],
     ) -> Option<String> {
+        let StemSource {
+            owner,
+            main,
+            msa,
+            infl_type,
+        } = source;
         let Msa::Stem {
             guid,
             part_of_speech,
@@ -162,8 +176,22 @@ impl<'a> Exporter<'a> {
             return None;
         };
         let pos_attr = self.pos_list(&[pos.as_str()], false, &what);
-        let rule_features = self.mpr_list(exception_features, &what);
-        let head = self.msa_features(features, "AssignedHeadFeatures", &what);
+        let mut rule_features = self.mpr_list(exception_features, &what);
+        let mut features = features.clone();
+        if let Some(t) = infl_type {
+            let id = self.mpr_list(std::slice::from_ref(&t.guid), &what);
+            if !rule_features.is_empty() {
+                rule_features.push(' ');
+            }
+            rule_features.push_str(&id);
+            if let Some(extra) = t.inflection_features.as_ref() {
+                if !extra.values.is_empty() {
+                    let base = features.get_or_insert_with(Default::default);
+                    base.values.extend(extra.values.iter().cloned());
+                }
+            }
+        }
+        let head = self.msa_features(&features, "AssignedHeadFeatures", &what);
         let mut allos = String::new();
         for allo in stem_allos {
             let awhat = format!("allomorph {:?}", allo.guid);
@@ -180,25 +208,47 @@ impl<'a> Exporter<'a> {
             let bound = matches!(allo.morph_type, MorphType::BoundRoot | MorphType::BoundStem);
             let envs =
                 self.allomorph_environments(&allo.environments, "RequiredEnvironments", &awhat);
+            let id = self.unique_id(xml_id("al", &format!("{}_{guid}", allo.guid)));
             let _ = write!(
                 allos,
-                "<Allomorph id=\"{}\"{}><PhoneticShape>{}</PhoneticShape>{envs}</Allomorph>",
-                xml_id("al", &format!("{}_{guid}", allo.guid)),
+                "<Allomorph id=\"{id}\"{}><PhoneticShape>{}</PhoneticShape>{envs}</Allomorph>",
                 if bound { " isBound=\"true\"" } else { "" },
                 esc(&text)
             );
+            self.allomorph_ids
+                .entry(allo.guid.clone())
+                .or_default()
+                .push(id);
         }
-        let mut attrs = format!(
-            " id=\"{}\" partOfSpeech=\"{pos_attr}\"",
-            xml_id("le", &format!("{}_{guid}", entry.guid))
-        );
+        if allos.is_empty() {
+            return None;
+        }
+        let entry_id = self.unique_id(xml_id("le", &format!("{}_{guid}", owner.guid)));
+        self.morpheme_ids
+            .entry(guid.clone())
+            .or_default()
+            .push(entry_id.clone());
+        let mut attrs = format!(" id=\"{entry_id}\" partOfSpeech=\"{pos_attr}\"");
         if !rule_features.is_empty() {
             let _ = write!(attrs, " ruleFeatures=\"{rule_features}\"");
         }
-        let gloss = self
-            .gloss_of(entry, guid)
-            .map(|g| format!("<Gloss>{}</Gloss>", esc(&g)))
-            .unwrap_or_default();
+        let mut gloss = self.gloss_of(main, guid).unwrap_or_default();
+        if let Some(t) = infl_type {
+            // `***` is LCM's unset gloss affix.
+            let part = |s: &str| {
+                if s == "***" {
+                    String::new()
+                } else {
+                    s.to_string()
+                }
+            };
+            gloss = part(&t.gloss_prepend) + &gloss + &part(&t.gloss_append);
+        }
+        let gloss = if gloss.is_empty() {
+            String::new()
+        } else {
+            format!("<Gloss>{}</Gloss>", esc(&gloss))
+        };
         Some(format!(
             "<LexicalEntry{attrs}><Allomorphs>{allos}</Allomorphs>{head}<MorphemeId>{}</MorphemeId>{gloss}</LexicalEntry>\n",
             esc(guid)

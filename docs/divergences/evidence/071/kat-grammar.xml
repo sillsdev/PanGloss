@@ -11,6 +11,7 @@
 </HeadFeatures>
 <MorphologicalPhonologicalRuleFeatures>
 <MorphologicalPhonologicalRuleFeature id="mpr_00000000-0000-0000-0000-000000000020">Latinate</MorphologicalPhonologicalRuleFeature>
+<MorphologicalPhonologicalRuleFeatureGroup matchType="all" features="mpr_00000000-0000-0000-0000-000000000020"><Name>exceptionFeatures</Name></MorphologicalPhonologicalRuleFeatureGroup>
 </MorphologicalPhonologicalRuleFeatures>
 <CharacterDefinitionTable id="table">
 <Name>Main</Name>

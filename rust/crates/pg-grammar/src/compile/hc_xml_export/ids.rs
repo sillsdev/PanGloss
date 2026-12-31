@@ -151,23 +151,48 @@ impl<'a> Exporter<'a> {
         out
     }
 
+    /// Exception features and irregular inflection types, each in the group `HCLoader` matches them by.
     pub(super) fn mpr_features(&mut self) -> String {
-        let features = &self.s.morphology.exception_features;
+        let m = &self.s.morphology;
+        let exception: Vec<(&'a str, &'a str)> = m
+            .exception_features
+            .iter()
+            .map(|f| (f.guid.as_str(), f.name.as_str()))
+            .collect();
+        let infl_types: Vec<(&'a str, &'a str)> = m
+            .lex_entry_infl_types
+            .iter()
+            .map(|t| (t.guid.as_str(), t.name.as_str()))
+            .collect();
+        let mut features = String::new();
+        let mut groups = String::new();
+        for (group, members) in [
+            ("exceptionFeatures", exception),
+            ("lexEntryInflTypes", infl_types),
+        ] {
+            let mut ids = Vec::new();
+            for (guid, name) in members {
+                let id = xml_id("mpr", guid);
+                let _ = writeln!(
+                    features,
+                    "<MorphologicalPhonologicalRuleFeature id=\"{id}\">{}</MorphologicalPhonologicalRuleFeature>",
+                    esc(name)
+                );
+                self.mpr_ids.insert(guid, id.clone());
+                ids.push(id);
+            }
+            if !ids.is_empty() {
+                let _ = writeln!(
+                    groups,
+                    "<MorphologicalPhonologicalRuleFeatureGroup matchType=\"all\" features=\"{}\"><Name>{group}</Name></MorphologicalPhonologicalRuleFeatureGroup>",
+                    ids.join(" ")
+                );
+            }
+        }
         if features.is_empty() {
             return String::new();
         }
-        let mut out = String::from("<MorphologicalPhonologicalRuleFeatures>\n");
-        for f in features {
-            let id = xml_id("mpr", &f.guid);
-            let _ = writeln!(
-                out,
-                "<MorphologicalPhonologicalRuleFeature id=\"{id}\">{}</MorphologicalPhonologicalRuleFeature>",
-                esc(&f.name)
-            );
-            self.mpr_ids.insert(f.guid.as_str(), id);
-        }
-        out.push_str("</MorphologicalPhonologicalRuleFeatures>\n");
-        out
+        format!("<MorphologicalPhonologicalRuleFeatures>\n{features}{groups}</MorphologicalPhonologicalRuleFeatures>\n")
     }
 
     pub(super) fn mpr_list(&mut self, guids: &[String], what: &str) -> String {
