@@ -4,11 +4,71 @@ use std::collections::HashSet;
 
 use unicode_normalization::UnicodeNormalization;
 
+use super::root_ngram::RootNgramRun;
 use super::Search;
-use crate::candidates::{Candidate, Kind};
+use crate::candidates::{Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table;
+use crate::StopReason;
 
 impl<'a> Search<'a> {
+    /// Runs uncosted edit-2 via the ball filter when available, or structured d=2 then root n-gram then `Tier2` when ball-limited.
+    pub(super) fn run_uncosted_edit2(
+        &mut self,
+        word: &str,
+        alphabet: &Alphabet,
+        edit1: &[String],
+        seen: &mut HashSet<String>,
+        as_edit2: impl Fn(String) -> Candidate,
+    ) {
+        self.ball_screen(word, alphabet, 2, self.edit2_ball_limit());
+        if let Some(filter) = self.ball.take() {
+            self.run_ball_edit2(&filter, seen);
+            return;
+        }
+        if self.stop.is_some() {
+            return;
+        }
+        if self.ball_limited {
+            if !self.run_structured_d2(word, alphabet, seen, None, true) {
+                return;
+            }
+            let locale = super::casing_locale(self.bounds.text_policy(), self.language.as_deref());
+            let rn = self.maybe_run_root_ngram_deferred(
+                (word, locale, seen),
+                self.requested_max_edits,
+                None,
+                true,
+            );
+            if rn.stopped || rn.filled {
+                self.finish_deferred_root_ngram(rn, false);
+                return;
+            }
+            let exhausted = self.run_tier(
+                Tier2::new(edit1, alphabet, std::mem::take(seen)).map(as_edit2),
+                false,
+            );
+            self.finish_deferred_root_ngram(
+                rn,
+                exhausted && self.stop.is_none() && !self.more_after_full,
+            );
+        } else {
+            self.run_tier(
+                Tier2::new(edit1, alphabet, std::mem::take(seen)).map(as_edit2),
+                false,
+            );
+        }
+    }
+
+    /// Emits `root_ngram_capped` when a deferred root n-gram run was capped and the following edit-2 tier did not finish exhaustively.
+    pub(super) fn finish_deferred_root_ngram(&mut self, run: RootNgramRun, tier2_complete: bool) {
+        if run.capped && !tier2_complete {
+            self.note("root_ngram_capped".to_string());
+            if self.pool_cut.is_none() && !self.more_after_full {
+                self.pool_cut = Some(StopReason::WorkLimit);
+            }
+        }
+    }
+
     /// Verifies uncosted edit-2 ball survivors in deterministic prior-first NFD order without enumerating `Tier2`.
     pub(super) fn run_ball_edit2(
         &mut self,

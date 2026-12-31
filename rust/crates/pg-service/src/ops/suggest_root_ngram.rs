@@ -672,6 +672,14 @@ pub(crate) fn overlay_of(
         .overlay_root_ngrams_of(slot_idx, slot, base, locale)
 }
 
+/// Summary of a root n-gram pass so callers running later edit-2 tiers can defer `root_ngram_capped`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct RootNgramRun {
+    pub(super) capped: bool,
+    pub(super) stopped: bool,
+    pub(super) filled: bool,
+}
+
 impl Search<'_> {
     /// Runs the bounded root n-gram fallback when screening capped exhaustive edit-2 before filling `max`.
     pub(super) fn maybe_run_root_ngram(
@@ -683,6 +691,69 @@ impl Search<'_> {
         if requested_max_edits < 2 || self.found.len() >= self.max || self.stop_now() {
             return;
         }
+        let gen = self.generate_root_ngram(word, locale, seen, requested_max_edits);
+        if gen.capped {
+            self.note("root_ngram_capped".to_string());
+            if self.pool_cut.is_none() {
+                self.pool_cut = Some(StopReason::WorkLimit);
+            }
+        }
+        if gen.stopped {
+            self.latch_root_ngram_stop();
+            return;
+        }
+        if gen.candidates.is_empty() {
+            return;
+        }
+        self.verify_root_ngram_candidates(word, locale, costing, &gen.candidates, false, None);
+    }
+
+    /// Runs the bounded root n-gram fallback before a later edit-2 tier, recording verified words in `seen` and deferring `root_ngram_capped`.
+    pub(super) fn maybe_run_root_ngram_deferred(
+        &mut self,
+        (word, locale, seen): (&str, Option<&str>, &mut HashSet<String>),
+        requested_max_edits: u64,
+        costing: Option<&Costing>,
+        later_tiers: bool,
+    ) -> RootNgramRun {
+        if requested_max_edits < 2 || self.found.len() >= self.max || self.stop_now() {
+            return RootNgramRun::default();
+        }
+        let gen = self.generate_root_ngram(word, locale, seen, requested_max_edits);
+        if gen.stopped {
+            self.latch_root_ngram_stop();
+            return RootNgramRun {
+                capped: gen.capped,
+                stopped: true,
+                filled: false,
+            };
+        }
+        if gen.candidates.is_empty() {
+            return RootNgramRun {
+                capped: gen.capped,
+                stopped: false,
+                filled: false,
+            };
+        }
+        let mut run = self.verify_root_ngram_candidates(
+            word,
+            locale,
+            costing,
+            &gen.candidates,
+            later_tiers,
+            Some(seen),
+        );
+        run.capped = gen.capped;
+        run
+    }
+
+    fn generate_root_ngram(
+        &self,
+        word: &str,
+        locale: Option<&str>,
+        seen: &HashSet<String>,
+        requested_max_edits: u64,
+    ) -> GenerateResult {
         let max_edits = usize::try_from(requested_max_edits).unwrap_or(2);
         let index = index_of(self.session, self.slot_idx, locale);
         let overlay = overlay_of(self.session, self.slot_idx, index, locale);
@@ -691,7 +762,7 @@ impl Search<'_> {
         let timeout = self.timeout;
         let work_reached = self.work.is_some_and(|w| self.tried >= w);
         let stop = || work_reached || bounds.is_cancelled() || started.elapsed() >= timeout;
-        let gen = index.generate_candidates(
+        index.generate_candidates(
             overlay.as_deref(),
             word,
             locale,
@@ -699,33 +770,36 @@ impl Search<'_> {
             seen,
             MAX_FALLBACK_CANDIDATES,
             &stop,
-        );
-        if gen.capped {
-            self.note("root_ngram_capped".to_string());
-            if self.pool_cut.is_none() {
-                self.pool_cut = Some(StopReason::WorkLimit);
-            }
-        }
-        if gen.stopped {
-            if self.bounds.is_cancelled() {
-                self.stop = Some(StopReason::Cancelled);
-            } else if self.remaining().is_zero() {
-                self.stop = Some(StopReason::Deadline);
-            } else {
-                self.stop = Some(StopReason::WorkLimit);
-            }
-            return;
-        }
-        if gen.candidates.is_empty() {
-            return;
-        }
+        )
+    }
 
+    fn latch_root_ngram_stop(&mut self) {
+        if self.bounds.is_cancelled() {
+            self.stop = Some(StopReason::Cancelled);
+        } else if self.remaining().is_zero() {
+            self.stop = Some(StopReason::Deadline);
+        } else {
+            self.stop = Some(StopReason::WorkLimit);
+        }
+    }
+
+    fn verify_root_ngram_candidates(
+        &mut self,
+        word: &str,
+        locale: Option<&str>,
+        costing: Option<&Costing>,
+        candidates: &[(String, SuggestionKind, u8)],
+        later_tiers: bool,
+        mut seen: Option<&mut HashSet<String>>,
+    ) -> RootNgramRun {
+        let mut run = RootNgramRun::default();
         let mut held_nfc: HashSet<String> = self.found.iter().map(|s| s.word.clone()).collect();
         let mut cost_rows: [Vec<u64>; 3] = Default::default();
         let prev_stage = self.stage_now;
         self.stage_now = 2;
-        for (idx, (cand_word, kind, edits)) in gen.candidates.iter().enumerate() {
+        for (idx, (cand_word, kind, edits)) in candidates.iter().enumerate() {
             if self.stop_now() {
+                run.stopped = true;
                 break;
             }
             let cand_nfc: String = cand_word.nfc().collect();
@@ -756,9 +830,14 @@ impl Search<'_> {
                 cost: edit_cost,
             };
             let Some(accepted) = self.verify(&cand, *kind, cand.cost) else {
+                run.stopped = true;
                 break;
             };
             self.tried += 1;
+            // Record only candidates actually sent to verify, never skipped by held_nfc, max_cost, or stop_now.
+            if let Some(s) = seen.as_deref_mut() {
+                s.insert(cand_word.clone());
+            }
             let Some((word_nfc, score)) = accepted else {
                 continue;
             };
@@ -783,13 +862,15 @@ impl Search<'_> {
             }
             self.publish();
             if self.may_stop(self.stage_now) {
-                if idx + 1 < gen.candidates.len() {
+                if later_tiers || idx + 1 < candidates.len() {
                     self.more_after_full = true;
                 }
+                run.filled = true;
                 break;
             }
         }
         self.stage_now = prev_stage;
+        run
     }
 }
 

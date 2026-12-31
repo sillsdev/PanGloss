@@ -1588,3 +1588,42 @@ fn ball_edit2_normalizes_survivor_to_nfc_for_surface_prior_hint() {
     assert_eq!(verified, 1);
     assert_eq!(words, ["k\u{e9}m"]);
 }
+
+#[test]
+fn edit2_ball_limit_is_quarter_remaining_and_max_when_unbounded() {
+    let session = multi_root();
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty();
+    let screening = Screening {
+        stage: None,
+        state: ScreenState::Used,
+        ball: true,
+        scorer: &scorer,
+        signals: &signals,
+    };
+    let bounded = Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now(),
+        Duration::from_millis(1_000),
+        5,
+    );
+    let e2 = bounded.edit2_ball_limit();
+    assert!(e2 <= Duration::from_millis(250), "{e2:?}");
+    assert!(e2 > Duration::from_millis(100), "{e2:?}");
+
+    let unbounded = Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now(),
+        Duration::MAX,
+        5,
+    );
+    assert_eq!(unbounded.edit2_ball_limit(), Duration::MAX);
+}

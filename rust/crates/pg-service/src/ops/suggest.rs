@@ -16,7 +16,7 @@ use super::check::Verdicts;
 use super::suggest_screen::screen_state_of;
 use super::{suggest_dictionary, suggest_words};
 use crate::bounds::Bounds;
-use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
+use crate::candidates::{self, Alphabet, Candidate, Kind};
 use crate::cost_table::{self, CostTable};
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::morpheme_stats::LiveShape;
@@ -266,12 +266,21 @@ impl<'a> Search<'a> {
         self.started.checked_add(self.timeout)
     }
 
-    /// Budget for an edit-tier ball screen: half the remaining time when a deadline is active, or unbounded when no deadline is set.
+    /// Budget for an edit-1 ball screen: half the remaining time when a deadline is active, or unbounded when no deadline is set.
     pub(super) fn edit_ball_limit(&self) -> Duration {
         if self.timeout == Duration::MAX {
             Duration::MAX
         } else {
             self.remaining() / 2
+        }
+    }
+
+    /// Budget for an edit-2 ball screen: one quarter of the remaining time when a deadline is active, or unbounded when no deadline is set.
+    pub(super) fn edit2_ball_limit(&self) -> Duration {
+        if self.timeout == Duration::MAX {
+            Duration::MAX
+        } else {
+            self.remaining() / 4
         }
     }
 
@@ -302,7 +311,13 @@ impl<'a> Search<'a> {
     }
 
     /// Runs the ball screen, for at most `limit`, ahead of the edit tier that follows. A cancel or the request's own deadline latches the stop; a ball that overran only its `limit`, or cannot decide, leaves the tier on the per-candidate screen.
-    fn ball_screen(&mut self, word: &str, alphabet: &Alphabet, edits: u8, limit: Duration) {
+    pub(super) fn ball_screen(
+        &mut self,
+        word: &str,
+        alphabet: &Alphabet,
+        edits: u8,
+        limit: Duration,
+    ) {
         use crate::screen::{Ball, Undecided};
         self.ball = None;
         self.ball_limited = false;
@@ -459,7 +474,11 @@ impl<'a> Search<'a> {
     }
 
     /// One tier of candidates in order. `false` means the search is over (a stop, or `max` suggestions found).
-    fn run_tier<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
+    pub(super) fn run_tier<I: Iterator<Item = Candidate>>(
+        &mut self,
+        tier: I,
+        later_tiers: bool,
+    ) -> bool {
         self.run_tier_inner(tier, later_tiers, false, None)
     }
 
@@ -791,14 +810,13 @@ fn search_language(
             search.run_costed((&word, alphabet, &seen), (costing, max_edits), &mut |_| {
                 false
             });
-        if max_edits == 1 {
-            if let Some(fallback_seen) = seen_d2.as_ref() {
-                search.maybe_run_root_ngram(
-                    (&word, case_eval.locale, fallback_seen),
-                    requested_max_edits,
-                    Some(costing),
-                );
-            }
+        // `run_costed` returns `Some` only on `max_edits == 1`; `max_edits >= 2` runs root n-gram before `CostedTier2`.
+        if let Some(fallback_seen) = seen_d2.as_ref() {
+            search.maybe_run_root_ngram(
+                (&word, case_eval.locale, fallback_seen),
+                requested_max_edits,
+                Some(costing),
+            );
         }
         return group(search, status);
     }
@@ -825,17 +843,7 @@ fn search_language(
         search.maybe_run_root_ngram((&word, case_eval.locale, &seen), requested_max_edits, None);
         return group(search, status);
     }
-    search.ball_screen(&word, alphabet, 2, search.edit_ball_limit());
-    if let Some(filter) = search.ball.take() {
-        search.run_ball_edit2(&filter, &seen);
-    } else if search.stop.is_none() {
-        // Run structured d=2 ahead of Tier2 only when ball_screen(2) hit a cap or time slice, keeping uncosted parity tests exact.
-        if search.ball_limited && !search.run_structured_d2(&word, alphabet, &mut seen, None, true)
-        {
-            return group(search, status);
-        }
-        search.run_tier(Tier2::new(&edit1, alphabet, seen).map(as_edit(2)), false);
-    }
+    search.run_uncosted_edit2(&word, alphabet, &edit1, &mut seen, as_edit(2));
     group(search, status)
 }
 

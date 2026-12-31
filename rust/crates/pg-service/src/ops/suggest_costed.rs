@@ -402,7 +402,7 @@ impl Search<'_> {
         #[cfg(test)]
         EDIT2_ENTRIES.with(|c| c.set(c.get() + 1));
 
-        self.ball_screen(word, alphabet, 2, self.edit_ball_limit());
+        self.ball_screen(word, alphabet, 2, self.edit2_ball_limit());
         if self.stop.is_some() {
             return None;
         }
@@ -419,7 +419,7 @@ impl Search<'_> {
             return None;
         }
 
-        self.run_costed_fallback_edit2(
+        let seen_d2 = self.run_costed_fallback_edit2(
             (word, alphabet, seen),
             edit1,
             costing,
@@ -427,7 +427,12 @@ impl Search<'_> {
             may_lower_edit1,
             two_cheapest,
             generation_cut,
-        )
+        );
+        if max_edits >= 2 {
+            None
+        } else {
+            seen_d2
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -455,6 +460,17 @@ impl Search<'_> {
             if !self.run_structured_d2(word, alphabet, &mut seen_d2, Some(costing), true) {
                 return Some(seen_d2);
             }
+            let locale = super::casing_locale(self.bounds.text_policy(), self.language.as_deref());
+            let rn = self.maybe_run_root_ngram_deferred(
+                (word, locale, &mut seen_d2),
+                self.requested_max_edits,
+                Some(costing),
+                true,
+            );
+            if rn.stopped || rn.filled {
+                self.finish_deferred_root_ngram(rn, false);
+                return Some(seen_d2);
+            }
             let tier2_base_made = self.made;
             let (bounds, deadline, verified) = (self.bounds, self.deadline(), self.verified);
             let mut stop = || {
@@ -473,11 +489,21 @@ impl Search<'_> {
                 self.work,
                 &mut stop,
             );
-            if tier2.peek_has_next() {
-                self.run_tier(tier2.by_ref(), false);
-            }
+            let has_next = tier2.peek_has_next();
+            let exhausted = if has_next {
+                self.run_tier(tier2.by_ref(), false)
+            } else {
+                true
+            };
             self.made = tier2_base_made + tier2.generated;
             self.note_tier2(&tier2);
+            let tier2_complete = (!has_next || exhausted)
+                && !tier2.capped
+                && !tier2.stopped
+                && !tier2.work_stopped
+                && self.stop.is_none()
+                && !self.more_after_full;
+            self.finish_deferred_root_ngram(rn, tier2_complete);
             return Some(seen_d2);
         }
 
@@ -551,11 +577,36 @@ impl Search<'_> {
             let prev_made = self.made;
             let went_on = self.run_structured_d2(word, alphabet, seen_d2, Some(costing), has_next);
             let structured_made = self.made.saturating_sub(prev_made);
-            if went_on && has_next {
-                self.run_tier(tier2.by_ref().filter(|c| !seen_d2.contains(&c.word)), false);
+            let mut rn = super::root_ngram::RootNgramRun::default();
+            let mut run_after_d2 = went_on;
+            let mut exhausted = false;
+            if run_after_d2 && (has_next || tier2.capped || tier2.stopped || tier2.work_stopped) {
+                let locale =
+                    super::casing_locale(self.bounds.text_policy(), self.language.as_deref());
+                rn = self.maybe_run_root_ngram_deferred(
+                    (word, locale, seen_d2),
+                    self.requested_max_edits,
+                    Some(costing),
+                    has_next,
+                );
+                if rn.stopped || rn.filled {
+                    run_after_d2 = false;
+                }
+            }
+            if run_after_d2 && has_next {
+                exhausted =
+                    self.run_tier(tier2.by_ref().filter(|c| !seen_d2.contains(&c.word)), false);
             }
             self.made = base_made + structured_made + tier2.generated;
             self.note_tier2(&tier2);
+            let tier2_complete = (!has_next || exhausted)
+                && !rn.stopped
+                && !tier2.capped
+                && !tier2.stopped
+                && !tier2.work_stopped
+                && self.stop.is_none()
+                && !self.more_after_full;
+            self.finish_deferred_root_ngram(rn, tier2_complete);
             return structured_seen;
         }
         if !has_next {
