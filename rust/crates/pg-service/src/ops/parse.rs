@@ -500,6 +500,7 @@ pub fn describe() -> Value {
         "defaultAnalyses": false,
         "defaultMorphSpans": false,
         "defaultMorphOccurrences": false,
+        "splitOfListedEntry": "a reading of two or more stems carries the entry id of a listed stem that another reading of the word has, with the same part of speech, syntactic and MPR features and the same morphs before and after the stems; in analyses and in traceDetails result.analyses, never removing or reordering a reading",
         "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the values pangloss batch --analyses writes for the word (and batch --lexicon reads the same LexiconDocument as serve lexicon): a root supplied by lexicon is a morph with suppliedEntry and null form and msa. No trace tree is built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
         "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
         "morphOccurrences": "true, with analyses or traceDetails, adds each reading's surface-ordered morphOccurrences preserving repeated affixes and compound members with optional application and subsumed",
@@ -1425,6 +1426,7 @@ fn analyses_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
             "properties": {
                 "morphs": {"type": "array", "items": morph},
                 "morphOccurrences": {"type": "array", "items": morph_occurrence},
+                "splitOfListedEntry": {"type": "string"},
                 "morphSpans": {"anyOf": [{"type": "null"}, {
                     "type": "object",
                     "properties": {

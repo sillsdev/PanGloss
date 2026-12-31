@@ -44,6 +44,8 @@ pub(crate) struct QueryReading {
     #[serde(rename = "morphOccurrences", skip_serializing_if = "Option::is_none")]
     morph_occurrences: Option<Vec<ParseMorphOccurrence>>,
     signature: String,
+    #[serde(rename = "splitOfListedEntry", skip_serializing_if = "Option::is_none")]
+    pub(crate) split_of_listed_entry: Option<String>,
 }
 
 /// The row-level members `--query-fields` adds.
@@ -156,6 +158,7 @@ pub(crate) fn reading(
         rules_fired,
         morph_occurrences,
         signature,
+        split_of_listed_entry: None,
     }
 }
 

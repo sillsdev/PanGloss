@@ -45,6 +45,10 @@ Projection follows `HCParser.GetMorphs`: omit synthetic null-affixes, retain cir
 
 A runtime root with no authored Form/MSA identity and no supplied entry (a guessed root whose pattern has none) is unavailable. Guessed text cannot create or replace those identities. The wire supports conditional guessed text when authoritative source references exist; it does not promise that every parser result can currently be projected.
 
+## Splits of a listed word
+
+A compound reading that only splits a listed entry into its parts also carries `splitOfListedEntry`, that entry's id; every other reading lacks the member. The rule is in [serve-protocol.md](formats/serve-protocol.md#compound-readings-that-split-a-listed-word). It does not change `schemaVersion`, and a reader that refuses unknown members must accept this one.
+
 ## Supplied roots
 
 After the serve op `lexicon`, `parse` with `analyses: true` projects a word built on a supplied stem. The root is one morph with no authored identity:

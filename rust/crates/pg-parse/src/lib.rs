@@ -15,6 +15,7 @@ mod integration;
 pub mod alt_yield;
 pub mod batch;
 pub mod bounded;
+pub mod compound_split;
 pub mod engine_config;
 pub mod guess;
 pub mod identity;
@@ -35,6 +36,7 @@ pub mod unsegmentable;
 pub mod why_not;
 
 pub use batch::{hc_parse_batch, hc_parse_batch_notify, run_in_ticket_order, BatchWordOutcome};
+pub use compound_split::{listed_entry_splits, COMPOUND_SPLIT_CAPABILITY, COMPOUND_SPLIT_FIELD};
 pub use engine_config::EngineConfig;
 pub use identity::{AnalysisIdentity, IdentityError, MorphemeKey, IDENTITY_PROFILE};
 pub use morpher::options::{ParseOptions, ParseRun, SettleRank};

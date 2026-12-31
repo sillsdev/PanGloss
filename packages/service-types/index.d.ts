@@ -3876,6 +3876,7 @@ export interface ParseAnswer {
       overridesEntry?: string;
       suppliedEntry?: string;
     }[];
+    splitOfListedEntry?: string;
   }[];
   /**
    * The cold command's exit code; always 0, a stopped word is a result.
@@ -6904,6 +6905,7 @@ export interface QueryWordRow {
       overridesEntry?: string;
       suppliedEntry?: string;
     }[];
+    splitOfListedEntry?: string;
   }[];
   answer: QueryWordAnswer;
   form?: CaseForm | null;

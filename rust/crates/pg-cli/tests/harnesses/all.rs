@@ -20,6 +20,8 @@ mod broken_pipe;
 mod build_context_provenance;
 #[path = "../compile_errors_contract.rs"]
 mod compile_errors_contract;
+#[path = "../compound_split_mark.rs"]
+mod compound_split_mark;
 #[path = "../cost_cli.rs"]
 mod cost_cli;
 #[path = "../cost_measurement.rs"]
