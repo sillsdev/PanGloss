@@ -1,129 +1,14 @@
-//! Exports Grammar Guide sections, open issues, and the bidirectional link list from `.fwdata`/`.fwbackup` via `pg_fwdata::guide` and `pg_fwmd::export`.
+//! Exports Grammar Guide sections, open issues, and the bidirectional link list from `.fwdata`/`.fwbackup` via `pg_service::ops::export_fwmd::export_project_from_path`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pg_fwdata::guide::{self, GuideAndIssues};
-use pg_fwmd::export::{
-    self, ExportSource, ExportedDoc, GuideSection, IssueEntry, LinkEntry, LinkOrigin,
-    ProjectExport, RichParagraph, RichRun, SilfwRef,
-};
-use pg_fwmd::{ExportOptions, ExportResult, ExportedText};
+use pg_fwmd::export::{ExportedDoc, ProjectExport};
+use pg_fwmd::{ExportResult, ExportedText};
+use pg_service::ErrorCode;
 use serde_json::{json, Value};
 
 use crate::export_fwmd_cmd::{fail, looks_like_file_path, SCHEMA, SCHEMA_VERSION};
-
-pub(crate) fn convert_to_export_source(parsed: &GuideAndIssues) -> ExportSource {
-    ExportSource {
-        project_name: parsed.project_name.clone(),
-        default_analysis_ws: parsed.default_analysis_ws.clone(),
-        default_vernacular_ws: parsed.default_vernacular_ws.clone(),
-        known_objects: parsed.known_objects.clone(),
-        guide_records: parsed
-            .guide_records
-            .iter()
-            .map(|rec| GuideSection {
-                guid: rec.guid.clone(),
-                abbreviation: rec.abbreviation.clone(),
-                title: rec.title.clone(),
-                description: rec.description.clone(),
-                parent_guid: rec.parent_guid.clone(),
-                position: rec.position,
-                discussion: convert_paragraphs(&rec.discussion),
-            })
-            .collect(),
-        open_issues: parsed
-            .open_issues
-            .iter()
-            .map(|issue| IssueEntry {
-                guid: issue.guid.clone(),
-                number: issue.number,
-                raw_number: issue.raw_number.clone(),
-                title: issue.title.clone(),
-                status: issue.status.clone(),
-                parent_guid: issue.parent_guid.clone(),
-                raw_parent: issue.raw_parent.clone(),
-                position: issue.position,
-                data: issue.data.clone(),
-                description: convert_paragraphs(&issue.description),
-                discussion: convert_paragraphs(&issue.discussion),
-                further_questions: convert_paragraphs(&issue.further_questions),
-            })
-            .collect(),
-    }
-}
-
-fn convert_paragraphs(paragraphs: &[guide::RichParagraph]) -> Vec<RichParagraph> {
-    paragraphs
-        .iter()
-        .map(|para| RichParagraph {
-            style: para.style.clone(),
-            default_ws: para.default_ws.clone(),
-            runs: para
-                .runs
-                .iter()
-                .map(|run| RichRun {
-                    text: run.text.clone(),
-                    ws: run.ws.clone(),
-                    bold: run.bold,
-                    italic: run.italic,
-                    named_style: run.named_style.clone(),
-                    silfw_link: run.silfw_link.as_ref().map(|link| SilfwRef {
-                        raw_url: link.raw_url.clone(),
-                        target_guid: link.target_guid.clone(),
-                        tool: link.tool.clone(),
-                        database: link.database.clone(),
-                    }),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-fn merge_guide_child_dangling(parsed: &GuideAndIssues, exported: &mut ProjectExport) {
-    let mut added = false;
-    for dangling in &parsed.dangling_links {
-        if dangling.kind != "guide-child" {
-            continue;
-        }
-        let target_class = parsed.known_objects.get(&dangling.target_guid).cloned();
-        exported.links.push(LinkEntry {
-            from: dangling.from_guid.clone(),
-            to: dangling.target_guid.clone(),
-            kind: dangling.kind.clone(),
-            origin: LinkOrigin::Derived,
-            text: dangling.text.clone(),
-            tool: dangling.tool.clone(),
-            resolved: false,
-            target_class,
-            raw_url: dangling.raw_url.clone(),
-        });
-        added = true;
-    }
-    if added {
-        exported.links.sort();
-        exported.links.dedup();
-        exported.dangling_links = exported
-            .links
-            .iter()
-            .filter(|link| !link.resolved)
-            .cloned()
-            .collect();
-    }
-}
-
-fn validate_docs(docs: &[ExportedDoc]) -> Result<(), String> {
-    for doc in docs {
-        let errs = export::validate_fwmd_document(&doc.markdown);
-        if let Some(first) = errs.first() {
-            return Err(format!(
-                "exported {} document {} failed validation at line {} ({}): {}",
-                doc.kind, doc.guid, first.line, first.code, first.message
-            ));
-        }
-    }
-    Ok(())
-}
 
 fn links_manifest(exported: &ProjectExport, findings: &[String]) -> Value {
     json!({
@@ -288,42 +173,26 @@ fn print_markdown_docs(docs: &[ExportedDoc]) {
 }
 
 pub(crate) fn run(project: &Path, kind: &str, out: Option<&Path>, json: bool) -> ExitCode {
-    let parsed = match guide::read_guide_and_issues_from_path(project) {
-        Ok(parsed) => parsed,
-        Err(e) => return fail(json, crate::cli_error::BAD_REQUEST, &e.to_string()),
-    };
-    let source = convert_to_export_source(&parsed);
-    let mut exported = export::export_project(&source);
-    merge_guide_child_dangling(&parsed, &mut exported);
-    let text_export = if matches!(kind, "links" | "project") {
-        match pg_fwmd::export_texts_and_links_from_path(project, &ExportOptions::default(), None) {
-            Ok((res, text_links)) => {
-                pg_fwmd::merge_text_links(&mut exported, &text_links, &parsed.known_objects);
-                Some(res)
-            }
-            Err(e) => return fail(json, crate::cli_error::BAD_REQUEST, &e.to_string()),
+    let bundle = match pg_service::ops::export_fwmd::export_project_from_path(project, kind, None) {
+        Ok(bundle) => bundle,
+        Err(err) => {
+            let code = match err.code {
+                ErrorCode::Internal => crate::cli_error::INTERNAL,
+                _ => crate::cli_error::BAD_REQUEST,
+            };
+            return fail(json, code, &err.message);
         }
-    } else {
-        None
     };
-    let validation = match kind {
-        "guide" => validate_docs(&exported.guide),
-        "issues" => validate_docs(&exported.issues),
-        "links" => Ok(()),
-        "project" => validate_docs(&exported.guide).and_then(|()| validate_docs(&exported.issues)),
-        _ => Ok(()),
-    };
-    if let Err(msg) = validation {
-        return fail(json, crate::cli_error::INTERNAL, &msg);
-    }
-    let findings = &parsed.findings;
+    let exported = &bundle.exported;
+    let text_export = &bundle.text_export;
+    let findings = &bundle.findings;
 
     match kind {
-        "guide" => run_single_set("guide", &exported.guide, &exported, findings, out, json),
-        "issues" => run_single_set("issues", &exported.issues, &exported, findings, out, json),
-        "links" => run_links(&exported, findings, out, json),
+        "guide" => run_single_set("guide", &exported.guide, exported, findings, out, json),
+        "issues" => run_single_set("issues", &exported.issues, exported, findings, out, json),
+        "links" => run_links(exported, findings, out, json),
         "project" => run_project(
-            &exported,
+            exported,
             text_export
                 .as_ref()
                 .expect("text export computed for project"),

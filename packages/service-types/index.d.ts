@@ -1474,7 +1474,7 @@ export type Request =
        */
       id: string;
       /**
-       * Export kind; only `"texts"` is supported (default when omitted).
+       * Export kind: `"texts"` (default), `"guide"`, `"issues"`, `"links"`, or `"project"`.
        */
       kind?: string | null;
       /**
@@ -1491,7 +1491,7 @@ export type Request =
       maxWork?: number | null;
       op: "exportFwmd";
       /**
-       * When true, parse unanalyzed words with the session's loaded parser and mark them `\ap parser`.
+       * When true (`"texts"` kind only), parse unanalyzed words with the session's loaded parser and mark them `\ap parser`.
        */
       parseMissing?: boolean | null;
       /**
@@ -1500,7 +1500,7 @@ export type Request =
        */
       schemaVersion?: number | null;
       /**
-       * Optional FieldWorks `Text` GUID filter; when absent or empty, every text is exported.
+       * Optional FieldWorks `Text` GUID filter (`"texts"` kind only); when absent or empty, every text is exported.
        */
       textGuids?: string[] | null;
       /**
@@ -2676,6 +2676,10 @@ export type CancelState = "running" | "pending" | "finished";
  * One wordform's outcome.
  */
 export type Verdict = ("yes" | "no" | "undecided") | "ignored";
+/**
+ * Whether a link was authored in prose (`silfw://`) or derived from structure or shared morphemes.
+ */
+export type LinkOriginWire = "authored" | "derived";
 /**
  * Classification of one resolved query member.
  */
@@ -6510,8 +6514,38 @@ export interface ScreenCounters {
  * Response for `exportFwmd`.
  */
 export interface ExportFwmdAnswer {
+  danglingLinks?: LinkEntryWire[] | null;
+  findings?: string[] | null;
+  guide?: ExportedDocWire[] | null;
+  issues?: ExportedDocWire[] | null;
+  links?: LinkEntryWire[] | null;
   missingTargets: StaleTargetWire[];
   texts: ExportedTextWire[];
+}
+/**
+ * One entry in the exported bidirectional link list.
+ */
+export interface LinkEntryWire {
+  from: string;
+  kind: string;
+  origin: LinkOriginWire;
+  rawUrl?: string | null;
+  resolved: boolean;
+  targetClass?: string | null;
+  text?: string | null;
+  to: string;
+  tool?: string | null;
+}
+/**
+ * One deterministic exported Guide section or issue `.fw.md` document.
+ */
+export interface ExportedDocWire {
+  guid: string;
+  id: string;
+  kind: string;
+  markdown: string;
+  sha256: string;
+  title: string;
 }
 /**
  * One dangling, wrong-class, or orphaned GUID reference encountered while exporting `.fw.md`.

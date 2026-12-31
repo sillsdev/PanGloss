@@ -2254,7 +2254,11 @@
                   "internal"
                 ],
                 "kinds": [
-                  "texts"
+                  "texts",
+                  "guide",
+                  "issues",
+                  "links",
+                  "project"
                 ],
                 "readOnly": true,
                 "request": [

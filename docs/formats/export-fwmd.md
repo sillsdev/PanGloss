@@ -47,7 +47,7 @@ For `--kind guide`, `issues`, `links`, and `project`, the `pangloss.export-fwmd`
 
 ## Serve op
 
-`exportFwmd` (native-only) reads the session's `.fwdata`/`.fwbackup` path on demand and returns `{ texts, missingTargets }`. Sessions loaded from `.pgpack`, snapshot JSON, or HC XML return `bad_request`.
+`exportFwmd` (native-only) reads the session's `.fwdata`/`.fwbackup` path on demand and supports `kind: "texts" | "guide" | "issues" | "links" | "project"` (default `"texts"`). For `kind: "texts"`, it returns `{ texts, missingTargets }`. For `guide`, `issues`, `links`, and `project`, it returns the matching document arrays (`guide`, `issues`, and for `project` also `texts` and `missingTargets`), plus `links`, `danglingLinks`, and `findings` (`texts` and `missingTargets` remain empty arrays for `guide`, `issues`, and `links`). `textGuids` and `parseMissing: true` apply only to `kind: "texts"` and are refused with `bad_request` on other kinds. Sessions loaded from `.pgpack`, snapshot JSON, or HC XML return `bad_request`.
 
 ## Row order
 
