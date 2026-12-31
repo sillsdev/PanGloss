@@ -5,6 +5,30 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.65.0
+
+Released 2026-12-31.
+
+### Breaking and format changes
+
+- Default `pangloss batch --max-words` to `1000` when omitted, keeping `all` when combined with `--screen-first check`, `--trace-rejections`, `--stats`, `--stats-profile`, `--stats-compact`, `--stats-manifest`, `--cache`, `--cache-pack`, `--retire`, `--retire-out`, `--result-cache`, `--cost-column`, or `--work-columns`; pass `--max-words all` to parse every word in other runs (#1655).
+
+### Parse results may change
+
+- Allow free variation across affix and root allomorphs with equal or overlapping environment sets regardless of per-environment sibling order, while keeping non-shared environments, elsewhere forms, and distinct intervening barriers blocking (#1902).
+
+### Changes
+
+- Land the cold-start import/cache and cascade gate train (#1334, #1044, #1105):
+  - Cut cold-start import and rule-cache overhead by using 64 KiB `BufReader` buffers and reusing `Scratch::buf`, adding `pg_fwdata::ImportOptions` and `pg_load::LoadOptions::include_stored_analyses` (default `false` in `LoadOptions::default()`, keeping `true` for full-provenance imports) to skip unneeded `WfiAnalysis`/`WfiMorphBundle`/`WfiGloss`/`CmAgent` records while keeping `WfiWordform` spellings and `lean` parity, precomputing `OwningTables` once in `RuleCache::build`, and interning `StratumReachability` constraints with `FxHashMap` (#1334).
+  - Add the W2 cascade class-membership and `Modify`-image gate (`cascade_class_membership_gate`) with synthetic fault checks covering dropped focus tokens and uncovered `Modify` images (#1044).
+  - Restore strict equality between the marked query screen and the independent two-track skip-track projection in `cascade_query_gate` and `iterative_pair` (#1105).
+- Index set-label lookups in `Table::each_target` with `partition_point`, attach co-reachability pruning tables on plain screens (bumping `SCREEN_CODEC_VERSION` to 2), and skip `.pgcl` cascade decoding on warm `.pgsr` screen cache hits by storing `char_ids` in a `PGSE` cache envelope with lazy cascade loading for queries (#1847, #1557).
+- Tightened the edit-2 ball screen time slice to one quarter of remaining request time (`remaining() / 4`), leaving more budget for edit-2 fallback when a ball overruns its slice.
+- Ran the bounded root n-gram fallback ahead of `Tier2`/`CostedTier2` on `ball_limited` edit-2 fallbacks (deduplicating verified candidates in `seen_d2` and suppressing `root_ngram_capped` when the following tier finishes exhaustively), and dropped the dead `max_edits == 1` guard on `run_costed`.
+- Reported additive per-phase `ball_capped_<phase>_<reason>` / `ball_stopped_<phase>` codes alongside `ball_capped` / `ball_stopped` in `SuggestGroup.limits` (covering `build`, `load`, `backward`, `backward_det`, `forward`, `forward_det`, and `strings`).
+- Added orthography-gated hyphen and apostrophe compound splits (plus internal separator replacement at `Substitute { from, to: " " }` cost) in `suggest` and added a standalone deterministic `SuggestWorkBudget` module.
+
 ## 0.64.0
 
 Released 2026-12-31.
