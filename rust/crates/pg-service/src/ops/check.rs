@@ -358,17 +358,33 @@ pub(super) fn result(status: Status) -> CheckResult {
     }
 }
 
+pub(super) fn slot_policy_of<'a>(
+    bounds: &'a Bounds,
+    source: SpellingSource<'_>,
+) -> &'a crate::text_policy::TextPolicySnapshot {
+    match source {
+        SpellingSource::Grammar(slot_idx) => bounds.text_policy_of(slot_idx),
+        SpellingSource::Dictionary(_) => bounds.text_policy(),
+    }
+}
+
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_non_word_policy(
     case_policy: Option<CasePolicy>,
     verdicts: &Verdicts<'_>,
     marked: &mut HashSet<(Option<usize>, String)>,
     held: &[(Option<String>, SpellingSource<'_>)],
-    sent: &str,
-    word: &str,
+    default_policy: &crate::text_policy::TextPolicySnapshot,
+    raw_word: &str,
+    raw_nfd: &str,
+    pw: &PreparedToken<'_>,
 ) -> Option<CheckResult> {
-    let policy_snap = verdicts.bounds.text_policy();
     for (language, spelling_source) in held {
+        let policy_snap = slot_policy_of(verdicts.bounds, *spelling_source);
+        let slot_pw = (policy_snap.stamp_sha256 != default_policy.stamp_sha256)
+            .then(|| crate::verdict::prepare_policy_word(policy_snap, raw_word, raw_nfd));
+        let word = slot_pw.as_ref().unwrap_or(pw).nfd.as_ref();
         let case_eval = effective_case_eval(
             verdicts.session,
             policy_snap,
@@ -402,7 +418,11 @@ pub(super) fn check_non_word_policy(
             }
         }
     }
-    match_non_word(sent, &policy_snap.effective.non_word_rules).map(|hit| CheckResult {
+    let primary_policy = slot_policy_of(verdicts.bounds, held[0].1);
+    let primary_pw = (primary_policy.stamp_sha256 != default_policy.stamp_sha256)
+        .then(|| crate::verdict::prepare_policy_word(primary_policy, raw_word, raw_nfd));
+    let sent = primary_pw.as_ref().unwrap_or(pw).sent.as_ref();
+    match_non_word(sent, &primary_policy.effective.non_word_rules).map(|hit| CheckResult {
         status: Status::Ignored,
         language: held[0].0.clone(),
         source: Some(Source::Policy),
@@ -531,13 +551,19 @@ pub(crate) fn reply_inputs_stamps(
         .collect();
     let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
     let marks = bounds.marks();
-    let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
+    let policy_stamps = bounds.text_policy_stamps();
     let inputs_stamp =
-        session.inputs_stamp_with_hashes(marks, &verdicts.lists, &hash_refs, policy_sha);
+        session.inputs_stamp_with_policies(marks, &verdicts.lists, &hash_refs, &policy_stamps);
     let mut grammar_inputs_stamps: BTreeMap<String, String> = BTreeMap::new();
     for (i, hash_ref) in hash_refs.iter().enumerate() {
         let id = session.grammar_id_of(i).to_string();
-        let stamp = session.grammar_stamp(i, marks, &verdicts.lists, hash_ref, policy_sha);
+        let stamp = session.grammar_stamp(
+            i,
+            marks,
+            &verdicts.lists,
+            hash_ref,
+            bounds.text_policy_of(i).stamp_sha256.as_deref(),
+        );
         grammar_inputs_stamps
             .entry(id)
             .and_modify(|existing| {
@@ -560,7 +586,7 @@ pub(crate) fn run(
     let mut verdicts = Verdicts::new(session, bounds);
     let mut marked: HashSet<(Option<usize>, String)> = HashSet::new();
     let prepared = if request.text.is_some() {
-        check_lid::prepare_text_words(session, request, &bounds.text_policy().effective)?
+        check_lid::prepare_text_words(session, request, bounds)?
     } else {
         let prepared = check_lid::prepare_check_words(&request.checks, request)?;
         if session.is_multi_grammar()

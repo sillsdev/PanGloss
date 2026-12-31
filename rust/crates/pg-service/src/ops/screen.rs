@@ -442,7 +442,7 @@ fn run_as_check(
     stop: impl FnMut(u64) -> bool,
     rows: &mut Vec<ScreenRow>,
 ) -> Result<ScreenRun, String> {
-    let policy_snap = bounds.text_policy();
+    let policy_snap = bounds.text_policy_of(slot_idx);
     let language = held_language(session, slot_idx, request);
     let eval = effective_case_eval(session, policy_snap, Some(policy), language.as_deref());
     let held = [(language.clone(), SpellingSource::Grammar(slot_idx))];
@@ -467,8 +467,10 @@ fn run_as_check(
                     &verdicts,
                     &mut HashSet::new(),
                     &held,
-                    &pw.sent,
-                    &pw.nfd,
+                    policy_snap,
+                    &request.words[index],
+                    &nfds[index],
+                    pw,
                 )
             })
             .flatten()

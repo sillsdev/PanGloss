@@ -427,7 +427,7 @@ fn run_slot(
 
     // Step 0: Capture one consistent (view, lexicon snapshot, policy snapshot, inputsStamp) snapshot.
     let view = session.parse_view_of(slot_idx);
-    let policy_snap = bounds.text_policy();
+    let policy_snap = bounds.text_policy_of(slot_idx);
     let lexicon_hashes: Vec<String> = (0..session.grammar_count())
         .map(|i| {
             if i == slot_idx {
@@ -438,11 +438,12 @@ fn run_slot(
         })
         .collect();
     let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
-    let inputs_stamp = session.inputs_stamp_with_hashes(
+    let policy_stamps = bounds.text_policy_stamps();
+    let inputs_stamp = session.inputs_stamp_with_policies(
         bounds.marks(),
         bounds.lists(),
         &hash_refs,
-        policy_snap.stamp_sha256.as_deref(),
+        &policy_stamps,
     );
     let lexicon = session.lexicon_of(slot_idx).ok();
     let supplied_snapshot = lexicon.map(|lex| lex.snapshot());
@@ -477,22 +478,18 @@ fn run_slot(
     let mut items: Vec<WorkItem> = Vec::with_capacity(request.words.len());
     for (index, raw_word) in request.words.iter().enumerate() {
         let raw_nfd: String = raw_word.nfd().collect();
-        let (sent_word, prepared_nfd) = if request.case_policy.is_some() {
+        let prepared_nfd = if let Some(policy) = request.case_policy {
             let pw = prepare_policy_word(policy_snap, raw_word, &raw_nfd);
-            (pw.sent.into_owned(), pw.nfd.into_owned())
-        } else {
-            (raw_word.clone(), raw_nfd)
-        };
-
-        if let Some(policy) = request.case_policy {
             if policy_snap.effective.non_word_rules.any_enabled() {
                 if let Some(answer) = check_non_word_policy(
                     Some(policy),
                     &verdicts,
                     &mut marked,
                     &held,
-                    &sent_word,
-                    &prepared_nfd,
+                    policy_snap,
+                    raw_word,
+                    &raw_nfd,
+                    &pw,
                 )
                 .filter(|a| a.source == Some(Source::Policy))
                 {
@@ -516,7 +513,10 @@ fn run_slot(
                     continue;
                 }
             }
-        }
+            pw.nfd.into_owned()
+        } else {
+            raw_nfd
+        };
 
         if script_filter && is_outside_script(inventory, raw_word) {
             stats.prescreened += 1;

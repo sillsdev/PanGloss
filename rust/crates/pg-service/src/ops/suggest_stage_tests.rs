@@ -547,6 +547,7 @@ fn key_of_takes_casing_from_the_queried_grammar_not_slot_zero() {
         let req = Request::from_value(json!({
             "op": "textPolicy",
             "id": "p",
+            "language": "en",
             "document": format!("format = \"pangloss-text-policy/v1\"\n{body}"),
         }))
         .unwrap();

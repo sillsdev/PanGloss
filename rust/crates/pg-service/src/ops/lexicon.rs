@@ -302,16 +302,20 @@ fn replace(
         })
         .collect();
     let hash_refs: Vec<&str> = hashes.iter().map(String::as_str).collect();
-    let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
-    let inputs_stamp =
-        session.inputs_stamp_with_hashes(bounds.marks(), bounds.lists(), &hash_refs, policy_sha);
+    let policy_stamps = bounds.text_policy_stamps();
+    let inputs_stamp = session.inputs_stamp_with_policies(
+        bounds.marks(),
+        bounds.lists(),
+        &hash_refs,
+        &policy_stamps,
+    );
     let grammar_stamp = session.is_multi_grammar().then(|| {
         session.grammar_stamp(
             slot_idx,
             bounds.marks(),
             bounds.lists(),
             snapshot.active_content_hash(),
-            policy_sha,
+            bounds.text_policy_of(slot_idx).stamp_sha256.as_deref(),
         )
     });
     Ok(LexiconAnswer {

@@ -28,6 +28,8 @@ pub(crate) struct SlotOverlay {
     query_cache: Mutex<crate::screen::PreparedQuerySlot>,
     training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
     training_report: RwLock<Option<crate::morpheme_stats::TrainingCountsReport>>,
+    /// Three-layer effective text policy (`default` -> `pgpack` -> `workspace`) for this grammar slot.
+    text_policy: RwLock<crate::text_policy::TextPolicyState>,
 }
 
 impl SlotOverlay {
@@ -217,6 +219,68 @@ impl SlotOverlay {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = report;
     }
+
+    fn text_policy(&self) -> Arc<crate::text_policy::TextPolicySnapshot> {
+        self.text_policy
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot()
+    }
+
+    fn set_pgpack_text_policy(
+        &self,
+        baseline: Option<crate::text_policy::TextPolicyDelta>,
+    ) -> Result<bool, ErrorBody> {
+        let mut state = self
+            .text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = state.snapshot();
+        state.set_pgpack_baseline(baseline)?;
+        let after = state.snapshot();
+        Ok(before.effective != after.effective)
+    }
+
+    fn set_workspace_text_policy(
+        &self,
+        delta: crate::text_policy::TextPolicyDelta,
+    ) -> Result<
+        (
+            Arc<crate::text_policy::TextPolicySnapshot>,
+            Arc<crate::text_policy::TextPolicySnapshot>,
+        ),
+        ErrorBody,
+    > {
+        self.text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_workspace_override(delta)
+    }
+
+    fn preview_workspace_text_policy(
+        &self,
+        delta: &crate::text_policy::TextPolicyDelta,
+    ) -> Result<crate::text_policy::TextPolicySnapshot, ErrorBody> {
+        self.text_policy
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .preview_workspace_override(delta)
+    }
+
+    fn clear_workspace_text_policy(
+        &self,
+    ) -> Result<
+        (
+            Arc<crate::text_policy::TextPolicySnapshot>,
+            Arc<crate::text_policy::TextPolicySnapshot>,
+        ),
+        ErrorBody,
+    > {
+        self.text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear_workspace_override()
+    }
 }
 
 /// Mutable workspace state layered over one or more immutable [`GrammarRuntime`]s; per-request [`crate::ranking::SignalStore`] views borrow snapshots from here.
@@ -234,8 +298,6 @@ pub(crate) struct WorkspaceOverlay {
     pub(crate) trace_details: Mutex<crate::response_cache::TraceDetailsCache>,
     /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a verdict cache key: read after it.
     word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
-    /// Three-layer effective text policy (`default` -> `pgpack` -> `workspace`), replaced by `textPolicy`.
-    text_policy: RwLock<crate::text_policy::TextPolicyState>,
     /// Session-wide live word-shape counts for open documents (`documentStats`), enforcing `maxDocs`/`maxBytes` across all grammars.
     documents: Mutex<crate::morpheme_stats::Documents>,
     /// Monotonic revision bumped whenever workspace-level overlay state (`word_lists`, `text_policy`, or `training`) changes.
@@ -256,7 +318,6 @@ impl WorkspaceOverlay {
             templates: Mutex::new(crate::response_cache::TemplatesCache::default()),
             trace_details: Mutex::new(crate::response_cache::TraceDetailsCache::default()),
             word_lists: RwLock::default(),
-            text_policy: RwLock::default(),
             documents: Mutex::new(crate::morpheme_stats::Documents::default()),
             revision: AtomicU64::new(0),
             #[cfg(test)]
@@ -472,32 +533,43 @@ impl WorkspaceOverlay {
         (before, after, held.clone())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn text_policy(&self) -> Arc<crate::text_policy::TextPolicySnapshot> {
-        self.text_policy
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .snapshot()
+        self.text_policy_of(0)
     }
 
-    pub(crate) fn set_pgpack_text_policy(
+    pub(crate) fn text_policy_of(
         &self,
+        slot_idx: usize,
+    ) -> Arc<crate::text_policy::TextPolicySnapshot> {
+        self.slots[slot_idx].text_policy()
+    }
+
+    pub(crate) fn text_policies(&self) -> Vec<Arc<crate::text_policy::TextPolicySnapshot>> {
+        self.slots.iter().map(SlotOverlay::text_policy).collect()
+    }
+
+    pub(crate) fn text_policy_stamps(&self) -> Vec<Option<String>> {
+        self.slots
+            .iter()
+            .map(|slot| slot.text_policy().stamp_sha256.clone())
+            .collect()
+    }
+
+    pub(crate) fn set_pgpack_text_policy_of(
+        &self,
+        slot_idx: usize,
         baseline: Option<crate::text_policy::TextPolicyDelta>,
     ) -> Result<(), ErrorBody> {
-        let mut state = self
-            .text_policy
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let before = state.snapshot();
-        state.set_pgpack_baseline(baseline)?;
-        let after = state.snapshot();
-        if before.effective != after.effective {
+        if self.slots[slot_idx].set_pgpack_text_policy(baseline)? {
             self.bump_revision();
         }
         Ok(())
     }
 
-    pub(crate) fn set_workspace_text_policy(
+    pub(crate) fn set_workspace_text_policy_of(
         &self,
+        slot_idx: usize,
         delta: crate::text_policy::TextPolicyDelta,
     ) -> Result<
         (
@@ -506,29 +578,24 @@ impl WorkspaceOverlay {
         ),
         ErrorBody,
     > {
-        let (before, after) = self
-            .text_policy
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .set_workspace_override(delta)?;
+        let (before, after) = self.slots[slot_idx].set_workspace_text_policy(delta)?;
         if before.effective != after.effective {
             self.bump_revision();
         }
         Ok((before, after))
     }
 
-    pub(crate) fn preview_workspace_text_policy(
+    pub(crate) fn preview_workspace_text_policy_of(
         &self,
+        slot_idx: usize,
         delta: &crate::text_policy::TextPolicyDelta,
     ) -> Result<crate::text_policy::TextPolicySnapshot, ErrorBody> {
-        self.text_policy
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .preview_workspace_override(delta)
+        self.slots[slot_idx].preview_workspace_text_policy(delta)
     }
 
-    pub(crate) fn clear_workspace_text_policy(
+    pub(crate) fn clear_workspace_text_policy_of(
         &self,
+        slot_idx: usize,
     ) -> Result<
         (
             Arc<crate::text_policy::TextPolicySnapshot>,
@@ -536,11 +603,7 @@ impl WorkspaceOverlay {
         ),
         ErrorBody,
     > {
-        let (before, after) = self
-            .text_policy
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear_workspace_override()?;
+        let (before, after) = self.slots[slot_idx].clear_workspace_text_policy()?;
         if before.effective != after.effective {
             self.bump_revision();
         }
@@ -632,15 +695,17 @@ mod tests {
             "format = \"pangloss-text-policy/v1\"\n[normalization]\nunicode = \"none\"\n",
         )
         .unwrap();
-        session.set_workspace_text_policy(delta.clone()).unwrap();
+        session
+            .set_workspace_text_policy_of(0, delta.clone())
+            .unwrap();
         let r_policy = session.overlay.revision();
         assert!(r_policy > r_lists);
-        session.set_workspace_text_policy(delta).unwrap();
+        session.set_workspace_text_policy_of(0, delta).unwrap();
         assert_eq!(session.overlay.revision(), r_policy);
-        session.clear_workspace_text_policy().unwrap();
+        session.clear_workspace_text_policy_of(0).unwrap();
         let r_policy_clear = session.overlay.revision();
         assert!(r_policy_clear > r_policy);
-        session.clear_workspace_text_policy().unwrap();
+        session.clear_workspace_text_policy_of(0).unwrap();
         assert_eq!(session.overlay.revision(), r_policy_clear);
 
         // Lexicon mutation advances revision automatically; no-op remove keeps it stable.

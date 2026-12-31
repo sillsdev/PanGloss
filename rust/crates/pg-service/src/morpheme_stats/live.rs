@@ -1041,7 +1041,7 @@ impl Documents {
         let (_, profile) = session
             .segmentation_profile_of(slot_idx, None)
             .map_err(|e| LiveError::Inventory(e.message))?;
-        let policy = bounds.text_policy_or_session(session);
+        let policy = bounds.text_policy_or_session_of(session, slot_idx);
         let batches: Vec<(Vec<String>, Vec<String>)> = edits
             .iter()
             .map(|e| {
@@ -1095,7 +1095,9 @@ impl Documents {
         let words = segment_nfc(
             text,
             profile,
-            &bounds.text_policy_or_session(session).effective,
+            &bounds
+                .text_policy_or_session_of(session, slot_idx)
+                .effective,
         );
         let mut added: BTreeMap<String, u32> = BTreeMap::new();
         for w in words {

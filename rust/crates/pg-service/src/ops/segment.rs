@@ -220,6 +220,14 @@ fn bad(message: impl Into<String>) -> ErrorBody {
     ErrorBody::new(ErrorCode::BadRequest, message)
 }
 
+fn policy_slot_for(session: &Session, lang: Option<&str>) -> usize {
+    lang.and_then(|tag| match session.spelling_source(tag) {
+        Some((_, crate::session::SpellingSource::Grammar(idx))) => Some(idx),
+        _ => None,
+    })
+    .unwrap_or(0)
+}
+
 /// Answers one `segment` request.
 pub(crate) fn run(
     session: &Session,
@@ -230,6 +238,9 @@ pub(crate) fn run(
         SegmentMode::Words => words(session, request, bounds),
         mode => {
             let (lang, profile) = session.segmentation_profile(request.lang.as_deref())?;
+            let policy = &bounds
+                .text_policy_of(policy_slot_for(session, lang))
+                .effective;
             let chars = request.chars.as_deref().unwrap_or_default();
             let mut results = Vec::new();
             let mut stop_reason = None;
@@ -241,10 +252,7 @@ pub(crate) fn run(
                 let ch = c.chars().next().expect("validated to be one scalar value");
                 results.push(match mode {
                     SegmentMode::IsWordForming => is_word_forming(profile, ch),
-                    _ => {
-                        joins_words(ch)
-                            || bounds.text_policy().effective.segmentation.has_joiner(ch)
-                    }
+                    _ => joins_words(ch) || policy.segmentation.has_joiner(ch),
                 });
             }
             Ok(SegmentAnswer {
@@ -319,11 +327,14 @@ fn words(
         };
         floor = end;
         let (lang, profile) = session.segmentation_profile(span.lang.as_deref())?;
+        let policy = &bounds
+            .text_policy_of(policy_slot_for(session, lang))
+            .effective;
         let words = crate::text_policy::segment::segment_words_with_policy(
             &text[from..to],
             profile,
             joining,
-            &bounds.text_policy().effective,
+            policy,
         );
         for word in words {
             if out.len() % 1024 == 1023 {

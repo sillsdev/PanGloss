@@ -10986,13 +10986,21 @@
                 "null"
               ]
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar outside `mode: \"patch\"`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
             "language": {
               "default": null,
-              "description": "Language tag used only in `mode: \"patch\"`: required when `document`/`path` is omitted or blank; must match document `language` when both are sent.",
+              "description": "Target grammar by language tag (ASCII case-insensitive), or document language in `mode: \"patch\"`. Exclusive with `grammarId`. Required when the session holds more than one grammar outside `mode: \"patch\"`.",
               "type": [
                 "string",
                 "null"
@@ -15066,6 +15074,13 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "grammarStamp": {
+          "description": "Per-grammar `inputsStamp` when the session holds multiple grammars (omitted in `mode: \"patch\"`).",
+          "type": [
+            "string",
             "null"
           ]
         },
