@@ -40,11 +40,6 @@ const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
         "PanGloss#1260",
     ),
     (
-        "edge-cases/deletion-cells-required-slots U",
-        "[]",
-        "PanGloss#1703",
-    ),
-    (
         "edge-cases/deletion-cells-required-slots k",
         "[\"K2|k\"]",
         "PanGloss#1556",

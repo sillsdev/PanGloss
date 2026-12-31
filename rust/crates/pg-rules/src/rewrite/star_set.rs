@@ -71,16 +71,21 @@ impl StarSets {
         self.0
     }
 
+    /// Whether segment `i` is a star that can stand for zero or more segments beside a rule's target.
+    fn is_star(segs: &[Segment], i: usize) -> bool {
+        segs[i].optional && segs[i].iterative
+    }
+
     /// Whether segment `i` is a star a rule may read on both sides of, and as, its target.
     fn shared(self, segs: &[Segment], i: usize) -> bool {
-        self.0 && segs[i].optional && segs[i].iterative
+        self.0 && Self::is_star(segs, i)
     }
 
     /// The ends of the target `s..e`: a star the target came from can also hold what stands beside it.
     pub(super) fn around(self, segs: &[Segment], s: usize, e: usize) -> Ends {
         Ends {
-            left: s + usize::from(self.shared(segs, s)),
-            right: e - usize::from(self.shared(segs, e - 1)),
+            left: s + usize::from(Self::is_star(segs, s)),
+            right: e - usize::from(Self::is_star(segs, e - 1)),
         }
     }
 

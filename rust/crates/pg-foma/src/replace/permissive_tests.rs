@@ -301,7 +301,15 @@ fn an_unbound_alpha_output_relates_each_row_only_to_what_synthesis_makes_of_it()
     rule.subrules[0].left_env = None;
     let net = relation(&g, &[0]).unwrap();
     let actual = outputs(&g, &net, "ii");
-    assert_eq!(actual, BTreeSet::from([encoded(&g, "ii")]));
+    assert_eq!(
+        actual,
+        BTreeSet::from([
+            encoded(&g, "ii"),
+            encoded(&g, "ia"),
+            encoded(&g, "ai"),
+            encoded(&g, "aa"),
+        ])
+    );
     for expected in synthesized(&g, "ii") {
         assert!(actual.contains(&expected));
     }
