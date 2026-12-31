@@ -641,7 +641,7 @@ impl Search<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_costed_ball(
+    pub(super) fn run_costed_ball(
         &mut self,
         filter: &BallFilter,
         seen: &HashSet<String>,
@@ -709,9 +709,21 @@ impl Search<'_> {
             self.note("cost_candidates_capped".to_string());
             self.pool_cut = Some(StopReason::WorkLimit);
         }
-        ball.edit2.sort_by(cmp);
         self.made = base_made + ball.edit2.len() as u64;
-        self.run_tier_inner(ball.edit2.into_iter(), false, true, None);
+        if !self.policy.has_dynamic_signals {
+            ball.edit2.sort_by(cmp);
+            self.run_tier_inner(ball.edit2.into_iter(), false, true, None);
+            return;
+        }
+        let (sorted, remaining_floors) =
+            self.sort_prior_first(ball.edit2, |c| c.word.as_str(), |c| c.cost);
+        self.run_tier_with_floors(
+            sorted.into_iter(),
+            false,
+            true,
+            remaining_floors.as_deref(),
+            None,
+        );
     }
 
     fn verify_promoted(

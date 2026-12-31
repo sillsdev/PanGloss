@@ -509,7 +509,7 @@ impl<'a> Search<'a> {
     }
 
     /// Like `Self::run_tier_inner`, passing optional prior-sorted stage-2 remaining lower bounds.
-    fn run_tier_with_floors<I: Iterator<Item = Candidate>>(
+    pub(super) fn run_tier_with_floors<I: Iterator<Item = Candidate>>(
         &mut self,
         tier: I,
         later_tiers: bool,
