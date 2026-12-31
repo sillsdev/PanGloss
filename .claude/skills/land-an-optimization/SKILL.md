@@ -33,7 +33,7 @@ Sample size: `.claude/skills/optimization-research/references/sampling.md`.
 
 ## 0. Is it allowed at all?
 
-`AGENTS.md` and `docs/development/memoization-exceptions.md` allow only four owner-approved memo/cache exceptions (root-trie cache, analysis shape graph `#481`, FST cascade ways-down table `#854`, and template-battery twin replay log `#890`). Any other memo, cache or retained state needs owner approval and an `AGENTS.md` / `docs/development/memoization-exceptions.md` wording change first. Passing this checklist
+`AGENTS.md` and `docs/development/memoization-exceptions.md` list seven owner-approved memo/cache exceptions (root-trie cache, analysis shape graph `#481`, FST cascade ways-down table `#854`, template-battery twin replay log `#890`, free-rule cascade twin replay `#1344`, affixed first members of a compound `#934`, and compound rows `#1685`), plus standing-approval tables capped at 1 MiB. Any other memo, cache or retained state needs owner approval and an `AGENTS.md` / `docs/development/memoization-exceptions.md` wording change first. Passing this checklist
 does not approve it.
 
 ## 1. Upstream
