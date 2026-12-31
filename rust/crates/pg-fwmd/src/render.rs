@@ -7,6 +7,7 @@ use crate::format::{
     segment_slice, sha256_hex, silfw_url, sort_and_dedup, split_morph_boundaries, split_ws,
     write_gloss_block, yaml_quote, yaml_safe_bare, MorphCell, WordCell,
 };
+use crate::text_links::{parse_silfw_ref, TextAnalysisRef, TextLinkData};
 use crate::xml::{canonical_guid, preferred_form, Graph, Record};
 use crate::{ExportOptions, ExportResult, ExportedText, ParsedWord, StaleTarget, WordParser};
 
@@ -333,6 +334,15 @@ pub(crate) fn export_graph(
     discovered_project_name: Option<String>,
     parser: Option<&dyn WordParser>,
 ) -> ExportResult {
+    export_graph_with_links(graph, options, discovered_project_name, parser).0
+}
+
+pub(crate) fn export_graph_with_links(
+    graph: &Graph,
+    options: &ExportOptions,
+    discovered_project_name: Option<String>,
+    parser: Option<&dyn WordParser>,
+) -> (ExportResult, Vec<TextLinkData>) {
     let project_name = options.project_name.clone().or(discovered_project_name);
     let lookups = Lookups::build(graph, project_name);
 
@@ -367,6 +377,7 @@ pub(crate) fn export_graph(
     }
 
     let mut texts = Vec::new();
+    let mut all_links = Vec::new();
     for text_guid in ordered_text_guids {
         if let Some(wanted) = &filter {
             if !wanted.contains(&text_guid) {
@@ -376,18 +387,23 @@ pub(crate) fn export_graph(
         let Some(text_rec) = graph.get(&text_guid).filter(|r| r.class == "Text") else {
             continue;
         };
-        let exported = export_one_text(text_rec, &lookups, options.parse_missing, parser);
+        let (exported, link_data) =
+            export_one_text(text_rec, &lookups, options.parse_missing, parser);
         for stale in &exported.stale_targets {
             missing_targets.push(stale.clone());
         }
         texts.push(exported);
+        all_links.push(link_data);
     }
 
     sort_and_dedup(&mut missing_targets);
-    ExportResult {
-        texts,
-        missing_targets,
-    }
+    (
+        ExportResult {
+            texts,
+            missing_targets,
+        },
+        all_links,
+    )
 }
 
 fn ordered_texts(graph: &Graph, missing: &mut Vec<StaleTarget>) -> Vec<String> {
@@ -462,14 +478,31 @@ fn resolve_typed_ref<'a>(
     }
 }
 
+fn collect_silfw_links(
+    node: &crate::xml::Node,
+    field: &str,
+    text_guid: &str,
+    links: &mut TextLinkData,
+) {
+    for (raw_url, run_text) in node.run_links(field) {
+        if let Some(silfw) = parse_silfw_ref(text_guid, &raw_url, &run_text) {
+            links.authored_links.push(silfw);
+        }
+    }
+}
+
 fn export_one_text(
     text_rec: &Record,
     lookups: &Lookups<'_>,
     parse_missing: bool,
     parser: Option<&dyn WordParser>,
-) -> ExportedText {
+) -> (ExportedText, TextLinkData) {
     let text_guid = text_rec.guid.clone();
     let mut stale = Vec::new();
+    let mut links = TextLinkData {
+        text_guid: text_guid.clone(),
+        ..Default::default()
+    };
     let st_guid = text_rec.node.objsur_one("Contents");
     let st_text = resolve_typed_ref(
         lookups.graph,
@@ -522,6 +555,7 @@ fn export_one_text(
                 continue;
             };
             paragraphs += 1;
+            collect_silfw_links(&para.node, "Contents", &text_guid, &mut links);
             let para_text = para.node.str_text("Contents").unwrap_or_default();
             for seg_guid in para.node.objsur_list("Segments") {
                 let Some(seg) = resolve_typed_ref(
@@ -535,6 +569,8 @@ fn export_one_text(
                 ) else {
                     continue;
                 };
+                collect_silfw_links(&seg.node, "FreeTranslation", &text_guid, &mut links);
+                collect_silfw_links(&seg.node, "LiteralTranslation", &text_guid, &mut links);
                 let word_cells = resolve_segment_words(
                     seg,
                     &para_text,
@@ -543,6 +579,7 @@ fn export_one_text(
                     parse_missing,
                     parser,
                     &mut stale,
+                    &mut links,
                 );
                 if word_cells.is_empty() {
                     continue;
@@ -555,7 +592,7 @@ fn export_one_text(
                 let lt = preferred_form(&seg.node, "LiteralTranslation", &lookups.anal_ws)
                     .map(|s| normalize_prose(&s))
                     .filter(|s| !s.is_empty());
-                let nt = resolve_notes(seg, &text_guid, lookups, &mut stale);
+                let nt = resolve_notes(seg, &text_guid, lookups, &mut stale, &mut links);
 
                 md.push('\n');
                 write_gloss_block(
@@ -573,17 +610,21 @@ fn export_one_text(
     }
 
     sort_and_dedup(&mut stale);
+    links.stale_targets = stale.clone();
     let sha256 = sha256_hex(md.as_bytes());
-    ExportedText {
-        guid: text_guid,
-        title,
-        markdown: md,
-        sha256,
-        paragraphs,
-        segments,
-        words,
-        stale_targets: stale,
-    }
+    (
+        ExportedText {
+            guid: text_guid,
+            title,
+            markdown: md,
+            sha256,
+            paragraphs,
+            segments,
+            words,
+            stale_targets: stale,
+        },
+        links,
+    )
 }
 
 fn resolve_notes(
@@ -591,6 +632,7 @@ fn resolve_notes(
     text_guid: &str,
     lookups: &Lookups<'_>,
     stale: &mut Vec<StaleTarget>,
+    links: &mut TextLinkData,
 ) -> Option<String> {
     let mut parts = Vec::new();
     for note_guid in seg.node.objsur_list("Notes") {
@@ -606,6 +648,7 @@ fn resolve_notes(
         ) else {
             continue;
         };
+        collect_silfw_links(&rec.node, "Content", text_guid, links);
         if let Some(content) = preferred_form(&rec.node, "Content", &lookups.anal_ws) {
             let clean = normalize_prose(&content);
             if !clean.is_empty() {
@@ -616,6 +659,7 @@ fn resolve_notes(
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_segment_words(
     seg: &Record,
     para_text: &str,
@@ -624,6 +668,7 @@ fn resolve_segment_words(
     parse_missing: bool,
     parser: Option<&dyn WordParser>,
     stale: &mut Vec<StaleTarget>,
+    links: &mut TextLinkData,
 ) -> Vec<WordCell> {
     let analysis_guids = seg.node.objsur_list("Analyses");
     if analysis_guids.is_empty() {
@@ -694,6 +739,7 @@ fn resolve_segment_words(
                             text_guid,
                             lookups,
                             stale,
+                            links,
                         ));
                     }
                     None => {
@@ -719,7 +765,9 @@ fn resolve_segment_words(
                 }
             }
             "WfiAnalysis" => {
-                cells.push(resolve_analysis(rec, None, text_guid, lookups, stale));
+                cells.push(resolve_analysis(
+                    rec, None, text_guid, lookups, stale, links,
+                ));
             }
             other => {
                 stale.push(StaleTarget {
@@ -874,6 +922,7 @@ fn resolve_analysis(
     text_guid: &str,
     lookups: &Lookups<'_>,
     stale: &mut Vec<StaleTarget>,
+    links: &mut TextLinkData,
 ) -> WordCell {
     let wf_surface = lookups
         .analysis_to_wordform
@@ -911,6 +960,11 @@ fn resolve_analysis(
 
     let ap = lookups.approval_for(analysis).to_string();
     let wa = analysis.guid.clone();
+    let record_links = links.analysis_guids.insert(wa.clone());
+    let mut analysis_ref = TextAnalysisRef {
+        analysis_guid: wa.clone(),
+        ..Default::default()
+    };
 
     let bundle_guids = analysis.node.objsur_list("MorphBundles");
     let mut morphs = Vec::with_capacity(bundle_guids.len().max(1));
@@ -968,6 +1022,23 @@ fn resolve_analysis(
             .and_then(|r| lookups.allomorph_to_entry.get(&r.guid).cloned())
             .or_else(|| msa_rec.and_then(|r| lookups.msa_to_entry.get(&r.guid).cloned()))
             .or_else(|| sense_rec.and_then(|r| lookups.entry_for_sense(&r.guid)));
+        if let Some(ref eg) = entry_guid {
+            links.entry_guids.insert(eg.clone());
+            if record_links {
+                analysis_ref.entry_guids.insert(eg.clone());
+            }
+        }
+        if record_links {
+            if let Some(r) = am_rec {
+                analysis_ref.allomorph_guids.insert(r.guid.clone());
+            }
+            if let Some(r) = msa_rec {
+                analysis_ref.msa_guids.insert(r.guid.clone());
+            }
+            if let Some(r) = sense_rec {
+                analysis_ref.sense_guids.insert(r.guid.clone());
+            }
+        }
         let lc = entry_guid
             .as_deref()
             .and_then(|eg| lookups.entry_lemma(eg))
@@ -1001,6 +1072,9 @@ fn resolve_analysis(
         morphs.push(MorphCell::unknown());
     }
     align_word_morphs(&mut morphs);
+    if record_links {
+        links.analyses.push(analysis_ref);
+    }
 
     WordCell {
         tx: wf_surface,
