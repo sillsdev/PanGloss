@@ -169,6 +169,7 @@ define_service_ops! {
     Segment(crate::ops::segment::SegmentRequest) -> crate::ops::segment::SegmentAnswer,
     Check(crate::ops::check::CheckRequest) -> crate::ops::check::CheckAnswer,
     Classify(crate::ops::classify::ClassifyRequest) -> crate::ops::classify::ClassifyAnswer,
+    ClassifyDelta(crate::ops::classify::ClassifyDeltaRequest) -> Box<crate::ops::classify::ClassifyDeltaAnswer>,
     Suggest(crate::ops::suggest::SuggestRequest) -> crate::ops::suggest::SuggestAnswer,
     Predict(crate::ops::predict::PredictRequest) -> Box<crate::ops::predict::PredictAnswer>,
     Templates(crate::ops::templates::TemplatesRequest) -> crate::ops::templates::TemplatesReply,

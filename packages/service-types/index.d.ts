@@ -479,6 +479,62 @@ export type Request =
     }
   | {
       /**
+       * Candidate `pangloss-text-policy/v1` TOML document (at most 256 KiB) previewed as Layer 3 (`workspace`) without mutating session state.
+       */
+      candidatePolicy: string;
+      /**
+       * Optional case policy override; defaults to each side's effective text policy / session default.
+       */
+      casePolicy?: CasePolicy | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
+      /**
+       * Optional per-request ordered contact languages overriding `[contact_languages].ordered`.
+       */
+      languages?: string[] | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "classifyDelta";
+      /**
+       * Maximum moved surface types sampled per `(fromBucket, toBucket, ruleId)` cell (1..=100; default 10).
+       */
+      sampleLimit?: number | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Optional whole-request wall-clock deadline in milliseconds (1..=600000).
+       */
+      timeoutMs?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+      /**
+       * Non-empty tokens to compare, in input order (1..=65536).
+       */
+      words: string[];
+    }
+  | {
+      /**
        * A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
        */
       costTable?: CostTableWire | null;
@@ -1828,6 +1884,9 @@ export type Answer1 =
     })
   | (ClassifyAnswer & {
       op: "classify";
+    })
+  | (ClassifyDeltaAnswer & {
+      op: "classifyDelta";
     })
   | (SuggestAnswer & {
       op: "suggest";
@@ -4927,6 +4986,44 @@ export interface ClassifySummary {
 export interface ClassifyBucketSummary {
   bucket: ClassifyBucket;
   ruleId?: string | null;
+  tokens: number;
+  types: number;
+}
+/**
+ * The answer to `classifyDelta`.
+ */
+export interface ClassifyDeltaAnswer {
+  cells: ClassifyDeltaCell[];
+  complete: boolean;
+  /**
+   * Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.
+   */
+  grammarInputsStamps?: {
+    [k: string]: string;
+  };
+  inputsStamp: string;
+  processedTokens: number;
+  processedTypes: number;
+  stopReason?: ClassifyStopReason | null;
+  totalTokens: number;
+  totalTypes: number;
+  unchanged: ClassifyDeltaCounts;
+}
+/**
+ * Aggregated movement cell keyed by `(fromBucket, toBucket, ruleId?)`.
+ */
+export interface ClassifyDeltaCell {
+  fromBucket: ClassifyBucket;
+  ruleId?: string | null;
+  sampleTypes?: string[];
+  toBucket: ClassifyBucket;
+  tokens: number;
+  types: number;
+}
+/**
+ * Unique-type and token counts for unchanged tokens.
+ */
+export interface ClassifyDeltaCounts {
   tokens: number;
   types: number;
 }

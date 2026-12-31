@@ -1541,3 +1541,87 @@ fn multi_grammar_check_and_classify_apply_each_slots_text_policy() {
     assert_eq!(set_single["type"], "result", "{set_single}");
     assert!(set_single.get("grammarStamp").is_none(), "{set_single}");
 }
+
+#[test]
+fn multi_grammar_classify_delta_enforces_selector_and_routes_primary_grammar() {
+    let session = two_grammar_session();
+    let ready = session.ready();
+    let id0 = ready.grammars[0].grammar_id.clone();
+    let id1 = ready.grammars[1].grammar_id.clone();
+
+    let lex0 = ask(
+        &session,
+        "lexicon",
+        json!({"language": "ga", "document": lexicon_doc_with_stem("pama")}),
+    );
+    assert_eq!(lex0["type"], "result", "{lex0}");
+    let lex1 = ask(
+        &session,
+        "lexicon",
+        json!({"language": "gb", "document": lexicon_doc_with_stem("pata")}),
+    );
+    assert_eq!(lex1["type"], "result", "{lex1}");
+
+    let candidate = r#"
+format = "pangloss-text-policy/v1"
+
+[normalization]
+unicode = "nfc"
+
+[[normalization.equivalences]]
+id = "dot-to-m"
+from = "•"
+to = "m"
+"#;
+
+    // Omitting selector when N > 1 fails closed with grammar_required.
+    let missing = ask(
+        &session,
+        "classifyDelta",
+        json!({"words": ["pa•a"], "candidatePolicy": candidate}),
+    );
+    assert_eq!(missing["type"], "error", "{missing}");
+    assert_eq!(missing["code"], "bad_request");
+    assert_eq!(missing["reason"], "grammar_required");
+
+    // Selecting grammar ga moves "pa•a" -> "pama" (unknown -> accepted).
+    let as_ga = ask(
+        &session,
+        "classifyDelta",
+        json!({
+            "words": ["pa•a"],
+            "candidatePolicy": candidate,
+            "language": "ga",
+        }),
+    );
+    assert_eq!(as_ga["type"], "result", "{as_ga}");
+    assert_eq!(as_ga["grammarId"], id0);
+    assert_eq!(as_ga["cells"].as_array().unwrap().len(), 1, "{as_ga}");
+    assert_eq!(as_ga["cells"][0]["fromBucket"], "incomplete");
+    assert_eq!(as_ga["cells"][0]["toBucket"], "accepted");
+    assert_eq!(as_ga["cells"][0]["sampleTypes"], json!(["pa•a"]));
+
+    // Selecting grammar gb by grammarId normalizes "pa•a" -> "pama" (incomplete -> unknown in gb).
+    let as_gb = ask(
+        &session,
+        "classifyDelta",
+        json!({
+            "words": ["pa•a"],
+            "candidatePolicy": candidate,
+            "grammarId": id1,
+        }),
+    );
+    assert_eq!(as_gb["type"], "result", "{as_gb}");
+    assert_eq!(as_gb["grammarId"], id1);
+    assert_eq!(
+        as_gb["cells"],
+        json!([{
+            "fromBucket": "incomplete",
+            "toBucket": "unknown",
+            "types": 1,
+            "tokens": 1,
+            "sampleTypes": ["pa•a"],
+        }])
+    );
+    assert_eq!(as_gb["unchanged"], json!({"types": 0, "tokens": 0}));
+}

@@ -1,0 +1,3 @@
+- Added read-only `classifyDelta` serve op comparing the session's active text policy against an inline `pangloss-text-policy/v1` `candidatePolicy` without mutating session state (#1532).
+  - Aggregates moved tokens into `(fromBucket, toBucket, ruleId?) -> { types, tokens, sampleTypes }` cells alongside `unchanged.{types, tokens}`, deduplicating by unique surface type with bounded `sampleLimit` (1–100, default 10) and optional `timeoutMs` (1–600,000).
+  - Enforces the same optional mutually-exclusive `language`/`grammarId` primary-grammar selector as `classify` (fail-closed `grammar_required` when `N > 1` without a selector).

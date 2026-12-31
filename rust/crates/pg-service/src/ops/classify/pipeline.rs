@@ -9,8 +9,8 @@ use web_time::Instant;
 
 use super::similarity::{self, SimilarityBudget};
 use super::{
-    check_batch_stop, ClassifyBucket, ClassifyEvidence, ClassifyNormalized, ClassifyRequest,
-    ClassifyResult, ClassifySource, ClassifyStopReason,
+    check_batch_stop, ClassifyBucket, ClassifyEvidence, ClassifyNormalized, ClassifyResult,
+    ClassifySource, ClassifyStopReason,
 };
 use crate::bounds::Bounds;
 use crate::script::{scan_encoding_defects, Analysis};
@@ -141,11 +141,17 @@ fn unsegmentable_for(sent: &str, judged: &Judged) -> Option<UnsegmentableAt> {
         .and_then(|pos| UnsegmentableAt::from_sent_and_nfd_char_index(sent, pos))
 }
 
+/// Per-request knobs shared by `classify` and `classifyDelta`.
+pub(super) struct ClassifyOptions<'a> {
+    pub(super) languages: Option<&'a [String]>,
+    pub(super) case_policy: Option<super::CasePolicy>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn classify_one(
     session: &Session,
     primary_slot: usize,
-    request: &ClassifyRequest,
+    options: ClassifyOptions<'_>,
     raw_word: &str,
     verdicts: &mut Verdicts<'_>,
     sim_budget: &mut SimilarityBudget,
@@ -157,7 +163,7 @@ pub(super) fn classify_one(
     let primary_lang = session.check_language_of(primary_slot);
     let policy_snap = verdicts.bounds.text_policy_of(primary_slot);
     let primary_case_eval =
-        effective_case_eval_for_override(session, policy_snap, request.case_policy, primary_lang);
+        effective_case_eval_for_override(session, policy_snap, options.case_policy, primary_lang);
 
     // Step 1: wordLists/v2 (accepted / ignored) & spelling-marks/v1 (correct -> accepted).
     let raw_nfd: String = raw_word.nfd().collect();
@@ -301,15 +307,15 @@ pub(super) fn classify_one(
     }
 
     // Step 6: contact_languages (ONLY when primary grammar verdict is `misspelled`).
-    let contact_order: &[String] = match &request.languages {
-        Some(langs) => langs.as_slice(),
+    let contact_order: &[String] = match options.languages {
+        Some(langs) => langs,
         None => policy_snap.effective.contact_languages.ordered.as_slice(),
     };
     if let Some(other) = check_contact_languages(
         session,
         primary_slot,
         contact_order,
-        request.case_policy,
+        options.case_policy,
         policy_snap,
         raw_word,
         &raw_nfd,

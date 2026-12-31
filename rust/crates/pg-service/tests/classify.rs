@@ -1032,3 +1032,251 @@ digit_mixed = true
         "{item}"
     );
 }
+
+#[test]
+fn classify_delta_reports_non_word_and_equivalence_cells_with_bounded_samples() {
+    let session = trace_session(&["qaa"], &["t", "a", "y"]);
+    let candidate = r#"
+format = "pangloss-text-policy/v1"
+
+[normalization]
+unicode = "nfc"
+
+[[normalization.equivalences]]
+id = "dot-to-t"
+from = "•"
+to = "t"
+
+[non_word_rules]
+digit_mixed = true
+"#;
+    // t1/t2/t3 move unknown->non-word; "•ay" normalizes to accepted; "tay" stays accepted.
+    let reply = ask_full(
+        &session,
+        None,
+        &CancelToken::new(),
+        "classifyDelta",
+        json!({
+            "words": ["t1", "t2", "t3", "•ay", "tay"],
+            "candidatePolicy": candidate,
+            "sampleLimit": 2,
+        }),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    assert_eq!(reply["op"], "classifyDelta");
+    assert_eq!(reply["complete"], true);
+    assert!(reply.get("stopReason").is_none());
+    assert_eq!(reply["totalTokens"], 5);
+    assert_eq!(reply["totalTypes"], 5);
+    assert_eq!(reply["processedTokens"], 5);
+    assert_eq!(reply["processedTypes"], 5);
+    assert_eq!(reply["unchanged"], json!({"types": 1, "tokens": 1}));
+
+    let cells = reply["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 2, "{cells:?}");
+
+    let accepted_cell = cells
+        .iter()
+        .find(|c| c["toBucket"] == "accepted")
+        .expect("equivalence rule moves •ay to accepted");
+    assert_eq!(accepted_cell["fromBucket"], "incomplete");
+    assert!(accepted_cell.get("ruleId").is_none(), "{accepted_cell}");
+    assert_eq!(accepted_cell["types"], 1);
+    assert_eq!(accepted_cell["tokens"], 1);
+    assert_eq!(accepted_cell["sampleTypes"], json!(["•ay"]));
+
+    let non_word_cell = cells
+        .iter()
+        .find(|c| c["toBucket"] == "non-word")
+        .expect("non-word rule moves t1/t2/t3 to non-word");
+    assert_eq!(non_word_cell["fromBucket"], "incomplete");
+    assert_eq!(non_word_cell["ruleId"], "policy.digit-mixed");
+    assert_eq!(non_word_cell["types"], 3);
+    assert_eq!(non_word_cell["tokens"], 3);
+    assert_eq!(non_word_cell["sampleTypes"], json!(["t1", "t2"]));
+}
+
+#[test]
+fn classify_delta_leaves_active_text_policy_and_inputs_stamp_untouched() {
+    let session = trace_session(&["qaa"], &["t", "a", "y"]);
+    let before_policy = ask_full(&session, None, &CancelToken::new(), "textPolicy", json!({}));
+    let before_classify = ask(&session, json!({"words": ["t7", "123"]}));
+    assert_eq!(before_classify["results"][0]["bucket"], "incomplete");
+
+    let candidate = r#"
+format = "pangloss-text-policy/v1"
+
+[non_word_rules]
+digit_mixed = true
+"#;
+    let delta = ask_full(
+        &session,
+        None,
+        &CancelToken::new(),
+        "classifyDelta",
+        json!({
+            "words": ["t7", "123"],
+            "candidatePolicy": candidate,
+        }),
+    );
+    assert_eq!(delta["type"], "result", "{delta}");
+    assert_eq!(delta["inputsStamp"], before_policy["inputsStamp"]);
+    assert_eq!(delta["cells"].as_array().unwrap().len(), 1);
+    assert_eq!(delta["cells"][0]["ruleId"], "policy.digit-mixed");
+
+    let after_policy = ask_full(&session, None, &CancelToken::new(), "textPolicy", json!({}));
+    assert_eq!(after_policy["policy"], before_policy["policy"]);
+    assert_eq!(after_policy["inputsStamp"], before_policy["inputsStamp"]);
+
+    let after_classify = ask(&session, json!({"words": ["t7", "123"]}));
+    assert_eq!(after_classify["results"][0]["bucket"], "incomplete");
+    assert_eq!(
+        after_classify["inputsStamp"],
+        before_classify["inputsStamp"]
+    );
+}
+
+#[test]
+fn classify_delta_deduplicates_repeated_tokens_without_duplicating_types_or_samples() {
+    let session = trace_session(&["qaa"], &["t", "a", "y"]);
+    let candidate = r#"
+format = "pangloss-text-policy/v1"
+
+[non_word_rules]
+digit_mixed = true
+"#;
+    let mut words = Vec::with_capacity(200);
+    words.extend(std::iter::repeat_n("t7", 80));
+    words.extend(std::iter::repeat_n("y9", 50));
+    words.extend(std::iter::repeat_n("tay", 70));
+
+    let reply = ask_full(
+        &session,
+        None,
+        &CancelToken::new(),
+        "classifyDelta",
+        json!({
+            "words": words,
+            "candidatePolicy": candidate,
+            "sampleLimit": 10,
+        }),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    assert_eq!(reply["totalTokens"], 200);
+    assert_eq!(reply["totalTypes"], 3);
+    assert_eq!(reply["processedTokens"], 200);
+    assert_eq!(reply["processedTypes"], 3);
+    assert_eq!(reply["unchanged"], json!({"types": 1, "tokens": 70}));
+
+    let cells = reply["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 1, "{cells:?}");
+    assert_eq!(cells[0]["fromBucket"], "incomplete");
+    assert_eq!(cells[0]["toBucket"], "non-word");
+    assert_eq!(cells[0]["ruleId"], "policy.digit-mixed");
+    assert_eq!(cells[0]["types"], 2);
+    assert_eq!(cells[0]["tokens"], 130);
+    assert_eq!(cells[0]["sampleTypes"], json!(["t7", "y9"]));
+}
+
+#[test]
+fn classify_delta_replaces_workspace_layer_matching_validate_and_set() {
+    let session = trace_session(&["qaa"], &["t", "a", "y"]);
+    let active_ws = r#"
+format = "pangloss-text-policy/v1"
+
+[non_word_rules]
+urls = true
+"#;
+    let set = ask_full(
+        &session,
+        None,
+        &CancelToken::new(),
+        "textPolicy",
+        json!({"document": active_ws}),
+    );
+    assert_eq!(set["type"], "result", "{set}");
+
+    // Candidate replaces workspace layer (urls becomes false, digit_mixed becomes true).
+    let candidate = r#"
+format = "pangloss-text-policy/v1"
+
+[non_word_rules]
+digit_mixed = true
+"#;
+    let reply = ask_full(
+        &session,
+        None,
+        &CancelToken::new(),
+        "classifyDelta",
+        json!({
+            "words": ["https://example.org", "t7"],
+            "candidatePolicy": candidate,
+        }),
+    );
+    assert_eq!(reply["type"], "result", "{reply}");
+    let cells = reply["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 2, "{cells:?}");
+    assert!(
+        cells.iter().any(|c| c["fromBucket"] == "non-word"
+            && c["toBucket"] == "out-of-inventory"
+            && c["ruleId"] == "script.out-of-inventory"),
+        "expected urls non-word -> out-of-inventory, got {cells:?}"
+    );
+    assert!(
+        cells.iter().any(|c| c["fromBucket"] == "incomplete"
+            && c["toBucket"] == "non-word"
+            && c["ruleId"] == "policy.digit-mixed"),
+        "expected t7 incomplete -> non-word, got {cells:?}"
+    );
+
+    // Active workspace policy still flags URLs and does not flag digit-mixed tokens.
+    let check = ask(&session, json!({"words": ["https://example.org", "t7"]}));
+    assert_eq!(check["results"][0]["bucket"], "non-word");
+    assert_eq!(check["results"][0]["ruleId"], "policy.urls");
+    assert_eq!(check["results"][1]["bucket"], "incomplete");
+}
+
+#[test]
+fn classify_delta_rejects_invalid_requests_and_supports_cancel() {
+    let session = trace_session(&["qaa"], &["t", "a", "y"]);
+    let valid_policy = "format = \"pangloss-text-policy/v1\"\n";
+
+    for bad in [
+        json!({"words": [], "candidatePolicy": valid_policy}),
+        json!({"words": ["tay"], "candidatePolicy": ""}),
+        json!({"words": ["tay"], "candidatePolicy": "bad = @"}),
+        json!({"words": ["tay"], "candidatePolicy": valid_policy, "sampleLimit": 0}),
+        json!({"words": ["tay"], "candidatePolicy": valid_policy, "sampleLimit": 101}),
+        json!({"words": ["tay"], "candidatePolicy": valid_policy, "timeoutMs": 0}),
+        json!({"words": ["tay"], "candidatePolicy": valid_policy, "timeoutMs": 600_001}),
+    ] {
+        let got = ask_full(
+            &session,
+            None,
+            &CancelToken::new(),
+            "classifyDelta",
+            bad.clone(),
+        );
+        assert_eq!(got["type"], "error", "expected error for {bad}: {got}");
+        assert_eq!(got["code"], "bad_request", "{got}");
+    }
+
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let stopped = ask_full(
+        &session,
+        None,
+        &cancel,
+        "classifyDelta",
+        json!({"words": ["tay", "t7"], "candidatePolicy": valid_policy}),
+    );
+    assert_eq!(stopped["type"], "result", "{stopped}");
+    assert_eq!(stopped["complete"], false);
+    assert_eq!(stopped["stopReason"], "cancelled");
+    assert_eq!(stopped["processedTokens"], 0);
+    assert_eq!(stopped["processedTypes"], 0);
+    assert_eq!(stopped["totalTokens"], 2);
+    assert_eq!(stopped["totalTypes"], 2);
+    assert_eq!(stopped["unchanged"], json!({"types": 0, "tokens": 0}));
+    assert_eq!(stopped["cells"], json!([]));
+}

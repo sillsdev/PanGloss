@@ -368,6 +368,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/ClassifyDeltaAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "classifyDelta",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/SuggestAnswer"
             }
           ],
@@ -1806,6 +1823,134 @@
       },
       "required": [
         "bucket",
+        "types",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "ClassifyDeltaAnswer": {
+      "description": "The answer to `classifyDelta`.",
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/definitions/ClassifyDeltaCell"
+          },
+          "type": "array"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "grammarInputsStamps": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.",
+          "type": "object"
+        },
+        "inputsStamp": {
+          "type": "string"
+        },
+        "processedTokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "processedTypes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClassifyStopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "totalTokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalTypes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unchanged": {
+          "$ref": "#/definitions/ClassifyDeltaCounts"
+        }
+      },
+      "required": [
+        "inputsStamp",
+        "complete",
+        "totalTokens",
+        "totalTypes",
+        "processedTokens",
+        "processedTypes",
+        "unchanged",
+        "cells"
+      ],
+      "type": "object"
+    },
+    "ClassifyDeltaCell": {
+      "description": "Aggregated movement cell keyed by `(fromBucket, toBucket, ruleId?)`.",
+      "properties": {
+        "fromBucket": {
+          "$ref": "#/definitions/ClassifyBucket"
+        },
+        "ruleId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sampleTypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "toBucket": {
+          "$ref": "#/definitions/ClassifyBucket"
+        },
+        "tokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "types": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fromBucket",
+        "toBucket",
+        "types",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "ClassifyDeltaCounts": {
+      "description": "Unique-type and token counts for unchanged tokens.",
+      "properties": {
+        "tokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "types": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
         "types",
         "tokens"
       ],
@@ -9548,6 +9693,133 @@
           "required": [
             "op",
             "words",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `classifyDelta` request comparing the session's active text policy against a candidate policy without mutating session state.",
+          "properties": {
+            "candidatePolicy": {
+              "description": "Candidate `pangloss-text-policy/v1` TOML document (at most 256 KiB) previewed as Layer 3 (`workspace`) without mutating session state.",
+              "type": "string"
+            },
+            "casePolicy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CasePolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional case policy override; defaults to each side's effective text policy / session default."
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "languages": {
+              "default": null,
+              "description": "Optional per-request ordered contact languages overriding `[contact_languages].ordered`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "classifyDelta",
+              "type": "string"
+            },
+            "sampleLimit": {
+              "default": null,
+              "description": "Maximum moved surface types sampled per `(fromBucket, toBucket, ruleId)` cell (1..=100; default 10).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timeoutMs": {
+              "default": null,
+              "description": "Optional whole-request wall-clock deadline in milliseconds (1..=600000).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "words": {
+              "description": "Non-empty tokens to compare, in input order (1..=65536).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "words",
+            "candidatePolicy",
             "id"
           ],
           "type": "object"

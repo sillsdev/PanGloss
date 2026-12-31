@@ -1,7 +1,13 @@
 //! `classify`: batch token classification across 12 deterministic buckets with optional summary and bounded similarity.
 
+mod delta;
 mod pipeline;
 mod similarity;
+
+pub use delta::{
+    ClassifyDeltaAnswer, ClassifyDeltaCell, ClassifyDeltaCounts, ClassifyDeltaRequest,
+    DEFAULT_SAMPLE_LIMIT, MAX_SAMPLE_LIMIT,
+};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -116,7 +122,7 @@ pub struct ClassifyRequest {
     pub timeout_ms: Option<u64>,
 }
 
-fn validate_range(field: &str, value: Option<usize>, max: usize) -> Result<(), String> {
+pub(super) fn validate_range(field: &str, value: Option<usize>, max: usize) -> Result<(), String> {
     if let Some(n) = value {
         if n == 0 || n > max {
             return Err(format!("\"{field}\" must be an integer from 1 to {max}"));
@@ -125,22 +131,38 @@ fn validate_range(field: &str, value: Option<usize>, max: usize) -> Result<(), S
     Ok(())
 }
 
-impl OpRequest for ClassifyRequest {
-    fn validate(&self) -> Result<(), String> {
-        if self.words.is_empty() {
-            return Err("\"words\" must not be empty".to_string());
+pub(super) fn validate_words(words: &[String]) -> Result<(), String> {
+    if words.is_empty() {
+        return Err("\"words\" must not be empty".to_string());
+    }
+    if words.len() > MAX_WORDS {
+        return Err(format!(
+            "\"words\" has {} entries; the most is {MAX_WORDS}",
+            words.len()
+        ));
+    }
+    for (i, word) in words.iter().enumerate() {
+        if word.is_empty() {
+            return Err(format!("\"words\"[{i}] must not be empty"));
         }
-        if self.words.len() > MAX_WORDS {
+    }
+    Ok(())
+}
+
+pub(super) fn validate_timeout_ms(timeout_ms: Option<u64>) -> Result<(), String> {
+    if let Some(ms) = timeout_ms {
+        if ms == 0 || ms > MAX_TIMEOUT_MS {
             return Err(format!(
-                "\"words\" has {} entries; the most is {MAX_WORDS}",
-                self.words.len()
+                "\"timeoutMs\" must be an integer from 1 to {MAX_TIMEOUT_MS}"
             ));
         }
-        for (i, word) in self.words.iter().enumerate() {
-            if word.is_empty() {
-                return Err(format!("\"words\"[{i}] must not be empty"));
-            }
-        }
+    }
+    Ok(())
+}
+
+impl OpRequest for ClassifyRequest {
+    fn validate(&self) -> Result<(), String> {
+        validate_words(&self.words)?;
         if let Some(languages) = &self.languages {
             super::check::validate_languages("\"languages\"", languages)?;
         }
@@ -157,13 +179,7 @@ impl OpRequest for ClassifyRequest {
             )?;
             validate_range("similarity.maxResults", sim.max_results, MAX_RESULTS)?;
         }
-        if let Some(ms) = self.timeout_ms {
-            if ms == 0 || ms > MAX_TIMEOUT_MS {
-                return Err(format!(
-                    "\"timeoutMs\" must be an integer from 1 to {MAX_TIMEOUT_MS}"
-                ));
-            }
-        }
+        validate_timeout_ms(self.timeout_ms)?;
         Ok(())
     }
 }
@@ -411,7 +427,10 @@ pub(crate) fn run(
         match pipeline::classify_one(
             session,
             primary_slot,
-            request,
+            pipeline::ClassifyOptions {
+                languages: request.languages.as_deref(),
+                case_policy: request.case_policy,
+            },
             raw_word,
             &mut verdicts,
             &mut sim_state,
