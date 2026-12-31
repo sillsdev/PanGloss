@@ -1,0 +1,1 @@
+- Merge strictly functionally equivalent single-allomorph root entries across distinct lexical entries during unfiltered, untraced lexical lookup (skipping non-canonical members and expanding surviving readings back to every member's exact allomorph and morpheme IDs) to avoid redundant synthesis work on homographs (#1951).

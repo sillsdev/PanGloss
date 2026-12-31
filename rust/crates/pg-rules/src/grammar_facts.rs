@@ -7,10 +7,12 @@
 use pg_featstruct::{FeatId, FeatureStruct, FeatureStructBuilder, FeatureValue};
 use pg_grammar_model::chardef::{CharDefId, CharDefKind};
 use pg_grammar_model::model::{
-    AffixAllomorphDef, Grammar, MRuleId, MorphRuleDef, MprGroupOutput, MprSet, NaturalClassKind,
-    OutputAction, PartRef, Pattern, PatternNode, PhonRuleDef, TableId,
+    AffixAllomorphDef, AllomorphId, AnchorSide, EnvironmentDef, Grammar, MRuleId, MorphRuleDef,
+    MprGroupOutput, MprSet, NaturalClassKind, OutputAction, PartRef, Pattern, PatternNode,
+    PhonRuleDef, StemNameId, StratumId, TableId,
 };
-use pg_shape::NodeKind;
+use pg_shape::{NodeKind, Shape};
+use rustc_hash::FxHashMap;
 
 use crate::cache::{owning_table_for_morpheme, AllomorphCache};
 use crate::morph::analysis_affix::InsertedMaterial;
@@ -306,6 +308,8 @@ pub struct GrammarFacts {
     mutable_syn_paths: MutableSynPaths,
     has_exclude_anywhere_cooccurrence: bool,
     exclude_anywhere: Option<crate::exclude_anywhere::ExcludeAnywhereIndex>,
+    equiv_root_canonical: Vec<Option<AllomorphId>>,
+    equiv_root_members: FxHashMap<AllomorphId, Vec<AllomorphId>>,
 }
 
 impl GrammarFacts {
@@ -403,6 +407,8 @@ impl GrammarFacts {
             any_phonology_before |= !sd.prules.is_empty();
         }
 
+        let (equiv_root_canonical, equiv_root_members) = build_equiv_roots(g);
+
         Self {
             affixes,
             rule_affix_ranges,
@@ -413,6 +419,8 @@ impl GrammarFacts {
             mutable_syn_paths,
             has_exclude_anywhere_cooccurrence,
             exclude_anywhere,
+            equiv_root_canonical,
+            equiv_root_members,
         }
     }
 
@@ -450,6 +458,23 @@ impl GrammarFacts {
     #[inline]
     pub fn exclude_anywhere(&self) -> Option<&crate::exclude_anywhere::ExcludeAnywhereIndex> {
         self.exclude_anywhere.as_ref()
+    }
+
+    /// Canonical root allomorph when `id` is a non-canonical member of a strictly equivalent root group.
+    #[inline]
+    pub fn equiv_root_canonical(&self, id: AllomorphId) -> Option<AllomorphId> {
+        self.equiv_root_canonical
+            .get(id.0 as usize)
+            .copied()
+            .flatten()
+    }
+
+    /// Non-canonical root allomorphs functionally equivalent to canonical root `canon`.
+    #[inline]
+    pub fn equiv_root_members(&self, canon: AllomorphId) -> &[AllomorphId] {
+        self.equiv_root_members
+            .get(&canon)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Syntactic feature paths modified by rules or stem-family swaps.
@@ -711,6 +736,223 @@ pub(crate) fn nodes_seg_bounds(
     (min_total, max_total)
 }
 
+#[derive(PartialEq, Eq, Hash)]
+struct EquivRootKey<'a> {
+    stratum: StratumId,
+    shape: &'a Shape,
+    text: &'a str,
+    is_bound: bool,
+    is_root_morph: bool,
+    is_partial: bool,
+    syn_fs: pg_featstruct::FsId,
+    mpr: &'a MprSet,
+    stem_name: Option<StemNameId>,
+    canonical_envs: Vec<Vec<u8>>,
+    allo_properties: Vec<(&'a str, &'a str)>,
+    morpheme_properties: Vec<(&'a str, &'a str)>,
+}
+
+fn build_equiv_roots(
+    g: &Grammar,
+) -> (
+    Vec<Option<AllomorphId>>,
+    FxHashMap<AllomorphId, Vec<AllomorphId>>,
+) {
+    let mut co_occ_morphemes = vec![false; g.morphemes.len()];
+    let mut co_occ_allomorphs = vec![false; g.allomorph_owners.len()];
+
+    for (mi, morpheme) in g.morphemes.iter().enumerate() {
+        for rule in &morpheme.co_occurrence {
+            co_occ_morphemes[mi] = true;
+            for &other in &rule.others {
+                if let Some(slot) = co_occ_morphemes.get_mut(other.0 as usize) {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    let mark_allo_rules =
+        |co_occ: &mut [bool],
+         id: AllomorphId,
+         rules: &[pg_grammar_model::model::AllomorphCoOccurrenceRuleDef]| {
+            for rule in rules {
+                if let Some(slot) = co_occ.get_mut(id.0 as usize) {
+                    *slot = true;
+                }
+                for &other in &rule.others {
+                    if let Some(slot) = co_occ.get_mut(other.0 as usize) {
+                        *slot = true;
+                    }
+                }
+            }
+        };
+    for entry in &g.entries {
+        for allo in &entry.allomorphs {
+            mark_allo_rules(&mut co_occ_allomorphs, allo.id, &allo.co_occurrence);
+        }
+    }
+    for mrule in &g.mrules {
+        if let Some(allos) = mrule.affix_allomorphs() {
+            for allo in allos {
+                mark_allo_rules(&mut co_occ_allomorphs, allo.id, &allo.co_occurrence);
+            }
+        }
+    }
+
+    let mut canonical = vec![None; g.allomorph_owners.len()];
+    let mut members: FxHashMap<AllomorphId, Vec<AllomorphId>> = FxHashMap::default();
+    let mut first_by_key: FxHashMap<EquivRootKey<'_>, AllomorphId> = FxHashMap::default();
+
+    for entry in &g.entries {
+        // Skip family entries, disjunctive multi-allomorph entries, patterns, and any co-occurrence participant.
+        if entry.family.is_some() || entry.allomorphs.len() != 1 {
+            continue;
+        }
+        let allo = &entry.allomorphs[0];
+        if allo.is_pattern || (allo.id.0 as usize) >= canonical.len() {
+            continue;
+        }
+        if co_occ_morphemes
+            .get(entry.morpheme.0 as usize)
+            .copied()
+            .unwrap_or(false)
+            || co_occ_allomorphs[allo.id.0 as usize]
+        {
+            continue;
+        }
+        let Some(morpheme) = g.morphemes.get(entry.morpheme.0 as usize) else {
+            continue;
+        };
+        let key = EquivRootKey {
+            stratum: morpheme.stratum,
+            shape: &allo.shape.shape,
+            text: allo.shape.text.as_str(),
+            is_bound: allo.is_bound,
+            is_root_morph: entry.is_root_morph(),
+            is_partial: entry.is_partial(),
+            syn_fs: entry.syn_fs,
+            mpr: &entry.mpr,
+            stem_name: allo.stem_name,
+            canonical_envs: canonical_envs(&allo.environments),
+            allo_properties: sorted_props(&allo.properties),
+            morpheme_properties: sorted_props(&morpheme.properties),
+        };
+        match first_by_key.get(&key).copied() {
+            None => {
+                first_by_key.insert(key, allo.id);
+            }
+            Some(canon) if canon != allo.id => {
+                canonical[allo.id.0 as usize] = Some(canon);
+                members.entry(canon).or_default().push(allo.id);
+            }
+            Some(_) => {}
+        }
+    }
+
+    (canonical, members)
+}
+
+fn sorted_props(props: &[(String, String)]) -> Vec<(&str, &str)> {
+    if props.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<(&str, &str)> = props
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+fn canonical_envs(envs: &[EnvironmentDef]) -> Vec<Vec<u8>> {
+    if envs.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<Vec<u8>> = envs.iter().map(encode_env).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn encode_env(env: &EnvironmentDef) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(u8::from(env.require));
+    encode_opt_pattern(&env.left, &mut out);
+    encode_opt_pattern(&env.right, &mut out);
+    out
+}
+
+fn encode_opt_pattern(pat: &Option<Pattern>, out: &mut Vec<u8>) {
+    match pat {
+        None => out.push(0),
+        Some(p) => {
+            out.push(1);
+            out.extend_from_slice(&(p.nodes.len() as u32).to_le_bytes());
+            for node in &p.nodes {
+                encode_pattern_node(node, out);
+            }
+        }
+    }
+}
+
+fn encode_pattern_node(node: &PatternNode, out: &mut Vec<u8>) {
+    match node {
+        PatternNode::Context(ctx) => {
+            out.push(0);
+            out.extend_from_slice(&ctx.nat_class.0.to_le_bytes());
+            out.extend_from_slice(&(ctx.vars.len() as u32).to_le_bytes());
+            for var in &ctx.vars {
+                out.extend_from_slice(&var.feature.0.to_le_bytes());
+                out.extend_from_slice(&var.var.0.to_le_bytes());
+                out.push(u8::from(var.plus));
+            }
+        }
+        PatternNode::CharDef(cd) => {
+            out.push(1);
+            out.extend_from_slice(&cd.0.to_le_bytes());
+        }
+        PatternNode::Quantifier { min, max, children } => {
+            out.push(2);
+            out.extend_from_slice(&min.to_le_bytes());
+            match max {
+                None => out.push(0),
+                Some(m) => {
+                    out.push(1);
+                    out.extend_from_slice(&m.to_le_bytes());
+                }
+            }
+            out.extend_from_slice(&(children.len() as u32).to_le_bytes());
+            for child in children {
+                encode_pattern_node(child, out);
+            }
+        }
+        PatternNode::Segments { table, shape } => {
+            out.push(3);
+            out.extend_from_slice(&table.0.to_le_bytes());
+            out.extend_from_slice(&(shape.text.len() as u32).to_le_bytes());
+            out.extend_from_slice(shape.text.as_bytes());
+            out.extend_from_slice(&(shape.shape.len() as u32).to_le_bytes());
+            for i in 0..shape.shape.len() {
+                out.push(shape.shape.kind(i) as u8);
+                out.extend_from_slice(&shape.shape.char_def(i).to_le_bytes());
+                out.push(shape.shape.flags(i).0);
+                let lanes = shape.shape.node_lanes(i);
+                out.extend_from_slice(&(lanes.len() as u32).to_le_bytes());
+                for &lane in lanes {
+                    out.extend_from_slice(&lane.to_le_bytes());
+                }
+            }
+        }
+        PatternNode::Anchor(side) => {
+            out.push(4);
+            out.push(match side {
+                AnchorSide::Left => 0,
+                AnchorSide::Right => 1,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -855,5 +1097,349 @@ mod tests {
             properties: Vec::new(),
         };
         assert!(!is_pure_allomorph(&g, table, &allo));
+    }
+
+    fn push_test_root(
+        g: &mut Grammar,
+        id: &str,
+        text: &str,
+        stratum: StratumId,
+        syn_fs: pg_featstruct::FsId,
+    ) -> (
+        pg_grammar_model::model::LexEntryId,
+        AllomorphId,
+        pg_grammar_model::model::MorphemeId,
+    ) {
+        use pg_grammar_model::model::{
+            AllomorphOwner, LexEntryDef, MorphemeId, MorphemeInfo, RootAllomorphDef, SegmentedText,
+        };
+        let table_id = g.strata[stratum.0 as usize].table;
+        let table = &g.char_tables[table_id.0 as usize];
+        let shape = crate::shape_feat::segment_with_features(g, table, text)
+            .expect("test root text segments");
+        let mor_id = MorphemeId(g.morphemes.len() as u32);
+        g.morphemes.push(MorphemeInfo {
+            xml_key: format!("m_{id}"),
+            source_msa_guid: None,
+            source_msa_class: None,
+            source_infl_type_guid: None,
+            owner: None,
+            morph_id: Some(id.to_owned()),
+            gloss: Some(format!("gloss_{id}")),
+            stratum,
+            properties: Vec::new(),
+            co_occurrence: Vec::new(),
+        });
+        let le_id = pg_grammar_model::model::LexEntryId(g.entries.len() as u32);
+        let allo_id = AllomorphId(g.allomorph_owners.len() as u32);
+        g.allomorph_owners.push(AllomorphOwner::Root(le_id, 0));
+        g.entries.push(LexEntryDef {
+            authored_id: format!("le_{id}"),
+            source_guid: None,
+            morpheme: mor_id,
+            syn_fs,
+            mpr: MprSet::EMPTY,
+            partial_reason: None,
+            allomorphs: vec![RootAllomorphDef {
+                id: allo_id,
+                xml_key: format!("a_{id}"),
+                shape: SegmentedText {
+                    text: text.to_owned(),
+                    shape,
+                },
+                is_bound: false,
+                environments: Vec::new(),
+                co_occurrence: Vec::new(),
+                properties: Vec::new(),
+                stem_name: None,
+                is_pattern: false,
+            }],
+            family: None,
+            lexeme_morph_type: None,
+        });
+        g.strata[stratum.0 as usize].entries.push(le_id);
+        (le_id, allo_id, mor_id)
+    }
+
+    fn equiv_test_grammar() -> Grammar {
+        use pg_grammar_model::model::{MorphRuleOrder, StratumDef};
+        let mut g = common::load_probe_grammar();
+        while g.strata.len() < 2 {
+            let idx = g.strata.len();
+            g.strata.push(StratumDef {
+                name: Some(format!("S{idx}")),
+                table: TableId(0),
+                mrule_order: MorphRuleOrder::Unordered,
+                prules: Vec::new(),
+                mrules: Vec::new(),
+                templates: Vec::new(),
+                entries: Vec::new(),
+            });
+        }
+        g
+    }
+
+    #[test]
+    fn equiv_roots_merge_identical_roots_and_canonicalize_envs_and_props() {
+        let mut g = equiv_test_grammar();
+        let s0 = StratumId(0);
+        let fs0 = pg_featstruct::FsId(0);
+        let (_, a1, _) = push_test_root(&mut g, "eq1", "t", s0, fs0);
+        let (_, a2, _) = push_test_root(&mut g, "eq2", "t", s0, fs0);
+        let (_, a3, _) = push_test_root(&mut g, "eq3", "t", s0, fs0);
+
+        let nc = common::nat_class(&g, "nc_vowel");
+        let env_a = EnvironmentDef {
+            require: true,
+            left: None,
+            right: Some(ctx_pat(nc)),
+            source: Some(pg_grammar_model::model::EnvironmentSource {
+                id: Some("e1".into()),
+                guid: None,
+                text: Some("_ V".into()),
+            }),
+        };
+        let env_b = EnvironmentDef {
+            require: false,
+            left: Some(ctx_pat(nc)),
+            right: None,
+            source: Some(pg_grammar_model::model::EnvironmentSource {
+                id: Some("e2".into()),
+                guid: None,
+                text: Some("V _".into()),
+            }),
+        };
+        let env_a_dup = EnvironmentDef {
+            source: None,
+            ..env_a.clone()
+        };
+        for (le_idx, envs, props) in [
+            (
+                g.entries.len() - 3,
+                vec![env_a.clone(), env_b.clone()],
+                vec![("k1".into(), "v1".into()), ("k2".into(), "v2".into())],
+            ),
+            (
+                g.entries.len() - 2,
+                vec![env_b.clone(), env_a_dup.clone(), env_a.clone()],
+                vec![("k2".into(), "v2".into()), ("k1".into(), "v1".into())],
+            ),
+            (
+                g.entries.len() - 1,
+                vec![env_a_dup, env_b],
+                vec![("k1".into(), "v1".into()), ("k2".into(), "v2".into())],
+            ),
+        ] {
+            g.entries[le_idx].allomorphs[0].environments = envs;
+            g.entries[le_idx].allomorphs[0].properties = props;
+        }
+
+        let (canonical, members) = build_equiv_roots(&g);
+        assert_eq!(canonical[a1.0 as usize], None);
+        assert_eq!(canonical[a2.0 as usize], Some(a1));
+        assert_eq!(canonical[a3.0 as usize], Some(a1));
+        assert_eq!(members.get(&a1).map(Vec::as_slice), Some(&[a2, a3][..]));
+    }
+
+    #[test]
+    fn equiv_roots_never_merge_on_functional_difference_or_exclusion() {
+        use pg_grammar_model::model::{
+            AllomorphCoOccurrenceRuleDef, AllomorphOwner, CoOccurrenceAdjacency, FamilyDef,
+            FamilyId, MorphemeCoOccurrenceRuleDef, PartialMorphemeReason, RootAllomorphDef,
+            SegmentedText, StemNameDef, StemNameId,
+        };
+        let mut g = equiv_test_grammar();
+        let s0 = StratumId(0);
+        let s1 = StratumId(1);
+        let fs0 = pg_featstruct::FsId(0);
+        let fs_alt = g.fs_interner.intern(fs(&[(0, sym(0b01))]));
+        let stem_name = StemNameId(g.stem_names.len() as u32);
+        g.stem_names.push(StemNameDef {
+            xml_id: "sn_test".into(),
+            name: None,
+            regions: vec![fs0],
+        });
+        let nc = common::nat_class(&g, "nc_vowel");
+        let env_req = EnvironmentDef::new(true, None, Some(ctx_pat(nc)));
+        let env_exc = EnvironmentDef::new(false, None, Some(ctx_pat(nc)));
+
+        // Base canonical root.
+        let (_, base, _) = push_test_root(&mut g, "base", "t", s0, fs0);
+
+        // 1. Different stratum.
+        let (_, diff_stratum, _) = push_test_root(&mut g, "diff_stratum", "t", s1, fs0);
+        // 2. Different text/shape.
+        let (_, diff_shape, _) = push_test_root(&mut g, "diff_shape", "a", s0, fs0);
+        // 3. Different is_bound.
+        let (le_bound, diff_bound, _) = push_test_root(&mut g, "diff_bound", "t", s0, fs0);
+        g.entries[le_bound.0 as usize].allomorphs[0].is_bound = true;
+        // 4. Different syn_fs.
+        let (_, diff_fs, _) = push_test_root(&mut g, "diff_fs", "t", s0, fs_alt);
+        // 5. Different mpr.
+        let (le_mpr, diff_mpr, _) = push_test_root(&mut g, "diff_mpr", "t", s0, fs0);
+        g.entries[le_mpr.0 as usize].mpr = MprSet::from_bits(1);
+        // 6. Different stem_name.
+        let (le_sn, diff_sn, _) = push_test_root(&mut g, "diff_sn", "t", s0, fs0);
+        g.entries[le_sn.0 as usize].allomorphs[0].stem_name = Some(stem_name);
+        // 7. Different environments.
+        let (le_env1, diff_env1, _) = push_test_root(&mut g, "diff_env1", "t", s0, fs0);
+        g.entries[le_env1.0 as usize].allomorphs[0].environments = vec![env_req];
+        let (le_env2, diff_env2, _) = push_test_root(&mut g, "diff_env2", "t", s0, fs0);
+        g.entries[le_env2.0 as usize].allomorphs[0].environments = vec![env_exc];
+        // 8. Different allomorph properties.
+        let (le_aprop, diff_aprop, _) = push_test_root(&mut g, "diff_aprop", "t", s0, fs0);
+        g.entries[le_aprop.0 as usize].allomorphs[0].properties = vec![("p".into(), "1".into())];
+        // 9. Different morpheme properties.
+        let (_, diff_mprop, m_prop) = push_test_root(&mut g, "diff_mprop", "t", s0, fs0);
+        g.morphemes[m_prop.0 as usize].properties = vec![("mp".into(), "1".into())];
+        // 10. Different partial flag.
+        let (le_part, diff_part, _) = push_test_root(&mut g, "diff_part", "t", s0, fs0);
+        g.entries[le_part.0 as usize].partial_reason =
+            Some(PartialMorphemeReason::StemWithoutCategory);
+        // 11. Pattern allomorph.
+        let (le_pat, pat_allo, _) = push_test_root(&mut g, "pat", "t", s0, fs0);
+        g.entries[le_pat.0 as usize].allomorphs[0].is_pattern = true;
+        // 12. Family member.
+        let (le_fam, fam_allo, _) = push_test_root(&mut g, "fam", "t", s0, fs0);
+        let fid = FamilyId(g.families.len() as u32);
+        g.families.push(FamilyDef {
+            name: None,
+            entries: vec![le_fam],
+        });
+        g.entries[le_fam.0 as usize].family = Some(fid);
+        // 13. Disjunctive multi-allomorph entry.
+        let (le_multi, multi_a0, _) = push_test_root(&mut g, "multi", "t", s0, fs0);
+        let multi_a1 = AllomorphId(g.allomorph_owners.len() as u32);
+        g.allomorph_owners.push(AllomorphOwner::Root(le_multi, 1));
+        let extra_shape = g.entries[le_multi.0 as usize].allomorphs[0]
+            .shape
+            .shape
+            .clone();
+        g.entries[le_multi.0 as usize]
+            .allomorphs
+            .push(RootAllomorphDef {
+                id: multi_a1,
+                xml_key: "multi_a1".into(),
+                shape: SegmentedText {
+                    text: "t".into(),
+                    shape: extra_shape,
+                },
+                is_bound: false,
+                environments: Vec::new(),
+                co_occurrence: Vec::new(),
+                properties: Vec::new(),
+                stem_name: None,
+                is_pattern: false,
+            });
+        // 14. Morpheme co-occurrence: primary and other (require + non-Anywhere adjacency).
+        let (_, mco_prim, m_prim) = push_test_root(&mut g, "mco_prim", "t", s0, fs0);
+        let (_, mco_other, m_other) = push_test_root(&mut g, "mco_other", "t", s0, fs0);
+        g.morphemes[m_prim.0 as usize]
+            .co_occurrence
+            .push(MorphemeCoOccurrenceRuleDef {
+                require: true,
+                others: vec![m_other],
+                adjacency: CoOccurrenceAdjacency::AdjacentToLeft,
+                source_guid: None,
+            });
+        // 15. Allomorph co-occurrence: primary and other (referenced by another root and an affix).
+        let (le_aco_prim, aco_prim, _) = push_test_root(&mut g, "aco_prim", "t", s0, fs0);
+        let (_, aco_other, _) = push_test_root(&mut g, "aco_other", "t", s0, fs0);
+        let (_, aco_affix_other, _) = push_test_root(&mut g, "aco_affix_other", "t", s0, fs0);
+        g.entries[le_aco_prim.0 as usize].allomorphs[0]
+            .co_occurrence
+            .push(AllomorphCoOccurrenceRuleDef {
+                require: false,
+                others: vec![aco_other],
+                adjacency: CoOccurrenceAdjacency::Anywhere,
+                source_guid: None,
+            });
+        let affix_allo_id = AllomorphId(g.allomorph_owners.len() as u32);
+        let affix_mrule_id = MRuleId(g.mrules.len() as u32);
+        g.allomorph_owners
+            .push(AllomorphOwner::Affix(affix_mrule_id, 0));
+        let affix_mor_id = pg_grammar_model::model::MorphemeId(g.morphemes.len() as u32);
+        g.morphemes.push(pg_grammar_model::model::MorphemeInfo {
+            xml_key: "m_affix".into(),
+            source_msa_guid: None,
+            source_msa_class: None,
+            source_infl_type_guid: None,
+            owner: None,
+            morph_id: Some("affix-".into()),
+            gloss: None,
+            stratum: s0,
+            properties: Vec::new(),
+            co_occurrence: Vec::new(),
+        });
+        g.mrules.push(MorphRuleDef::AffixProcess(
+            pg_grammar_model::model::AffixProcessRuleDef {
+                morpheme: affix_mor_id,
+                name: Some("affix".into()),
+                blockable: false,
+                partial_reason: None,
+                max_apps: 1,
+                required_syn_fs: fs0,
+                out_syn_fs: fs0,
+                obligatory_features: Vec::new(),
+                required_stem_name: None,
+                allomorphs: vec![AffixAllomorphDef {
+                    id: affix_allo_id,
+                    xml_key: "a_affix".into(),
+                    environments: Vec::new(),
+                    env_guids: Vec::new(),
+                    co_occurrence: vec![AllomorphCoOccurrenceRuleDef {
+                        require: true,
+                        others: vec![aco_affix_other],
+                        adjacency: CoOccurrenceAdjacency::SomewhereToRight,
+                        source_guid: None,
+                    }],
+                    required_syn_fs: fs0,
+                    vars: VarTable::default(),
+                    required_mpr: MprSet::EMPTY,
+                    excluded_mpr: MprSet::EMPTY,
+                    out_mpr: MprSet::EMPTY,
+                    redup_hint: ReduplicationHint::Implicit,
+                    lhs: Vec::new(),
+                    rhs: Vec::new(),
+                    properties: Vec::new(),
+                }],
+                is_template_rule: false,
+                is_clitic_rule: None,
+            },
+        ));
+
+        let (canonical, members) = build_equiv_roots(&g);
+        for unmerged in [
+            base,
+            diff_stratum,
+            diff_shape,
+            diff_bound,
+            diff_fs,
+            diff_mpr,
+            diff_sn,
+            diff_env1,
+            diff_env2,
+            diff_aprop,
+            diff_mprop,
+            diff_part,
+            pat_allo,
+            fam_allo,
+            multi_a0,
+            multi_a1,
+            mco_prim,
+            mco_other,
+            aco_prim,
+            aco_other,
+            aco_affix_other,
+        ] {
+            assert_eq!(
+                canonical[unmerged.0 as usize], None,
+                "allomorph {unmerged:?} must not merge"
+            );
+        }
+        assert!(
+            !members.contains_key(&base),
+            "base root must have no merged equivalents"
+        );
     }
 }

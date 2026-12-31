@@ -721,9 +721,15 @@ fn second_slot_failure_binds_the_uniquely_applied_middle_occurrence() {
 
 #[test]
 fn found_membership_survives_a_partial_output_census() {
-    let mut source = snapshot(false);
-    add_homophone(&mut source);
-    let source = source.to_string();
+    // Make homophone distinct so it does not merge with entry 0x30 and still hits the partial census cap.
+    let mut homophone = snapshot(false);
+    add_homophone(&mut homophone);
+    homophone["lexicon"]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["msas"][0]["features"]["values"][0]["value"]["value"] = json!(guid(0x08));
+    let source = homophone.to_string();
     let selector = json!({"rootIndex": 0, "morphs": [authored(0x30)]});
     let data = selected_with_search(
         &source,
