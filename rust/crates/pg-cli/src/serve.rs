@@ -301,39 +301,55 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         .with_word_timeout(parsed.word_timeout)
         .with_redundant_deletions(parsed.redundant_deletions_arg)
         .with_guess(parsed.guess_arg);
+    let engine = pg_service::Engine::current();
     let mut inputs: Vec<GrammarInput> = Vec::with_capacity(specs.len());
+    let mut failed_grammars: Vec<pg_service::FailedGrammarEntry> = Vec::new();
     let mut pack_bundles: Vec<(usize, pg_service::LoadedPackBundle)> = Vec::new();
     let mut project_marks: Vec<pg_service::MarksDocument> = Vec::new();
     let mut project_paths: Vec<(usize, std::path::PathBuf)> = Vec::new();
-    for (slot_idx, (language_override, path)) in specs.into_iter().enumerate() {
+    for (language_override, path) in specs {
         let load_started = Instant::now();
         IMPORT_MS.store(0, Ordering::Relaxed);
         COMPILE_MS.store(0, Ordering::Relaxed);
         if is_pgpack_path(&path) {
-            let limits = pg_pack::PackLimits::untrusted_native();
-            let bytes = match read_bounded_pack_file(&path, limits.version.max_total_bytes) {
+            let loaded_pack = (|| {
+                let limits = pg_pack::PackLimits::untrusted_native();
+                let bytes = read_bounded_pack_file(&path, limits.version.max_total_bytes)?;
+                let read = pg_pack::read_pack_with_limits(&bytes, limits)
+                    .map_err(|e| format!("invalid pack {path}: {e}"))?;
+                pg_service::decode_pack_bundle(&read, &limits)
+                    .map_err(|e| format!("invalid pack payload {path}: {e}"))
+            })();
+            let bundle = match loaded_pack {
                 Ok(b) => b,
                 Err(msg) => {
                     eprintln!("pangloss serve: {msg}");
-                    return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &msg);
+                    failed_grammars.push(pg_service::FailedGrammarEntry {
+                        path,
+                        grammar_id: None,
+                        languages: language_override.into_iter().collect(),
+                        code: crate::cli_error::GRAMMAR_LOAD_FAILED.to_string(),
+                        message: msg,
+                    });
+                    continue;
                 }
             };
-            let read = match pg_pack::read_pack_with_limits(&bytes, limits) {
-                Ok(r) => r,
-                Err(e) => {
-                    let msg = format!("invalid pack {path}: {e}");
-                    eprintln!("pangloss serve: {msg}");
-                    return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &msg);
-                }
-            };
-            let bundle = match pg_service::decode_pack_bundle(&read, &limits) {
-                Ok(b) => b,
-                Err(e) => {
-                    let msg = format!("invalid pack payload {path}: {e}");
-                    eprintln!("pangloss serve: {msg}");
-                    return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &msg);
-                }
-            };
+            let grammar_id = pg_service::GrammarIdParts::new(&bundle.source, &engine).id();
+            if let Err(msg) = pg_service::check_grammar_loadable(&bundle.grammar, &grammar_id) {
+                eprintln!("pangloss serve: {msg}");
+                failed_grammars.push(pg_service::FailedGrammarEntry {
+                    path,
+                    grammar_id: Some(grammar_id),
+                    languages: pg_service::compute_bound_languages(
+                        &bundle.trace_metadata,
+                        language_override.as_deref(),
+                    ),
+                    code: crate::cli_error::GRAMMAR_LOAD_FAILED.to_string(),
+                    message: msg,
+                });
+                continue;
+            }
+            let slot_idx = inputs.len();
             inputs.push(GrammarInput {
                 grammar: Arc::clone(&bundle.grammar),
                 source: bundle.source.clone(),
@@ -362,11 +378,16 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             Err(e) => {
                 let error = crate::cli_error::CliError::from_text(&e);
                 eprintln!("{}", error.stderr_text("serve"));
-                return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &error.message);
+                failed_grammars.push(pg_service::FailedGrammarEntry {
+                    path,
+                    grammar_id: None,
+                    languages: language_override.into_iter().collect(),
+                    code: crate::cli_error::GRAMMAR_LOAD_FAILED.to_string(),
+                    message: error.message,
+                });
+                continue;
             }
         };
-        crate::grammar_health::echo_load_warnings(&warnings);
-        let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
         let source = GrammarSource {
             semantic_hash: metadata
                 .grammar_hash
@@ -374,12 +395,30 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
                 .expect("serve captures the grammar hash with the trace metadata"),
             writing_system_digest: metadata.writing_system_digest.clone(),
         };
+        let grammar_id = pg_service::GrammarIdParts::new(&source, &engine).id();
+        if let Err(msg) = pg_service::check_grammar_loadable(&grammar, &grammar_id) {
+            eprintln!("pangloss serve: {msg}");
+            failed_grammars.push(pg_service::FailedGrammarEntry {
+                path,
+                grammar_id: Some(grammar_id),
+                languages: pg_service::compute_bound_languages(
+                    &metadata,
+                    language_override.as_deref(),
+                ),
+                code: crate::cli_error::GRAMMAR_LOAD_FAILED.to_string(),
+                message: msg,
+            });
+            continue;
+        }
+        crate::grammar_health::echo_load_warnings(&warnings);
+        let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
         if let Some(mut marks) = derived_marks {
             if let Some(lang) = &language_override {
                 marks.language = lang.clone();
             }
             project_marks.push(marks);
         }
+        let slot_idx = inputs.len();
         if pg_load::SourceKind::sniff(std::path::Path::new(&path)).is_fieldworks() {
             project_paths.push((slot_idx, std::path::PathBuf::from(&path)));
         }
@@ -398,6 +437,17 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             },
             language_override,
         });
+    }
+    if inputs.is_empty() {
+        let message = match failed_grammars.as_slice() {
+            [only] => only.message.clone(),
+            many => many
+                .iter()
+                .map(|entry| format!("{}: {}", entry.path, entry.message))
+                .collect::<Vec<_>>()
+                .join("; "),
+        };
+        return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &message);
     }
     // Refuse conflicting embedded text policies only when no --text-policy override is passed.
     if parsed.text_policy.is_none() {
@@ -456,7 +506,14 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             return fatal_refusal(&refused);
         }
     };
-    if emit(&session.ready().with_spelling_marks(&marks)).is_err() {
+    if emit(
+        &session
+            .ready()
+            .with_spelling_marks(&marks)
+            .with_failed_grammars(failed_grammars),
+    )
+    .is_err()
+    {
         return ExitCode::FAILURE;
     }
 

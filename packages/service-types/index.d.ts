@@ -2727,6 +2727,10 @@ export interface Ready {
   dictionaries?: DictionaryEntry[];
   engine: Engine;
   /**
+   * Grammars that failed to load during startup; omitted when every grammar loaded.
+   */
+  failedGrammars?: FailedGrammarEntry[];
+  /**
    * The loaded primary grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`.
    */
   grammarId: string;
@@ -2803,6 +2807,31 @@ export interface DictionaryEntry {
 export interface Engine {
   build: string;
   version: string;
+}
+/**
+ * One grammar that failed to load during startup (`ready.failedGrammars[]`).
+ */
+export interface FailedGrammarEntry {
+  /**
+   * Error code for the failure (`grammar_load_failed`).
+   */
+  code: string;
+  /**
+   * The `grammarId` when the grammar decoded far enough to compute one before failing.
+   */
+  grammarId?: string | null;
+  /**
+   * Ordered language tags requested or discovered for this grammar.
+   */
+  languages?: string[];
+  /**
+   * Human-readable reason the grammar failed to load.
+   */
+  message: string;
+  /**
+   * The grammar path passed on the command line (`--project` or `--grammar`).
+   */
+  path: string;
 }
 /**
  * The three parts of a `grammarId`, so a host can see which one changed.

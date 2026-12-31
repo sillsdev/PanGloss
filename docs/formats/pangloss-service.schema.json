@@ -4056,6 +4056,43 @@
       ],
       "type": "object"
     },
+    "FailedGrammarEntry": {
+      "description": "One grammar that failed to load during startup (`ready.failedGrammars[]`).",
+      "properties": {
+        "code": {
+          "description": "Error code for the failure (`grammar_load_failed`).",
+          "type": "string"
+        },
+        "grammarId": {
+          "description": "The `grammarId` when the grammar decoded far enough to compute one before failing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "languages": {
+          "description": "Ordered language tags requested or discovered for this grammar.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "description": "Human-readable reason the grammar failed to load.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The grammar path passed on the command line (`--project` or `--grammar`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
     "FeatureAbbreviations": {
       "description": "The standard Leipzig feature abbreviations, the grammar's inflectional abbreviations mapped onto them, and any undefined grammar abbreviations.",
       "properties": {
@@ -8015,6 +8052,13 @@
         },
         "engine": {
           "$ref": "#/definitions/Engine"
+        },
+        "failedGrammars": {
+          "description": "Grammars that failed to load during startup; omitted when every grammar loaded.",
+          "items": {
+            "$ref": "#/definitions/FailedGrammarEntry"
+          },
+          "type": "array"
         },
         "grammarId": {
           "description": "The loaded primary grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`.",
