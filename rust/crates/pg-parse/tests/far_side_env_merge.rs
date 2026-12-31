@@ -26,6 +26,9 @@ const ENV_AFTER_A: &str = "00000000-0000-0000-0000-000000000044";
 const ENV_AFTER_I: &str = "00000000-0000-0000-0000-000000000045";
 const ENV_BEFORE_A: &str = "00000000-0000-0000-0000-000000000046";
 const ENV_BEFORE_I: &str = "00000000-0000-0000-0000-000000000047";
+const ENV_BEFORE_C: &str = "00000000-0000-0000-0000-000000000048";
+const NC_CONS: &str = "00000000-0000-0000-0000-000000000050";
+const ENV_INVALID: &str = "00000000-0000-0000-0000-0000000000ff";
 
 fn phoneme_xml(idx: u32, ch: &str) -> String {
     let pg = format!("00000000-0000-0000-0000-0000000003{idx:02x}");
@@ -127,6 +130,12 @@ fn project_xml(extra_xml: &str) -> String {
         .enumerate()
         .map(|(i, p)| phoneme_xml(i as u32, p))
         .collect();
+    let cons_refs: String = (2..phonemes.len() as u32)
+        .map(|i| format!(r#"<objsur guid="00000000-0000-0000-0000-0000000003{i:02x}" t="r" />"#))
+        .collect();
+    let nat_class_xml = format!(
+        r#"<rt class="PhNCSegments" guid="{NC_CONS}" ownerguid="00000000-0000-0000-0000-000000000004"><Abbreviation><AUni ws="en">C</AUni></Abbreviation><Name><AUni ws="en">Cons</AUni></Name><Segments>{cons_refs}</Segments></rt>"#
+    );
     let envs = [
         env_xml(ENV_BEFORE_B, "beforeB", "/_b"),
         env_xml(ENV_BEFORE_D, "beforeD", "/_d"),
@@ -136,6 +145,7 @@ fn project_xml(extra_xml: &str) -> String {
         env_xml(ENV_AFTER_I, "afterI", "/i_"),
         env_xml(ENV_BEFORE_A, "beforeA", "/_a"),
         env_xml(ENV_BEFORE_I, "beforeI", "/_i"),
+        env_xml(ENV_BEFORE_C, "beforeC", "/_[C]"),
     ]
     .join("");
     let env_refs: String = [
@@ -147,6 +157,7 @@ fn project_xml(extra_xml: &str) -> String {
         ENV_AFTER_I,
         ENV_BEFORE_A,
         ENV_BEFORE_I,
+        ENV_BEFORE_C,
     ]
     .iter()
     .map(|g| format!(r#"<objsur guid="{g}" t="o" />"#))
@@ -268,7 +279,7 @@ fn project_xml(extra_xml: &str) -> String {
         ),
     );
     format!(
-        r#"<?xml version="1.0" encoding="utf-8"?><languageproject version="7000072"><rt class="LangProject" guid="00000000-0000-0000-0000-000000000001"><CurAnalysisWss><Uni>en</Uni></CurAnalysisWss><CurVernWss><Uni>fx</Uni></CurVernWss><LexDb><objsur guid="00000000-0000-0000-0000-000000000002" t="o" /></LexDb><MorphologicalData><objsur guid="00000000-0000-0000-0000-000000000003" t="o" /></MorphologicalData><MsFeatureSystem><objsur guid="00000000-0000-0000-0000-000000000006" t="o" /></MsFeatureSystem><PartsOfSpeech><objsur guid="00000000-0000-0000-0000-00000000000a" t="o" /></PartsOfSpeech><PhFeatureSystem><objsur guid="00000000-0000-0000-0000-000000000005" t="o" /></PhFeatureSystem><PhonologicalData><objsur guid="00000000-0000-0000-0000-000000000004" t="o" /></PhonologicalData></rt><rt class="LexDb" guid="00000000-0000-0000-0000-000000000002" ownerguid="00000000-0000-0000-0000-000000000001" /><rt class="FsFeatureSystem" guid="00000000-0000-0000-0000-000000000005" ownerguid="00000000-0000-0000-0000-000000000001" /><rt class="FsFeatureSystem" guid="00000000-0000-0000-0000-000000000006" ownerguid="00000000-0000-0000-0000-000000000001" /><rt class="CmPossibilityList" guid="00000000-0000-0000-0000-00000000000a" ownerguid="00000000-0000-0000-0000-000000000001"><Possibilities><objsur guid="{POS_VERB}" t="o" /></Possibilities></rt><rt class="PartOfSpeech" guid="{POS_VERB}" ownerguid="00000000-0000-0000-0000-00000000000a"><Abbreviation><AUni ws="en">v</AUni></Abbreviation><AffixSlots><objsur guid="{SLOT_PRE2}" t="o" /><objsur guid="{SLOT_PRE1}" t="o" /><objsur guid="{SLOT_SUF1}" t="o" /><objsur guid="{SLOT_SUF2}" t="o" /></AffixSlots><AffixTemplates><objsur guid="00000000-0000-0000-0000-00000000000e" t="o" /></AffixTemplates><Name><AUni ws="en">Verb</AUni></Name></rt><rt class="MoInflAffixSlot" guid="{SLOT_PRE2}" ownerguid="{POS_VERB}"><Name><AUni ws="en">Pre2</AUni></Name><Optional val="True" /></rt><rt class="MoInflAffixSlot" guid="{SLOT_PRE1}" ownerguid="{POS_VERB}"><Name><AUni ws="en">Pre1</AUni></Name><Optional val="True" /></rt><rt class="MoInflAffixSlot" guid="{SLOT_SUF1}" ownerguid="{POS_VERB}"><Name><AUni ws="en">Suf1</AUni></Name><Optional val="True" /></rt><rt class="MoInflAffixSlot" guid="{SLOT_SUF2}" ownerguid="{POS_VERB}"><Name><AUni ws="en">Suf2</AUni></Name><Optional val="True" /></rt><rt class="MoInflAffixTemplate" guid="00000000-0000-0000-0000-00000000000e" ownerguid="{POS_VERB}"><Disabled val="False" /><Final val="True" /><Name><AUni ws="en">T</AUni></Name><PrefixSlots><objsur guid="{SLOT_PRE2}" t="r" /><objsur guid="{SLOT_PRE1}" t="r" /></PrefixSlots><SuffixSlots><objsur guid="{SLOT_SUF1}" t="r" /><objsur guid="{SLOT_SUF2}" t="r" /></SuffixSlots></rt><rt class="MoMorphData" guid="00000000-0000-0000-0000-000000000003" ownerguid="00000000-0000-0000-0000-000000000001" /><rt class="PhPhonData" guid="00000000-0000-0000-0000-000000000004" ownerguid="00000000-0000-0000-0000-000000000001"><Environments>{env_refs}</Environments><PhonemeSets><objsur guid="00000000-0000-0000-0000-000000000011" t="o" /></PhonemeSets></rt><rt class="PhPhonemeSet" guid="00000000-0000-0000-0000-000000000011" ownerguid="00000000-0000-0000-0000-000000000004"><BoundaryMarkers><objsur guid="00000000-0000-0000-0000-000000000013" t="o" /><objsur guid="00000000-0000-0000-0000-000000000014" t="o" /></BoundaryMarkers><Phonemes>{phoneme_refs}</Phonemes></rt><rt class="PhBdryMarker" guid="00000000-0000-0000-0000-000000000013" ownerguid="00000000-0000-0000-0000-000000000011"><Codes><objsur guid="00000000-0000-0000-0000-000000000015" t="o" /></Codes><Name><AUni ws="en">wb</AUni></Name></rt><rt class="PhCode" guid="00000000-0000-0000-0000-000000000015" ownerguid="00000000-0000-0000-0000-000000000013"><Representation><AUni ws="fx">#</AUni></Representation></rt><rt class="PhBdryMarker" guid="00000000-0000-0000-0000-000000000014" ownerguid="00000000-0000-0000-0000-000000000011"><Codes><objsur guid="00000000-0000-0000-0000-000000000016" t="o" /></Codes><Name><AUni ws="en">mb</AUni></Name></rt><rt class="PhCode" guid="00000000-0000-0000-0000-000000000016" ownerguid="00000000-0000-0000-0000-000000000014"><Representation><AUni ws="fx">+</AUni></Representation></rt>{phoneme_defs}{envs}{stems}{outer_affixes}{extra_xml}</languageproject>"#
+        r#"<?xml version="1.0" encoding="utf-8"?><languageproject version="7000072"><rt class="LangProject" guid="00000000-0000-0000-0000-000000000001"><CurAnalysisWss><Uni>en</Uni></CurAnalysisWss><CurVernWss><Uni>fx</Uni></CurVernWss><LexDb><objsur guid="00000000-0000-0000-0000-000000000002" t="o" /></LexDb><MorphologicalData><objsur guid="00000000-0000-0000-0000-000000000003" t="o" /></MorphologicalData><MsFeatureSystem><objsur guid="00000000-0000-0000-0000-000000000006" t="o" /></MsFeatureSystem><PartsOfSpeech><objsur guid="00000000-0000-0000-0000-00000000000a" t="o" /></PartsOfSpeech><PhFeatureSystem><objsur guid="00000000-0000-0000-0000-000000000005" t="o" /></PhFeatureSystem><PhonologicalData><objsur guid="00000000-0000-0000-0000-000000000004" t="o" /></PhonologicalData></rt><rt class="LexDb" guid="00000000-0000-0000-0000-000000000002" ownerguid="00000000-0000-0000-0000-000000000001" /><rt class="FsFeatureSystem" guid="00000000-0000-0000-0000-000000000005" ownerguid="00000000-0000-0000-0000-000000000001" /><rt class="FsFeatureSystem" guid="00000000-0000-0000-0000-000000000006" ownerguid="00000000-0000-0000-0000-000000000001" /><rt class="CmPossibilityList" guid="00000000-0000-0000-0000-00000000000a" ownerguid="00000000-0000-0000-0000-000000000001"><Possibilities><objsur guid="{POS_VERB}" t="o" /></Possibilities></rt><rt class="PartOfSpeech" guid="{POS_VERB}" ownerguid="00000000-0000-0000-0000-00000000000a"><Abbreviation><AUni ws="en">v</AUni></Abbreviation><AffixSlots><objsur guid="{SLOT_PRE2}" t="o" /><objsur guid="{SLOT_PRE1}" t="o" /><objsur guid="{SLOT_SUF1}" t="o" /><objsur guid="{SLOT_SUF2}" t="o" /></AffixSlots><AffixTemplates><objsur guid="00000000-0000-0000-0000-00000000000e" t="o" /></AffixTemplates><Name><AUni ws="en">Verb</AUni></Name></rt><rt class="MoInflAffixSlot" guid="{SLOT_PRE2}" ownerguid="{POS_VERB}"><Name><AUni ws="en">Pre2</AUni></Name><Optional val="True" /></rt><rt class="MoInflAffixSlot" guid="{SLOT_PRE1}" ownerguid="{POS_VERB}"><Name><AUni ws="en">Pre1</AUni></Name><Optional val="True" /></rt><rt class="MoInflAffixSlot" guid="{SLOT_SUF1}" ownerguid="{POS_VERB}"><Name><AUni ws="en">Suf1</AUni></Name><Optional val="True" /></rt><rt class="MoInflAffixSlot" guid="{SLOT_SUF2}" ownerguid="{POS_VERB}"><Name><AUni ws="en">Suf2</AUni></Name><Optional val="True" /></rt><rt class="MoInflAffixTemplate" guid="00000000-0000-0000-0000-00000000000e" ownerguid="{POS_VERB}"><Disabled val="False" /><Final val="True" /><Name><AUni ws="en">T</AUni></Name><PrefixSlots><objsur guid="{SLOT_PRE2}" t="r" /><objsur guid="{SLOT_PRE1}" t="r" /></PrefixSlots><SuffixSlots><objsur guid="{SLOT_SUF1}" t="r" /><objsur guid="{SLOT_SUF2}" t="r" /></SuffixSlots></rt><rt class="MoMorphData" guid="00000000-0000-0000-0000-000000000003" ownerguid="00000000-0000-0000-0000-000000000001" /><rt class="PhPhonData" guid="00000000-0000-0000-0000-000000000004" ownerguid="00000000-0000-0000-0000-000000000001"><Environments>{env_refs}</Environments><NaturalClasses><objsur guid="{NC_CONS}" t="o" /></NaturalClasses><PhonemeSets><objsur guid="00000000-0000-0000-0000-000000000011" t="o" /></PhonemeSets></rt><rt class="PhPhonemeSet" guid="00000000-0000-0000-0000-000000000011" ownerguid="00000000-0000-0000-0000-000000000004"><BoundaryMarkers><objsur guid="00000000-0000-0000-0000-000000000013" t="o" /><objsur guid="00000000-0000-0000-0000-000000000014" t="o" /></BoundaryMarkers><Phonemes>{phoneme_refs}</Phonemes></rt><rt class="PhBdryMarker" guid="00000000-0000-0000-0000-000000000013" ownerguid="00000000-0000-0000-0000-000000000011"><Codes><objsur guid="00000000-0000-0000-0000-000000000015" t="o" /></Codes><Name><AUni ws="en">wb</AUni></Name></rt><rt class="PhCode" guid="00000000-0000-0000-0000-000000000015" ownerguid="00000000-0000-0000-0000-000000000013"><Representation><AUni ws="fx">#</AUni></Representation></rt><rt class="PhBdryMarker" guid="00000000-0000-0000-0000-000000000014" ownerguid="00000000-0000-0000-0000-000000000011"><Codes><objsur guid="00000000-0000-0000-0000-000000000016" t="o" /></Codes><Name><AUni ws="en">mb</AUni></Name></rt><rt class="PhCode" guid="00000000-0000-0000-0000-000000000016" ownerguid="00000000-0000-0000-0000-000000000014"><Representation><AUni ws="fx">+</AUni></Representation></rt>{phoneme_defs}{nat_class_xml}{envs}{stems}{outer_affixes}{extra_xml}</languageproject>"#
     )
 }
 
@@ -564,4 +575,197 @@ fn free_fluctuation_and_adhoc_prohibition_remain_intact() {
         assert_eq!(run(&m, "kasda").0, 0, "{label}: kasda must be prohibited");
         assert_eq!(run(&m, "kisba").0, 1, "{label}: other stem remains allowed");
     }
+}
+
+#[test]
+fn adjacent_sibling_runs_preserve_reading_counts() {
+    // [a1(e1), a1(e2), b1(e1), b1(e2)]: must not create spurious free fluctuation.
+    let same_order = affix_entry_xml(AffixEntry {
+        entry_guid: "00000000-0000-0000-0000-000000000200",
+        msa_guid: "00000000-0000-0000-0000-000000000202",
+        sense_guid: "00000000-0000-0000-0000-000000000203",
+        slot_guid: SLOT_SUF1,
+        gloss: "TGT",
+        lexeme_guid: TARGET_ALLO,
+        lexeme_xml: &affix_allo_xml(
+            "00000000-0000-0000-0000-000000000200",
+            TARGET_ALLO,
+            "s",
+            MT_SUFFIX,
+            &[ENV_BEFORE_B, ENV_BEFORE_D],
+        ),
+        alt_forms: &[(
+            SIBLING_ALLO,
+            affix_allo_xml(
+                "00000000-0000-0000-0000-000000000200",
+                SIBLING_ALLO,
+                "s",
+                MT_SUFFIX,
+                &[ENV_BEFORE_B, ENV_BEFORE_D],
+            ),
+        )],
+    });
+    let (_, m_same) = compile_and_parse(&same_order);
+    assert_eq!(run(&m_same, "kasba").0, 1);
+    assert_eq!(run(&m_same, "kasda").0, 1);
+
+    // [a1(e1), a1(e2), b1(e2), b1(e1)]: only the touching e2 pair free-fluctuates.
+    let reversed = affix_entry_xml(AffixEntry {
+        entry_guid: "00000000-0000-0000-0000-000000000200",
+        msa_guid: "00000000-0000-0000-0000-000000000202",
+        sense_guid: "00000000-0000-0000-0000-000000000203",
+        slot_guid: SLOT_SUF1,
+        gloss: "TGT",
+        lexeme_guid: TARGET_ALLO,
+        lexeme_xml: &affix_allo_xml(
+            "00000000-0000-0000-0000-000000000200",
+            TARGET_ALLO,
+            "s",
+            MT_SUFFIX,
+            &[ENV_BEFORE_D, ENV_BEFORE_B],
+        ),
+        alt_forms: &[(
+            SIBLING_ALLO,
+            affix_allo_xml(
+                "00000000-0000-0000-0000-000000000200",
+                SIBLING_ALLO,
+                "s",
+                MT_SUFFIX,
+                &[ENV_BEFORE_B, ENV_BEFORE_D],
+            ),
+        )],
+    });
+    let (g_rev, m_rev) = compile_and_parse(&reversed);
+    assert_eq!(target_rule(&g_rev, "TGT").allomorphs.len(), 4);
+    assert_eq!(run(&m_rev, "kasba").0, 1);
+    assert_eq!(run(&m_rev, "kasda").0, 2);
+}
+
+#[test]
+fn overlapping_far_side_envs_and_mixed_and_empty_env_orders() {
+    // Both /_b and /_[C] match `kasba`; merged and split both yield one reading.
+    let merged_overlap = affix_entry_xml(AffixEntry {
+        entry_guid: "00000000-0000-0000-0000-000000000200",
+        msa_guid: "00000000-0000-0000-0000-000000000202",
+        sense_guid: "00000000-0000-0000-0000-000000000203",
+        slot_guid: SLOT_SUF1,
+        gloss: "TGT",
+        lexeme_guid: TARGET_ALLO,
+        lexeme_xml: &affix_allo_xml(
+            "00000000-0000-0000-0000-000000000200",
+            TARGET_ALLO,
+            "s",
+            MT_SUFFIX,
+            &[ENV_BEFORE_B, ENV_BEFORE_C],
+        ),
+        alt_forms: &[],
+    });
+    let split_overlap = affix_entry_xml(AffixEntry {
+        entry_guid: "00000000-0000-0000-0000-000000000200",
+        msa_guid: "00000000-0000-0000-0000-000000000202",
+        sense_guid: "00000000-0000-0000-0000-000000000203",
+        slot_guid: SLOT_SUF1,
+        gloss: "TGT",
+        lexeme_guid: TARGET_ALLO,
+        lexeme_xml: &affix_allo_xml(
+            "00000000-0000-0000-0000-000000000200",
+            TARGET_ALLO,
+            "s",
+            MT_SUFFIX,
+            &[ENV_BEFORE_B],
+        ),
+        alt_forms: &[(
+            SIBLING_ALLO,
+            affix_allo_xml(
+                "00000000-0000-0000-0000-000000000200",
+                SIBLING_ALLO,
+                "s",
+                MT_SUFFIX,
+                &[ENV_BEFORE_C],
+            ),
+        )],
+    });
+    let (g_ov, m_ov) = compile_and_parse(&merged_overlap);
+    let (_, m_split_ov) = compile_and_parse(&split_overlap);
+    assert_eq!(target_rule(&g_ov, "TGT").allomorphs.len(), 1);
+    assert_eq!(run(&m_ov, "kasba").0, 1);
+    assert_eq!(run(&m_split_ov, "kasba").0, 1);
+
+    // [near, far, far] -> [near, far+far]; [far, near, far] stays 3 passes.
+    let near_first = affix_entry_xml(AffixEntry {
+        entry_guid: "00000000-0000-0000-0000-000000000200",
+        msa_guid: "00000000-0000-0000-0000-000000000202",
+        sense_guid: "00000000-0000-0000-0000-000000000203",
+        slot_guid: SLOT_SUF1,
+        gloss: "TGT",
+        lexeme_guid: TARGET_ALLO,
+        lexeme_xml: &affix_allo_xml(
+            "00000000-0000-0000-0000-000000000200",
+            TARGET_ALLO,
+            "s",
+            MT_SUFFIX,
+            &[ENV_AFTER_I, ENV_BEFORE_B, ENV_BEFORE_D],
+        ),
+        alt_forms: &[],
+    });
+    let (g_nf, _) = compile_and_parse(&near_first);
+    let r_nf = target_rule(&g_nf, "TGT");
+    assert_eq!(r_nf.allomorphs.len(), 2);
+    assert_eq!(r_nf.allomorphs[0].env_guids, vec![ENV_AFTER_I]);
+    assert_eq!(
+        r_nf.allomorphs[1].env_guids,
+        vec![ENV_BEFORE_B, ENV_BEFORE_D]
+    );
+
+    let interleaved = affix_entry_xml(AffixEntry {
+        entry_guid: "00000000-0000-0000-0000-000000000200",
+        msa_guid: "00000000-0000-0000-0000-000000000202",
+        sense_guid: "00000000-0000-0000-0000-000000000203",
+        slot_guid: SLOT_SUF1,
+        gloss: "TGT",
+        lexeme_guid: TARGET_ALLO,
+        lexeme_xml: &affix_allo_xml(
+            "00000000-0000-0000-0000-000000000200",
+            TARGET_ALLO,
+            "s",
+            MT_SUFFIX,
+            &[ENV_BEFORE_B, ENV_AFTER_I, ENV_BEFORE_D],
+        ),
+        alt_forms: &[],
+    });
+    let (g_il, _) = compile_and_parse(&interleaved);
+    assert_eq!(target_rule(&g_il, "TGT").allomorphs.len(), 3);
+
+    // An unresolved environment emits a blank unconstrained pass that must stay separate.
+    let with_empty = affix_entry_xml(AffixEntry {
+        entry_guid: "00000000-0000-0000-0000-000000000200",
+        msa_guid: "00000000-0000-0000-0000-000000000202",
+        sense_guid: "00000000-0000-0000-0000-000000000203",
+        slot_guid: SLOT_SUF1,
+        gloss: "TGT",
+        lexeme_guid: TARGET_ALLO,
+        lexeme_xml: &affix_allo_xml(
+            "00000000-0000-0000-0000-000000000200",
+            TARGET_ALLO,
+            "s",
+            MT_SUFFIX,
+            &[ENV_BEFORE_B, ENV_INVALID],
+        ),
+        alt_forms: &[],
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.fwdata");
+    std::fs::write(&path, project_xml(&with_empty)).unwrap();
+    let (snapshot, _report) = pg_fwdata::import_file(&path).unwrap();
+    let out = pg_grammar::compile::compile_project(
+        &snapshot,
+        &pg_grammar::compile::CompileOptions::measure_only(),
+    )
+    .unwrap();
+    let g_empty = std::sync::Arc::new(out.grammar);
+    let m_empty = Morpher::new(g_empty.clone(), usize::MAX);
+    let r_empty = target_rule(&g_empty, "TGT");
+    assert_eq!(r_empty.allomorphs.len(), 2);
+    assert!(r_empty.allomorphs[1].environments.is_empty());
+    assert_eq!(run(&m_empty, "kasta").0, 1);
 }
