@@ -290,7 +290,7 @@ pub(crate) fn load_without(
         include_wfi_glosses,
         ..Default::default()
     };
-    let read = pg_load::read_snapshot_with_extras(Path::new(path), options.import)
+    let read = pg_load::read_snapshot_with_options(Path::new(path), &options)
         .map_err(|e| e.to_string())?;
     let mut snapshot = read.snapshot;
     if include_wfi_glosses && snapshot.wfi_glosses.is_empty() && !read.wfi_glosses.is_empty() {

@@ -650,10 +650,16 @@ fn corpora() -> &'static Vec<Corpus> {
     })
 }
 
-/// A copy of `layer` whose non-identity pairs carry [`CHANGED`], read through the public layer interface.
-fn tagged_changes(layer: &NfaLayer) -> NfaLayer {
+#[derive(Clone, Copy)]
+enum CountMode {
+    SpecTags,
+    ChangedOnly,
+}
+
+/// Copy `layer` with all tags cleared, reading only through the public `Layer` interface.
+fn strip_tags(layer: &NfaLayer) -> NfaLayer {
     let mut meter = BuildMeter::default_limits();
-    let mut b = NfaBuilder::new("reference", layer.universe(), &mut meter);
+    let mut b = NfaBuilder::new("reference-stripped", layer.universe(), &mut meter);
     let mut sc = LayerScratch::default();
     let n = layer.state_count() as u32;
     for s in 0..n {
@@ -664,18 +670,15 @@ fn tagged_changes(layer: &NfaLayer) -> NfaLayer {
         for inp in std::iter::once(None).chain((0..layer.universe()).map(Some)) {
             let mut arcs = Vec::new();
             layer.arcs_from(&mut sc, s, inp, &mut |a| {
-                arcs.push((a.output, a.to, a.tags.to_vec(), a.weight, a.edits))
+                arcs.push((a.output, a.to, a.weight, a.edits))
             });
-            for (out, to, mut tags, weight, edits) in arcs {
-                if out != inp {
-                    tags.push(CHANGED);
-                }
+            for (out, to, weight, edits) in arcs {
                 b.add_arc(
                     s,
                     inp.map_or(Input::Eps, Input::Tok),
                     out.map_or(Output::Eps, Output::Tok),
                     to,
-                    &tags,
+                    &[],
                     weight,
                     edits,
                 )
@@ -686,40 +689,125 @@ fn tagged_changes(layer: &NfaLayer) -> NfaLayer {
     b.finish()
 }
 
-/// The reference answer: some accepting path of the raw product carries a counted tag.
+/// Build an independent firing/skip two-track NFA that marks firing arcs with `CHANGED`.
+fn firing_or_skip_tagged(layer: &NfaLayer, counts_tag: &impl Fn(Tag) -> bool) -> Option<NfaLayer> {
+    let mut meter = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("reference-skip-track", layer.universe(), &mut meter);
+    let mut sc = LayerScratch::default();
+    let n = layer.state_count() as u32;
+    let orig_start = layer.start(&mut sc);
+    // States 0..n hold the firing track; n..2n hold the identity skip track.
+    for _track in 0..2 {
+        for s in 0..n {
+            b.add_state(layer.is_final(&sc, s)).unwrap();
+        }
+    }
+    let start = b.add_state(false).unwrap();
+    b.set_start(start);
+    b.add_arc(start, Input::Eps, Output::Eps, orig_start, &[], 0, 0)
+        .unwrap();
+    b.add_arc(start, Input::Eps, Output::Eps, n + orig_start, &[], 0, 0)
+        .unwrap();
+    let mut saw_changed = false;
+    for s in 0..n {
+        for inp in std::iter::once(None).chain((0..layer.universe()).map(Some)) {
+            let mut arcs = Vec::new();
+            layer.arcs_from(&mut sc, s, inp, &mut |a| {
+                arcs.push((a.output, a.to, a.tags.to_vec(), a.weight, a.edits))
+            });
+            let in_tok = inp.map_or(Input::Eps, Input::Tok);
+            let skip_out = inp.map_or(Output::Eps, Output::Tok);
+            for (out, to, tags, weight, edits) in arcs {
+                let fires = out != inp || tags.iter().any(|&t| counts_tag(t));
+                let mark: &[Tag] = if fires {
+                    saw_changed = true;
+                    &[CHANGED]
+                } else {
+                    &[]
+                };
+                b.add_arc(
+                    s,
+                    in_tok,
+                    out.map_or(Output::Eps, Output::Tok),
+                    to,
+                    mark,
+                    weight,
+                    edits,
+                )
+                .unwrap();
+                b.add_arc(n + s, in_tok, skip_out, n + to, mark, weight, edits)
+                    .unwrap();
+            }
+        }
+    }
+    saw_changed.then(|| b.finish())
+}
+
+/// The reference answer: some accepting path in one of the projection's stacks carries a counted tag.
 struct Projection {
-    layers: Vec<NfaLayer>,
+    stacks: Vec<(Vec<NfaLayer>, CountMode)>,
     spec: MarkSpec,
 }
 
 impl Projection {
     fn new(c: &Corpus, spec: &MarkSpec) -> Self {
-        let mut layers = Vec::new();
-        for (i, l) in c.layers.layers.iter().enumerate() {
-            if spec.changed_layers.contains(&i) {
-                // a rule built without its environments reads only the inputs where its first site is
-                layers.extend(l.sites().cloned());
-                layers.push(tagged_changes(l));
-            } else {
-                layers.push(l.clone());
+        let mut changed_layers = spec.changed_layers.clone();
+        changed_layers.sort_unstable();
+        changed_layers.dedup();
+        let counts_tag = |tag: Tag| {
+            spec.tags.contains(&tag)
+                || (spec.any_nonhead && matches!(tag.kind(), Ok(TagKind::NonHead(_))))
+        };
+        let mut stacks = Vec::new();
+        if !spec.tags.is_empty() || spec.any_nonhead {
+            let base: Vec<NfaLayer> = c
+                .layers
+                .layers
+                .iter()
+                .enumerate()
+                .map(|(i, l)| {
+                    if changed_layers.binary_search(&i).is_ok() {
+                        strip_tags(l)
+                    } else {
+                        l.clone()
+                    }
+                })
+                .collect();
+            stacks.push((base, CountMode::SpecTags));
+        }
+        for &target in &changed_layers {
+            if let Some(carrier) = firing_or_skip_tagged(&c.layers.layers[target], &counts_tag) {
+                let mut stack = Vec::new();
+                for (i, l) in c.layers.layers.iter().enumerate() {
+                    if i == target {
+                        stack.extend(l.sites().cloned());
+                        stack.push(carrier.clone());
+                    } else {
+                        stack.push(l.clone());
+                    }
+                }
+                stacks.push((stack, CountMode::ChangedOnly));
             }
         }
         Projection {
-            layers,
+            stacks,
             spec: spec.clone(),
         }
     }
 
-    fn counts(&self, tag: Tag) -> bool {
-        tag == CHANGED
-            || self.spec.tags.contains(&tag)
-            || (self.spec.any_nonhead && matches!(tag.kind(), Ok(TagKind::NonHead(_))))
+    fn counts(&self, mode: CountMode, tag: Tag) -> bool {
+        match mode {
+            CountMode::ChangedOnly => tag == CHANGED,
+            CountMode::SpecTags => {
+                self.spec.tags.contains(&tag)
+                    || (self.spec.any_nonhead && matches!(tag.kind(), Ok(TagKind::NonHead(_))))
+            }
+        }
     }
 
     fn answer(
         &self,
-        product: &Product,
-        scratch: &mut ProductScratch,
+        products: &mut [(Product, ProductScratch, CountMode)],
         word: &[Token],
     ) -> Option<bool> {
         let mut request = Request::new(word, 0);
@@ -729,14 +817,25 @@ impl Projection {
             steps: 2_000_000,
             bytes: 64 << 20,
         };
-        match product.run(scratch, &request) {
-            Outcome::Incomplete { .. } => None,
-            Outcome::Complete { graph, .. } => Some(
-                graph
-                    .arcs
-                    .iter()
-                    .any(|a| graph.arc_tags(a).iter().any(|&t| self.counts(t))),
-            ),
+        let mut saw_incomplete = false;
+        for (product, scratch, mode) in products {
+            match product.run(scratch, &request) {
+                Outcome::Incomplete { .. } => saw_incomplete = true,
+                Outcome::Complete { graph, .. } => {
+                    if graph
+                        .arcs
+                        .iter()
+                        .any(|a| graph.arc_tags(a).iter().any(|&t| self.counts(*mode, t)))
+                    {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        if saw_incomplete {
+            None
+        } else {
+            Some(false)
         }
     }
 }
@@ -778,12 +877,22 @@ impl Referee {
         let (ask, asked) = std::sync::mpsc::channel::<Vec<Token>>();
         let (answer, reply) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let refs: Vec<&dyn Layer> = projection.layers.iter().map(|l| l as &dyn Layer).collect();
-            let product = Product::new(&refs).unwrap();
-            let mut scratch = ProductScratch::new(refs.len());
+            let ref_vecs: Vec<(Vec<&dyn Layer>, CountMode)> = projection
+                .stacks
+                .iter()
+                .map(|(layers, mode)| (layers.iter().map(|l| l as &dyn Layer).collect(), *mode))
+                .collect();
+            let mut products: Vec<(Product, ProductScratch, CountMode)> = ref_vecs
+                .iter()
+                .map(|(refs, mode)| {
+                    let product = Product::new(refs).unwrap();
+                    let scratch = ProductScratch::new(refs.len());
+                    (product, scratch, *mode)
+                })
+                .collect();
             while let Ok(word) = asked.recv() {
                 if answer
-                    .send(projection.answer(&product, &mut scratch, &word))
+                    .send(projection.answer(&mut products, &word))
                     .is_err()
                 {
                     break;
@@ -895,10 +1004,7 @@ fn run_gate(fault: MarkFault, mutate: &Mutate, strict: bool) -> Tally {
                         let projected = referee.ask(tokens, &mut spent, strict);
                         t.projection_skipped += u64::from(projected.is_none());
                         if let Some(projected) = projected {
-                            // #728 skip-track contract: production marks through a skip track, so a query that touches a phonological rule also marks the words that rule could have fired on; this Projection counts only firing arcs, so the marked screen may say more than it. An independent skip-track Projection that closes this is future work (PanGloss #1105).
-                            let may_say_more =
-                                !mark.changed_layers.is_empty() && said && !projected;
-                            if projected != said && !may_say_more {
+                            if projected != said {
                                 t.disagreements.push(format!(
                                     "seed {} query {:?} word {word:?}: marked {said}, projection {projected}",
                                     c.seed, spec.name

@@ -164,12 +164,26 @@ pub fn read_snapshot(
     Ok((read.snapshot, read.warnings))
 }
 
-/// As [`read_snapshot`], also returning FieldWorks extras (`stored_analyses`, `wordform_spellings`).
+/// As `read_snapshot`, also returning FieldWorks extras (`stored_analyses`, `wordform_spellings`, `wfi_glosses`).
 pub fn read_snapshot_with_extras(
     path: &Path,
     import: ImportDetail,
 ) -> Result<ReadSnapshot, LoadRefusal> {
-    let (snapshot, warnings, extras) = read_path(path, import)?;
+    let options = LoadOptions {
+        import,
+        include_stored_analyses: true,
+        include_wfi_glosses: true,
+        ..Default::default()
+    };
+    read_snapshot_with_options(path, &options)
+}
+
+/// As `read_snapshot_with_extras`, gating stored analyses and `WfiGloss` retention on `options`.
+pub fn read_snapshot_with_options(
+    path: &Path,
+    options: &LoadOptions,
+) -> Result<ReadSnapshot, LoadRefusal> {
+    let (snapshot, warnings, extras) = read_path(path, options)?;
     #[cfg(not(feature = "fieldworks"))]
     let _ = extras;
     Ok(ReadSnapshot {
@@ -197,11 +211,11 @@ fn load_path(
                 .map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
             return load_hc_xml_since(&xml, started);
         }
-        let (snapshot, import_warnings, extras) = read_path(path, options.import)?;
+        let (snapshot, import_warnings, extras) = read_path(path, options)?;
         return compile_owned(snapshot, import_warnings, extras, options, started);
     }
     if !cfg!(feature = "fieldworks") && kind.is_fieldworks() {
-        read_fieldworks(path, options.import)?;
+        read_fieldworks(path, options)?;
     }
     let bytes =
         fs::read(path).map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
@@ -219,7 +233,7 @@ fn load_path(
             compile_owned(snapshot, Vec::new(), Extras::default(), options, started)?
         }
         SourceKind::FwData | SourceKind::FwBackup => {
-            let (snapshot, import_warnings, extras) = read_fieldworks(path, options.import)?;
+            let (snapshot, import_warnings, extras) = read_fieldworks(path, options)?;
             verify_source_unchanged(path, &bytes)?;
             compile_owned(snapshot, import_warnings, extras, options, started)?
         }
@@ -242,7 +256,7 @@ fn verify_source_unchanged(path: &Path, before: &[u8]) -> Result<(), LoadRefusal
 
 fn read_path(
     path: &Path,
-    import: ImportDetail,
+    options: &LoadOptions,
 ) -> Result<(Snapshot, Vec<Warning>, Extras), LoadRefusal> {
     let shown = path.display();
     match SourceKind::sniff(path) {
@@ -257,20 +271,23 @@ fn read_path(
                 .map_err(|error| LoadRefusal::Input(format!("parse snapshot {shown}: {error}")))?;
             Ok((snapshot, Vec::new(), Extras::default()))
         }
-        SourceKind::FwData | SourceKind::FwBackup => read_fieldworks(path, import),
+        SourceKind::FwData | SourceKind::FwBackup => read_fieldworks(path, options),
     }
 }
 
 #[cfg(feature = "fieldworks")]
 fn read_fieldworks(
     path: &Path,
-    import: ImportDetail,
+    options: &LoadOptions,
 ) -> Result<(Snapshot, Vec<Warning>, Extras), LoadRefusal> {
-    let imported = match import {
-        ImportDetail::Full => pg_fwdata::import_file(path),
-        ImportDetail::Lean => pg_fwdata::import_file_lean(path),
+    let full = matches!(options.import, ImportDetail::Full);
+    // Full provenance retains every class `import_file` retains without opting the snapshot into `wfi_glosses`.
+    let import_options = pg_fwdata::ImportOptions {
+        lean: !full,
+        include_stored_analyses: options.include_stored_analyses || full,
+        include_wfi_glosses: options.include_wfi_glosses || full,
     };
-    let (snapshot, report) = imported
+    let (snapshot, report) = pg_fwdata::import_file_with_options(path, import_options)
         .map_err(|error| LoadRefusal::Input(format!("import {}: {error}", path.display())))?;
     let extras = Extras {
         stored_analyses: report.stored_analyses,
@@ -283,7 +300,7 @@ fn read_fieldworks(
 #[cfg(not(feature = "fieldworks"))]
 fn read_fieldworks(
     path: &Path,
-    _import: ImportDetail,
+    _options: &LoadOptions,
 ) -> Result<(Snapshot, Vec<Warning>, Extras), LoadRefusal> {
     Err(LoadRefusal::Input(format!(
         "import {}: this build of pg-load has no FieldWorks importer (cargo feature `fieldworks` is off)",

@@ -308,3 +308,38 @@ fn cached_affix_synthesis_resolves_the_allomorphs_own_lhs_rhs_pattern_against_it
         "literal insertion gives p its own authored feature-valued definition's eligibility"
     );
 }
+
+#[test]
+fn owning_tables_match_linear_lookup_with_first_stratum_wins() {
+    let mut g = load();
+    g.strata[0].prules.push(PRuleId(0));
+    let mr = MRuleId(0);
+    g.mrules.push(MorphRuleDef::Compounding(CompoundingRuleDef {
+        xml_id: "cmp_shared".into(),
+        source_guid: None,
+        name: Some("shared".into()),
+        blockable: false,
+        max_apps: 1,
+        inflect_before_compounding: false,
+        derive_before_compounding: false,
+        head_required_syn_fs: pg_featstruct::FsId(0),
+        non_head_required_syn_fs: pg_featstruct::FsId(0),
+        out_syn_fs: pg_featstruct::FsId(0),
+        head_prod_restrictions_mpr: MprSet::default(),
+        non_head_prod_restrictions_mpr: MprSet::default(),
+        output_prod_restrictions_mpr: MprSet::default(),
+        obligatory_features: Vec::new(),
+        subrules: Vec::new(),
+    }));
+    g.strata[0].mrules.push(mr);
+    g.strata[1].mrules.push(mr);
+
+    let tables = OwningTables::build(&g);
+    assert_eq!(
+        tables.prule(PRuleId(0)),
+        owning_table_for_prule(&g, PRuleId(0))
+    );
+    assert_eq!(tables.prule(PRuleId(0)), Some(TableId(0)));
+    assert_eq!(tables.mrule(mr), owning_table_for_mrule(&g, mr));
+    assert_eq!(tables.mrule(mr), Some(TableId(0)));
+}

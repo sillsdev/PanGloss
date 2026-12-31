@@ -276,6 +276,15 @@ fn class_allowed(class: &str) -> bool {
     allowed_class(class).is_some()
 }
 
+fn retain_class(class: &str, retain_stored: bool, retain_glosses: bool) -> bool {
+    match class {
+        "WfiMorphBundle" => retain_stored,
+        "CmAgent" | "WfiGloss" => retain_glosses,
+        "WfiAnalysis" => retain_stored || retain_glosses,
+        _ => true,
+    }
+}
+
 /// Skip past a recognized `<rt>` record's body, discarding it without building a `Node`.
 fn skip_rt_body<R: BufRead>(
     reader: &mut Reader<R>,
@@ -336,21 +345,30 @@ fn rt_header(
 }
 
 /// Parse `path` into a `RawGraph`; hard errors are reserved for I/O and malformed/non-`.fwdata` XML, everything else is the extractor's job to warn on.
+#[cfg(test)]
 pub fn parse_fwdata(path: &Path) -> Result<RawGraph, ImportError> {
-    parse_fwdata_with_observer(path, None)
+    parse_fwdata_with_observer(path, None, true, true)
 }
 
 pub(crate) fn parse_fwdata_with_observer(
     path: &Path,
     observer: Option<&mut dyn FwdataRtObserver>,
+    retain_stored: bool,
+    retain_glosses: bool,
 ) -> Result<RawGraph, ImportError> {
     let file = File::open(path).map_err(ImportError::Io)?;
-    parse_fwdata_reader_with_observer(BufReader::new(file), observer)
+    parse_fwdata_reader_with_observer(
+        BufReader::with_capacity(64 * 1024, file),
+        observer,
+        retain_stored,
+        retain_glosses,
+    )
 }
 
 /// Reusable buffers for building record bodies.
 #[derive(Default)]
 struct Scratch {
+    buf: Vec<u8>,
     children: Vec<Node>,
     frames: Vec<Frame>,
     attrs: Vec<Attr>,
@@ -368,12 +386,14 @@ struct Frame {
 /// As `parse_fwdata`, but from any buffered byte source, so a zip entry needs no temp file.
 #[cfg(test)]
 pub fn parse_fwdata_reader<R: BufRead>(reader: R) -> Result<RawGraph, ImportError> {
-    parse_fwdata_reader_with_observer(reader, None)
+    parse_fwdata_reader_with_observer(reader, None, true, true)
 }
 
 pub(crate) fn parse_fwdata_reader_with_observer<'obs, R: BufRead>(
     reader: R,
     mut observer: Option<&mut (dyn FwdataRtObserver + 'obs)>,
+    retain_stored: bool,
+    retain_glosses: bool,
 ) -> Result<RawGraph, ImportError> {
     let mut reader = Reader::from_reader(reader);
     // Preserve raw whitespace when an observer consumes text (e.g. `<Run>` offsets); trim locally for `RawGraph`.
@@ -416,6 +436,7 @@ pub(crate) fn parse_fwdata_reader_with_observer<'obs, R: BufRead>(
             .and_then(|n| n.checked_add(1))
             .ok_or_else(|| ImportError::Xml("too many record headers".into()))?;
         let allowed = allowed_class(&class_arc);
+        let retain = allowed.is_some_and(|c| retain_class(c, retain_stored, retain_glosses));
         let next_record = u32::try_from(graph.records.records.len())
             .ok()
             .filter(|n| *n != NO_RECORD)
@@ -425,23 +446,19 @@ pub(crate) fn parse_fwdata_reader_with_observer<'obs, R: BufRead>(
         } else {
             match graph.records.index.entry(guid_arc.clone()) {
                 std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(if allowed.is_some() {
-                        next_record
-                    } else {
-                        NO_RECORD
-                    });
+                    slot.insert(if retain { next_record } else { NO_RECORD });
                     (false, false)
                 }
                 std::collections::hash_map::Entry::Occupied(mut slot) => {
                     let held = *slot.get() != NO_RECORD;
-                    if allowed.is_some() && !held {
+                    if retain && !held {
                         slot.insert(next_record);
                     }
                     (true, held)
                 }
             }
         };
-        let retained = allowed.is_some() && !guid_arc.is_empty() && !holds_record;
+        let retained = retain && !guid_arc.is_empty() && !holds_record;
         graph.headers.push(RawRecordHeader {
             ordinal,
             class: class_arc.clone(),
@@ -464,8 +481,8 @@ pub(crate) fn parse_fwdata_reader_with_observer<'obs, R: BufRead>(
                     .issues
                     .push(missing_guid_issue(class_name, ordinal as u64));
             }
-            // A recognized record already holds this guid; keep it and just advance past this duplicate's body.
-            Some(_) if holds_record => {
+            // Skip duplicate or option-gated records without materializing a DOM node.
+            Some(_) if !retain || holds_record => {
                 if !empty {
                     if want_obs {
                         if let Some(obs) = observer.as_deref_mut() {
@@ -613,12 +630,13 @@ fn parse_rt_body<'obs, R: BufRead>(
     observing: bool,
     mut observer: Option<&mut (dyn FwdataRtObserver + 'obs)>,
 ) -> Result<Node, ImportError> {
-    let mut buf = Vec::new();
     let mut root_text = String::new();
-    debug_assert!(scratch.children.is_empty() && scratch.frames.is_empty());
+    debug_assert!(
+        scratch.buf.is_empty() && scratch.children.is_empty() && scratch.frames.is_empty()
+    );
     loop {
         let event = reader
-            .read_event_into(&mut buf)
+            .read_event_into(&mut scratch.buf)
             .map_err(|e| ImportError::Xml(e.to_string()))?;
         match event {
             Event::Start(e) => {
@@ -685,7 +703,7 @@ fn parse_rt_body<'obs, R: BufRead>(
                 }
                 // Match quick-xml's `trim_text(true)` by trimming raw XML ASCII whitespace before unescaping.
                 if observing && (t.inplace_trim_start() || t.inplace_trim_end()) {
-                    buf.clear();
+                    scratch.buf.clear();
                     continue;
                 }
                 let s = t.unescape().map_err(|e| ImportError::Xml(e.to_string()))?;
@@ -709,6 +727,7 @@ fn parse_rt_body<'obs, R: BufRead>(
             Event::End(_) => {
                 let Some(frame) = scratch.frames.pop() else {
                     // This is the closing `</rt>` for the record itself.
+                    scratch.buf.clear();
                     break;
                 };
                 if let Some(obs) = observer.as_deref_mut() {
@@ -724,6 +743,7 @@ fn parse_rt_body<'obs, R: BufRead>(
                 });
             }
             Event::Eof => {
+                scratch.buf.clear();
                 scratch.children.clear();
                 scratch.frames.clear();
                 return Err(ImportError::Xml(
@@ -732,7 +752,7 @@ fn parse_rt_body<'obs, R: BufRead>(
             }
             _ => {}
         }
-        buf.clear();
+        scratch.buf.clear();
     }
     let children: Box<[Node]> = scratch.children.drain(..).collect();
     Ok(Node::record_root(

@@ -93,7 +93,13 @@ pub(crate) fn export(args: &[String]) -> Result<(), String> {
             ),
         ));
     }
-    let read = pg_load::read_snapshot_with_extras(&parsed.project, pg_load::ImportDetail::Lean)
+    let read_options = pg_load::LoadOptions {
+        import: pg_load::ImportDetail::Lean,
+        include_stored_analyses: false,
+        include_wfi_glosses: false,
+        ..Default::default()
+    };
+    let read = pg_load::read_snapshot_with_options(&parsed.project, &read_options)
         .map_err(|error| crate::cli_error::typed("snapshot_unreadable", error.to_string()))?;
     crate::grammar_health::echo_load_warnings(&read.warnings);
     let default_language = read.snapshot.project.vernacular_writing_systems.first();

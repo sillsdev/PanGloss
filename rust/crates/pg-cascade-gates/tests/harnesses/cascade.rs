@@ -5,6 +5,8 @@
 mod before_compounding_refusal;
 #[path = "../cascade_admission_census.rs"]
 mod cascade_admission_census;
+#[path = "../cascade_class_membership_gate.rs"]
+mod cascade_class_membership_gate;
 #[path = "../cascade_env_witness_gate.rs"]
 mod cascade_env_witness_gate;
 #[path = "../cascade_fuzz_gate.rs"]
