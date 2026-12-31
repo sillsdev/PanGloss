@@ -158,7 +158,7 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 # `.pgpack` container's optional publisher signature (R2A / `make-wasm-analysis-only` spec.md
 # "Publisher signatures are optional offline provenance"). Not previously in the workspace lockfile
 # for any crate; added here, pinned once, synced to Cargo.lock by this change.
-ed25519-dalek = "2"
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }
 libc = "0.2"
 # The global allocator of the pangloss binary only (pg-cli); library crates and pg-wasm keep the system allocator.
 mimalloc = { version = "0.1.52", default-features = false }
