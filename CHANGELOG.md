@@ -5,6 +5,34 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.64.0
+
+Released 2026-12-31.
+
+### Parse results may change
+
+- Leave an output-only feature variable open in synthesis and record it as unresolved instead of keeping the input node's feature value (#1898)
+- Share a restored star segment between a rewrite rule's target and environment even when star sets are off so readings needing one restored segment as both target and context are preserved (#1703)
+
+### Changes
+
+- Exclude `project.name` (the `.fwdata` file stem) from `Snapshot::grammar_hash()` so renaming or copying a `.fwdata` file leaves `ready.grammarId`, `grammarIdParts.semantic`, and `grammar_hash`-keyed caches unchanged while keeping `provenance.grammar.name` and `provenance.project` intact and preserving `Snapshot::grammar_digest()` unchanged (#1062).
+- Carry the grammar's canonical trimmed `Language.Name` as optional `languageName` on `pangloss serve`'s `ready` line and each `ready.grammars[]` entry (omitted when the grammar has no name), matching the `grammarName` lineage key validated by `lexicon` import.
+- Validate `pangloss serve --dictionary` tags, duplicate languages, pack files, and grammar-language clashes before loading or compiling any grammar, returning `bad_request` naming the offending `language` (#1075).
+- Add the read-only `intake` serve op returning per-token written form (NFC under default policy, plus active equivalences), locale-aware folded key, case verdict (`written`, `lowercase`, `titleCase`, `exact`), preserved caller offsets, raw encoding defects, and matched non-word rule ID without parsing (#1531).
+- Added read-only `classifyDelta` serve op comparing the session's active text policy against an inline `pangloss-text-policy/v1` `candidatePolicy` without mutating session state (#1532).
+  - Aggregates moved tokens into `(fromBucket, toBucket, ruleId?) -> { types, tokens, sampleTypes }` cells alongside `unchanged.{types, tokens}`, deduplicating by unique surface type with bounded `sampleLimit` (1–100, default 10) and optional `timeoutMs` (1–600,000).
+  - Enforces the same optional mutually-exclusive `language`/`grammarId` primary-grammar selector as `classify` (fail-closed `grammar_required` when `N > 1` without a selector).
+- `textPolicy` stores Layer 2 (`pgpack`) and Layer 3 (`workspace`) overrides per grammar slot in multi-grammar sessions, adds optional `grammarId` / `language` selectors (required when `N > 1` outside `mode: "patch"`, defaulting to slot 0 when `N == 1`), returns per-slot `grammarStamp`, validates `[language]` against the targeted slot (including `mode: "patch"` with `grammarId`), updates `grammarInputsStamps` per slot, and applies each grammar slot's own policy in `check`, `classify`, `segment`, `parse`, `screen`, `queryWords`, `wordStates`, and `documentStats` (#1535)
+- `import --no-provenance` now emits compact JSON with a minimal `schemaVersion: 1` `conversionProvenance` stub (preserving `sourceInventoryStatus`, `sourceCensus`, `importIssues`, and `writingSystemsRead` while emptying `sourceObjects`, `graphToSnapshot`, and `importLoadDecisions`), so the snapshot compiles with `parse` and keeps `complete: true` under `import --digest`; `facts` rejects a `schemaVersion: 1` stub and asks to re-import without `--no-provenance`. Default `import` and `grammar-health --snapshot-out` output are unchanged.
+- Extend the native-only `exportFwmd` `serve` op to support `kind: "guide" | "issues" | "links" | "project"` alongside `"texts"`, returning `guide`, `issues`, `texts`, `missingTargets`, `links`, `danglingLinks`, and `findings` via the shared `pg_service::ops::export_fwmd::export_project_from_path` helper (also used by `pangloss export-fwmd`), keeping `kind: "texts"` output unchanged and refusing `textGuids` / `parseMissing: true` on non-`"texts"` kinds (#1877).
+- Combine bare non-head compound rules into one shared bitmask prefix walk per shape and key `AffixedMemo::ends` by non-head spec to reduce multi-rule `MaxRoots=3` compounding overhead (#1878).
+- Merge strictly functionally equivalent single-allomorph root entries across distinct lexical entries during unfiltered, untraced lexical lookup (skipping non-canonical members and expanding surviving readings back to every member's exact allomorph and morpheme IDs) to avoid redundant synthesis work on homographs (#1951).
+- Wire optional `.pgpack` v2 `MLM1` Enhancer Morph-LM loading (verified against `grammar_hash` and `vocab_hash`, degrading cleanly to `WeightedLinearScorer` on absence, mismatch, oversized workspace, or corrupt bytes) and `MorphLmScorer` behind `CandidateScorer` under the opt-in `pg-service/morphlm` feature (off by default in `pg-cli`/`pg-wasm`/`pg-ffi`), add `interfaces.serveOps.{suggest,stems}.morphlm`, and add optional `StemChoice.suggestedGlosses` and `StemChoice.likelyProperNoun` fields (omitted when absent) (ADR 0038, #2081).
+- Emit a non-fatal `fwdata.missing-writing-system-ldml` warning when a `.fwdata` project or `.fwbackup` archive lacks an LDML file for its default vernacular writing system, without changing `writing_systems_read` completeness semantics (#2082). In `grammar-health`, project-settings warnings like `fwdata.missing-writing-system-ldml` emit `fieldworks.guid: null`, widening the Motif contract pin shape from `"string"` to `"null|string"`.
+- Make `sigterm_mid_run` tests in `pg-cli` synchronize deterministically via a `--out` FIFO on Linux (#1559).
+- Pass cooperative cancellation/deadline polling and a 250,000-step per-candidate cap into `suggest` and `classify` screening (`Screen::screen_with_stop` and `ScreenSession::screen_rejects_over`) so slow candidate screens stop promptly within the request deadline and fall back conservatively to `check` instead of overshooting or falsely rejecting words.
+
 ## 0.63.0
 
 Released 2026-12-30.
