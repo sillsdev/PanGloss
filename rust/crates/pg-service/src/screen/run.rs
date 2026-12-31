@@ -430,10 +430,24 @@ impl ScreenSession {
         if specs.is_empty() {
             return self.plain_over(words, supplied, threads, mem_bytes, interrupt, stop, emit);
         }
-        let phonology = self
-            .analyzer
-            .as_ref()
-            .map_or(&[][..], |a| a.phonology.as_slice());
+        let analyzer = match self.ensure_analyzer(interrupt) {
+            Ok(a) => a,
+            Err(_) => {
+                return Ok(ScreenRun {
+                    tally: Tally::default(),
+                    distinct: 0,
+                    stats: None,
+                    queries: None,
+                    queries_refused: 0,
+                    whole_corpus: self.refusal.is_some(),
+                    stopped: true,
+                });
+            }
+        };
+        if self.refusal.is_none() && analyzer.is_none() {
+            return Err("cascade layers could not be loaded for queries".to_string());
+        }
+        let phonology = analyzer.map_or(&[][..], |a| a.phonology.as_slice());
         let lock = || match &self.answerer {
             Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
             Answerer::Refused(_) => None,

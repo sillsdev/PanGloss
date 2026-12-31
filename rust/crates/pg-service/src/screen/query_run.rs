@@ -252,7 +252,7 @@ impl PreparedQueryCache {
             .grammar
             .upgrade()
             .is_some_and(|g| Arc::ptr_eq(&g, &screen.grammar));
-        let same_analyzer = match (&self.analyzer, &screen.analyzer) {
+        let same_analyzer = match (&self.analyzer, screen.analyzer.get()) {
             (None, None) => true,
             (Some(w), Some(a)) => w.upgrade().is_some_and(|l| Arc::ptr_eq(&l, a)),
             _ => false,
@@ -384,7 +384,7 @@ impl PreparedQuery {
         }
         let analyzer = session
             .analyzer
-            .as_ref()
+            .get()
             .expect("a screen answerer has its layers");
         let grammar: &Grammar = &session.grammar;
         let witness = query
@@ -864,7 +864,7 @@ pub(super) fn run_queries_cached(
                 let run_copy = built.fork(built.build_seconds);
                 guard.entry = Some(PreparedQueryCache {
                     grammar: Arc::downgrade(&screen.grammar),
-                    analyzer: screen.analyzer.as_ref().map(Arc::downgrade),
+                    analyzer: screen.analyzer.get().map(Arc::downgrade),
                     table_limit,
                     key: key.clone(),
                     prepared: built,
@@ -1057,7 +1057,7 @@ pub(super) fn run_queries_with_extra(
         cell_bytes += row_bytes;
         let analyzer = session
             .analyzer
-            .as_ref()
+            .get()
             .expect("a screen answerer has its layers");
         let grammar: &Grammar = &session.grammar;
         let mut env_gate = None;
@@ -1231,7 +1231,7 @@ pub(super) fn run_queries_with_extra(
         if !full_jobs.is_empty() {
             let analyzer = session
                 .analyzer
-                .as_ref()
+                .get()
                 .expect("a screen answerer has its layers");
             #[cfg(test)]
             let skip_magg = FORCE_SKIP_MAGG.with(|f| f.get());

@@ -123,7 +123,7 @@ fn plain_first(session: &ScreenSession, list: &[Word], specs: &[QuerySpec]) -> V
     let plain_no: Vec<bool> = plain.iter().map(|r| r.outcome == Verdict::No).collect();
     let phonology = session
         .analyzer
-        .as_ref()
+        .get()
         .map_or(&[][..], |a| a.phonology.as_slice());
     let mut reasons = Reasons::default();
     let (runs, _) = run_queries(

@@ -85,7 +85,7 @@ fn ball_survivors_equal_candidate_at_a_time_on_a_real_grammar() {
     let (accepted, _) = not_no(&session, &seeds);
     let accepted: Vec<&String> = seeds.iter().filter(|w| accepted.contains(*w)).collect();
     let alphabet = alphabet_of(&session);
-    let ids = &screen.analyzer.as_ref().unwrap().char_ids;
+    let ids = &screen.analyzer.get().unwrap().char_ids;
     let cancel = CancelToken::new();
     let bounds = Bounds::unbounded(&cancel);
     let mut rng: u64 = 12345;

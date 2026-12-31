@@ -134,10 +134,18 @@ impl ScreenSession {
         let stats = screen.as_ref().map(|screen| screen.stats());
         drop(screen);
 
-        let phonology = self
-            .analyzer
-            .as_ref()
-            .map_or(&[][..], |a| a.phonology.as_slice());
+        let analyzer = if specs.is_empty() {
+            None
+        } else {
+            let loaded = self
+                .ensure_analyzer(&Interrupt::never())
+                .map_err(|r| format!("query layer load stopped: {r:?}"))?;
+            if self.refusal.is_none() && loaded.is_none() {
+                return Err("cascade layers could not be loaded for queries".to_string());
+            }
+            loaded
+        };
+        let phonology = analyzer.map_or(&[][..], |a| a.phonology.as_slice());
         let staged = *self.template_stage() == StageStatus::Built;
         let mut interned = Reasons {
             added_stems: effective_added,

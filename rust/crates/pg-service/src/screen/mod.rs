@@ -45,9 +45,12 @@ mod tests_mark_first;
 #[cfg(test)]
 mod tests_resource_profile;
 
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::PoisonError;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use pg_cascade::layer::ReduceCaps;
+use pg_cascade::layer::{ReduceCaps, Token};
 use pg_cascade::screen::{Screen, ScreenCaps, ScreenReason};
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
@@ -191,7 +194,12 @@ enum Answerer {
 /// share: a run takes the screen for its whole word list, so two runs on one session take turns.
 pub struct ScreenSession {
     grammar: Arc<Grammar>,
-    analyzer: Option<Arc<CascadeLayers>>,
+    analyzer: OnceLock<Arc<CascadeLayers>>,
+    char_ids: Option<Arc<BTreeMap<char, Token>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    cache_config: Option<cache::CascadeCacheConfig>,
+    #[cfg(not(target_arch = "wasm32"))]
+    lazy_build: Mutex<()>,
     refusal: Option<BuildRefusal>,
     stage: StageStatus,
     answerer: Answerer,
@@ -343,7 +351,12 @@ impl ScreenSession {
             };
             return Ok(Self {
                 grammar,
-                analyzer: None,
+                analyzer: OnceLock::new(),
+                char_ids: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                cache_config: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                lazy_build: Mutex::new(()),
                 answerer: Answerer::Refused(refusal.code.clone()),
                 refusal: Some(refusal),
                 stage: StageStatus::Off,
@@ -383,9 +396,17 @@ impl ScreenSession {
             Some(reason) => Err(reason),
         };
         let (answerer, refusal) = answerer_from_screen(screen_result);
+        let char_ids = refusal.is_none().then(|| Arc::new(layers.char_ids.clone()));
+        let analyzer = OnceLock::new();
+        let _ = analyzer.set(Arc::new(layers));
         Ok(Self {
             grammar,
-            analyzer: Some(Arc::new(layers)),
+            analyzer,
+            char_ids,
+            #[cfg(not(target_arch = "wasm32"))]
+            cache_config: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            lazy_build: Mutex::new(()),
             refusal,
             stage: StageStatus::Off,
             answerer,
@@ -458,6 +479,105 @@ impl ScreenSession {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)]
+    fn from_cached_screen(
+        grammar: Arc<Grammar>,
+        cached: cache::CachedScreen,
+        stage: StageStatus,
+        build_limits: (u64, u64),
+        caps: ScreenCaps,
+        query_caps: QueryCaps,
+        cache_config: Option<cache::CascadeCacheConfig>,
+        damaged: bool,
+        plain_screen_cache_hit: bool,
+        staged_screen_cache_hit: bool,
+    ) -> Self {
+        #[cfg(not(test))]
+        let _ = (plain_screen_cache_hit, staged_screen_cache_hit);
+        Self {
+            grammar,
+            analyzer: OnceLock::new(),
+            char_ids: Some(cached.char_ids),
+            cache_config,
+            lazy_build: Mutex::new(()),
+            refusal: None,
+            stage,
+            answerer: Answerer::Screen(Box::new(Mutex::new(*cached.screen))),
+            build_limits,
+            caps,
+            query_caps,
+            query_table_bytes: Self::default_query_table_bytes(),
+            #[cfg(test)]
+            search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
+            rebuilt_damaged_cache: damaged,
+            #[cfg(test)]
+            plain_cache_hit: false,
+            #[cfg(test)]
+            staged_cache_hit: false,
+            #[cfg(test)]
+            plain_screen_cache_hit,
+            #[cfg(test)]
+            staged_screen_cache_hit,
+        }
+    }
+
+    /// Loads or rebuilds the plain cascade layers on demand for queries after a `.pgsr`-only startup.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn ensure_analyzer(
+        &self,
+        interrupt: &Interrupt,
+    ) -> Result<Option<&Arc<CascadeLayers>>, InterruptReason> {
+        if let Some(analyzer) = self.analyzer.get() {
+            return Ok(Some(analyzer));
+        }
+        if self.refusal.is_some() {
+            return Ok(None);
+        }
+        let _guard = self
+            .lazy_build
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(analyzer) = self.analyzer.get() {
+            return Ok(Some(analyzer));
+        }
+        if let Some(reason) = interrupt.why() {
+            return Err(reason);
+        }
+        let mut meter = BuildMeter::new(self.build_limits.0, self.build_limits.1)
+            .with_interrupt(interrupt.clone());
+        let built = if let Some(cache) = self.cache_config.as_ref() {
+            if let Some(key) = cache::cache_key(&cache.grammar_sha256, self.build_limits, None) {
+                let decode_limits = cache::decode_limits_for(self.build_limits.0);
+                match cache::load_entry(cache, &key, decode_limits) {
+                    cache::Entry::Hit(layers) => Ok(layers),
+                    cache::Entry::Damaged | cache::Entry::Missing => {
+                        let built = build_cascade(&self.grammar, false, &mut meter)
+                            .map(|(layers, _)| layers);
+                        if let Ok(ref layers) = built {
+                            cache::store_entry(cache, &key, layers);
+                        }
+                        built
+                    }
+                }
+            } else {
+                build_cascade(&self.grammar, false, &mut meter).map(|(layers, _)| layers)
+            }
+        } else {
+            build_cascade(&self.grammar, false, &mut meter).map(|(layers, _)| layers)
+        };
+        match built {
+            Ok(layers) => {
+                let _ = self.analyzer.set(Arc::new(layers));
+                Ok(self.analyzer.get())
+            }
+            Err(error) => match error.interrupted() {
+                Some(reason) => Err(reason),
+                None => Ok(None),
+            },
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn build_inner_with_reduce_caps(
         grammar: Arc<Grammar>,
         caps: ScreenCaps,
@@ -469,9 +589,91 @@ impl ScreenSession {
         let mut meter = BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1)
             .with_interrupt(interrupt.clone());
         let build_limits = meter.limits();
+        let mut damaged = false;
+        let mut known_need = None;
+        if limits.cache.is_some() {
+            if !limits.template_stage.pays() {
+                let status = if matches!(limits.template_stage, StageChoice::Off) {
+                    StageStatus::Off
+                } else {
+                    StageStatus::FewWords
+                };
+                let (_, cached) = Self::load_cached_screen(
+                    &limits,
+                    build_limits,
+                    None,
+                    reduce_caps,
+                    caps,
+                    &mut damaged,
+                );
+                if let Some(cached) = cached {
+                    return Ok(Self::from_cached_screen(
+                        grammar,
+                        cached,
+                        status,
+                        build_limits,
+                        caps,
+                        query_caps,
+                        limits.cache,
+                        damaged,
+                        true,
+                        false,
+                    ));
+                }
+            } else {
+                let need = Self::stage_need(&grammar, &mut meter)?;
+                if need == StageStatus::Built {
+                    let (_, cached) = Self::load_cached_screen(
+                        &limits,
+                        meter.limits(),
+                        Some(TemplateStage::default()),
+                        reduce_caps,
+                        caps,
+                        &mut damaged,
+                    );
+                    if let Some(cached) = cached {
+                        return Ok(Self::from_cached_screen(
+                            grammar,
+                            cached,
+                            StageStatus::Built,
+                            build_limits,
+                            caps,
+                            query_caps,
+                            limits.cache,
+                            damaged,
+                            false,
+                            true,
+                        ));
+                    }
+                } else {
+                    let (_, cached) = Self::load_cached_screen(
+                        &limits,
+                        meter.limits(),
+                        None,
+                        reduce_caps,
+                        caps,
+                        &mut damaged,
+                    );
+                    if let Some(cached) = cached {
+                        return Ok(Self::from_cached_screen(
+                            grammar,
+                            cached,
+                            need,
+                            build_limits,
+                            caps,
+                            query_caps,
+                            limits.cache,
+                            damaged,
+                            true,
+                            false,
+                        ));
+                    }
+                }
+                known_need = Some(need);
+            }
+        }
         // a grammar with a lexical pattern is refused here, so guessing roots adds no reading: see `construct::PATTERN_ROOT`
         let mut shared_nets: Option<PhonNets> = None;
-        let mut damaged = false;
         let (plain_result, plain_cache_hit) =
             match Self::cached_or_build(&limits, build_limits, None, &mut damaged, || {
                 if limits.template_stage.pays() {
@@ -508,6 +710,7 @@ impl ScreenSession {
         let mut staged_cache_hit = false;
         let mut plain_screen_cache_hit = false;
         let mut staged_screen_cache_hit = false;
+        let mut char_ids = None;
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
@@ -515,6 +718,7 @@ impl ScreenSession {
                     &grammar,
                     analyzer,
                     shared_nets.as_ref(),
+                    known_need,
                     caps,
                     &limits,
                     reduce_caps,
@@ -526,6 +730,9 @@ impl ScreenSession {
                 plain_screen_cache_hit = built.plain_screen_hit;
                 staged_screen_cache_hit = built.staged_screen_hit;
                 let (answerer, refusal) = answerer_from_screen(built.screen);
+                if refusal.is_none() {
+                    char_ids = Some(Arc::new(analyzer.char_ids.clone()));
+                }
                 screen_refusal = refusal;
                 answerer
             }
@@ -539,9 +746,16 @@ impl ScreenSession {
             plain_screen_cache_hit,
             staged_screen_cache_hit,
         );
+        let analyzer_cell = OnceLock::new();
+        if let Some(layers) = analyzer {
+            let _ = analyzer_cell.set(Arc::new(layers));
+        }
         Ok(Self {
             grammar,
-            analyzer: analyzer.map(Arc::new),
+            analyzer: analyzer_cell,
+            char_ids,
+            cache_config: limits.cache,
+            lazy_build: Mutex::new(()),
             refusal,
             stage,
             answerer,
@@ -604,7 +818,7 @@ impl ScreenSession {
         damaged: &mut bool,
     ) -> (
         Option<(&'a cache::CascadeCacheConfig, String)>,
-        Option<Screen>,
+        Option<cache::CachedScreen>,
     ) {
         let Some((cache, key)) = limits.cache.as_ref().and_then(|cache| {
             let key = cache::screen_cache_key(
@@ -620,7 +834,7 @@ impl ScreenSession {
         };
         let decode_limits = cache::decode_limits_for(limits.bytes);
         match cache::load_screen_entry(cache, &key, decode_limits, caps) {
-            cache::ScreenEntry::Hit(screen) => (Some((cache, key)), Some(*screen)),
+            cache::ScreenEntry::Hit(cached) => (Some((cache, key)), Some(cached)),
             cache::ScreenEntry::Damaged => {
                 *damaged = true;
                 (Some((cache, key)), None)
@@ -636,6 +850,7 @@ impl ScreenSession {
         grammar: &Grammar,
         analyzer: &CascadeLayers,
         shared_nets: Option<&PhonNets>,
+        known_need: Option<StageStatus>,
         caps: ScreenCaps,
         limits: &BuildLimits,
         reduce_caps: ReduceCaps,
@@ -648,13 +863,14 @@ impl ScreenSession {
             _ => match Self::build_stage(
                 grammar,
                 shared_nets,
+                known_need,
                 caps,
                 limits,
                 reduce_caps,
                 meter,
                 damaged,
             )? {
-                Ok((screen, layer_hit, screen_hit)) => {
+                Ok((screen, _char_ids, layer_hit, screen_hit)) => {
                     return Ok(BuiltScreen {
                         screen: Ok(screen),
                         stage: StageStatus::Built,
@@ -668,9 +884,9 @@ impl ScreenSession {
         };
         let (cache_slot, cached_screen) =
             Self::load_cached_screen(limits, meter.limits(), None, reduce_caps, caps, damaged);
-        if let Some(screen) = cached_screen {
+        if let Some(cached) = cached_screen {
             return Ok(BuiltScreen {
-                screen: Ok(screen),
+                screen: Ok(*cached.screen),
                 stage: status,
                 staged_layer_hit: false,
                 plain_screen_hit: true,
@@ -690,7 +906,7 @@ impl ScreenSession {
                 }
             }
             if let Some((cache, key)) = cache_slot {
-                cache::store_screen_entry(cache, &key, &screen);
+                cache::store_screen_entry(cache, &key, &screen, &analyzer.char_ids);
             }
         }
         Ok(BuiltScreen {
@@ -705,26 +921,34 @@ impl ScreenSession {
         })
     }
 
-    /// The stage's screen and cache-hit flags `(layer_hit, screen_hit)`, or why the grammar gets none.
+    /// The stage's screen, char map, and cache-hit flags `(layer_hit, screen_hit)`, or why the grammar gets none.
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn build_stage(
         grammar: &Grammar,
         shared_nets: Option<&PhonNets>,
+        known_need: Option<StageStatus>,
         caps: ScreenCaps,
         limits: &BuildLimits,
         reduce_caps: ReduceCaps,
         meter: &mut BuildMeter,
         damaged: &mut bool,
-    ) -> Result<Result<(Screen, bool, bool), StageStatus>, InterruptReason> {
-        let need = Self::stage_need(grammar, meter)?;
+    ) -> Result<
+        Result<(Screen, Arc<BTreeMap<char, Token>>, bool, bool), StageStatus>,
+        InterruptReason,
+    > {
+        let need = match known_need {
+            Some(need) => need,
+            None => Self::stage_need(grammar, meter)?,
+        };
         if need != StageStatus::Built {
             return Ok(Err(need));
         }
         let stage = Some(TemplateStage::default());
         let (cache_slot, cached_screen) =
             Self::load_cached_screen(limits, meter.limits(), stage, reduce_caps, caps, damaged);
-        if let Some(screen) = cached_screen {
-            return Ok(Ok((screen, true, true)));
+        if let Some(cached) = cached_screen {
+            return Ok(Ok((*cached.screen, cached.char_ids, false, true)));
         }
         let built = Self::cached_or_build(limits, meter.limits(), stage, damaged, || {
             match shared_nets {
@@ -769,9 +993,9 @@ impl ScreenSession {
             }
         }
         if let Some((cache, key)) = cache_slot {
-            cache::store_screen_entry(cache, &key, &screen);
+            cache::store_screen_entry(cache, &key, &screen, &layers.char_ids);
         }
-        Ok(Ok((screen, hit, false)))
+        Ok(Ok((screen, Arc::new(layers.char_ids), hit, false)))
     }
 
     /// What the grammar's templates say about a stage; `Built` when one would bind.
@@ -792,11 +1016,12 @@ impl ScreenSession {
         })
     }
 
-    /// A second screen with the template stage over the plain cascade `analyzer`, which is shared and not built again; or why there is none.
+    /// A second screen with the template stage over the plain cascade `analyzer` (if loaded), or why there is none.
     #[cfg(not(target_arch = "wasm32"))]
     fn build_stage_over(
         grammar: Arc<Grammar>,
-        analyzer: Arc<CascadeLayers>,
+        analyzer: Option<Arc<CascadeLayers>>,
+        cache_config: Option<cache::CascadeCacheConfig>,
         limits: BuildLimits,
     ) -> Result<Result<Self, StageStatus>, InterruptReason> {
         let mut meter = BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1)
@@ -806,33 +1031,43 @@ impl ScreenSession {
         let built = Self::build_stage(
             &grammar,
             None,
+            None,
             caps,
             &limits,
             ReduceCaps::default(),
             &mut meter,
             &mut damaged,
         )?;
-        Ok(built.map(|(screen, _hit, _screen_hit)| Self {
-            grammar,
-            analyzer: Some(analyzer),
-            refusal: None,
-            stage: StageStatus::Built,
-            answerer: Answerer::Screen(Box::new(Mutex::new(screen))),
-            build_limits: meter.limits(),
-            caps,
-            query_caps: QueryCaps::default(),
-            query_table_bytes: Self::default_query_table_bytes(),
-            #[cfg(test)]
-            search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
-            rebuilt_damaged_cache: damaged,
-            #[cfg(test)]
-            plain_cache_hit: false,
-            #[cfg(test)]
-            staged_cache_hit: _hit,
-            #[cfg(test)]
-            plain_screen_cache_hit: false,
-            #[cfg(test)]
-            staged_screen_cache_hit: _screen_hit,
+        Ok(built.map(|(screen, char_ids, _hit, _screen_hit)| {
+            let analyzer_cell = OnceLock::new();
+            if let Some(layers) = analyzer {
+                let _ = analyzer_cell.set(layers);
+            }
+            Self {
+                grammar,
+                analyzer: analyzer_cell,
+                char_ids: Some(char_ids),
+                cache_config,
+                lazy_build: Mutex::new(()),
+                refusal: None,
+                stage: StageStatus::Built,
+                answerer: Answerer::Screen(Box::new(Mutex::new(screen))),
+                build_limits: meter.limits(),
+                caps,
+                query_caps: QueryCaps::default(),
+                query_table_bytes: Self::default_query_table_bytes(),
+                #[cfg(test)]
+                search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
+                rebuilt_damaged_cache: damaged,
+                #[cfg(test)]
+                plain_cache_hit: false,
+                #[cfg(test)]
+                staged_cache_hit: _hit,
+                #[cfg(test)]
+                plain_screen_cache_hit: false,
+                #[cfg(test)]
+                staged_screen_cache_hit: _screen_hit,
+            }
         }))
     }
 

@@ -714,7 +714,7 @@ fn prepared_query_cache_handles_env_split_some_to_none_and_none_to_some() {
     let session = ScreenSession::build(Arc::clone(&grammar));
     let phonology = session
         .analyzer
-        .as_ref()
+        .get()
         .map_or(&[][..], |a| a.phonology.as_slice());
     let mixed = spec(
         "mixed",
@@ -802,7 +802,7 @@ fn prepared_query_slot_generation_blocks_stale_store_after_clear() {
     let session = ScreenSession::build(Arc::clone(&grammar));
     let phonology = session
         .analyzer
-        .as_ref()
+        .get()
         .map_or(&[][..], |a| a.phonology.as_slice());
     let mixed = spec(
         "mixed",

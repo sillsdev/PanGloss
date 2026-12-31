@@ -69,14 +69,13 @@ impl ScreenSession {
         bounds: &Bounds,
         timeout: Duration,
     ) -> Survivors {
-        let (Answerer::Screen(screen), Some(analyzer)) = (&self.answerer, &self.analyzer) else {
+        let (Answerer::Screen(screen), Some(ids)) = (&self.answerer, &self.char_ids) else {
             return Survivors::Undecided(
                 self.refusal
                     .as_ref()
                     .map_or_else(String::new, |r| r.code.clone()),
             );
         };
-        let ids = &analyzer.char_ids;
         let tokens = |unit: &str| -> Option<Vec<u32>> {
             unit.chars().map(|c| ids.get(&c).copied()).collect()
         };

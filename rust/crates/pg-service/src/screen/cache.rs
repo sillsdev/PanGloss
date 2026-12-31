@@ -1,12 +1,14 @@
 //! Explicit opt-in disk cache for compiled `CascadeLayers` (`pangloss screen --cache-dir`).
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pg_cascade::layer::ReduceCaps;
+use pg_cascade::layer::{ReduceCaps, Token};
 use pg_cascade::screen::{Screen, ScreenCaps};
 use pg_cascade::{CascadeLayers, DecodeLimits, CASCADE_CODEC_VERSION, SCREEN_CODEC_VERSION};
 use pg_foma::cascade_intersect::{OpCaps, TemplateStage, FOMA_BUILD_UNITS};
@@ -18,6 +20,8 @@ pub const DEFAULT_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 const ROOT_MARKER: &str = ".pangloss-screen-cache";
 const ENTRY_EXT: &str = ".pgcl";
 const SCREEN_ENTRY_EXT: &str = ".pgsr";
+const SCREEN_ENVELOPE_MAGIC: [u8; 4] = *b"PGSE";
+const SCREEN_ENVELOPE_VERSION: u32 = 1;
 const STALE_TMP_AGE: Duration = Duration::from_secs(3600);
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -178,7 +182,7 @@ fn screen_cache_key_with_parts(
     screen_max_bytes: u64,
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"pangloss-screen-tables-cache/1\n");
+    hasher.update(b"pangloss-screen-tables-cache/2\n");
     let update_str = |h: &mut Sha256, s: &str| {
         h.update((s.len() as u64).to_le_bytes());
         h.update(s.as_bytes());
@@ -260,11 +264,77 @@ pub(crate) enum Entry {
     Damaged,
 }
 
+/// Cached reduced screen tables paired with the character-to-token table needed for plain screening.
+pub(crate) struct CachedScreen {
+    pub(crate) screen: Box<Screen>,
+    pub(crate) char_ids: Arc<BTreeMap<char, Token>>,
+}
+
 /// What a lookup of reduced screen tables found.
 pub(crate) enum ScreenEntry {
-    Hit(Box<Screen>),
+    Hit(CachedScreen),
     Missing,
     Damaged,
+}
+
+fn encode_screen_envelope(screen: &Screen, char_ids: &BTreeMap<char, Token>) -> Option<Vec<u8>> {
+    let table_bytes = screen.encode_tables()?;
+    let count = u32::try_from(char_ids.len()).ok()?;
+    let mut out = Vec::with_capacity(12 + char_ids.len() * 8 + table_bytes.len());
+    out.extend_from_slice(&SCREEN_ENVELOPE_MAGIC);
+    out.extend_from_slice(&SCREEN_ENVELOPE_VERSION.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    for (&ch, &tok) in char_ids {
+        out.extend_from_slice(&(ch as u32).to_le_bytes());
+        out.extend_from_slice(&tok.to_le_bytes());
+    }
+    out.extend_from_slice(&table_bytes);
+    Some(out)
+}
+
+fn decode_screen_envelope(
+    payload: &[u8],
+    decode_limits: DecodeLimits,
+    caps: ScreenCaps,
+) -> Option<CachedScreen> {
+    if payload.len() > decode_limits.max_bytes || payload.len() < 12 {
+        return None;
+    }
+    if payload[0..4] != SCREEN_ENVELOPE_MAGIC {
+        return None;
+    }
+    let version = u32::from_le_bytes(payload[4..8].try_into().ok()?);
+    if version != SCREEN_ENVELOPE_VERSION {
+        return None;
+    }
+    let count = usize::try_from(u32::from_le_bytes(payload[8..12].try_into().ok()?)).ok()?;
+    let entries_bytes = count.checked_mul(8)?;
+    let pos = 12usize.checked_add(entries_bytes)?;
+    if pos > payload.len() {
+        return None;
+    }
+    let mut char_ids = BTreeMap::new();
+    let mut prev: Option<char> = None;
+    for i in 0..count {
+        let base = 12 + i * 8;
+        let ch_u32 = u32::from_le_bytes(payload[base..base + 4].try_into().ok()?);
+        let tok = u32::from_le_bytes(payload[base + 4..base + 8].try_into().ok()?);
+        let ch = char::from_u32(ch_u32)?;
+        if prev.is_some_and(|p| p >= ch) {
+            return None;
+        }
+        prev = Some(ch);
+        char_ids.insert(ch, tok);
+    }
+    let screen = Screen::decode_tables(&payload[pos..], decode_limits, caps).ok()?;
+    let universe = screen.universe();
+    if char_ids.values().any(|&tok| (tok as usize) >= universe) {
+        return None;
+    }
+    Some(CachedScreen {
+        screen: Box::new(screen),
+        char_ids: Arc::new(char_ids),
+    })
 }
 
 fn split_verified(bytes: &[u8]) -> Option<&[u8]> {
@@ -321,11 +391,11 @@ pub(crate) fn load_screen_entry(
     let Some(payload) = split_verified(&bytes) else {
         return ScreenEntry::Damaged;
     };
-    let Ok(screen) = Screen::decode_tables(payload, decode_limits, caps) else {
+    let Some(cached) = decode_screen_envelope(payload, decode_limits, caps) else {
         return ScreenEntry::Damaged;
     };
     touch_mtime(&path);
-    ScreenEntry::Hit(Box::new(screen))
+    ScreenEntry::Hit(cached)
 }
 
 /// Atomically writes `layers` to `<dir>/<key>.pgcl` and runs bounded LRU eviction.
@@ -333,9 +403,14 @@ pub(crate) fn store_entry(config: &CascadeCacheConfig, key: &str, layers: &Casca
     write_atomic(config, key, ENTRY_EXT, layers.encode_bytes());
 }
 
-/// Atomically writes `screen`'s reduced tables to `<dir>/<key>.pgsr` and runs bounded LRU eviction.
-pub(crate) fn store_screen_entry(config: &CascadeCacheConfig, key: &str, screen: &Screen) {
-    let Some(payload) = screen.encode_tables() else {
+/// Atomically writes `screen`'s reduced tables and `char_ids` envelope to `<dir>/<key>.pgsr` and runs bounded LRU eviction.
+pub(crate) fn store_screen_entry(
+    config: &CascadeCacheConfig,
+    key: &str,
+    screen: &Screen,
+    char_ids: &BTreeMap<char, Token>,
+) {
+    let Some(payload) = encode_screen_envelope(screen, char_ids) else {
         return;
     };
     write_atomic(config, key, SCREEN_ENTRY_EXT, payload);
@@ -987,18 +1062,18 @@ mod tests {
             ),
             ScreenEntry::Missing
         ));
-        store_screen_entry(&config, &key, &screen);
+        store_screen_entry(&config, &key, &screen, &layers.char_ids);
         let dest = entry_path_for(dir.path(), &key, SCREEN_ENTRY_EXT);
         assert!(dest.is_file());
-        assert!(matches!(
-            load_screen_entry(
-                &config,
-                &key,
-                DecodeLimits::default(),
-                ScreenCaps::default()
-            ),
-            ScreenEntry::Hit(_)
-        ));
+        match load_screen_entry(
+            &config,
+            &key,
+            DecodeLimits::default(),
+            ScreenCaps::default(),
+        ) {
+            ScreenEntry::Hit(cached) => assert_eq!(*cached.char_ids, layers.char_ids),
+            _ => panic!("expected Hit"),
+        }
 
         let mut bytes = fs::read(&dest).unwrap();
         bytes[10] ^= 1;
@@ -1044,7 +1119,7 @@ mod tests {
         let reduced = layers.screen_layers(ReduceCaps::default());
         let screen = Screen::new(&reduced.refs(), ScreenCaps::default());
         assert_eq!(screen.refusal(), None);
-        store_screen_entry(&config, &key, &screen);
+        store_screen_entry(&config, &key, &screen, &layers.char_ids);
         let path = entry_path_for(dir.path(), &key, SCREEN_ENTRY_EXT);
         let valid = fs::read(&path).unwrap();
         let mut used = Vec::new();
@@ -1081,5 +1156,68 @@ mod tests {
             ),
             ScreenEntry::Damaged
         ));
+    }
+
+    #[test]
+    fn screen_envelope_rejects_bad_magic_version_unsorted_chars_and_oob_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
+        let key = screen_cache_key(
+            &config.grammar_sha256,
+            (1 << 30, 1_000_000),
+            None,
+            ReduceCaps::default(),
+            ScreenCaps::default().max_bytes,
+        )
+        .unwrap();
+        let layers = sample_layers();
+        let reduced = layers.screen_layers(ReduceCaps::default());
+        let screen = Screen::new(&reduced.refs(), ScreenCaps::default());
+        let table_bytes = screen.encode_tables().unwrap();
+        let path = entry_path_for(dir.path(), &key, SCREEN_ENTRY_EXT);
+        let check_damaged = |payload: Vec<u8>| {
+            write_atomic(&config, &key, SCREEN_ENTRY_EXT, payload);
+            assert!(matches!(
+                load_screen_entry(
+                    &config,
+                    &key,
+                    DecodeLimits::default(),
+                    ScreenCaps::default()
+                ),
+                ScreenEntry::Damaged
+            ));
+        };
+        let make = |magic: [u8; 4], version: u32, pairs: &[(u32, u32)]| {
+            let mut out = Vec::new();
+            out.extend_from_slice(&magic);
+            out.extend_from_slice(&version.to_le_bytes());
+            out.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
+            for &(ch, tok) in pairs {
+                out.extend_from_slice(&ch.to_le_bytes());
+                out.extend_from_slice(&tok.to_le_bytes());
+            }
+            out.extend_from_slice(&table_bytes);
+            out
+        };
+
+        check_damaged(make(*b"PGSR", 1, &[]));
+        check_damaged(make(SCREEN_ENVELOPE_MAGIC, 2, &[]));
+        check_damaged(make(
+            SCREEN_ENVELOPE_MAGIC,
+            1,
+            &[(b'b' as u32, 0), (b'a' as u32, 0)],
+        ));
+        check_damaged(make(
+            SCREEN_ENVELOPE_MAGIC,
+            1,
+            &[(b'a' as u32, 0), (b'a' as u32, 0)],
+        ));
+        check_damaged(make(SCREEN_ENVELOPE_MAGIC, 1, &[(0xD800, 0)]));
+        check_damaged(make(
+            SCREEN_ENVELOPE_MAGIC,
+            1,
+            &[(b'a' as u32, screen.universe() as u32)],
+        ));
+        assert!(path.is_file());
     }
 }
