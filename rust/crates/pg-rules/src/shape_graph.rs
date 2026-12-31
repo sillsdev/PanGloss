@@ -27,6 +27,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use pg_fst::work::memo::{buckets_of, chunk, grown_buckets, table_bytes};
 use pg_fst::work::{SuspendedWork, WorkBudget};
 use pg_grammar_model::model::{AllomorphId, MRuleId};
 use pg_shape::Shape;
@@ -47,6 +48,8 @@ pub(crate) fn test_disable(disabled: bool) {
 
 /// The graph may take at most this fraction of its word's `--word-mem-cap-mib` allowance, so optional state cannot crowd out the search's own.
 const ALLOWANCE_SHARE: usize = 8;
+/// Cap on accounted bytes when no word memory cap is configured.
+const UNBOUNDED_MAX_BYTES: usize = 1 << 20;
 
 const NO_ALLOMORPH: u32 = u32::MAX;
 
@@ -79,38 +82,6 @@ const NODE_SLOT: usize = std::mem::size_of::<(Shape, u32)>();
 const ROW_SLOT: usize = std::mem::size_of::<(RowKey, Row)>();
 const SHAPE_SLOT: usize = std::mem::size_of::<Shape>();
 
-/// A glibc chunk: 8-byte header, 16-byte steps, 32 bytes at least.
-fn chunk(bytes: usize) -> usize {
-    if bytes == 0 {
-        0
-    } else {
-        ((bytes + 8 + 15) & !15).max(32)
-    }
-}
-
-/// Buckets a hash table with this usable capacity has allocated.
-fn buckets_of(capacity: usize) -> usize {
-    match capacity {
-        0 => 0,
-        1..=7 => (capacity + 1).next_power_of_two(),
-        _ => capacity / 7 * 8,
-    }
-}
-
-/// Bytes of a hash table with this many buckets: slots, one control byte per bucket and a trailing group.
-fn table_bytes(buckets: usize, slot: usize) -> usize {
-    if buckets == 0 {
-        0
-    } else {
-        chunk(((buckets * slot + 15) & !15) + buckets + 16)
-    }
-}
-
-/// Buckets after the table next doubles.
-fn grown(buckets: usize) -> usize {
-    (buckets * 2).max(4)
-}
-
 /// Bytes of the reference-counted edge array of a row: two counts then the edges.
 fn edges_bytes(edges: usize) -> usize {
     chunk(16 + edges * std::mem::size_of::<Edge>())
@@ -141,11 +112,11 @@ impl Inner {
         }
         let mut node_buckets = buckets_of(self.nodes.capacity());
         if self.nodes.len() + extra_nodes > self.nodes.capacity() {
-            node_buckets = grown(node_buckets);
+            node_buckets = grown_buckets(node_buckets);
         }
         let mut row_buckets = buckets_of(self.rows.capacity());
         if self.rows.len() + extra_rows > self.rows.capacity() {
-            row_buckets = grown(row_buckets);
+            row_buckets = grown_buckets(row_buckets);
         }
         let mut shapes_capacity = self.shapes.capacity();
         if self.shapes.len() + extra_nodes > shapes_capacity {
@@ -157,11 +128,11 @@ impl Inner {
         self.shape_bytes + self.edge_bytes + extra_bytes + tables + tables / 2
     }
 
-    /// The most accounted bytes the graph may hold now: an eighth of the word allowance, and what the search's own retained state leaves free, so the graph yields as the search grows.
+    /// Bounded by an eighth of the allowance and headroom, or 1 MiB when unbounded.
     fn room(work: &WorkBudget) -> usize {
         match (work.word_cap(), work.word_headroom()) {
             (Some(allowance), Some(headroom)) => (allowance / ALLOWANCE_SHARE).min(headroom),
-            _ => usize::MAX,
+            _ => UNBOUNDED_MAX_BYTES,
         }
     }
 

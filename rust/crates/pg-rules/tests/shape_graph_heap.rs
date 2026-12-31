@@ -140,16 +140,20 @@ fn check(m: &Measured) {
 
 #[test]
 fn a_filled_graph_tracks_the_allocator_at_several_sizes() {
-    for keys in [3, 40, 700, 4_000] {
+    for keys in [3, 40, 200] {
         let (m, _graph) = fill(WorkBudget::new(usize::MAX), keys);
         assert_eq!(m.rows, keys as usize * 3, "nothing is refused or evicted");
         check(&m);
     }
+    let work = WorkBudget::new(usize::MAX).with_word_cap(Some(8 * 32 * 1024 * 1024));
+    let (m, _graph) = fill(work, 4_000);
+    assert_eq!(m.rows, 12_000, "bounded share still holds large graphs");
+    check(&m);
 }
 
 #[test]
 fn the_real_peak_stays_inside_the_accounting_through_every_resize() {
-    for keys in [5, 100, 3_000] {
+    for keys in [5, 100, 200] {
         let (m, _graph) = fill(WorkBudget::new(usize::MAX), keys);
         assert!(
             m.peak <= m.accounted,
@@ -158,6 +162,26 @@ fn the_real_peak_stays_inside_the_accounting_through_every_resize() {
             m.accounted
         );
     }
+    let work = WorkBudget::new(usize::MAX).with_word_cap(Some(8 * 16 * 1024 * 1024));
+    let (m, _graph) = fill(work, 3_000);
+    assert!(
+        m.peak <= m.accounted,
+        "real peak {} passed accounted {}",
+        m.peak,
+        m.accounted
+    );
+}
+
+#[test]
+fn an_unbounded_graph_caps_at_one_mib_and_drops_itself() {
+    let (m, graph) = fill(WorkBudget::new(usize::MAX), 4_000);
+    assert!(graph.is_dead(), "the fill must reach the 1 MiB cap");
+    assert_eq!(m.accounted, 0, "a dropped graph holds nothing");
+    assert!(
+        m.real < 64 * 1024,
+        "real bytes left after the drop: {}",
+        m.real
+    );
 }
 
 #[test]

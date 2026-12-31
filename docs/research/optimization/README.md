@@ -192,7 +192,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | analysis-exclude-anywhere-cooccurrence | landed (PR #1960, merged 2026-12-29; early analysis and lookup pruning with `ShapeGraph`, twins, trace, and family-blocking soundness guards) | `Exclude + Anywhere` co-occurrence rules checked only at the end of synthesis, so prohibited combinations finish analysis, expand alternatives and run synthesis | PanGloss #1952, #1960; sillsdev/machine#648 (`6c86f7a3`) | [entry](#analysis-exclude-anywhere-cooccurrence) |
 | slot-trie-in-rule-cache | landed (PR #1958, merged 2026-12-29; `RuleCache` builds each stratum's `SlotTrie` once) | `StratumAnalyzer` rebuilds `SlotTrie` via a per-analyzer `OnceCell` on every stratum analysis call instead of once per stratum in `RuleCache::build` | PanGloss #1953, #1958 | [entry](#slot-trie-in-rule-cache) |
 | required-slots-past-impure | landed (PR #1958, merged 2026-12-29; supply-set coverage and per-template budgets scan past bounded impure slots) | required-slot look-ahead breaks unconditionally at the first impure slot, missing unfillable required slots behind impure slots that cannot supply their material | PanGloss #1953, #1958; sillsdev/machine `origin/perf/hc-supply-set-lookahead` (`1afd0155`) | [entry](#required-slots-past-impure) |
-| owes-impossible-partial | issue-filed (2026-12-29; unmeasured in PanGloss) | stratum inputs that already owe a partial rule still search even when neither the current nor any deeper stratum can supply one | PanGloss #1953; sillsdev/machine `origin/partials-prune` (`767c9d70`) | [entry](#owes-impossible-partial) |
+| owes-impossible-partial | landed (PR #2029, merged 2026-12-30; analysis tracks owed partial rules and prunes impossible partial-match lookahead states) | stratum inputs that already owe a partial rule still search even when neither the current nor any deeper stratum can supply one | PanGloss #1953, #2029; sillsdev/machine `origin/partials-prune` (`767c9d70`) | [entry](#owes-impossible-partial) |
 | final-stratum-unmerged-ab | issue-filed (2026-12-29; experiment, unmeasured) | final stratum (`s == 0`) merges equivalent analyses and retains `Word::alternatives` although it feeds no deeper stratum and `RootSearchCache` already caches root lookups | PanGloss #1953; sillsdev/machine#678 (`25582ca3`) | [entry](#final-stratum-unmerged-ab) |
 
 Do not re-propose without new evidence: machine#601 and PanGloss #103 list the dead ends.
@@ -1205,16 +1205,16 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Next step:** landed in PR #1958 (supply-set coverage and per-template budgets allow required-slot look-ahead to walk past bounded impure slots).
 
 ### owes-impossible-partial
-- **Status:** issue-filed (2026-12-29; PanGloss #1953; unmeasured in PanGloss). Audit summary: [2026-12-29-machine-maxwell-optimization-audit.md](../2026-12-29-machine-maxwell-optimization-audit.md).
+- **Status:** landed (PR #2029, merged 2026-12-30; PanGloss #1953, #2029). Audit summary: [2026-12-29-machine-maxwell-optimization-audit.md](../2026-12-29-machine-maxwell-optimization-audit.md).
 - **Blowup it targets:** in grammars with partial rules, stratum inputs that already owe a partial rule continue searching even when neither the current stratum nor any deeper stratum can supply a partial rule matching the word's shape or POS.
 - **Mechanism:** PanGloss `#1155` (`partial_pos_reach` in `final_template_policy.rs`) keeps final-template refusal on when no partial rule is reachable from the current POS. Extend that with `PartialRuleLookAhead` (`OwesImpossiblePartial`) to prune an already-owing state when no remaining stratum/shape can satisfy the owed partial rule.
-- **Where in PanGloss:** `pg-rules/src/stratum/analyzer/final_template_policy.rs`, `pg-rules/src/stratum/analyzer.rs`. In C#: `PartialRuleLookAhead` on `sillsdev/machine` `origin/partials-prune` (`767c9d70`).
+- **Where in PanGloss:** `pg-rules/src/partial_lookahead.rs`, `pg-rules/src/stratum/analyzer/final_template_policy.rs`, `pg-rules/src/stratum/analyzer.rs`. In C#: `PartialRuleLookAhead` on `sillsdev/machine` `origin/partials-prune` (`767c9d70`).
 - **Expected gain:** unmeasured estimate; applies only to grammars with partial rules and final templates.
 - **Parity risk:** low if reachability over-approximates every partial rule that any remaining stratum could unapply for the word's shape and syntactic features.
 - **Memo/cache?** no (load-time reachability table).
 - **Prior art:** `sillsdev/machine` `origin/partials-prune` (`767c9d70`); builds on [partial-aware-final-template-refusal](#partial-aware-final-template-refusal) (`#1155`).
-- **Issues:** sillsdev/PanGloss#1953; `sillsdev/machine` `origin/partials-prune` (`767c9d70`).
-- **Next step:** check whether any live partial-rule grammar spends significant search on already-owing dead states before porting.
+- **Issues:** sillsdev/PanGloss#1953, #2029; `sillsdev/machine` `origin/partials-prune` (`767c9d70`).
+- **Next step:** landed in PR #2029 (analysis tracks owed partial rules and prunes impossible partial branches).
 
 ### final-stratum-unmerged-ab
 - **Status:** issue-filed (2026-12-29; PanGloss #1953; A/B experiment, unmeasured). Audit summary: [2026-12-29-machine-maxwell-optimization-audit.md](../2026-12-29-machine-maxwell-optimization-audit.md).

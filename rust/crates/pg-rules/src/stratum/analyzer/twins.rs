@@ -91,14 +91,7 @@ fn disabled() -> bool {
     cfg!(test) && DISABLED.with(Cell::get)
 }
 
-/// A glibc heap chunk for a request of `bytes`.
-fn chunk(bytes: usize) -> usize {
-    if bytes == 0 {
-        0
-    } else {
-        ((bytes + 8 + 15) & !15).max(32)
-    }
-}
+use pg_fst::work::memo::chunk;
 
 struct Entry {
     word: Word,
