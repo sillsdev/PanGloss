@@ -14,6 +14,7 @@ fn tiny_trie() -> RootAllomorphTrie {
         table: TableId(0),
         feat_width: 1,
         featureless: false,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     t.add_path(
@@ -290,6 +291,7 @@ fn zero_phon_feature_discrimination_is_by_char_def() {
         table: TableId(0),
         feat_width: 0,
         featureless: false,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     t.add_path(
@@ -324,6 +326,7 @@ fn pattern_trie() -> RootAllomorphTrie {
         table: TableId(0),
         feat_width: 0,
         featureless: false,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     t.add_path(
@@ -383,6 +386,7 @@ fn distinct_class_edges_do_not_merge() {
         table: TableId(0),
         feat_width: 0,
         featureless: false,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     t.add_path(
@@ -446,6 +450,7 @@ fn a_char_def_less_query_node_with_an_identity_takes_only_member_edges() {
         table: TableId(0),
         feat_width: 1,
         featureless: true,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     t.add_path(&concrete(&[(1, vec![])]), AllomorphId(1), LexEntryId(0));
@@ -472,6 +477,7 @@ fn a_pinned_copy_on_a_featured_trie_takes_only_pinned_edges_and_charges_no_other
         table: TableId(0),
         feat_width: 1,
         featureless: false,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     t.add_path(&concrete(&[(1, vec![1])]), AllomorphId(1), LexEntryId(0));
@@ -497,6 +503,7 @@ fn a_pinned_copy_on_a_featured_trie_takes_only_pinned_edges_and_charges_no_other
         table: TableId(0),
         feat_width: 1,
         featureless: false,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     only_pinned.add_path(&concrete(&[(1, vec![1])]), AllomorphId(1), LexEntryId(0));
@@ -512,6 +519,7 @@ fn a_pinned_copy_on_a_featured_trie_still_takes_a_natural_class_edge() {
         table: TableId(0),
         feat_width: 1,
         featureless: false,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     t.add_path(
@@ -572,6 +580,7 @@ fn has_eligible_prefix_stops_at_first_matching_root() {
         table: TableId(0),
         feat_width: 1,
         featureless: false,
+        featureless_cds: CdBits::empty(),
         allomorph_count: 0,
     };
     let seg = |cd: u32, lane: u64| (cd, vec![lane], false);
@@ -662,6 +671,7 @@ fn prefix_roots_equal_searching_each_slice() {
             table: TableId(0),
             feat_width: 1,
             featureless: false,
+            featureless_cds: CdBits::empty(),
             allomorph_count: 0,
         };
         let entries = 1 + next(10) as u32;

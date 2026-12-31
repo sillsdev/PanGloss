@@ -104,6 +104,8 @@ pub struct RootAllomorphTrie {
     feat_width: usize,
     /// No authored phonological features, so a node's char-def set is its whole identity.
     featureless: bool,
+    /// Segments with neither authored features nor provisional status.
+    featureless_cds: CdBits,
     /// Number of root allomorphs indexed (C# `_shapeCount`).
     allomorph_count: usize,
 }
@@ -137,11 +139,18 @@ impl RootAllomorphTrie {
         let table_ref = &grammar.char_tables[table.0 as usize];
         let feat_width = grammar.phon_features.len();
 
+        let mut featureless_cds = CdBits::empty();
+        for (id, cd) in table_ref.iter() {
+            if cd.is_featureless() {
+                featureless_cds.insert(id.0);
+            }
+        }
         let mut trie = RootAllomorphTrie {
             nodes: vec![TrieNode::default()], // root = index 0
             table,
             feat_width,
             featureless: grammar.phon_features.is_empty(),
+            featureless_cds,
             allomorph_count: 0,
         };
 
@@ -237,7 +246,13 @@ impl RootAllomorphTrie {
     }
 
     /// Whether edge `e` accepts query segment `(cd, lanes)` (see docs/research/pg-parse-root-trie-design-notes.md for `NO_CHAR_DEF`).
-    fn edge_matches(e: &TrieEdge, cd: u32, lanes: &[u64], closure: Option<&[CdBits]>) -> bool {
+    fn edge_matches(
+        &self,
+        e: &TrieEdge,
+        cd: u32,
+        lanes: &[u64],
+        closure: Option<&[CdBits]>,
+    ) -> bool {
         let cd_ok = cd == NO_CHAR_DEF
             || e.char_def == cd
             || (e.char_def != NO_CHAR_DEF
@@ -247,7 +262,23 @@ impl RootAllomorphTrie {
                     CdSet::Unrestricted => true,
                     CdSet::Members(b) => b.contains(cd),
                 });
-        cd_ok && flat_unifiable(lanes, &e.lanes)
+        if !cd_ok {
+            return false;
+        }
+        if cd != NO_CHAR_DEF && e.char_def != NO_CHAR_DEF {
+            if cd != e.char_def
+                && self.featureless_cds.contains(cd)
+                && self.featureless_cds.contains(e.char_def)
+            {
+                return false;
+            }
+            flat_unifiable(
+                &lanes[..lanes.len().min(self.feat_width)],
+                &e.lanes[..e.lanes.len().min(self.feat_width)],
+            )
+        } else {
+            flat_unifiable(lanes, &e.lanes)
+        }
     }
 
     /// Whether a query node limited to the char-defs `q` may take edge `e` (C# StrRep set unification).

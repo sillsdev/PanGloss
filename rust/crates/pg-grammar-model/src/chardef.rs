@@ -79,6 +79,10 @@ impl CharDef {
         self.provisional
     }
 
+    pub fn is_featureless(&self) -> bool {
+        self.kind == CharDefKind::Segment && !self.has_authored_features && !self.provisional
+    }
+
     pub fn membership_bits(&self) -> u64 {
         if self.kind == CharDefKind::Boundary {
             crate::membership::BOUNDARY

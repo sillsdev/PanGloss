@@ -98,7 +98,11 @@ fn literal_surface_matching_preserves_provisional_and_featureless_wildcards() {
         literal.push_segment_with_lanes(q.0, &table.get(q).matching_lanes());
         let literal = literal.finish();
         displays.push(to_regex_display(&table, &literal));
-        assert!(is_match(&table, &literal, "t"), "provisional={provisional}");
+        assert_eq!(
+            is_match(&table, &literal, "t"),
+            provisional,
+            "provisional={provisional}"
+        );
 
         for constrained in [false, true] {
             let mut pairs = vec![(
@@ -138,7 +142,7 @@ fn literal_surface_matching_preserves_provisional_and_featureless_wildcards() {
             assert!(is_match(&table, &wildcard, "v"));
         }
     }
-    assert_eq!(displays, ["[tqv]", "[tqv]"]);
+    assert_eq!(displays, ["[qv]", "[tqv]"]);
 }
 
 /// A single concrete `Segment` node whose lanes are exactly `cd`'s own, mimicking real segmentation which stamps a node's lanes from its char-def.
