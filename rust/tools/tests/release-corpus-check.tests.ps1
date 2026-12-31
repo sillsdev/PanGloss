@@ -131,4 +131,94 @@ Test-Case 'parse_compare does not count a word nobody parsed as identical' {
     Assert-True ($text -match 'PARSE-EXACT\s+0\b') $text
 }
 
+Test-Case 'release.ps1 prunes cached release binaries to keep the active tag and newest five' {
+    $fixture = New-ReleaseFixture -ChangelogText "# Changelog`n`n## 0.6.2`n`nEarlier release`n" -Fragments @{ 'a.md' = "- A (#1)`n" }
+    $fx = New-LaneFixture
+    $fx.After = $fx.Before
+    $cacheRoot = New-TestTempDir 'pg-release-bin-cache'
+    $priorCache = $env:PANGLOSS_RELEASE_BIN_CACHE
+    try {
+        Copy-Item (Join-Path $PSScriptRoot '..\release-corpus-check.ps1') (Join-Path $fixture.Repository 'rust\tools\release-corpus-check.ps1')
+        Copy-Item (Join-Path $PSScriptRoot '..\_common.ps1') (Join-Path $fixture.Repository 'rust\tools\_common.ps1')
+        Copy-Item (Join-Path $PSScriptRoot '..\parse_compare.py') (Join-Path $fixture.Repository 'rust\tools\parse_compare.py')
+        Invoke-TestGit -Repository $fixture.Repository -Arguments @('add', '-A') | Out-Null
+        Invoke-TestGit -Repository $fixture.Repository -Arguments @('commit', '-m', 'tools') | Out-Null
+        Invoke-TestGit -Repository $fixture.Repository -Arguments @('push', 'origin', 'main') | Out-Null
+
+        $seeded = @('v0.1.0', 'v0.2.0', 'v0.7.0', 'v0.8.0', 'v0.9.0', 'v0.9.1', 'v0.9.2')
+        foreach ($dir in ($seeded + @('notes'))) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $cacheRoot $dir) | Out-Null
+        }
+
+        $ghMock = Join-Path $fx.Root 'gh-release-mock.ps1'
+        $mockBody = @'
+if ($args.Count -ge 2 -and $args[0] -eq 'release' -and $args[1] -eq 'view') {
+    Write-Output 'v0.10.0'
+    exit 0
+}
+if ($args.Count -ge 2 -and $args[0] -eq 'release' -and $args[1] -eq 'download') {
+    if ($env:PG_MOCK_DOWNLOAD_FAIL -eq '1') {
+        [Console]::Error.WriteLine('mock download failure')
+        exit 1
+    }
+    $asset = $args[($args.IndexOf('-p')) + 1]
+    $dest = $args[($args.IndexOf('-D')) + 1]
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    $bin = Join-Path $dest $asset
+    $fake = (@(
+        '#!/usr/bin/env sh'
+        'out=""'
+        'last=""'
+        'prev=""'
+        'for a in "$@"; do'
+        '  if [ "$prev" = "--out" ]; then out="$a"; fi'
+        '  prev="$a"'
+        '  last="$a"'
+        'done'
+        'i=0'
+        'while IFS= read -r w || [ -n "$w" ]; do'
+        '  i=$((i + 1))'
+        '  printf "%s\t%s\t1\tok\tr1\n" "$i" "$w"'
+        'done < "$last" > "$out"'
+        'exit 0'
+    ) -join "`n") + "`n"
+    [System.IO.File]::WriteAllText($bin, $fake, [System.Text.UTF8Encoding]::new($false))
+    if (-not $IsWindows) { chmod +x $bin }
+    exit 0
+}
+exit 0
+'@
+        [System.IO.File]::WriteAllText($ghMock, $mockBody, [System.Text.UTF8Encoding]::new($false))
+        $env:PANGLOSS_RELEASE_BIN_CACHE = $cacheRoot
+
+        # Failed download must exit 36 and leave all seeded directories intact.
+        $env:PG_MOCK_DOWNLOAD_FAIL = '1'
+        try {
+            $fail = Invoke-ReleaseScript -Repository $fixture.Repository -Gh $ghMock -LaneConfig $fx.Config -ExtraArgs @('-LaneAfter', $fx.After)
+        } finally {
+            Remove-Item Env:PG_MOCK_DOWNLOAD_FAIL -ErrorAction SilentlyContinue
+        }
+        Assert-Equal 36 $fail.ExitCode $fail.Output
+        $afterFail = @((Get-ChildItem -LiteralPath $cacheRoot -Directory).Name | Sort-Object)
+        $expectedFail = @($seeded + @('notes') | Sort-Object)
+        Assert-Equal ($expectedFail -join ',') ($afterFail -join ',') $fail.Output
+
+        # Successful download keeps active tag v0.10.0, newest four prior versions, and unrelated notes.
+        Invoke-TestGit -Repository $fixture.Repository -Arguments @('reset', '--hard') | Out-Null
+        Invoke-TestGit -Repository $fixture.Repository -Arguments @('clean', '-fd') | Out-Null
+        Invoke-TestGit -Repository $fixture.Repository -Arguments @('switch', 'main') | Out-Null
+        Invoke-TestGit -Repository $fixture.Repository -Arguments @('branch', '-D', 'release/v0.7.0') | Out-Null
+        $ok = Invoke-ReleaseScript -Repository $fixture.Repository -Gh $ghMock -LaneConfig $fx.Config -ExtraArgs @('-LaneAfter', $fx.After)
+        Assert-Equal 0 $ok.ExitCode $ok.Output
+        $remaining = @((Get-ChildItem -LiteralPath $cacheRoot -Directory).Name | Sort-Object)
+        $expected = @('notes', 'v0.10.0', 'v0.8.0', 'v0.9.0', 'v0.9.1', 'v0.9.2')
+        Assert-Equal ($expected -join ',') ($remaining -join ',') $ok.Output
+    } finally {
+        $env:PANGLOSS_RELEASE_BIN_CACHE = $priorCache
+        Remove-ReleaseFixture $fixture
+        Remove-Item -LiteralPath $fx.Root -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $cacheRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 Write-TestSummary

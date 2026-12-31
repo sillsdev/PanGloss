@@ -220,6 +220,30 @@ function Join-FragmentBullets([string[]]$Plain, [string[]]$Semantic, [string[]]$
     return ($sections -join "`n`n")
 }
 
+function Remove-OldReleaseBinaries([string]$CacheRoot, [string]$KeepTag, [int]$Keep = 5) {
+    # Keep the active release tag and newest versioned cache directories; ignore other entries.
+    if (-not (Test-Path -LiteralPath $CacheRoot -PathType Container)) { return }
+    $versioned = @(Get-ChildItem -LiteralPath $CacheRoot -Directory | Where-Object {
+        $_.Name -match '^v(?<ver>[0-9]+\.[0-9]+\.[0-9]+)$'
+    } | ForEach-Object {
+        [PSCustomObject]@{ Dir = $_; Version = [version]$Matches['ver'] }
+    } | Sort-Object -Property Version -Descending)
+    $keepNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    if ($KeepTag) { [void]$keepNames.Add($KeepTag) }
+    foreach ($item in $versioned) {
+        if ($keepNames.Count -ge $Keep) { break }
+        [void]$keepNames.Add($item.Dir.Name)
+    }
+    foreach ($item in $versioned) {
+        if ($keepNames.Contains($item.Dir.Name)) { continue }
+        try {
+            Remove-Item -LiteralPath $item.Dir.FullName -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning "[release] could not remove cached release binary $($item.Dir.FullName): $_"
+        }
+    }
+}
+
 function Invoke-LaneCorpusCheck {
     # Lane-corpus sample check (rust/tools/release-corpus-check.ps1): last release vs the new build. Returns an exit code.
     $config = if ($env:PANGLOSS_RELEASE_CORPUS) { $env:PANGLOSS_RELEASE_CORPUS } else { Join-Path $HOME '.config/pangloss/release-corpus.toml' }
@@ -232,13 +256,15 @@ function Invoke-LaneCorpusCheck {
         $asset = if ($IsWindows) { 'pangloss-win-x64.exe' } else { 'pangloss-linux-x64' }
         $tag = (& $gh release view --json tagName -q .tagName 2>&1 | Select-Object -First 1)
         if ($LASTEXITCODE -ne 0 -or -not $tag) { Write-Host "[release] lane-corpus check cannot find the last release: $tag" -ForegroundColor Red; return 1 }
-        $cacheDir = Join-Path $HOME ".cache/pangloss/release-bin/$tag"
+        $cacheRoot = if ($env:PANGLOSS_RELEASE_BIN_CACHE) { $env:PANGLOSS_RELEASE_BIN_CACHE } else { Join-Path $HOME '.cache/pangloss/release-bin' }
+        $cacheDir = Join-Path $cacheRoot $tag
         $before = Join-Path $cacheDir $asset
         if (-not (Test-Path -LiteralPath $before)) {
             & $gh release download $tag -p $asset -D $cacheDir --clobber 2>&1 | ForEach-Object { Write-Host $_ }
             if ($LASTEXITCODE -ne 0) { Write-Host "[release] could not download $asset from $tag" -ForegroundColor Red; return 1 }
             if (-not $IsWindows) { chmod +x $before }
         }
+        Remove-OldReleaseBinaries -CacheRoot $cacheRoot -KeepTag $tag -Keep 5
         Write-Host "[release] lane-corpus check: before = last release $tag"
     }
     $after = $LaneAfter
