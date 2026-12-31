@@ -256,7 +256,7 @@ $fatLto = ($Mode -in @('release', 'wasm-check')) -or (($Mode -eq 'build') -and (
 $perJobMemGB = Get-MemoryPerProcessGB -FatLto:$fatLto
 
 $jobsExplicit = ($Jobs -gt 0)
-if (-not $jobsExplicit) { $Jobs = Get-PgDefaultJobs -AvailableMemGB $availableMemGB -PerJobMemGB $perJobMemGB }
+if (-not $jobsExplicit) { $Jobs = Get-PgDefaultJobs -AvailableMemGB $availableMemGB -PerJobMemGB $perJobMemGB -MaxConcurrent $MaxConcurrent -RunSlots $runSlots }
 $env:CARGO_BUILD_JOBS = "$Jobs"
 
 # The EXECUTION half: CARGO_BUILD_JOBS bounds compilation only, and nextest/libtest fan out test processes

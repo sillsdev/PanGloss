@@ -84,8 +84,10 @@ function Get-CargoJobBudget {
 
 function Get-PgDefaultJobs {
     <# .DESCRIPTION The cargo job count when -Jobs is not given: the CPU budget capped by what memory allows. #>
-    param([double]$AvailableMemGB, [double]$PerJobMemGB)
-    return (Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `        -MemoryBudget (Get-MemoryProcessBudget -AvailableGB $AvailableMemGB -PerProcessGB $PerJobMemGB -MaxConcurrent 1) -Explicit:$false).Value
+    param([Nullable[double]]$AvailableMemGB, [double]$PerJobMemGB, [int]$MaxConcurrent = 1, [int]$RunSlots = -1)
+    $cpu = Get-CargoJobBudget -MaxConcurrent $MaxConcurrent -RunSlots $RunSlots
+    $mem = Get-MemoryProcessBudget -AvailableGB $AvailableMemGB -PerProcessGB $PerJobMemGB -MaxConcurrent $MaxConcurrent
+    return (Resolve-ConcurrencyBudget -CpuBudget $cpu -MemoryBudget $mem -Explicit:$false).Value
 }
 
 function Get-AvailableMemoryGB {
@@ -2362,6 +2364,7 @@ function Invoke-PgUnderStileRun {
         [Parameter(Mandatory)][hashtable]$Bound,
         [string]$Mode = '',
         [ValidateSet('urgent', 'normal', 'background')][string]$Class = 'normal',
+        [string]$MemoryMax = $(if ($null -ne $env:PANGLOSS_STILE_MEMORY_MAX) { $env:PANGLOSS_STILE_MEMORY_MAX } else { '16G' }),
         [string]$ScriptPath = (Join-Path $PSScriptRoot 'pg.ps1'),
         [scriptblock]$Runner = $null,
         [switch]$PreflightDone
@@ -2377,7 +2380,9 @@ function Invoke-PgUnderStileRun {
         # Lines stream out as strings and the exit code is the one [int] at the end; see the pass-through below.
         $Runner = { param($StileArgs) & stile @StileArgs 2>&1 | ForEach-Object { "$_" }; [int]$LASTEXITCODE }
     }
-    $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode", '--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
+    $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode")
+    if ($MemoryMax -and $MemoryMax -ne 'off') { $stileArgs += @('--memory-max', $MemoryMax) }
+    $stileArgs += @('--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
     Write-Host "[pg] stile run --class $Class for -Mode $Mode"
     $prevAdmitted = $env:PANGLOSS_ADMITTED
     $prevPreflight = $env:PANGLOSS_PREFLIGHT_DONE

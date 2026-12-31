@@ -192,6 +192,19 @@ Test-Case 'the run pool is reserved out of the build job budget, not handed out 
     }
 }
 
+Test-Case 'Get-PgDefaultJobs accounts for concurrent build slots, run slots, and null memory' {
+    $single = Get-PgDefaultJobs -AvailableMemGB 64 -PerJobMemGB 1.5 -MaxConcurrent 1 -RunSlots 0
+    $shared = Get-PgDefaultJobs -AvailableMemGB 64 -PerJobMemGB 1.5 -MaxConcurrent 2 -RunSlots 4
+    Assert-True ($shared -lt $single) "shared slots must narrow default jobs ($shared vs $single)"
+    $memSingle = Get-PgDefaultJobs -AvailableMemGB 11 -PerJobMemGB 1.5 -MaxConcurrent 1 -RunSlots 0
+    $memShared = Get-PgDefaultJobs -AvailableMemGB 11 -PerJobMemGB 1.5 -MaxConcurrent 2 -RunSlots 4
+    Assert-True ($memShared -lt $memSingle) "memory-bound shared slots must narrow default jobs ($memShared vs $memSingle)"
+    $nullMem = Get-PgDefaultJobs -AvailableMemGB $null -PerJobMemGB 1.5 -MaxConcurrent 2 -RunSlots 4
+    Assert-Equal (Get-CargoJobBudget -MaxConcurrent 2 -RunSlots 4) $nullMem 'null available memory falls back to cpu budget'
+    $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
+    Assert-True ($pg -match 'Get-PgDefaultJobs -AvailableMemGB \$availableMemGB -PerJobMemGB \$perJobMemGB -MaxConcurrent \$MaxConcurrent -RunSlots \$runSlots') 'pg.ps1 passes slot widths'
+}
+
 
 Test-Case 'low memory has its own exit code, distinct from low disk' {
     Assert-Equal 17 $script:ExitCodeLowMemory
