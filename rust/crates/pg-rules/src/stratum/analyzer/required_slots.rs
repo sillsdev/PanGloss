@@ -23,7 +23,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         fired: &mut Vec<usize>,
         scratch: &mut Option<LookaheadScratch>,
     ) -> bool {
-        let mode = self.cfg.required_slot_lookahead;
+        let mode = self.cfg.switches.required_slot_lookahead;
         if mode == RequiredSlotLookahead::Off {
             return false;
         }
@@ -107,7 +107,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         scratch: &mut Option<LookaheadScratch>,
     ) -> (Vec<usize>, Option<Vec<Vec<usize>>>) {
         let mut marked = Vec::new();
-        if self.cfg.required_slot_lookahead == RequiredSlotLookahead::Off {
+        if self.cfg.switches.required_slot_lookahead == RequiredSlotLookahead::Off {
             return (marked, None);
         }
         let mut fired_here: Option<Vec<Vec<usize>>> = None;

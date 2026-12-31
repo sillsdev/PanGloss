@@ -23,6 +23,10 @@
 //!
 
 pub use crate::rewrite::deletion::{unsound_rules, DeletionTailReport, TailOff};
+mod analysis_gates;
+
+pub use analysis_gates::CacheSwitches;
+
 use crate::rewrite::deletion::{DeletionPlan, StarSets};
 use pg_fst::Fst;
 use pg_grammar_model::model::{
@@ -42,7 +46,6 @@ use crate::required_slots::RequiredSlotTables;
 use crate::rewrite;
 use crate::rewrite::env::EnvFst;
 use crate::rewrite::prule_cache::PruleCache;
-use crate::rewrite::site_filter::SiteFilterMode;
 use crate::stratum::SlotTrie;
 
 // Owning-table resolution: table zero is never an implicit default, mirroring `pg_foma::replace::owning_table`'s precedent on the compiled-net side.
@@ -192,36 +195,12 @@ pub struct RuleCache {
     allomorphs: Vec<AllomorphCache>,
     /// Indexed by `MRuleId.0`; `Some` only for a `MorphRuleDef::Compounding` entry (an `AffixProcess` entry's matchers live in `allomorphs` instead).
     compounds: Vec<Option<CompoundCache>>,
-    /// The canonicalized required-slot look-ahead tables, read from the analysis LHS of `allomorphs`.
-    templates: RequiredSlotTables,
     /// Indexed by `StratumId.0`; each stratum's reversed template slot trie.
     slot_tries: Vec<SlotTrie>,
-    /// Shape-based look-ahead for owed synthesis-partial rules.
-    partial_lookahead: PartialRuleLookAhead,
     /// Whole-grammar summary built once right after `allomorphs` are compiled.
     facts: crate::grammar_facts::GrammarFacts,
-    /// Skip an analysis allomorph whose mandatory pattern edge cannot unify with the word's mandatory edge segment. Pure speed; on by default.
-    edge_prefilter: bool,
-    /// Packed necessary-edge candidate rows, built once with the compiled allomorphs.
-    edge_index: EdgeIndex,
-    /// Enables candidate filtering; disabling it leaves the per-allomorph prefilter in place.
-    edge_index_enabled: bool,
-    /// Adjacent affix pairs whose outer required-feature gate can never pass.
-    mpr_dead_pairs: crate::pair_gate::MprDeadPairs,
-    /// Immutable projections of affix allomorph `required_syn_fs` constraints.
-    immutable_syn: crate::immutable_syn::ImmutableSyn,
-    /// Whether analysis and lookup replay consult `immutable_syn`; pure speed, on by default.
-    allo_req_syn_prune: bool,
-    /// Whether analysis consults `mpr_dead_pairs`; pure speed, on by default.
-    mpr_pair_gate: bool,
-    /// Whether the bounded pass for an affixed non-head asks the lexicon first which rules can lead to a root (`morph::affixed_filter`); pure speed, on by default.
-    affixed_non_head_filter: bool,
-    /// Per-word dead-rule reachability index; pure speed, on by default.
-    rule_reachability: RuleReachability,
-    /// Enables per-word dead-rule skipping during analysis; on by default.
-    rule_reachability_enabled: bool,
-    /// Whether a rewrite rule with no site on a shape is skipped; its own work is counted, so a word near the work cap can stop or finish differently. On by default.
-    site_filter: SiteFilterMode,
+    /// The pruning tables and their switches.
+    gates: analysis_gates::AnalysisGates,
 }
 
 impl RuleCache {
@@ -293,36 +272,33 @@ impl RuleCache {
             .map(|s| SlotTrie::build(g, &s.templates))
             .collect();
         let partial_lookahead = PartialRuleLookAhead::build(g);
+        let gates = analysis_gates::AnalysisGates {
+            switches: CacheSwitches::production(),
+            edge_index: EdgeIndex::default(),
+            mpr_dead_pairs,
+            immutable_syn,
+            rule_reachability: RuleReachability::default(),
+            required_slots: RequiredSlotTables::default(),
+            partial_lookahead,
+        };
         let mut cache = RuleCache {
             prules,
             deletion,
             allomorphs,
             compounds,
-            templates: RequiredSlotTables::default(),
             slot_tries,
-            partial_lookahead,
             facts,
-            edge_prefilter: true,
-            edge_index: EdgeIndex::default(),
-            edge_index_enabled: true,
-            mpr_dead_pairs,
-            immutable_syn,
-            allo_req_syn_prune: true,
-            mpr_pair_gate: true,
-            affixed_non_head_filter: true,
-            rule_reachability: RuleReachability::default(),
-            rule_reachability_enabled: true,
-            site_filter: SiteFilterMode::On,
+            gates,
         };
-        cache.templates = RequiredSlotTables::build(g, Some(&cache));
-        cache.edge_index = EdgeIndex::build(g, &cache);
-        cache.rule_reachability = RuleReachability::build(g, &cache.allomorphs);
+        cache.gates.required_slots = RequiredSlotTables::build(g, Some(&cache));
+        cache.gates.edge_index = EdgeIndex::build(g, &cache);
+        cache.gates.rule_reachability = RuleReachability::build(g, &cache.allomorphs);
         cache
     }
 
     /// Heap bytes retained by the analysis edge index.
     pub fn edge_index_allocated_bytes(&self) -> usize {
-        self.edge_index.allocated_bytes()
+        self.gates.edge_index.allocated_bytes()
     }
 
     pub(crate) fn edge_candidates(
@@ -331,20 +307,22 @@ impl RuleCache {
         table: TableId,
         shape: &pg_shape::Shape,
     ) -> Option<crate::morph::edge_index::EdgeCandidates<'_>> {
-        if !self.edge_prefilter || !self.edge_index_enabled {
-            return None;
-        }
-        self.edge_index.candidates(g, table, shape)
+        self.gates.edge_candidates(g, table, shape)
     }
 
-    /// Turns the rule-level edge index and the refusal at dispatch on or off, independently of the allomorph prefilter.
-    pub fn with_edge_index(mut self, on: bool) -> Self {
-        self.edge_index_enabled = on;
+    /// Replaces every switch; only the rewrite site filter's counted work can change what a word near the work cap does.
+    pub fn with_switches(mut self, switches: CacheSwitches) -> Self {
+        self.gates.switches = switches;
         self
     }
 
+    /// The switches this cache applies.
+    pub fn switches(&self) -> CacheSwitches {
+        self.gates.switches
+    }
+
     pub(crate) fn template_tables(&self) -> &RequiredSlotTables {
-        &self.templates
+        &self.gates.required_slots
     }
 
     pub(crate) fn slot_trie(&self, stratum: pg_grammar_model::model::StratumId) -> &SlotTrie {
@@ -353,25 +331,7 @@ impl RuleCache {
 
     /// Shape-based look-ahead for owed synthesis-partial rules.
     pub fn partial_lookahead(&self) -> &PartialRuleLookAhead {
-        &self.partial_lookahead
-    }
-
-    /// Turns the analysis edge-segment prefilter on or off; it never changes an analysis.
-    pub fn with_edge_prefilter(mut self, on: bool) -> Self {
-        self.edge_prefilter = on;
-        self
-    }
-
-    /// Turns the adjacent-rule MPR pair gate on or off; it never changes an analysis.
-    pub fn with_mpr_pair_gate(mut self, on: bool) -> Self {
-        self.mpr_pair_gate = on;
-        self
-    }
-
-    /// Turns the lexicon filter of the affixed non-head pass on or off; it never changes an analysis.
-    pub fn with_affixed_non_head_filter(mut self, on: bool) -> Self {
-        self.affixed_non_head_filter = on;
-        self
+        &self.gates.partial_lookahead
     }
 
     /// The kinds of root that compounding rule `mrid` asks its lexicon about for an affixed non-head in `stratum`; `None` for a rule that takes only bare roots.
@@ -384,22 +344,6 @@ impl RuleCache {
         crate::morph::affixed_non_head::root_kinds(g, self, mrid, stratum)
     }
 
-    /// Whether the lexicon filter of the affixed non-head pass is enabled on this cache.
-    pub fn affixed_non_head_filter_enabled(&self) -> bool {
-        self.affixed_non_head_filter
-    }
-
-    /// Turns the per-word rule reachability filter on or off; it never changes an analysis.
-    pub fn with_rule_reachability(mut self, on: bool) -> Self {
-        self.rule_reachability_enabled = on;
-        self
-    }
-
-    /// Whether the per-word rule reachability filter is enabled on this cache.
-    pub fn rule_reachability_enabled(&self) -> bool {
-        self.rule_reachability_enabled
-    }
-
     pub(crate) fn dead_rules(
         &self,
         g: &Grammar,
@@ -407,47 +351,7 @@ impl RuleCache {
         shape: &pg_shape::Shape,
         allow_syn_mpr: bool,
     ) -> crate::morph::rule_reachability::DeadRules {
-        if !self.rule_reachability_enabled {
-            return crate::morph::rule_reachability::DeadRules::empty();
-        }
-        self.rule_reachability
-            .dead_rules(g, stratum, shape, allow_syn_mpr)
-    }
-
-    /// Sets the rewrite site filter; its own work is counted, so a word near the work cap can stop or finish differently.
-    pub fn with_site_filter(mut self, mode: SiteFilterMode) -> Self {
-        self.site_filter = mode;
-        self
-    }
-
-    pub fn site_filter(&self) -> SiteFilterMode {
-        self.site_filter
-    }
-
-    /// Whether the analysis edge-segment prefilter is enabled on this cache.
-    pub fn edge_prefilter_enabled(&self) -> bool {
-        self.edge_prefilter
-    }
-
-    /// Whether the rule-level edge index is enabled on this cache.
-    pub fn edge_index_enabled(&self) -> bool {
-        self.edge_index_enabled
-    }
-
-    /// Whether the adjacent-rule MPR pair gate is enabled on this cache.
-    pub fn mpr_pair_gate_enabled(&self) -> bool {
-        self.mpr_pair_gate
-    }
-
-    /// Turns immutable `allo.required_syn_fs` and right-edge required-segment pruning on or off; it never changes an analysis.
-    pub fn with_allo_req_syn_prune(mut self, on: bool) -> Self {
-        self.allo_req_syn_prune = on;
-        self
-    }
-
-    /// Whether immutable `allo.required_syn_fs` and right-edge required-segment pruning is enabled on this cache.
-    pub fn allo_req_syn_prune_enabled(&self) -> bool {
-        self.allo_req_syn_prune
+        self.gates.dead_rules(g, stratum, shape, allow_syn_mpr)
     }
 
     /// Whole-grammar rule summary computed once alongside the compiled allomorph matchers.
@@ -457,19 +361,15 @@ impl RuleCache {
 
     /// Precomputed immutable projections of affix allomorph `required_syn_fs` constraints.
     pub fn immutable_syn(&self) -> &crate::immutable_syn::ImmutableSyn {
-        &self.immutable_syn
+        &self.gates.immutable_syn
     }
 
     pub(crate) fn rule_immutable_allo_syn(&self, mrid: MRuleId) -> &pg_featstruct::FeatureStruct {
-        if self.allo_req_syn_prune {
-            self.immutable_syn.rule(mrid)
-        } else {
-            &pg_featstruct::FeatureStruct::EMPTY
-        }
+        self.gates.rule_immutable_allo_syn(mrid)
     }
 
     pub(crate) fn rule_requires_right_seg(&self, mrid: MRuleId) -> bool {
-        self.allo_req_syn_prune && self.facts.rule_requires_right_seg(mrid)
+        self.gates.switches.allo_req_syn_prune && self.facts.rule_requires_right_seg(mrid)
     }
 
     /// Returns the `Exclude + Anywhere` index for analysis on `stratum`, or `None` when a family below can wipe affixes via blocking.
@@ -495,11 +395,7 @@ impl RuleCache {
 
     /// The dead adjacent affix pairs, or `None` when the gate is off or no pair is dead.
     pub(crate) fn mpr_dead_pairs(&self) -> Option<&crate::pair_gate::MprDeadPairs> {
-        (self.mpr_pair_gate && !self.mpr_dead_pairs.is_empty()).then_some(&self.mpr_dead_pairs)
-    }
-
-    pub(crate) fn edge_prefilter(&self) -> bool {
-        self.edge_prefilter
+        self.gates.mpr_dead_pairs()
     }
 
     pub(crate) fn prule_rewrite(&self, pid: PRuleId) -> &PruleCache {

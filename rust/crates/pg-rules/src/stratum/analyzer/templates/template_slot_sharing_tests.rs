@@ -1,6 +1,7 @@
 use super::*;
 use crate::required_slots::RequiredSlotLookahead;
 use crate::stats::{PruneCounters, StatsCollector};
+use crate::stratum::AnalysisSwitches;
 use crate::stratum::AnalyzerConfig;
 use crate::stratum::FinalTemplateAnalysisPolicy;
 use crate::stratum::WordBudget;
@@ -201,7 +202,10 @@ fn analyzer_with<'a>(
         g,
         StratumId(0),
         AnalyzerConfig {
-            required_slot_lookahead: look_ahead,
+            switches: AnalysisSwitches {
+                required_slot_lookahead: look_ahead,
+                ..AnalysisSwitches::default()
+            },
             ..AnalyzerConfig::default()
         },
         None,

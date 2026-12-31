@@ -70,7 +70,10 @@ fn analyze_copy_shape(
 ) -> Vec<Word> {
     let stratum = pg_grammar_model::model::StratumId(0);
     let config = AnalyzerConfig {
-        prune_disagreeing_copies,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
     analyze_stratum(

@@ -11,6 +11,7 @@
 
 use crate::cache::RuleCache;
 use crate::canonical::Canonicals;
+use crate::morph::required_root_gate::StratumRootGate;
 use crate::observations::{CutCause, Decision};
 use crate::required_slots::RequiredSlotLookahead;
 use crate::shared_values::SharedValues;
@@ -21,7 +22,6 @@ use crate::word_set::WordSet;
 use pg_grammar_model::model::{Grammar, MRuleId, MorphRuleDef, SlotDef, StratumId, TemplateId};
 use pg_shape::Shape;
 use std::cell::Cell;
-use std::collections::HashMap;
 use web_time::Duration;
 
 mod alt_index;
@@ -52,12 +52,12 @@ pub trait RootOracle {
         stats: Option<&StatsCollector>,
     ) -> Vec<crate::word::ResolvedRoot>;
 
-    /// Whether some root that `rule`, met in `stratum`, could accept as its head can start `shape`, the head a split leaves. `Some(false)` is a promise that no analysis of that head reaches a word; `None` means no answer, and the split is kept (`compound_head_gate`).
+    /// Whether some root that `rule`, met in `word`'s stratum, could accept as its head can start `head`, the head a split of `word` leaves. `Some(false)` is a promise that no analysis of that head reaches a word; `None` means no answer, and the split is kept (`compound_head_gate`). A lookup that answers `Some(false)` also records the dropped split when the parse collects partial summaries.
     fn head_root_at_edge(
         &self,
-        _stratum: StratumId,
+        _word: &crate::word::Word,
         _rule: pg_grammar_model::model::MRuleId,
-        _shape: &dyn Fn() -> Shape,
+        _head: &dyn Fn() -> Shape,
     ) -> Option<bool> {
         None
     }
@@ -87,20 +87,9 @@ pub trait RootOracle {
 ///
 /// A plain closure `Fn(StratumId, &Shape, Option<&StatsCollector>) -> Vec<ResolvedRoot>` is a lookup with no prefix answer.
 pub trait NonHeadLookup: RootOracle {
-    /// For a compounding rule whose non-head must unify with `non_head_required` and share a feature with `non_head_prod` (or any root, when it is empty): element `k` says whether some root of `stratum`'s lexicon that does both can match the first `k` segments of `shape`.
+    /// For up to 64 `(non_head_required, non_head_prod)` specs, each a compounding rule whose non-head must unify with the first and share a feature with the second (or any root, when it is empty): bit `i` of element `k` says whether some root of `stratum`'s lexicon that does both for `specs[i]` can match the first `k` segments of `shape`.
     /// `None` means no answer, and the caller must search every split as it always did (also when the work budget ran out, or roots the grammar does not own are in play).
-    /// A `false` is a promise: `search` on any verbatim copy of that prefix returns no root the rule would keep.
-    fn eligible_prefix_ends(
-        &self,
-        _stratum: StratumId,
-        _non_head_required: pg_featstruct::FsId,
-        _non_head_prod: &pg_grammar_model::model::MprSet,
-        _shape: &Shape,
-    ) -> Option<Vec<bool>> {
-        None
-    }
-
-    /// Batched `eligible_prefix_ends` for up to 64 `(non_head_required, non_head_prod)` specs: bit `i` of element `k` matches `specs[i]` at prefix length `k`.
+    /// A clear bit is a promise: `search` on any verbatim copy of that prefix returns no root the rule would keep.
     fn eligible_prefix_ends_batch(
         &self,
         _stratum: StratumId,
@@ -111,7 +100,7 @@ pub trait NonHeadLookup: RootOracle {
     }
 
     /// Where the roots of `stratum`'s own lexicon that start at segment `start` of `shape` can end, by the kinds of root (`RootKinds`) compounding rule `rule` asks about: bit `b` of element `k` says whether a root of kind `b` is among what `search` returns on a verbatim copy of segments `start..k`. Only the `wanted` kinds are answered for.
-    /// Unlike `eligible_prefix_ends` it answers when roots the grammar does not own are in play, and says so.
+    /// Unlike `eligible_prefix_ends_batch` it answers when roots the grammar does not own are in play, and says so.
     /// `None` means no answer, and the caller must search as it always did.
     fn root_ends(
         &self,
@@ -124,36 +113,14 @@ pub trait NonHeadLookup: RootOracle {
         None
     }
 
-    /// The affix rules of `stratum` that `required_root_gate` checks, each with its compiled gate entry, or `None` for none.
-    fn required_root_rules(
-        &self,
-        _stratum: StratumId,
-    ) -> Option<&HashMap<MRuleId, crate::morph::required_root_gate::RequiredRootGateRule>> {
+    /// The affix rules of `stratum` that may be refused for want of a root, or `None` for none.
+    fn required_root_gate(&self, _stratum: StratumId) -> Option<&StratumRootGate> {
         None
     }
 
-    /// The bits of `required_root_rules(stratum)` whose roots can be somewhere in `shape`, the word as `stratum`'s phonology leaves it. A missing bit is a promise that no analysis of a part of `shape` reaches such a root.
-    fn required_roots_present(&self, _stratum: StratumId, _shape: &Shape) -> u64 {
+    /// The bits of [`required_root_gate`](Self::required_root_gate)'s rules whose roots can be somewhere in `shape`, the word as `stratum`'s phonology leaves it, stopping once all of `wanted` are resolved. A missing wanted bit is a promise that no analysis of a part of `shape` reaches such a root.
+    fn required_roots_present_for(&self, _stratum: StratumId, _shape: &Shape, _wanted: u64) -> u64 {
         u64::MAX
-    }
-
-    /// Like `required_roots_present`, stopping as soon as all bits in `wanted` are resolved.
-    fn required_roots_present_for(&self, stratum: StratumId, shape: &Shape, _wanted: u64) -> u64 {
-        self.required_roots_present(stratum, shape)
-    }
-
-    /// True when `id` is an opaque rule in `stratum` that can modify a stem beyond slicing.
-    fn is_opaque_rule_in_stratum(&self, _stratum: StratumId, _id: MRuleId) -> bool {
-        false
-    }
-
-    /// Told of a split of `word` dropped on `head_root_at_edge`'s answer, when the parse collects partial summaries.
-    fn head_split_dropped(
-        &self,
-        _word: &crate::word::Word,
-        _rule: pg_grammar_model::model::MRuleId,
-        _head: &Shape,
-    ) {
     }
 
     /// The lazy first-member walks of `shape`, taken over by the answer: its `roots_at(start, k, key)` is exactly what `search(stratum, key)` returns when `key` is a verbatim copy of segments `start..k`, and costs no more.
@@ -165,114 +132,27 @@ pub trait NonHeadLookup: RootOracle {
     ) -> Option<Box<dyn PrefixRoots + '_>> {
         None
     }
-
-    /// Whether this parse's rule selector admits `rule`; the pass over an affixed non-head asks, since it unapplies rules itself (#905).
-    fn admits_rule(&self, _rule: RuleRef) -> bool {
-        true
-    }
 }
 
-/// `inner`'s answers with the parse's rule selector attached.
+/// A parse's lookup together with its rule selector, as the compounding passes carry them.
+#[derive(Clone, Copy)]
 pub(crate) struct SelectedLookup<'a> {
-    pub(crate) inner: NonHeadRootFilter<'a>,
-    pub(crate) rule_filter: RuleFilter<'a>,
+    pub(crate) lookup: NonHeadRootFilter<'a>,
+    pub(crate) rule_filter: Option<RuleFilter<'a>>,
 }
 
-impl RootOracle for SelectedLookup<'_> {
-    fn search(
-        &self,
-        stratum: StratumId,
-        shape: &Shape,
-        stats: Option<&StatsCollector>,
-    ) -> Vec<crate::word::ResolvedRoot> {
-        self.inner.search(stratum, shape, stats)
-    }
-
-    fn head_root_at_edge(
-        &self,
-        stratum: StratumId,
-        rule: pg_grammar_model::model::MRuleId,
-        shape: &dyn Fn() -> Shape,
-    ) -> Option<bool> {
-        self.inner.head_root_at_edge(stratum, rule, shape)
-    }
-
-    fn has_extra_roots_in(&self, stratum: StratumId) -> bool {
-        self.inner.has_extra_roots_in(stratum)
-    }
-
-    fn has_external_roots(&self) -> bool {
-        self.inner.has_external_roots()
+impl SelectedLookup<'_> {
+    /// Whether the parse's rule selector admits `rule`; the pass over an affixed non-head asks, since it unapplies rules itself (#905).
+    pub(crate) fn admits_rule(&self, rule: RuleRef) -> bool {
+        self.rule_filter.is_none_or(|admits| admits(rule))
     }
 }
 
-impl NonHeadLookup for SelectedLookup<'_> {
-    fn eligible_prefix_ends(
-        &self,
-        stratum: StratumId,
-        non_head_required: pg_featstruct::FsId,
-        non_head_prod: &pg_grammar_model::model::MprSet,
-        shape: &Shape,
-    ) -> Option<Vec<bool>> {
-        self.inner
-            .eligible_prefix_ends(stratum, non_head_required, non_head_prod, shape)
-    }
+impl<'a> std::ops::Deref for SelectedLookup<'a> {
+    type Target = dyn NonHeadLookup + 'a;
 
-    fn eligible_prefix_ends_batch(
-        &self,
-        stratum: StratumId,
-        specs: &[(pg_featstruct::FsId, &pg_grammar_model::model::MprSet)],
-        shape: &Shape,
-    ) -> Option<Vec<u64>> {
-        self.inner.eligible_prefix_ends_batch(stratum, specs, shape)
-    }
-
-    fn root_ends(
-        &self,
-        stratum: StratumId,
-        rule: pg_grammar_model::model::MRuleId,
-        shape: &Shape,
-        start: usize,
-        wanted: u64,
-    ) -> Option<RootEnds> {
-        self.inner.root_ends(stratum, rule, shape, start, wanted)
-    }
-
-    fn required_root_rules(
-        &self,
-        stratum: StratumId,
-    ) -> Option<&HashMap<MRuleId, crate::morph::required_root_gate::RequiredRootGateRule>> {
-        self.inner.required_root_rules(stratum)
-    }
-
-    fn required_roots_present(&self, stratum: StratumId, shape: &Shape) -> u64 {
-        self.inner.required_roots_present(stratum, shape)
-    }
-
-    fn required_roots_present_for(&self, stratum: StratumId, shape: &Shape, wanted: u64) -> u64 {
-        self.inner
-            .required_roots_present_for(stratum, shape, wanted)
-    }
-
-    fn is_opaque_rule_in_stratum(&self, stratum: StratumId, id: MRuleId) -> bool {
-        self.inner.is_opaque_rule_in_stratum(stratum, id)
-    }
-
-    fn head_split_dropped(
-        &self,
-        word: &crate::word::Word,
-        rule: pg_grammar_model::model::MRuleId,
-        head: &Shape,
-    ) {
-        self.inner.head_split_dropped(word, rule, head)
-    }
-
-    fn prefix_roots(&self, stratum: StratumId, shape: Shape) -> Option<Box<dyn PrefixRoots + '_>> {
-        self.inner.prefix_roots(stratum, shape)
-    }
-
-    fn admits_rule(&self, rule: RuleRef) -> bool {
-        (self.rule_filter)(rule)
+    fn deref(&self) -> &Self::Target {
+        self.lookup
     }
 }
 
@@ -683,6 +563,27 @@ impl WordBudget {
     }
 }
 
+/// The toggles of analysis that a host sets per parser; `EngineConfig`'s search switches fill them.
+#[derive(Clone, Copy, Debug)]
+pub struct AnalysisSwitches {
+    /// Reject an allomorph analysis match whose repeated copies of an input part disagree.
+    pub prune_disagreeing_copies: bool,
+    /// A restored segment that only suffixes hold is put back only where the rest of the word can follow it (`rewrite::deletion_tail`). Off when a root from outside the grammar holds one.
+    pub deletion_tails: bool,
+    /// Mirrors C# `Morpher.RequiredSlotLookahead` (default `On`): drop template partials whose required slot can no longer find the segments its affix inserts.
+    pub required_slot_lookahead: RequiredSlotLookahead,
+}
+
+impl Default for AnalysisSwitches {
+    fn default() -> Self {
+        AnalysisSwitches {
+            prune_disagreeing_copies: true,
+            deletion_tails: true,
+            required_slot_lookahead: RequiredSlotLookahead::default(),
+        }
+    }
+}
+
 /// Configuration for a stratum (un)application run. C# reads these off the `Morpher`; here they are
 /// explicit so callers/tests can pin them.
 #[derive(Clone, Copy, Debug)]
@@ -700,15 +601,10 @@ pub struct AnalyzerConfig {
     /// are "1+ of any segment" matches every split of every substring at every depth — a
     /// Catalan-scale blowup that burns the whole work cap.
     pub max_stem_count: u32,
-    /// When enabled, reject an allomorph analysis match if repeated copies of an input part
-    /// disagree in segment count or feature unifiability. Indeterminate captures are retained.
-    pub prune_disagreeing_copies: bool,
     /// Mirrors Machine `Morpher.RemoveRedundantDeletionUnapplications` (default `true`): a one-subrule, one-node pure-deletion rule skips re-insertions that only repeat the candidate another gap builds.
     pub remove_redundant_deletion_unapplications: bool,
-    /// A restored segment that only suffixes hold is put back only where the rest of the word can follow it (`rewrite::deletion_tail`). Off when a root from outside the grammar holds one.
-    pub deletion_tails: bool,
-    /// Mirrors C# `Morpher.RequiredSlotLookahead` (default `On`): drop template partials whose required slot can no longer find the segments its affix inserts.
-    pub required_slot_lookahead: RequiredSlotLookahead,
+    /// The analysis switches a host can set.
+    pub switches: AnalysisSwitches,
 }
 
 impl Default for AnalyzerConfig {
@@ -717,10 +613,8 @@ impl Default for AnalyzerConfig {
             merge_equivalent: true,
             max_unapplications: 0,
             max_stem_count: 2,
-            prune_disagreeing_copies: true,
             remove_redundant_deletion_unapplications: true,
-            deletion_tails: true,
-            required_slot_lookahead: RequiredSlotLookahead::default(),
+            switches: AnalysisSwitches::default(),
         }
     }
 }

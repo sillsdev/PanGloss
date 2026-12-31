@@ -133,7 +133,10 @@ fn analyze_stratum(
 fn analysis_outputs(g: &Grammar, shape: Shape, prune: bool) -> Vec<Word> {
     let stratum = StratumId(0);
     let config = AnalyzerConfig {
-        prune_disagreeing_copies: prune,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: prune,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
     analyze_stratum(

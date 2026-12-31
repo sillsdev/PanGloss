@@ -1,5 +1,6 @@
 //! The lexicon as a compounding rule's non-head lookup: the cached root search and first-member prefix walks.
 
+use pg_rules::replay::ReplayPolicy;
 use std::sync::Mutex;
 
 use pg_featstruct::FsId;
@@ -7,6 +8,24 @@ use pg_grammar_model::model::{MRuleId, MprSet, StratumId};
 use pg_rules::word::ResolvedRoot;
 
 use super::Morpher;
+
+/// Runs one eligible-prefix walk, telling the branch census what it cost.
+fn timed_eligible_prefix<T>(walk: impl FnOnce() -> T) -> T {
+    let start = pg_rules::branch_census::enabled().then(|| {
+        (
+            pg_rules::branch_census::active_work_steps(),
+            pg_rules::branch_census::Timer::start(),
+        )
+    });
+    let ans = walk();
+    if let Some((work0, t0)) = start {
+        pg_rules::branch_census::record_gate_eligible_prefix(
+            pg_rules::branch_census::active_work_steps().saturating_sub(work0),
+            t0.ns(),
+        );
+    }
+    ans
+}
 
 /// The lexicon as a compounding rule's non-head lookup: the root search with its per-word cache, and the prefix walk over the eligibility bits.
 pub(super) struct MorpherLookup<'m> {
@@ -18,6 +37,23 @@ pub(super) struct MorpherLookup<'m> {
     pub(super) gate_roots: bool,
     /// Whether root guessing is active for this parse.
     pub(super) guess_roots_active: bool,
+}
+
+impl MorpherLookup<'_> {
+    /// Adds a split dropped for its head to the parse's partial summaries.
+    fn record_dropped_head(
+        &self,
+        word: &pg_rules::word::Word,
+        rule: MRuleId,
+        head: &pg_shape::Shape,
+    ) {
+        let g = &self.morpher.g;
+        let table = &g.char_tables[g.strata[word.stratum.0 as usize].table.0 as usize];
+        let residue = crate::surface::to_plain_string(table, head, false);
+        pg_rules::partials::record_dropped(rule, residue, || {
+            self.morpher.morpheme_ids_of(&word.trail.rules())
+        });
+    }
 }
 
 impl pg_rules::stratum::RootOracle for MorpherLookup<'_> {
@@ -37,10 +73,11 @@ impl pg_rules::stratum::RootOracle for MorpherLookup<'_> {
 
     fn head_root_at_edge(
         &self,
-        st: StratumId,
+        word: &pg_rules::word::Word,
         rule: MRuleId,
         shape: &dyn Fn() -> pg_shape::Shape,
     ) -> Option<bool> {
+        let st = word.stratum;
         if !self.gate_heads {
             return None;
         }
@@ -68,6 +105,10 @@ impl pg_rules::stratum::RootOracle for MorpherLookup<'_> {
                 !value,
             );
         }
+        if ans == Some(false) && word.collect_partials() {
+            let _free = ReplayPolicy::Free.suspend();
+            self.record_dropped_head(word, rule, &shape());
+        }
         ans
     }
 
@@ -84,43 +125,6 @@ impl pg_rules::stratum::RootOracle for MorpherLookup<'_> {
 }
 
 impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
-    fn eligible_prefix_ends(
-        &self,
-        st: StratumId,
-        non_head_required: FsId,
-        non_head_prod: &MprSet,
-        shape: &pg_shape::Shape,
-    ) -> Option<Vec<bool>> {
-        // Roots the grammar does not own need the search itself.
-        if self.morpher.overlay.is_some() {
-            return None;
-        }
-        let (kinds, bit) = self.morpher.root_annotations.non_head_eligible(
-            st,
-            non_head_required,
-            non_head_prod,
-        )?;
-        let census = pg_rules::branch_census::enabled();
-        let start = census.then(|| {
-            (
-                pg_rules::branch_census::active_work_steps(),
-                pg_rules::branch_census::Timer::start(),
-            )
-        });
-        let ans = self
-            .morpher
-            .root_index
-            .root_ends(&self.morpher.g, st, shape, 0, kinds, 1u64 << bit)
-            .map(|masks| masks.into_iter().map(|mask| mask != 0).collect());
-        if let Some((work0, t0)) = start {
-            pg_rules::branch_census::record_gate_eligible_prefix(
-                pg_rules::branch_census::active_work_steps().saturating_sub(work0),
-                t0.ns(),
-            );
-        }
-        ans
-    }
-
     fn eligible_prefix_ends_batch(
         &self,
         st: StratumId,
@@ -131,25 +135,19 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         if self.morpher.overlay.is_some() {
             return None;
         }
-        let lookup = self
-            .morpher
-            .root_annotations
-            .non_head_eligible_batch(st, specs)?;
-        let census = pg_rules::branch_census::enabled();
-        let start = census.then(|| {
-            (
-                pg_rules::branch_census::active_work_steps(),
-                pg_rules::branch_census::Timer::start(),
-            )
-        });
-        let ans = lookup.walk(&self.morpher.g, &self.morpher.root_index, st, shape);
-        if let Some((work0, t0)) = start {
-            pg_rules::branch_census::record_gate_eligible_prefix(
-                pg_rules::branch_census::active_work_steps().saturating_sub(work0),
-                t0.ns(),
-            );
+        let annotations = &self.morpher.root_annotations;
+        let (g, index) = (&self.morpher.g, &self.morpher.root_index);
+        // One spec needs no batch table: its own chunk is walked directly.
+        if let [(required, prod)] = specs {
+            let (kinds, bit) = annotations.non_head_eligible(st, *required, prod)?;
+            return timed_eligible_prefix(|| {
+                index
+                    .root_ends(g, st, shape, 0, kinds, 1u64 << bit)
+                    .map(|masks| masks.into_iter().map(|m| u64::from(m != 0)).collect())
+            });
         }
-        ans
+        let lookup = annotations.non_head_eligible_batch(st, specs)?;
+        timed_eligible_prefix(|| lookup.walk(g, index, st, shape))
     }
 
     fn root_ends(
@@ -187,27 +185,14 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         })
     }
 
-    fn required_root_rules(
+    fn required_root_gate(
         &self,
         st: StratumId,
-    ) -> Option<
-        &std::collections::HashMap<
-            MRuleId,
-            pg_rules::morph::required_root_gate::RequiredRootGateRule,
-        >,
-    > {
+    ) -> Option<&pg_rules::morph::required_root_gate::StratumRootGate> {
         if !self.gate_roots {
             return None;
         }
-        self.morpher.root_annotations.required_root_gate.rules(st)
-    }
-
-    fn required_roots_present(&self, st: StratumId, shape: &pg_shape::Shape) -> u64 {
-        let m = self.morpher;
-        let overlay = m.overlay.as_deref();
-        m.root_annotations
-            .required_root_gate
-            .present(&m.g, &m.root_index, overlay, st, shape)
+        self.morpher.root_annotations.required_root_gate.gate(st)
     }
 
     fn required_roots_present_for(
@@ -226,30 +211,6 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             shape,
             wanted,
         )
-    }
-
-    fn is_opaque_rule_in_stratum(&self, st: StratumId, id: MRuleId) -> bool {
-        if !self.gate_roots {
-            return false;
-        }
-        self.morpher
-            .root_annotations
-            .required_root_gate
-            .is_opaque_rule(st, id)
-    }
-
-    fn head_split_dropped(
-        &self,
-        word: &pg_rules::word::Word,
-        rule: MRuleId,
-        head: &pg_shape::Shape,
-    ) {
-        let g = &self.morpher.g;
-        let table = &g.char_tables[g.strata[word.stratum.0 as usize].table.0 as usize];
-        let residue = crate::surface::to_plain_string(table, head, false);
-        pg_rules::partials::record_dropped(rule, residue, || {
-            self.morpher.morpheme_ids_of(&word.trail.rules())
-        });
     }
 
     fn prefix_roots(

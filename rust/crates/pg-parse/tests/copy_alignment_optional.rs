@@ -59,7 +59,10 @@ fn redup_outputs(g: &Grammar, word: &str, prune: bool) -> usize {
     let shape = pg_rules::shape_feat::segment_with_features(g, &g.char_tables[0], word)
         .unwrap_or_else(|_| panic!("{word:?} should segment"));
     let config = AnalyzerConfig {
-        prune_disagreeing_copies: prune,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: prune,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
     let stratum = StratumId(0);
@@ -192,7 +195,10 @@ fn redup_outputs_for(g: &Grammar, word: &str, prune: bool) -> Vec<Word> {
     let shape = pg_rules::shape_feat::segment_with_features(g, &g.char_tables[0], word)
         .unwrap_or_else(|_| panic!("{word:?} should segment"));
     let config = AnalyzerConfig {
-        prune_disagreeing_copies: prune,
+        switches: pg_rules::stratum::AnalysisSwitches {
+            prune_disagreeing_copies: prune,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     };
     let stratum = StratumId(0);

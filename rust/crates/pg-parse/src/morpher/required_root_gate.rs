@@ -4,11 +4,11 @@ use std::collections::HashMap;
 
 use pg_featstruct::FeatureValue;
 use pg_grammar_model::model::{
-    mpr_group::mpr_required_ok, FamilyId, Grammar, LexEntryId, MRuleId, MprSet, StratumId,
+    mpr_group::mpr_required_ok, FamilyId, Grammar, LexEntryId, MprSet, StratumId,
 };
 use pg_rules::grammar_facts::GrammarFacts;
 use pg_rules::morph::required_root_gate::{
-    opaque_rules_in_stratum, required_root_rules, RequiredRootGateRule,
+    opaque_rules_in_stratum, required_root_rules, RequiredRootGateRule, StratumRootGate,
 };
 
 use crate::overlay::SuppliedRootOverlay;
@@ -23,14 +23,12 @@ pub(super) struct RequiredRootGate {
 }
 
 struct StratumGate {
-    /// Each gated rule's compiled gate entry.
-    rules: HashMap<MRuleId, RequiredRootGateRule>,
+    /// The gated rules and the stratum's opaque ones.
+    roots: StratumRootGate,
     /// The `(required MPR set, reachable POS mask)` of each bit.
     sets: Vec<(MprSet, u64)>,
     /// The bits of the roots, in the trie of this stratum and of each before it.
     tries: Vec<(StratumId, KindNodes)>,
-    /// Rules in this stratum that can alter a stem beyond slicing when unapplied.
-    opaque_rules: Vec<MRuleId>,
 }
 
 fn entry_matches_pos(g: &Grammar, entry: &pg_grammar_model::model::LexEntryDef, mask: u64) -> bool {
@@ -173,10 +171,12 @@ impl RequiredRootGate {
                 tries.push((target, nodes));
             }
             strata.push(Some(StratumGate {
-                rules,
+                roots: StratumRootGate {
+                    rules,
+                    opaque_rules,
+                },
                 sets,
                 tries,
-                opaque_rules,
             }));
         }
         if strata.iter().all(Option::is_none) {
@@ -192,38 +192,9 @@ impl RequiredRootGate {
         self.strata.get(stratum.0 as usize)?.as_ref()
     }
 
-    /// See `NonHeadLookup::required_root_rules`.
-    pub(super) fn rules(
-        &self,
-        stratum: StratumId,
-    ) -> Option<&HashMap<MRuleId, RequiredRootGateRule>> {
-        self.stratum(stratum).map(|gate| &gate.rules)
-    }
-
-    /// See `NonHeadLookup::is_opaque_rule_in_stratum`.
-    pub(super) fn is_opaque_rule(&self, stratum: StratumId, id: MRuleId) -> bool {
-        self.stratum(stratum)
-            .is_some_and(|gate| gate.opaque_rules.contains(&id))
-    }
-
-    /// See `NonHeadLookup::required_roots_present`.
-    pub(super) fn present(
-        &self,
-        g: &Grammar,
-        index: &RootAllomorphIndex,
-        overlay: Option<&SuppliedRootOverlay>,
-        stratum: StratumId,
-        shape: &pg_shape::Shape,
-    ) -> u64 {
-        let Some(gate) = self.stratum(stratum) else {
-            return u64::MAX;
-        };
-        let pre_wanted = gate
-            .rules
-            .values()
-            .filter(|r| r.mode == pg_rules::morph::required_root_gate::RequiredRootMode::PreUnapply)
-            .fold(0u64, |acc, r| acc | r.wanted);
-        self.present_for(g, index, overlay, stratum, shape, pre_wanted)
+    /// See `NonHeadLookup::required_root_gate`.
+    pub(super) fn gate(&self, stratum: StratumId) -> Option<&StratumRootGate> {
+        self.stratum(stratum).map(|gate| &gate.roots)
     }
 
     /// See `NonHeadLookup::required_roots_present_for`.
@@ -336,7 +307,7 @@ mod tests {
         let index = RootAllomorphIndex::build(&g);
         let built = RequiredRootGate::build_within(&g, cache.facts(), &index, MAX_BYTES);
         let gate = built.strata.iter().flatten().next().expect("gated");
-        assert_eq!((gate.sets.len(), gate.rules.len()), (64, 64));
+        assert_eq!((gate.sets.len(), gate.roots.rules.len()), (64, 64));
     }
 
     #[test]

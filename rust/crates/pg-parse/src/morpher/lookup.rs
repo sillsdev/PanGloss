@@ -1,5 +1,6 @@
 //! Root lookup: the root-allomorph search and the lexical lookup of an analysis word's candidate roots.
 
+use pg_rules::replay::ReplayPolicy;
 use std::sync::Mutex;
 
 use super::*;
@@ -167,9 +168,8 @@ impl Morpher {
             }
             // Charge nothing to the primary budget when observing a non-canonical equivalent root.
             let _free = (equiv_mode == EquivRootMode::ObserveSuspended && is_equiv_member)
-                .then(pg_fst::work::active_budget)
-                .flatten()
-                .map(|budget| budget.suspend_counted());
+                .then(|| ReplayPolicy::Counted.suspend())
+                .flatten();
             let le = *le;
             if lex_entry_filter.is_some_and(|f| !f(le)) {
                 continue;

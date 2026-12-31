@@ -93,7 +93,7 @@ pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
         let Some((fst, lhs)) = cache.allomorph(allo.id).ana_lhs.as_deref() else {
             continue;
         };
-        if cache.edge_prefilter() && lhs.edge_rejects(&segs) {
+        if cache.switches().edge_prefilter && lhs.edge_rejects(&segs) {
             record_mrule_reach(mstats, i as u32, 0, 0, &mut reached);
             trace.morphological_rule_not_unapplied(
                 parent,
@@ -938,7 +938,7 @@ pub(super) fn match_affix_cached<const COLLECT_STATS: bool>(
         let Some((fst, lhs)) = cache.allomorph(allo.id).ana_lhs.as_deref() else {
             continue;
         };
-        if cache.edge_prefilter()
+        if cache.switches().edge_prefilter
             && Dispatched::edge_refused(dispatched, i, || lhs.edge_rejects(segs))
         {
             record_mrule_reach(mstats, i as u32, 0, 0, &mut reached);

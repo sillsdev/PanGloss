@@ -37,7 +37,7 @@ use super::{analyze_cached_non_head, analyze_stats};
 use crate::cache::RuleCache;
 use crate::grammar_facts::GrammarFacts;
 use crate::stratum::synthesis_slots::member_can_finish;
-use crate::stratum::{NonHeadRootFilter, RootEnds, RuleRef};
+use crate::stratum::{RootEnds, RuleRef, SelectedLookup};
 use crate::word::key::WordKey;
 use crate::word::{ResolvedRoot, Word};
 
@@ -280,7 +280,7 @@ fn template_order_holds(
     g: &Grammar,
     stratum: StratumId,
     allowed: &Allowed,
-    filter: NonHeadRootFilter,
+    filter: SelectedLookup,
     w: &Word,
 ) -> bool {
     let synthesis_order = inflectional_order(allowed, w);
@@ -291,12 +291,7 @@ fn template_order_holds(
 }
 
 /// Whether the parse's rule selector admits each of `plan`'s rules, by its place there; a slot rule also needs an admitted non-final template that holds it.
-fn selected(
-    g: &Grammar,
-    stratum: StratumId,
-    plan: &Allowed,
-    filter: NonHeadRootFilter,
-) -> Vec<bool> {
+fn selected(g: &Grammar, stratum: StratumId, plan: &Allowed, filter: SelectedLookup) -> Vec<bool> {
     let in_admitted_template = |id: &MRuleId| {
         g.strata[stratum.0 as usize].templates.iter().any(|&tid| {
             let template = &g.templates[tid.0 as usize];
@@ -343,7 +338,7 @@ struct Filter<'a> {
     mrid: MRuleId,
     allowed: &'a Allowed,
     plan: &'a LexiconPlan,
-    lookup: NonHeadRootFilter<'a>,
+    lookup: SelectedLookup<'a>,
 }
 
 impl<'a> Filter<'a> {
@@ -353,12 +348,12 @@ impl<'a> Filter<'a> {
         ctx: Option<Ctx<'a>>,
         stratum: StratumId,
         active_strata: &'a [StratumId],
-        lookup: NonHeadRootFilter<'a>,
+        lookup: SelectedLookup<'a>,
     ) -> Option<Self> {
         let Ctx { cache, mrid, .. } = ctx?;
         let allowed = plan(cache, mrid, stratum)?;
         let compiled = allowed.lexicon.as_ref()?;
-        cache.affixed_non_head_filter_enabled().then_some(Filter {
+        cache.switches().affixed_non_head_filter.then_some(Filter {
             g,
             stratum,
             active_strata,
@@ -450,7 +445,7 @@ pub(super) fn first_member_ends(
     stratum: StratumId,
     active_strata: &[StratumId],
     probe: &Shape,
-    lookup: NonHeadRootFilter,
+    lookup: SelectedLookup,
 ) -> Option<Rc<FirstMemberEnds>> {
     let filter = Filter::new(g, ctx, stratum, active_strata, lookup)?;
     let key = (NonHeadSpec::from_rule(rule), stratum, probe.clone());
@@ -669,7 +664,7 @@ fn readings_of(
     rule: &CompoundingRuleDef,
     active_strata: &[StratumId],
     w: &Word,
-    filter: NonHeadRootFilter,
+    filter: SelectedLookup,
     out: &mut Vec<Word>,
 ) -> Vec<pg_grammar_model::model::AllomorphId> {
     let rules: Vec<MRuleId> = w.trail.rules().into_iter().flatten().collect();
@@ -738,7 +733,7 @@ pub(super) fn resolve_affixed_non_head(
     stratum: StratumId,
     active_strata: &[StratumId],
     nh_shape: &Shape,
-    filter: NonHeadRootFilter,
+    filter: SelectedLookup,
     given: Option<&IndexSet>,
 ) -> Rc<[Word]> {
     if given.is_some_and(IndexSet::is_empty) {
@@ -746,7 +741,7 @@ pub(super) fn resolve_affixed_non_head(
     }
     ENTRIES.with(|c| c.set(c.get() + 1));
     // With the lexicon filter off every split is worked out in full, so a test can hold the two to each other.
-    let fast = ctx.filter(|ctx| ctx.cache.affixed_non_head_filter_enabled());
+    let fast = ctx.filter(|ctx| ctx.cache.switches().affixed_non_head_filter);
     let kept = fast.and_then(|ctx| {
         ctx.memo
             .map(|memo| (memo, (ctx.mrid, stratum, nh_shape.clone())))
@@ -794,7 +789,7 @@ fn search_members(
     stratum: StratumId,
     active_strata: &[StratumId],
     nh_shape: &Shape,
-    filter: NonHeadRootFilter,
+    filter: SelectedLookup,
     given: Option<&IndexSet>,
 ) -> (Vec<Word>, bool) {
     let built;

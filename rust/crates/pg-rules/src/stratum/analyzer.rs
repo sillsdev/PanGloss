@@ -7,6 +7,7 @@ use crate::cache::{owning_table_for_morpheme, RuleCache};
 use crate::canonical::Canonicals;
 use crate::cascade::Cascade;
 use crate::morph::dispatch_shape::{DispatchShape, Dispatched};
+use crate::morph::required_root_gate::StratumRootGate;
 use crate::observations::Decision;
 use crate::required_slots::{RequiredSlotLookahead, RequiredSlotTables};
 use crate::shared_values::SharedValues;
@@ -132,13 +133,8 @@ pub(super) struct StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     fallback_material: std::cell::OnceCell<RequiredSlotTables>,
     /// The partial-rule look-ahead when there is no `RuleCache` to hold it.
     fallback_partial_lookahead: std::cell::OnceCell<crate::partial_lookahead::PartialRuleLookAhead>,
-    /// `NonHeadLookup::required_root_rules` of this stratum.
-    required_root_rules: Option<
-        &'f std::collections::HashMap<
-            MRuleId,
-            crate::morph::required_root_gate::RequiredRootGateRule,
-        >,
-    >,
+    /// `NonHeadLookup::required_root_gate` of this stratum.
+    required_root_gate: Option<&'f StratumRootGate>,
     /// The word as this stratum's phonology left it, kept only when some pre-unapply rule is gated on it.
     unapplied_phonology: std::cell::OnceCell<pg_shape::Shape>,
     required_roots: std::cell::OnceCell<u64>,
@@ -199,8 +195,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             fallback_slot_trie: std::cell::OnceCell::new(),
             fallback_material: std::cell::OnceCell::new(),
             fallback_partial_lookahead: std::cell::OnceCell::new(),
-            required_root_rules: non_head_root_filter
-                .and_then(|lookup| lookup.required_root_rules(stratum_id)),
+            required_root_gate: non_head_root_filter
+                .and_then(|lookup| lookup.required_root_gate(stratum_id)),
             unapplied_phonology: std::cell::OnceCell::new(),
             required_roots: std::cell::OnceCell::new(),
             entry_trail_len: Cell::new(0),
@@ -281,7 +277,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
 
     /// True when an opaque rule of this stratum was undone after stratum entry on `w`'s trail.
     fn has_opaque_rule_on_trail(&self, w: &Word) -> bool {
-        let Some(lookup) = self.non_head_root_filter else {
+        let Some(gate) = self.required_root_gate else {
             return false;
         };
         let entry = self.entry_trail_len.get();
@@ -292,7 +288,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         w.trail
             .slots_rev()
             .take(len - entry)
-            .any(|(id, _)| id.is_some_and(|m| lookup.is_opaque_rule_in_stratum(self.stratum_id, m)))
+            .any(|(id, _)| id.is_some_and(|m| gate.opaque_rules.contains(&m)))
     }
 
     /// Queries `required_roots_present_for` while recording branch-census work and refusals.
@@ -314,7 +310,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
 
     /// Whether `id` requires something no root in this word can give (pre-unapplication mode only).
     fn lacks_required_root(&self, id: MRuleId, w: &Word) -> bool {
-        let Some(&gate_rule) = self.required_root_rules.and_then(|rules| rules.get(&id)) else {
+        let Some(&gate_rule) = self.required_root_gate.and_then(|gate| gate.rules.get(&id)) else {
             return false;
         };
         if gate_rule.mode != crate::morph::required_root_gate::RequiredRootMode::PreUnapply {
@@ -331,8 +327,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             else {
                 return false;
             };
-            let pre_wanted = self.required_root_rules.map_or(0, |rules| {
-                rules
+            let pre_wanted = self.required_root_gate.map_or(0, |gate| {
+                gate.rules
                     .values()
                     .filter(|r| {
                         r.mode == crate::morph::required_root_gate::RequiredRootMode::PreUnapply
@@ -365,7 +361,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         if outs.is_empty() {
             return;
         }
-        let Some(&gate_rule) = self.required_root_rules.and_then(|rules| rules.get(&id)) else {
+        let Some(&gate_rule) = self.required_root_gate.and_then(|gate| gate.rules.get(&id)) else {
             return;
         };
         if gate_rule.mode != crate::morph::required_root_gate::RequiredRootMode::PostUnapply
@@ -447,7 +443,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         role: RuleInvocationRole,
         dispatch: Option<&DispatchShape<'_>>,
     ) {
-        let _free = pg_fst::work::active_budget().map(|b| b.suspend());
+        let _free = crate::replay::ReplayPolicy::Free.suspend();
         let _outs = self.apply_one_mrule_uncounted(id, w, role, dispatch, None);
     }
 
@@ -521,7 +517,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         });
         let attempt = match (dispatch, self.cache, rule) {
             (Some(shape), Some(cache), MorphRuleDef::AffixProcess(affix))
-                if cache.edge_prefilter() && cache.edge_index_enabled() =>
+                if cache.switches().edge_prefilter && cache.switches().edge_index =>
             {
                 match self.dispatch_affix(id, affix, w, shape, cache, mstats) {
                     Some(attempt) => attempt,
@@ -540,14 +536,12 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         }
         // Threaded into `morph::ana_compound` rather than post-filtering: root-allomorph resolution must join `ana_compound_subrule`'s own per-subrule dedup scope.
         let node_parent = w.trace.unwrap_or(self.parent);
-        let selected = self
+        let root_filter = self
             .non_head_root_filter
-            .zip(self.rule_filter)
-            .map(|(inner, rule_filter)| crate::stratum::SelectedLookup { inner, rule_filter });
-        let root_filter: Option<NonHeadRootFilter> = match &selected {
-            Some(selected) => Some(selected),
-            None => self.non_head_root_filter,
-        };
+            .map(|lookup| crate::stratum::SelectedLookup {
+                lookup,
+                rule_filter: self.rule_filter,
+            });
         let mut outs = match attempt {
             Attempt::NotAdmitted => Vec::new(),
             Attempt::Admitted {
@@ -562,7 +556,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 affix,
                 cache,
                 mstats,
-                self.cfg.prune_disagreeing_copies,
+                self.cfg.switches.prune_disagreeing_copies,
                 self.trace_mode.recorder(),
                 Some(self.budget.shape_graph()),
                 new_syn,
@@ -580,7 +574,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         mstats,
                         self.trace,
                         node_parent,
-                        self.cfg.prune_disagreeing_copies,
+                        self.cfg.switches.prune_disagreeing_copies,
                         Some(self.budget.shape_graph()),
                         self.compound_memos,
                         dispatch,
@@ -592,7 +586,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         rule,
                         filter,
                         mstats,
-                        self.cfg.prune_disagreeing_copies,
+                        self.cfg.switches.prune_disagreeing_copies,
                     ),
                 },
                 _ => match self.cache {
@@ -605,7 +599,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         mstats,
                         self.trace,
                         node_parent,
-                        self.cfg.prune_disagreeing_copies,
+                        self.cfg.switches.prune_disagreeing_copies,
                         Some(self.budget.shape_graph()),
                         dispatch,
                     ),
@@ -614,7 +608,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         w,
                         rule,
                         mstats,
-                        self.cfg.prune_disagreeing_copies,
+                        self.cfg.switches.prune_disagreeing_copies,
                     ),
                 },
             },
@@ -929,7 +923,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             self.trace,
                             self.parent,
                             self.cfg.remove_redundant_deletion_unapplications,
-                            self.cfg.deletion_tails,
+                            self.cfg.switches.deletion_tails,
                         ),
                         None => rewrite::analysis::analyze_traced(
                             self.g,
@@ -1010,8 +1004,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         }
         self.values.share(&mut input);
         self.entry_trail_len.set(input.trail.len());
-        if self.required_root_rules.is_some_and(|rules| {
-            rules
+        if self.required_root_gate.is_some_and(|gate| {
+            gate.rules
                 .values()
                 .any(|r| r.mode == crate::morph::required_root_gate::RequiredRootMode::PreUnapply)
         }) {

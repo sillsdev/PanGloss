@@ -8,50 +8,10 @@ use std::time::Duration;
 
 use pg_grammar_model::model::Grammar;
 
+pub use pg_rules::cache::CacheSwitches;
 use pg_rules::required_slots::RequiredSlotLookahead;
-use pg_rules::rewrite::site_filter::SiteFilterMode;
 
 use crate::morpher::{Morpher, DEFAULT_WORD_MEM_CAP_BYTES, EARLY_ROOT_CHECK_WORDS};
-
-/// Flags baked into the compiled rule cache.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CacheSwitches {
-    /// The analysis edge-segment prefilter; it never changes an analysis, only matcher work.
-    pub edge_prefilter: bool,
-    /// The rule-level edge index and the refusal of an affix at dispatch, independent of the allomorph prefilter.
-    pub edge_index: bool,
-    /// The adjacent-rule MPR pair gate; it never changes an analysis, only search work.
-    pub mpr_pair_gate: bool,
-    /// Immutable `allo.required_syn_fs` narrowing/replay and right-edge required-segment pruning (#1691); it never changes an analysis.
-    pub allo_req_syn_prune: bool,
-    /// The lexicon filter of the bounded pass for an affixed compound non-head; it never changes an analysis, only which rules the pass unapplies.
-    pub affixed_non_head_filter: bool,
-    /// Per-word dead-rule reachability filter over required segments and compounding/affix syntactic and MPR reachability; it never changes an analysis, only work.
-    pub rule_reachability: bool,
-    /// The skip of a rewrite rule with no site on a shape; its own work is counted, so a word near the work cap can stop or finish differently.
-    pub site_filter: SiteFilterMode,
-}
-
-impl CacheSwitches {
-    /// Production: every cache-level optimisation on.
-    pub const fn production() -> Self {
-        Self {
-            edge_prefilter: true,
-            edge_index: true,
-            mpr_pair_gate: true,
-            allo_req_syn_prune: true,
-            affixed_non_head_filter: true,
-            rule_reachability: true,
-            site_filter: SiteFilterMode::On,
-        }
-    }
-}
-
-impl Default for CacheSwitches {
-    fn default() -> Self {
-        Self::production()
-    }
-}
 
 /// Flags applied directly to search behaviour on the parser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

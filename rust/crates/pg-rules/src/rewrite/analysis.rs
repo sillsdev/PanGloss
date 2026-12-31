@@ -387,7 +387,7 @@ pub fn analyze_cached_traced(
     let pc = cache.prule_rewrite(pid);
     let tracing = trace.is_tracing();
     let verdict = site_filter::verdict(
-        cache.site_filter(),
+        cache.switches().site_filter,
         g,
         table_id,
         pc.ana_sites.as_ref(),

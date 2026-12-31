@@ -108,9 +108,8 @@ pub(super) fn walk<W: Walk>(w: &mut W, mode: Mode) -> Outcome {
     }
     // An observer still sees every event of the skipped runs, while the work total stays what the unobserved parse spends.
     let _suspended = skippable
-        .then(pg_fst::work::active_budget)
-        .flatten()
-        .map(|budget| budget.suspend());
+        .then(|| crate::replay::ReplayPolicy::Free.suspend())
+        .flatten();
     w.prepare();
     let last = recorded.and_then(|r| r.last);
     let mut output = Vec::new();

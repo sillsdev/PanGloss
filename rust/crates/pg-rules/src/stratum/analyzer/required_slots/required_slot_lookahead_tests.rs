@@ -103,7 +103,10 @@ fn grammar() -> Grammar {
 
 pub(super) fn config(mode: RequiredSlotLookahead) -> AnalyzerConfig {
     AnalyzerConfig {
-        required_slot_lookahead: mode,
+        switches: crate::stratum::AnalysisSwitches {
+            required_slot_lookahead: mode,
+            ..Default::default()
+        },
         ..AnalyzerConfig::default()
     }
 }
