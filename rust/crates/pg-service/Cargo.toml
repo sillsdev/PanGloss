@@ -12,19 +12,22 @@ doctest = false
 
 [features]
 # What a `-p pg-service` build has, so that its test run needs no `--features`: a test build cannot turn a feature of its own crate on without compiling the crate a second time. The workspace dependency sets `default-features = false`, so no other crate, and nothing shipped, gets a feature from here.
-default = ["schema", "keyboard"]
+default = ["schema", "keyboard", "morphlm"]
 # The JSON Schema of the contract (`docs/formats/pangloss-service.schema.json`). Off for the wasm build, which carries no derive code for it.
 schema = ["dep:schemars", "pg-lexicon/schema", "pg-analyzer/schema", "pg-parse/schema", "pg-translate/schema"]
 # The `keyboardCostTable` op: the CLDR layouts (about 280 KB) embedded in the binary. Off for the wasm build, which would carry them for nothing; hosts that want it turn it on.
 keyboard = ["dep:pg-keyboard"]
 # Gunzip `--compress` `.pgpack` sections (`RUNT`, `SCRN`) on wasm32 too, with flate2's pure-Rust `miniz_oxide` backend. Native targets always carry flate2 (below); the browser opts in because it costs bytes of the wasm budget.
 pack-gzip = ["dep:flate2", "pg-pack/foma-gzip-check"]
+# Optional pure-Rust Enhancer Morph-LM (`MLM1`) scorer behind `CandidateScorer` (ADR 0038). Off for grammar-only WASM/CLI/FFI builds (`default-features = false` in workspace).
+morphlm = ["dep:pg-morphlm"]
 
 [dependencies]
 pg-analyzer.workspace = true
 pg-featstruct.workspace = true
 pg-cascade.workspace = true
 pg-keyboard = { workspace = true, optional = true }
+pg-morphlm = { workspace = true, optional = true }
 pg-fst.workspace = true
 pg-grammar.workspace = true
 # The one source-to-Grammar entry; no FieldWorks importer here, so the wasm graph stays free of it (#972).

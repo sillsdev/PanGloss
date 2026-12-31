@@ -102,6 +102,41 @@ impl WeightedLinearScorer {
             .unwrap_or(self.weights.frequency.document_weight)
     }
 
+    /// Re-scores a cached `suggest` candidate with an explicit `penalty_units` and identical clamping.
+    #[cfg(feature = "morphlm")]
+    pub(crate) fn rerank_cached_with_penalty(
+        &self,
+        cached: &CachedSuggestFeatures<'_>,
+        penalty_units: u64,
+        signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        let max_bonus = self.max_surface_word_bonus(signals);
+        let bonus = self.surface_word_bonus(cached.word, signals);
+        if penalty_units == 0 && bonus == 0 && max_bonus == 0 {
+            return SuggestScore {
+                cost_units: cached.base_cost_units,
+                base_cost_units: cached.base_cost_units,
+                penalty_units: 0,
+            };
+        }
+        let cost = self
+            .weights
+            .clamp_penalty(
+                cached.base_cost_units,
+                cached.kind,
+                cached.edits,
+                signals.max_cost_units(),
+                cached.script_swapped,
+                penalty_units,
+            )
+            .saturating_add(max_bonus.saturating_sub(bonus));
+        SuggestScore {
+            cost_units: cost,
+            base_cost_units: cached.base_cost_units,
+            penalty_units,
+        }
+    }
+
     fn frequency_penalty(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> u64 {
         if !self.weights.counts_weigh() || readings.is_empty() {
             return 0;

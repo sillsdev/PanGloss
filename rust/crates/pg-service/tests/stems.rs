@@ -535,7 +535,10 @@ fn the_choice_class_and_parse_keys_equal_what_describe_lists() {
         .iter()
         .find(|choice| choice["classes"][0]["properNoun"] == true)
         .expect("a proper-noun class choice");
-    assert_eq!(keys(first), listed(&describe, "fields"), "{first}");
+    let mut expected_choice_fields = listed(&describe, "fields");
+    // ADR 0038 opt-in model-populated fields are omitted until a model emits them.
+    expected_choice_fields.retain(|k| k != "suggestedGlosses" && k != "likelyProperNoun");
+    assert_eq!(keys(first), expected_choice_fields, "{first}");
     assert_eq!(
         keys(&first["classes"][0]),
         listed(&describe, "class"),
@@ -548,7 +551,7 @@ fn the_choice_class_and_parse_keys_equal_what_describe_lists() {
         json!({"word": "dad", "stem": "da", "class": first["classes"][0]["id"], "detail": true}),
     );
     let one = &proposals(&preview)[0];
-    assert_eq!(keys(one), listed(&describe, "fields"), "{one}");
+    assert_eq!(keys(one), expected_choice_fields, "{one}");
     assert_eq!(
         keys(&one["classes"][0]),
         listed(&describe, "class"),

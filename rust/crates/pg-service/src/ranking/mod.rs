@@ -6,11 +6,15 @@
 //! scoring, early-stop bounds, and tie-breaking to a [`CandidateScorer`] reading from
 //! [`SignalStore`].
 
+#[cfg(feature = "morphlm")]
+mod morphlm;
 mod scorer;
 mod signals;
 mod surface_word_counts;
 mod weighted_linear;
 
+#[cfg(all(test, feature = "morphlm"))]
+mod morphlm_tests;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +22,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use pg_lexicon::SuppliedLexiconRuntime;
+use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::bounds::Bounds;
@@ -27,6 +32,10 @@ use crate::ops::suggest::SuggestGroup;
 use crate::verdict::Status;
 use crate::Session;
 
+#[cfg(feature = "morphlm")]
+pub(crate) use morphlm::load_verified_morphlm;
+#[cfg(feature = "morphlm")]
+pub use morphlm::{morphlm_grammar_hash, morphlm_vocab_hash, MorphLmRuntime, MorphLmScorer};
 pub(crate) use scorer::SettleAdapter;
 pub use scorer::{
     CachedSuggestFeatures, CandidateOrigin, CandidateScorer, PredictFeatures, StemFeatures,
@@ -36,6 +45,90 @@ pub use signals::{ContextSignalSource, ContextSignals, SignalStore};
 pub use surface_word_counts::SurfaceWordCounts;
 pub(crate) use surface_word_counts::{fold_nfc, is_turkish_locale};
 pub use weighted_linear::WeightedLinearScorer;
+
+/// Load outcome for an optional `.pgpack` `MLM1` section (ADR 0038).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MorphLmStatus {
+    Loaded,
+    Mismatch,
+    Ignored,
+}
+
+/// Structured non-fatal report describing whether a slot's `MLM1` weights loaded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MorphLmReport {
+    pub status: MorphLmStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocab_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl Session {
+    /// Records the non-fatal load status of a slot's optional `.pgpack` `MLM1` section.
+    pub(crate) fn set_morphlm_report_of(&self, slot_idx: usize, report: MorphLmReport) {
+        let _ = self.grammars[slot_idx].morphlm_report.set(report);
+    }
+
+    /// Returns the load status of slot `slot_idx`'s optional `.pgpack` `MLM1` section, if any.
+    pub fn morphlm_report_of(&self, slot_idx: usize) -> Option<&MorphLmReport> {
+        self.grammars[slot_idx].morphlm_report.get()
+    }
+}
+
+/// Returns a deterministic cache-key digest of loaded `MLM1` models and `lm_units_per_nat` (`0` when absent).
+pub(crate) fn morphlm_cache_key(session: &Session) -> u64 {
+    #[cfg(feature = "morphlm")]
+    {
+        use std::hash::{Hash, Hasher};
+        let mut found = false;
+        let mut h = std::hash::DefaultHasher::new();
+        for slot_idx in 0..session.grammar_count() {
+            if let Some(rt) = session.morphlm_of(slot_idx) {
+                found = true;
+                slot_idx.hash(&mut h);
+                rt.model().grammar_hash().hash(&mut h);
+                rt.model().vocab_hash().hash(&mut h);
+                DEFAULT_LM_UNITS_PER_NAT.to_bits().hash(&mut h);
+            }
+        }
+        if found {
+            return h.finish();
+        }
+    }
+    #[cfg(not(feature = "morphlm"))]
+    let _ = session;
+    0
+}
+
+/// Default LM penalty weight in edit `UNIT`s per nat (0.0 until calibrated weights are configured).
+#[cfg(feature = "morphlm")]
+pub(crate) const DEFAULT_LM_UNITS_PER_NAT: f64 = 0.0;
+
+/// Runs `f` with `MorphLmScorer` when slot `slot_idx` holds a verified `MLM1` model, else `scorer`.
+pub(crate) fn with_slot_scorer<R>(
+    session: &Session,
+    slot_idx: usize,
+    scorer: WeightedLinearScorer,
+    f: impl FnOnce(&dyn CandidateScorer) -> R,
+) -> R {
+    #[cfg(feature = "morphlm")]
+    if let Some(runtime) = session.morphlm_of(slot_idx) {
+        let lm_scorer = MorphLmScorer::new(scorer, std::sync::Arc::clone(runtime));
+        return f(&lm_scorer);
+    }
+    #[cfg(not(feature = "morphlm"))]
+    let _ = (session, slot_idx);
+    f(&scorer)
+}
 
 /// Builds a read-only [`SignalStore`] for one `suggest` grammar slot from `session`, `bounds`,
 /// and request-level cost/count inputs.
@@ -93,7 +186,8 @@ pub(crate) fn rerank_suggest_group(
     signals: &SignalStore<'_>,
 ) {
     let policy = scorer.suggest_policy(signals);
-    let need_readings = scorer.uses_word_shape_signals() && signals.has_word_shape_counts();
+    let need_readings = (scorer.uses_word_shape_signals() && signals.has_word_shape_counts())
+        || scorer.needs_readings();
     if policy.has_dynamic_signals {
         for suggestion in &mut group.suggestions {
             if suggestion.from_override {
