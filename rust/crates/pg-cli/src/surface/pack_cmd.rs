@@ -18,7 +18,7 @@ use pg_service::morpheme_stats::{MorphemeStats, MAX_TYPES_PER_TEXT};
 use pg_service::session::{Engine, GrammarIdParts, GrammarSource};
 use pg_service::{
     build_pack_metadata, encode_pack_metadata, encode_pack_morpheme_stats_with_words,
-    encode_runtime_payload, inventory_digest_of, TextPolicyDelta,
+    encode_runtime_payload, intern_pack_guids, inventory_digest_of, TextPolicyDelta,
 };
 use serde_json::json;
 use unicode_normalization::UnicodeNormalization;
@@ -847,15 +847,31 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         catalog,
     } = encode_runtime_payload(&loaded.grammar)
         .map_err(|e| cli_error::typed("internal", e.to_string()))?;
+    let pack_meta = build_pack_metadata(grammar_id.clone(), &source, &metadata, catalog);
+    let raw_meta = encode_pack_metadata(&pack_meta)
+        .map_err(|e| cli_error::typed("internal", e.to_string()))?;
+    // The container checks stored sizes; the loader holds the expanded JSON to the same limits.
+    for (section, len, limit) in [
+        (
+            "RUNT",
+            raw_runtime.len(),
+            limits.version.max_runtime_payload_bytes,
+        ),
+        ("META", raw_meta.len(), limits.version.max_meta_bytes),
+    ] {
+        if len as u64 > limit {
+            return Err(cli_error::bad_request(format!(
+                ".pgpack fails untrusted_native limits: {section} holds {len} bytes, over {limit}"
+            )));
+        }
+    }
+    let (raw_runtime, raw_meta) = intern_pack_guids(&raw_runtime, &raw_meta)
+        .map_err(|e| cli_error::typed("internal", e.to_string()))?;
     let (runtime_payload, runtime_flags) = if parsed.compress {
         (gzip_bytes(&raw_runtime)?, SECTION_FLAG_GZIP)
     } else {
         (raw_runtime, 0)
     };
-
-    let pack_meta = build_pack_metadata(grammar_id.clone(), &source, &metadata, catalog);
-    let raw_meta = encode_pack_metadata(&pack_meta)
-        .map_err(|e| cli_error::typed("internal", e.to_string()))?;
     let (meta_payload, meta_flags) = if parsed.compress {
         (gzip_bytes(&raw_meta)?, SECTION_FLAG_GZIP)
     } else {

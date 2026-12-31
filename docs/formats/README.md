@@ -19,6 +19,7 @@ assuming you have this repository open or know its internal vocabulary.
 - [`screen.md`](screen.md) — `pangloss screen` (`pangloss.screen`, `pangloss.screen-row`): FST-only yes/no/undecided per wordform.
 - [`stats-cache.md`](stats-cache.md) — feature-gate counters, authored identities, measurement state, and replay.
 - [`serve-protocol.md`](serve-protocol.md) — the line-delimited JSON protocol of `pangloss serve`.
+- [`pgpack-payload.md`](pgpack-payload.md) — what the `RUNT` and `META` sections of a `.pgpack` language pack hold.
 - [`suggest-weights.md`](suggest-weights.md) — `pangloss-suggest-weights/v1`: every number that orders a `suggest` answer, in one TOML file.
 - [`cost-table.md`](cost-table.md) — `pangloss.costTable/1`: the weighted edit costs a `suggest` request may carry, with its JSON Schema.
 - [`diagnostics.md`](diagnostics.md) — the `pangloss.diagnostics` document `--diagnostics-out` writes: a grammar's load diagnostics, the same records `grammar-health` and serve's `ready` carry.

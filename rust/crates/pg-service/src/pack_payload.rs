@@ -1,5 +1,7 @@
 //! Encodes and decodes `.pgpack` container v2 `RUNT` (Option C) and `META` payloads (`#138`).
 //!
+//! [`crate::intern_pack_guids`] turns both sections' JSON into payload format 2.
+//!
 //! `RUNT` carries a versioned [`RuntimePayload`] containing the pure runtime `Grammar` tables
 //! (with display-only `sense_glosses` and `entry_citation_forms` cleared so they remain separable
 //! from display catalog metadata per Epic `#1484`). `META` carries [`PackMetadata`]: writing
@@ -20,11 +22,16 @@ use pg_pack::{PackLimits, ReadPack, Tier0AcceptedList, Tier0Error};
 use pg_snapshot::{InventoryKind, WritingSystem};
 use serde::{Deserialize, Serialize};
 
+use crate::pack_guid_table::{expand_metadata, expand_runtime};
 use crate::rich_trace::TraceMetadata;
 use crate::session::{GrammarSource, LoadReport, Session};
 
-/// Current `RUNT` payload format version inside `.pgpack` container v2.
-pub const RUNTIME_PAYLOAD_FORMAT_VERSION: u32 = 1;
+/// The `RUNT` payload format [`crate::intern_pack_guids`] writes, with a GUID table shared with `META`.
+pub const RUNTIME_PAYLOAD_FORMAT_VERSION: u32 = 2;
+/// Every `RUNT` payload format this build reads: format 1 is plain JSON.
+pub const SUPPORTED_RUNTIME_PAYLOAD_FORMATS: [u32; 2] = [1, RUNTIME_PAYLOAD_FORMAT_VERSION];
+/// The `payload_format_version` member of the `RUNT` JSON, the same in formats 1 and 2.
+const RUNTIME_JSON_VERSION: u32 = 1;
 /// Current `META` payload format version inside `.pgpack` container v2.
 pub const PACK_METADATA_VERSION: u32 = 1;
 
@@ -77,7 +84,7 @@ impl std::fmt::Display for PackPayloadError {
             Self::DecodeRuntime(e) => write!(f, "failed to decode runtime payload: {e}"),
             Self::UnsupportedRuntimeFormat { found } => write!(
                 f,
-                "unsupported runtime payload format version {found} (expected {RUNTIME_PAYLOAD_FORMAT_VERSION})"
+                "unsupported runtime payload format version {found} (supported: {SUPPORTED_RUNTIME_PAYLOAD_FORMATS:?})"
             ),
             Self::EncodeMetadata(e) => write!(f, "failed to serialize pack metadata: {e}"),
             Self::DecodeMetadata(e) => write!(f, "failed to decode pack metadata: {e}"),
@@ -274,7 +281,7 @@ pub fn encode_runtime_payload(grammar: &Grammar) -> Result<EncodedRuntime, PackP
 
     let empty = BTreeMap::new();
     let wire = WireRuntime {
-        payload_format_version: RUNTIME_PAYLOAD_FORMAT_VERSION,
+        payload_format_version: RUNTIME_JSON_VERSION,
         grammar: PureGrammar {
             name: &grammar.name,
             phon_features: &grammar.phon_features,
@@ -433,7 +440,7 @@ pub fn provided_runtime_features() -> pg_pack::ProvidedRuntimeFeatures {
         env!("CARGO_PKG_VERSION_PATCH").parse().unwrap_or(0),
     );
     pg_pack::ProvidedRuntimeFeatures {
-        payload_format_versions: vec![RUNTIME_PAYLOAD_FORMAT_VERSION],
+        payload_format_versions: SUPPORTED_RUNTIME_PAYLOAD_FORMATS.to_vec(),
         runtime_operations: vec![
             pg_health::runtime_features::RUNTIME_FEATURE_REDUPLICATION_PEEL.to_string(),
         ],
@@ -466,13 +473,15 @@ pub fn decode_pack_bundle(
         read.runtime_flags,
         limits.version.max_runtime_payload_bytes,
     )?;
+    let (runtime_bytes, guids) =
+        expand_runtime(&runtime_bytes, limits.version.max_runtime_payload_bytes)?;
     #[derive(Deserialize)]
     struct RuntimeVersionPeek {
         payload_format_version: u32,
     }
     let runtime_ver: RuntimeVersionPeek = serde_json::from_slice(&runtime_bytes)
         .map_err(|e| PackPayloadError::DecodeRuntime(e.to_string()))?;
-    if runtime_ver.payload_format_version != RUNTIME_PAYLOAD_FORMAT_VERSION {
+    if runtime_ver.payload_format_version != RUNTIME_JSON_VERSION {
         return Err(PackPayloadError::UnsupportedRuntimeFormat {
             found: runtime_ver.payload_format_version,
         });
@@ -490,6 +499,7 @@ pub fn decode_pack_bundle(
         read.meta_flags,
         limits.version.max_meta_bytes,
     )?;
+    let meta_bytes = expand_metadata(&meta_bytes, guids.as_ref(), limits.version.max_meta_bytes)?;
     let max_meta = usize::try_from(limits.version.max_meta_bytes).unwrap_or(usize::MAX);
     if meta_bytes.len() > max_meta {
         return Err(PackPayloadError::MetadataExceedsLimit {
@@ -922,6 +932,115 @@ mod tests {
             "[[0,0]]",
             "[[0,0]]"
         )));
+    }
+
+    #[test]
+    fn both_payload_formats_decode_to_the_same_pack() {
+        const ENTRY: &str = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+        const SENSE: &str = "ffffffff-0000-1111-2222-333344445555";
+        let mut grammar = pg_grammar::model::Grammar {
+            name: None,
+            phon_features: Default::default(),
+            char_tables: vec![],
+            syn_features: pg_grammar::model::SynFeatureSystem::new(
+                vec![],
+                pg_featstruct::FeatId(0),
+                None,
+                None,
+            ),
+            fs_interner: Default::default(),
+            mpr_names: vec![],
+            mpr_features: vec![],
+            mpr_groups: vec![],
+            stem_names: vec![],
+            families: vec![],
+            natural_classes: vec![],
+            morphemes: vec![],
+            allomorph_owners: vec![],
+            allomorph_sources: vec![],
+            prules: vec![],
+            skipped_prules: vec![],
+            skipped_class_members: vec![],
+            skipped_pattern_nodes: vec![],
+            skipped_allomorph_parts: vec![],
+            mrules: vec![],
+            templates: vec![],
+            entries: vec![],
+            strata: vec![],
+            deletion_reapplications: 0,
+            max_stem_count: 2,
+            always_enforce_final_templates: false,
+            merge_equivalent_analyses: true,
+            representative_msas: BTreeMap::new(),
+            sense_msas: BTreeMap::new(),
+            sense_glosses: BTreeMap::new(),
+            entry_citation_forms: BTreeMap::new(),
+            lexicon_catalog: None,
+            guess_roots: false,
+            rejected_kinds: BTreeSet::new(),
+            unplaced_environments: BTreeSet::new(),
+            class_names_collide: false,
+        };
+        grammar
+            .sense_msas
+            .insert(SENSE.to_string(), (ENTRY.to_string(), ENTRY.to_string()));
+        grammar
+            .entry_citation_forms
+            .insert(ENTRY.to_string(), "cite-a".to_string());
+
+        let sem = "a".repeat(64);
+        let id = format!("pg1:{}:none:0.47.0+000000000000", &sem[..32]);
+        let source = GrammarSource {
+            semantic_hash: sem,
+            writing_system_digest: None,
+        };
+        let encoded = encode_runtime_payload(&grammar).unwrap();
+        let pack_meta = build_pack_metadata(
+            id.clone(),
+            &source,
+            &TraceMetadata::default(),
+            encoded.catalog,
+        );
+        let meta = encode_pack_metadata(&pack_meta).unwrap();
+        let (runt2, meta2) = crate::intern_pack_guids(&encoded.bytes, &meta).unwrap();
+
+        let decode = |version: u32, runt: &[u8], meta: &[u8]| {
+            let manifest = pg_pack::PackManifest {
+                manifest_schema_version: pg_pack::MANIFEST_SCHEMA_VERSION,
+                grammar_id: id.clone(),
+                package_fingerprint: pg_pack::fingerprint_v2_hex(runt, b"", Some(meta), None, None),
+                required_runtime_features: pg_pack::RequiredRuntimeFeatures {
+                    payload_format_version: version,
+                    runtime_operations: vec![],
+                    foma_feature_level: 1,
+                    hc_port_semver: (0, 47, 0),
+                    extensions: vec![],
+                },
+                fst_health: pg_health::health::HealthReport::new(vec![]),
+                backend_assessments: vec![],
+                license: None,
+                created_by: "test".to_string(),
+                created_at: String::new(),
+                text_policy: None,
+                signature: None,
+            };
+            let sections = pg_pack::PackV2Sections {
+                meta_payload: Some(meta),
+                ..pg_pack::PackV2Sections::minimal(runt, b"")
+            };
+            let bytes = pg_pack::write_pack_v2(&manifest, &sections).unwrap();
+            let read = pg_pack::read_pack(&bytes).unwrap();
+            let bundle = decode_pack_bundle(&read, &PackLimits::untrusted_native()).unwrap();
+            let grammar = encode_runtime_payload(&bundle.grammar).unwrap();
+            (
+                grammar.bytes,
+                grammar.catalog.sense_glosses,
+                bundle.pack_metadata,
+            )
+        };
+        let v1 = decode(1, &encoded.bytes, &meta);
+        assert_eq!(v1.0, encoded.bytes);
+        assert!(v1 == decode(RUNTIME_PAYLOAD_FORMAT_VERSION, &runt2, &meta2));
     }
 
     #[test]
