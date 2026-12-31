@@ -17,6 +17,11 @@ use pg_grammar_model::model::{
 };
 use pg_rules::cache::RuleCache;
 use pg_rules::morph::synthesize_cached;
+use pg_rules::stats::StatsCollector;
+use pg_rules::stratum::{
+    synthesize_stratum_traced_with_policy, FinalTemplateSynthesisPolicy, WordBudget,
+};
+use pg_rules::trace::{NoopSink, TraceHandle};
 use pg_rules::Word;
 use pg_shape::{NodeKind, Shape, ShapeBuilder};
 use stratum_helpers::synthesis_of;
@@ -342,4 +347,48 @@ fn gate4_template_rule_is_exempt_from_the_post_template_gates() {
         char_defs(&out[0].shape),
         char_defs(&shape_with_lanes(&g, "ap"))
     );
+}
+
+// Templates that share one pending rule reuse its application; a statistics run does not, so it is the control.
+
+#[test]
+fn templates_sharing_a_pending_rule_match_the_unshared_run_at_every_work_cap() {
+    let mut g = load_alpha_grammar();
+    let r = push_suffix_rule(&mut g, 200, "p", false);
+    mark_template_rule(&mut g, r);
+    let templates = vec![
+        push_template(&mut g, true, r),
+        push_template(&mut g, false, r),
+        push_template(&mut g, true, r),
+    ];
+    let s = push_stratum(&mut g, MorphRuleOrder::Linear, vec![], templates);
+    let cache = RuleCache::build(&g);
+
+    let run = |cap: usize, stats: Option<&StatsCollector>| {
+        let mut input = word(&g, "a", s);
+        input.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);
+        input.mrule_app_index = 0;
+        let budget = WordBudget::without_reserve(cap);
+        let out = synthesize_stratum_traced_with_policy(
+            &g,
+            s,
+            input,
+            &cache,
+            &budget,
+            FinalTemplateSynthesisPolicy::default(),
+            None,
+            stats,
+            &NoopSink,
+            TraceHandle::DUMMY,
+        );
+        let keys: Vec<_> = out.iter().map(Word::dedup_key).collect();
+        (keys, budget.work_steps(), budget.cut_cause())
+    };
+
+    let full = run(10_000, None);
+    assert!(!full.0.is_empty() && full.2.is_none());
+    for cap in 0..=full.1 {
+        let stats = StatsCollector::new(&g);
+        assert_eq!(run(cap, None), run(cap, Some(&stats)), "work cap {cap}");
+    }
 }

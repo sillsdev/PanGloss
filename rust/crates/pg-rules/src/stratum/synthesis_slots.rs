@@ -16,6 +16,7 @@ use pg_grammar_model::model::{
     CompoundingRuleDef, Grammar, MRuleId, MorphRuleDef, StratumId, TemplateId,
 };
 use rustc_hash::FxHashMap as HashMap;
+use std::cell::RefCell;
 
 /// Mirrors C#'s `SynthesisAffixTemplateRule.Apply` + `ApplySlots`: slots applied bottom-up, a
 /// non-optional slot that produced nothing terminating the path. The **ungated** walk — every slot
@@ -52,6 +53,30 @@ pub fn synthesize_template(g: &Grammar, tid: TemplateId, input: &Word, cap: usiz
     out.into_vec()
 }
 
+/// What the pending affix rule made of one template input, held while that input's templates run.
+#[derive(Default)]
+pub(super) struct PendingRuleCell(RefCell<Option<(Vec<Word>, usize)>>);
+
+impl PendingRuleCell {
+    // A reuse charges the steps of the first run, so the work cap cuts where it did.
+    fn apply(&self, run: impl FnOnce() -> Vec<Word>) -> Vec<Word> {
+        if let Some((outs, units)) = &*self.0.borrow() {
+            return match crate::replay::charge_stored(*units) {
+                Ok(()) => outs.clone(),
+                Err(_) => Vec::new(),
+            };
+        }
+        let budget = pg_fst::work::active_budget();
+        let used = || budget.as_ref().map_or(0, |b| b.used());
+        let before = used();
+        let outs = run();
+        if !pg_fst::work::stopped() {
+            *self.0.borrow_mut() = Some((outs.clone(), used() - before));
+        }
+        outs
+    }
+}
+
 /// `synthesize_template`'s structure, but each rule goes through `guided_synth` and the caller's work budget is shared.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn guided_template_apply(
@@ -65,6 +90,7 @@ pub(super) fn guided_template_apply(
     parent: TraceHandle,
     budget: &WordBudget,
     policy: FinalTemplateSynthesisPolicy,
+    pending_cell: Option<&PendingRuleCell>,
 ) -> Vec<Word> {
     let tmpl = &g.templates[tid.0 as usize];
     let mut out = WordSet::default();
@@ -77,18 +103,24 @@ pub(super) fn guided_template_apply(
         input
     };
     let apply = |g: &Grammar, rid: MRuleId, w: &Word| {
-        guided_synth(
-            g,
-            stratum,
-            rid,
-            w,
-            cache,
-            stats,
-            trace,
-            parent,
-            policy,
-            RuleInvocationRole::TemplateSlot,
-        )
+        let run = || {
+            guided_synth(
+                g,
+                stratum,
+                rid,
+                w,
+                cache,
+                stats,
+                trace,
+                parent,
+                policy,
+                RuleInvocationRole::TemplateSlot,
+            )
+        };
+        match pending_cell {
+            Some(cell) if std::ptr::eq(w, input) && is_pending_affix(g, rid, w) => cell.apply(run),
+            _ => run(),
+        }
     };
     if trace.is_tracing() {
         let node_parent = input.trace.unwrap_or(parent);
@@ -308,6 +340,12 @@ pub(super) fn insert_synthesis_word(
     } else {
         out.insert(word);
     }
+}
+
+/// Whether `rid` is the affix rule `w` expects next. A compounding rule is not: its non-head search keeps its own tables.
+fn is_pending_affix(g: &Grammar, rid: MRuleId, w: &Word) -> bool {
+    usize::try_from(w.mrule_app_index).is_ok_and(|at| w.trail.rule(at) == Some(Some(rid)))
+        && !matches!(g.mrules[rid.0 as usize], MorphRuleDef::Compounding(_))
 }
 
 // Synthesis stratum rule.
@@ -586,4 +624,27 @@ fn record_member_rules(g: &Grammar, stratum: StratumId, member: &Word, into: &mu
         }
     }
     into.extras.fired_rules_mut().extend(fired);
+}
+
+#[cfg(test)]
+mod pending_rule_cell_tests {
+    use super::PendingRuleCell;
+    use pg_fst::work::WorkBudget;
+
+    #[test]
+    fn a_reuse_runs_nothing_and_charges_the_first_run_again() {
+        let budget = WorkBudget::new(100);
+        let _scope = budget.enter();
+        let cell = PendingRuleCell::default();
+        let mut runs = 0;
+        for _ in 0..3 {
+            cell.apply(|| {
+                runs += 1;
+                assert!(pg_fst::work::consume());
+                assert!(pg_fst::work::consume());
+                Vec::new()
+            });
+        }
+        assert_eq!((runs, budget.used()), (1, 6));
+    }
 }
