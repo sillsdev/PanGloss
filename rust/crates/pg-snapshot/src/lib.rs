@@ -87,7 +87,7 @@ pub use warning::{
     ImportWarningCode, Warning,
 };
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -235,8 +235,9 @@ impl Snapshot {
     }
 
     /// The identity of the grammar this snapshot holds, as `sha256:<hex>` under `GRAMMAR_DIGEST_SEMANTICS`:
-    /// `Snapshot::grammar_hash` without `project.name`, and without `lexicon.entries[].citation_form`
-    /// when `morphology.parser_parameters.strata` is unset or blank.
+    /// `Snapshot::grammar_hash` without `project.name`, and without `lexicon.entries[].citation_form`,
+    /// `lexicon.homograph_numbers`, or `lexicon.missing_lexeme_forms` when
+    /// `morphology.parser_parameters.strata` is unset or blank.
     pub fn grammar_digest(&self) -> String {
         let mut input = GrammarDigestInput::from(self);
         input.project.name = None;
@@ -677,7 +678,7 @@ impl<'a> From<&'a Lexicon> for LexiconHashInput<'a> {
     }
 }
 
-/// `Snapshot` projection for `Snapshot::grammar_digest` that leaves out `citation_form` unless `Strata` is set.
+/// `Snapshot` projection for `Snapshot::grammar_digest` that leaves out `Strata`-only entry-name inputs unless `Strata` is set.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GrammarDigestInput<'a> {
@@ -705,8 +706,8 @@ impl<'a> From<&'a Snapshot> for GrammarDigestInput<'a> {
             sense_semantic_domains: _,
             conversion_provenance: _,
         } = snapshot;
-        // Named `Strata` lookups match entry headwords and affix-rule names from `citation_form`.
-        let include_citation_form = morphology
+        // Named `Strata` lookups match entry short names and affix-rule names using `citation_form`, `homograph_numbers`, and `missing_lexeme_forms`.
+        let has_strata = morphology
             .parser_parameters
             .strata
             .as_deref()
@@ -718,7 +719,7 @@ impl<'a> From<&'a Snapshot> for GrammarDigestInput<'a> {
             feature_systems: FeatureSystemsHashInput::from(feature_systems),
             phonology: PhonologyHashInput::from(phonology),
             morphology: MorphologyHashInput::from(morphology),
-            lexicon: LexiconDigestInput::from_lexicon(lexicon, include_citation_form),
+            lexicon: LexiconDigestInput::from_lexicon(lexicon, has_strata),
         }
     }
 }
@@ -730,22 +731,30 @@ struct LexiconDigestInput<'a> {
     entries: Vec<LexEntryDigestInput<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     msa_equality: &'a Option<Vec<lexicon::EqualMsas>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    homograph_numbers: Option<&'a BTreeMap<Guid, u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing_lexeme_forms: Option<&'a BTreeSet<Guid>>,
 }
 
 impl<'a> LexiconDigestInput<'a> {
-    fn from_lexicon(lexicon: &'a Lexicon, include_citation_form: bool) -> Self {
+    fn from_lexicon(lexicon: &'a Lexicon, has_strata: bool) -> Self {
         let Lexicon {
             entries,
             msa_equality,
-            homograph_numbers: _,
-            missing_lexeme_forms: _,
+            homograph_numbers,
+            missing_lexeme_forms,
         } = lexicon;
         LexiconDigestInput {
             entries: entries
                 .iter()
-                .map(|entry| LexEntryDigestInput::from_entry(entry, include_citation_form))
+                .map(|entry| LexEntryDigestInput::from_entry(entry, has_strata))
                 .collect(),
             msa_equality,
+            homograph_numbers: (has_strata && !homograph_numbers.is_empty())
+                .then_some(homograph_numbers),
+            missing_lexeme_forms: (has_strata && !missing_lexeme_forms.is_empty())
+                .then_some(missing_lexeme_forms),
         }
     }
 }
