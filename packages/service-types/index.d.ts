@@ -427,6 +427,10 @@ export type Request =
        */
       casePolicy?: CasePolicy | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -434,6 +438,10 @@ export type Request =
        * Emit `summary` totals and bucket counts when `true`.
        */
       includeSummary?: boolean;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Optional per-request ordered contact languages overriding `[contact_languages].ordered`.
        */

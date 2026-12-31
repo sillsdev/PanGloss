@@ -645,6 +645,132 @@ fn multi_grammar_check_empty_without_languages_refuses_and_unbound_lists_all_lan
 }
 
 #[test]
+fn multi_grammar_classify_selector_flips_primary_and_sibling_verdicts() {
+    // N = 1 works without a selector and echoes slot 0's grammarId.
+    let single = Session::open_multi(vec![grammar_input("aa", &["ga"], None)]).unwrap();
+    let single_id = single.ready().grammar_id;
+    let single_reply = ask(&single, "classify", json!({"words": ["paka"]}));
+    assert_eq!(single_reply["type"], "result", "{single_reply}");
+    assert_eq!(single_reply["grammarId"], single_id);
+    assert_eq!(single_reply["results"][0]["language"], "ga");
+
+    // N = 2 session with disjoint supplied roots: "pama" only in ga, "pata" only in gb.
+    let session = two_grammar_session();
+    let ready = session.ready();
+    let id0 = ready.grammars[0].grammar_id.clone();
+    let id1 = ready.grammars[1].grammar_id.clone();
+    let lex0 = ask(
+        &session,
+        "lexicon",
+        json!({"language": "ga", "document": lexicon_doc_with_stem("pama")}),
+    );
+    assert_eq!(lex0["type"], "result", "{lex0}");
+    let lex1 = ask(
+        &session,
+        "lexicon",
+        json!({"language": "gb", "document": lexicon_doc_with_stem("pata")}),
+    );
+    assert_eq!(lex1["type"], "result", "{lex1}");
+
+    // Omitting selector when N > 1 fails closed with grammar_required.
+    let missing = ask(&session, "classify", json!({"words": ["pama"]}));
+    assert_eq!(missing["type"], "error", "{missing}");
+    assert_eq!(missing["code"], "bad_request");
+    assert_eq!(missing["reason"], "grammar_required");
+
+    // Conflicting and invalid selectors fail closed with the standard reasons.
+    let both = ask(
+        &session,
+        "classify",
+        json!({"words": ["pama"], "language": "ga", "grammarId": id0}),
+    );
+    assert_eq!(both["reason"], "bad_combination");
+    let bad_gid = ask(
+        &session,
+        "classify",
+        json!({"words": ["pama"], "grammarId": "pg1:missing"}),
+    );
+    assert_eq!(bad_gid["reason"], "grammar_unknown");
+    let bad_lang = ask(
+        &session,
+        "classify",
+        json!({"words": ["pama"], "language": "zz"}),
+    );
+    assert_eq!(bad_lang["reason"], "language_unknown");
+    let dict_lang = ask(
+        &session,
+        "classify",
+        json!({"words": ["pama"], "language": "xx"}),
+    );
+    assert_eq!(dict_lang["reason"], "not_grammar_language");
+
+    // Selecting slot 0 treats ga as primary and gb as sibling other-language.
+    let as_ga = ask(
+        &session,
+        "classify",
+        json!({
+            "words": ["pama", "pata"],
+            "language": "ga",
+            "languages": ["ga", "gb"]
+        }),
+    );
+    assert_eq!(as_ga["type"], "result", "{as_ga}");
+    assert_eq!(as_ga["grammarId"], id0);
+    assert_eq!(as_ga["results"][0]["bucket"], "accepted");
+    assert_eq!(as_ga["results"][0]["source"], "grammar");
+    assert_eq!(as_ga["results"][0]["language"], "ga");
+    assert_eq!(as_ga["results"][1]["bucket"], "other-language");
+    assert_eq!(as_ga["results"][1]["source"], "grammar");
+    assert_eq!(as_ga["results"][1]["language"], "gb");
+
+    // Selecting slot 1 by language (ASCII case-insensitive) flips primary vs sibling.
+    let as_gb = ask(
+        &session,
+        "classify",
+        json!({
+            "words": ["pama", "pata"],
+            "language": "GB",
+            "languages": ["ga", "gb"]
+        }),
+    );
+    assert_eq!(as_gb["type"], "result", "{as_gb}");
+    assert_eq!(as_gb["grammarId"], id1);
+    assert_eq!(as_gb["results"][0]["bucket"], "other-language");
+    assert_eq!(as_gb["results"][0]["source"], "grammar");
+    assert_eq!(as_gb["results"][0]["language"], "ga");
+    assert_eq!(as_gb["results"][1]["bucket"], "accepted");
+    assert_eq!(as_gb["results"][1]["source"], "grammar");
+    assert_eq!(as_gb["results"][1]["language"], "gb");
+
+    // Selecting slot 1 by exact grammarId also routes primary grammar and similarity to slot 1.
+    let as_gb_by_id = ask(
+        &session,
+        "classify",
+        json!({
+            "words": ["pama", "pata", "pati"],
+            "grammarId": id1,
+            "languages": ["ga", "gb"],
+            "similarity": {"enabled": true, "maxResults": 5}
+        }),
+    );
+    assert_eq!(as_gb_by_id["type"], "result", "{as_gb_by_id}");
+    assert_eq!(as_gb_by_id["grammarId"], id1);
+    assert_eq!(as_gb_by_id["results"][0]["bucket"], "other-language");
+    assert_eq!(as_gb_by_id["results"][0]["language"], "ga");
+    assert_eq!(as_gb_by_id["results"][1]["bucket"], "accepted");
+    assert_eq!(as_gb_by_id["results"][1]["language"], "gb");
+    assert_eq!(as_gb_by_id["results"][2]["bucket"], "likely-typo");
+    assert_eq!(as_gb_by_id["results"][2]["language"], "gb");
+    let near_misses = as_gb_by_id["results"][2]["evidence"]["nearMisses"]
+        .as_array()
+        .unwrap();
+    assert!(
+        near_misses.iter().any(|m| m["word"] == "pata"),
+        "expected slot 1 near-miss 'pata', got {near_misses:?}"
+    );
+}
+
+#[test]
 fn multi_grammar_check_and_classify_emit_per_grammar_inputs_stamps() {
     let session = two_grammar_session();
     let ready = session.ready();
@@ -669,7 +795,7 @@ fn multi_grammar_check_and_classify_emit_per_grammar_inputs_stamps() {
     let classify0 = ask(
         &session,
         "classify",
-        json!({"languages": ["ga", "gb"], "words": ["paka"]}),
+        json!({"language": "ga", "languages": ["ga", "gb"], "words": ["paka"]}),
     );
     assert_eq!(classify0["type"], "result", "{classify0}");
     assert_eq!(classify0["inputsStamp"], session_stamp0);
@@ -704,7 +830,7 @@ fn multi_grammar_check_and_classify_emit_per_grammar_inputs_stamps() {
     let classify1 = ask(
         &session,
         "classify",
-        json!({"languages": ["ga", "gb"], "words": ["paka"]}),
+        json!({"language": "ga", "languages": ["ga", "gb"], "words": ["paka"]}),
     );
     assert_eq!(classify1["type"], "result", "{classify1}");
     assert_eq!(classify1["inputsStamp"], session_stamp1);
@@ -831,7 +957,7 @@ fn multi_grammar_duplicate_grammar_id_combines_stamps() {
     let classify2 = ask(
         &session,
         "classify",
-        json!({"languages": ["ga", "gb"], "words": ["paka"]}),
+        json!({"language": "ga", "languages": ["ga", "gb"], "words": ["paka"]}),
     );
     let combined2 = classify2["grammarInputsStamps"][&shared_id]
         .as_str()

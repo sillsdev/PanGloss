@@ -231,6 +231,7 @@ all_caps = true
                 "taf",
                 "zzzz"
             ],
+            "language": "qaa",
             "languages": ["xx"],
             "similarity": {"enabled": true, "maxResults": 5},
             "includeSummary": true
@@ -514,6 +515,7 @@ fn classify_other_language_precedence_and_languages_override() {
         &session,
         json!({
             "words": ["kalin"],
+            "language": "qaa",
             "languages": ["qaa", "qbb", "d1"]
         }),
     );

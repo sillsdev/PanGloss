@@ -1863,6 +1863,8 @@
                 "readOnly": true,
                 "request": [
                   "words",
+                  "language",
+                  "grammarId",
                   "languages",
                   "casePolicy",
                   "includeSummary",
