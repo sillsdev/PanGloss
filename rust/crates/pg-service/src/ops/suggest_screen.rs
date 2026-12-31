@@ -108,6 +108,20 @@ pub(super) fn ball_filter_for_words(
     bounds: &Bounds,
     budget: Duration,
 ) -> Option<crate::screen::Ball> {
+    ball_filter_with_detail_for_words(session, slot_idx, word, edits, alphabet, bounds, budget)
+        .map(|(ball, _)| ball)
+}
+
+/// Runs `ball_filter_for_words` and also returns phase/cap detail when capped or time-stopped.
+pub(super) fn ball_filter_with_detail_for_words(
+    session: &Session,
+    slot_idx: usize,
+    word: &str,
+    edits: u8,
+    alphabet: &Alphabet,
+    bounds: &Bounds,
+    budget: Duration,
+) -> Option<(crate::screen::Ball, Option<crate::screen::BallDetail>)> {
     let screen = session
         .screen_of(slot_idx, &pg_cascade::Interrupt::never())
         .ok()?;
@@ -118,7 +132,7 @@ pub(super) fn ball_filter_for_words(
     ) {
         return None;
     }
-    Some(screen.ball_filter(word, edits, alphabet, bounds, budget))
+    Some(screen.ball_filter_with_detail(word, edits, alphabet, bounds, budget))
 }
 
 /// Marks each NFD word in `words` that the ball filter proves unparsable; `None` if the screen cannot be read or supplied roots are active.

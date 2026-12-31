@@ -441,4 +441,12 @@ fn edit_ball_and_strings_and_reduce_stop_cooperatively() {
         polls >= 2
     });
     assert!(matches!(outcome, BallOutcome::Stopped));
+
+    let (ok_outcome, ok_phase) = screen.screen_ball_with_phase(&built_ball, &mut |_| false);
+    assert!(matches!(ok_outcome, BallOutcome::Survivors(_)));
+    assert_eq!(ok_phase, None);
+
+    let (stop_outcome, stop_phase) = screen.screen_ball_with_phase(&built_ball, &mut |_| true);
+    assert!(matches!(stop_outcome, BallOutcome::Stopped));
+    assert_eq!(stop_phase, Some(super::BallPhase::Load));
 }

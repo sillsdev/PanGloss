@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use pg_cascade::screen::{ball_build, BallOutcome, ScreenReason, StringsStop};
+use pg_cascade::screen::{ball_build, BallOutcome, BallPhase, ScreenReason, StringsStop};
 use unicode_normalization::char::canonical_combining_class;
 
 use super::outcome::Tokenized;
@@ -35,8 +35,94 @@ pub(super) struct BallSurvivors {
     pub outside_alphabet: Vec<String>,
 }
 
+/// Phase of a ball screen run where a cap or time-slice stop occurred.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BallPhaseCode {
+    Build,
+    Load,
+    Backward,
+    BackwardDet,
+    Forward,
+    ForwardDet,
+    Strings,
+}
+
+/// Cap kind that stopped a ball phase; `None` in `BallDetail` means the time slice elapsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BallCapKind {
+    States,
+    Bytes,
+    Steps,
+    Survivors,
+}
+
+/// Phase and cap reason recorded when a ball screen ends capped or stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BallDetail {
+    pub(crate) phase: BallPhaseCode,
+    pub(crate) cap: Option<BallCapKind>,
+}
+
+impl BallDetail {
+    /// Stable snake_case `limits` code starting with `ball_`.
+    pub(crate) fn limit_code(self) -> &'static str {
+        match (self.phase, self.cap) {
+            (BallPhaseCode::Build, Some(BallCapKind::Bytes)) => "ball_capped_build_bytes",
+            (BallPhaseCode::Build, None) => "ball_stopped_build",
+            (BallPhaseCode::Load, Some(BallCapKind::Bytes)) => "ball_capped_load_bytes",
+            (BallPhaseCode::Load, Some(BallCapKind::Steps)) => "ball_capped_load_steps",
+            (BallPhaseCode::Load, None) => "ball_stopped_load",
+            (BallPhaseCode::Backward, Some(BallCapKind::States)) => "ball_capped_backward_states",
+            (BallPhaseCode::Backward, Some(BallCapKind::Bytes)) => "ball_capped_backward_bytes",
+            (BallPhaseCode::Backward, Some(BallCapKind::Steps)) => "ball_capped_backward_steps",
+            (BallPhaseCode::Backward, None) => "ball_stopped_backward",
+            (BallPhaseCode::BackwardDet, Some(BallCapKind::Bytes)) => {
+                "ball_capped_backward_det_bytes"
+            }
+            (BallPhaseCode::BackwardDet, Some(BallCapKind::Steps)) => {
+                "ball_capped_backward_det_steps"
+            }
+            (BallPhaseCode::BackwardDet, None) => "ball_stopped_backward_det",
+            (BallPhaseCode::Forward, Some(BallCapKind::States)) => "ball_capped_forward_states",
+            (BallPhaseCode::Forward, Some(BallCapKind::Bytes)) => "ball_capped_forward_bytes",
+            (BallPhaseCode::Forward, Some(BallCapKind::Steps)) => "ball_capped_forward_steps",
+            (BallPhaseCode::Forward, None) => "ball_stopped_forward",
+            (BallPhaseCode::ForwardDet, Some(BallCapKind::Bytes)) => {
+                "ball_capped_forward_det_bytes"
+            }
+            (BallPhaseCode::ForwardDet, Some(BallCapKind::Steps)) => {
+                "ball_capped_forward_det_steps"
+            }
+            (BallPhaseCode::ForwardDet, None) => "ball_stopped_forward_det",
+            (BallPhaseCode::Strings, Some(BallCapKind::Survivors)) => "ball_capped_strings",
+            (BallPhaseCode::Strings, None) => "ball_stopped_strings",
+            (_, Some(_)) => "ball_capped",
+        }
+    }
+}
+
+fn phase_code(phase: BallPhase) -> BallPhaseCode {
+    match phase {
+        BallPhase::Load => BallPhaseCode::Load,
+        BallPhase::Backward => BallPhaseCode::Backward,
+        BallPhase::BackwardDet => BallPhaseCode::BackwardDet,
+        BallPhase::Forward => BallPhaseCode::Forward,
+        BallPhase::ForwardDet => BallPhaseCode::ForwardDet,
+    }
+}
+
+fn cap_kind(reason: ScreenReason) -> Option<BallCapKind> {
+    match reason {
+        ScreenReason::StateCap => Some(BallCapKind::States),
+        ScreenReason::ByteCap => Some(BallCapKind::Bytes),
+        ScreenReason::StepCap => Some(BallCapKind::Steps),
+        _ => None,
+    }
+}
+
 impl ScreenSession {
     /// The survivors around every reading of the typed `word`; `Undecided` or `Stopped` excludes nothing, so the caller keeps screening candidate by candidate.
+    #[cfg(test)]
     pub(super) fn survivors(
         &self,
         word: &str,
@@ -45,19 +131,32 @@ impl ScreenSession {
         bounds: &Bounds,
         timeout: Duration,
     ) -> Survivors {
+        self.survivors_with_detail(word, edits, alphabet, bounds, timeout)
+            .0
+    }
+
+    /// Runs `survivors` and also returns phase/cap detail when capped or time-stopped.
+    pub(super) fn survivors_with_detail(
+        &self,
+        word: &str,
+        edits: u8,
+        alphabet: &Alphabet,
+        bounds: &Bounds,
+        timeout: Duration,
+    ) -> (Survivors, Option<BallDetail>) {
         let started = web_time::Instant::now();
         let mut all: Option<BallSurvivors> = None;
         for reading in readings(word, alphabet.casing()) {
             let left = timeout.saturating_sub(started.elapsed());
             match self.survivors_around(&reading, edits, alphabet, bounds, left) {
-                Survivors::Words(found) => match &mut all {
+                (Survivors::Words(found), _) => match &mut all {
                     Some(held) => held.words.extend(found.words),
                     None => all = Some(found),
                 },
                 other => return other,
             }
         }
-        Survivors::Words(all.expect("a word has a reading"))
+        (Survivors::Words(all.expect("a word has a reading")), None)
     }
 
     /// The survivors within `edits` of the lowercase NFD `lower`.
@@ -68,12 +167,15 @@ impl ScreenSession {
         alphabet: &Alphabet,
         bounds: &Bounds,
         timeout: Duration,
-    ) -> Survivors {
+    ) -> (Survivors, Option<BallDetail>) {
         let (Answerer::Screen(screen), Some(analyzer)) = (&self.answerer, &self.analyzer) else {
-            return Survivors::Undecided(
-                self.refusal
-                    .as_ref()
-                    .map_or_else(String::new, |r| r.code.clone()),
+            return (
+                Survivors::Undecided(
+                    self.refusal
+                        .as_ref()
+                        .map_or_else(String::new, |r| r.code.clone()),
+                ),
+                None,
             );
         };
         let ids = &analyzer.char_ids;
@@ -85,7 +187,10 @@ impl ScreenSession {
             .map(tokens)
             .collect::<Option<Vec<_>>>()
         else {
-            return Survivors::Undecided(ScreenReason::TokenOutsideAlphabet.code().to_string());
+            return (
+                Survivors::Undecided(ScreenReason::TokenOutsideAlphabet.code().to_string()),
+                None,
+            );
         };
         let mut letters = Vec::new();
         let mut outside_alphabet = Vec::new();
@@ -114,7 +219,7 @@ impl ScreenSession {
         let interrupt = bounds.interrupt_within(timeout);
         let mut stop_now = || interrupt.why().is_some();
         let mut stop = |_: u64| interrupt.why().is_some();
-        let outcome = {
+        let (outcome, phase) = {
             let mut guard = screen
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -129,25 +234,65 @@ impl ScreenSession {
             ) {
                 Ok(ball) => ball,
                 Err(ball_build::BuildStop::ByteCap) => {
-                    return Survivors::Undecided(ScreenReason::ByteCap.code().to_string());
+                    return (
+                        Survivors::Undecided(ScreenReason::ByteCap.code().to_string()),
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Build,
+                            cap: Some(BallCapKind::Bytes),
+                        }),
+                    );
                 }
-                Err(ball_build::BuildStop::Stopped) => return Survivors::Stopped,
+                Err(ball_build::BuildStop::Stopped) => {
+                    return (
+                        Survivors::Stopped,
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Build,
+                            cap: None,
+                        }),
+                    );
+                }
             };
-            guard.screen_ball(&ball, &mut stop)
+            guard.screen_ball_with_phase(&ball, &mut stop)
         };
         let survivors = match outcome {
-            BallOutcome::Stopped => return Survivors::Stopped,
+            BallOutcome::Stopped => {
+                return (
+                    Survivors::Stopped,
+                    phase.map(|p| BallDetail {
+                        phase: phase_code(p),
+                        cap: None,
+                    }),
+                );
+            }
             BallOutcome::Undecided(reason) => {
-                return Survivors::Undecided(reason.code().to_string())
+                let detail = phase.zip(cap_kind(reason)).map(|(p, cap)| BallDetail {
+                    phase: phase_code(p),
+                    cap: Some(cap),
+                });
+                return (Survivors::Undecided(reason.code().to_string()), detail);
             }
             BallOutcome::Survivors(s) => s,
         };
         let strings = match survivors.strings_stoppable(MAX_SURVIVORS, MAX_TOKENS, &mut stop_now) {
             Ok(strings) => strings,
             Err(StringsStop::Capped) => {
-                return Survivors::Undecided(ScreenReason::StateCap.code().to_string());
+                return (
+                    Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                    Some(BallDetail {
+                        phase: BallPhaseCode::Strings,
+                        cap: Some(BallCapKind::Survivors),
+                    }),
+                );
             }
-            Err(StringsStop::Stopped) => return Survivors::Stopped,
+            Err(StringsStop::Stopped) => {
+                return (
+                    Survivors::Stopped,
+                    Some(BallDetail {
+                        phase: BallPhaseCode::Strings,
+                        cap: None,
+                    }),
+                );
+            }
         };
         let words = strings
             .into_iter()
@@ -155,10 +300,13 @@ impl ScreenSession {
             .map(|s| s.iter().map(|t| by_token[t]).collect::<String>())
             .filter(|w| matches!(self.tokenize(w), Some(Tokenized::Tokens(_))))
             .collect();
-        Survivors::Words(BallSurvivors {
-            words,
-            outside_alphabet,
-        })
+        (
+            Survivors::Words(BallSurvivors {
+                words,
+                outside_alphabet,
+            }),
+            None,
+        )
     }
 }
 
@@ -263,6 +411,7 @@ fn has_virama_and_higher_mark(word: &str, edits: u8, alphabet: &Alphabet) -> boo
 
 impl ScreenSession {
     /// The ball of `word` within `edits`; undecided, never a filter, when it cannot exclude losslessly.
+    #[cfg(test)]
     pub(crate) fn ball_filter(
         &self,
         word: &str,
@@ -271,24 +420,42 @@ impl ScreenSession {
         bounds: &Bounds,
         timeout: Duration,
     ) -> Ball {
+        self.ball_filter_with_detail(word, edits, alphabet, bounds, timeout)
+            .0
+    }
+
+    /// Runs `ball_filter` and also returns phase/cap detail when capped or time-stopped.
+    pub(crate) fn ball_filter_with_detail(
+        &self,
+        word: &str,
+        edits: u8,
+        alphabet: &Alphabet,
+        bounds: &Bounds,
+        timeout: Duration,
+    ) -> (Ball, Option<BallDetail>) {
         if has_virama_and_higher_mark(word, edits, alphabet) {
-            return Ball::Undecided(Undecided::Other);
+            return (Ball::Undecided(Undecided::Other), None);
         }
-        match self.survivors(word, edits, alphabet, bounds, timeout) {
-            Survivors::Stopped => Ball::Stopped,
-            Survivors::Undecided(code) if code == ScreenReason::TokenOutsideAlphabet.code() => {
-                Ball::Undecided(Undecided::OffAlphabet)
+        match self.survivors_with_detail(word, edits, alphabet, bounds, timeout) {
+            (Survivors::Stopped, detail) => (Ball::Stopped, detail),
+            (Survivors::Undecided(code), _)
+                if code == ScreenReason::TokenOutsideAlphabet.code() =>
+            {
+                (Ball::Undecided(Undecided::OffAlphabet), None)
             }
-            Survivors::Undecided(code) if code.starts_with("budget.") => {
-                Ball::Undecided(Undecided::Capped)
+            (Survivors::Undecided(code), detail) if code.starts_with("budget.") => {
+                (Ball::Undecided(Undecided::Capped), detail)
             }
-            Survivors::Undecided(_) => Ball::Undecided(Undecided::Other),
-            Survivors::Words(found) if edits >= 2 && !found.outside_alphabet.is_empty() => {
-                Ball::Undecided(Undecided::OffAlphabet)
+            (Survivors::Undecided(_), _) => (Ball::Undecided(Undecided::Other), None),
+            (Survivors::Words(found), _) if edits >= 2 && !found.outside_alphabet.is_empty() => {
+                (Ball::Undecided(Undecided::OffAlphabet), None)
             }
-            Survivors::Words(found) => Ball::Filter(BallFilter {
-                words: found.words.into_iter().collect(),
-            }),
+            (Survivors::Words(found), _) => (
+                Ball::Filter(BallFilter {
+                    words: found.words.into_iter().collect(),
+                }),
+                None,
+            ),
         }
     }
 

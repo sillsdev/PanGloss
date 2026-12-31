@@ -1,0 +1,380 @@
+//! Request-level caching, pooling, and multi-slot dispatch for `suggest`.
+
+use std::sync::Arc;
+
+use unicode_normalization::UnicodeNormalization;
+use web_time::Instant;
+
+use super::{
+    capitals, screen_state_of, search_grammar_slot, stage, suggest_dictionary, timeout_duration,
+    weights_of, Costing, ScreenState, SuggestAnswer, SuggestGroup, SuggestRequest, SuggestStatus,
+};
+use crate::bounds::Bounds;
+use crate::candidates;
+use crate::cost_table::CostTable;
+use crate::envelope::{ErrorBody, ErrorCode};
+use crate::morpheme_stats::{CoverageState, LiveShape, Training};
+use crate::ranking::{self, CandidateScorer, SurfaceWordCounts, WeightedLinearScorer};
+use crate::session::{Session, SpellingSource};
+use crate::suggest_weights::{SuggestWeights, Weights};
+use crate::Source;
+
+/// Re-applies frequency ranking (training + optional live document) to a cached unranked answer.
+#[allow(clippy::too_many_arguments)]
+fn rerank_cached_answer(
+    session: &Session,
+    answer: &mut SuggestAnswer,
+    bounds: &Bounds,
+    doc_owner: Option<usize>,
+    doc: Option<&LiveShape>,
+    doc_word_counts: Option<&SurfaceWordCounts>,
+    weights: &Weights,
+    max_cost: Option<u64>,
+) {
+    for group in &mut answer.results {
+        let own = weights.for_language(group.language.as_deref());
+        let scorer = WeightedLinearScorer::new(Arc::clone(own));
+        group.weights = scorer.weights_used();
+        if group.source != Source::Grammar || group.status != SuggestStatus::Suggestions {
+            continue;
+        }
+        let slot_idx = group
+            .language
+            .as_deref()
+            .and_then(|tag| match session.spelling_source(tag) {
+                Some((_, SpellingSource::Grammar(idx))) => Some(idx),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let counts_active = scorer.uses_word_shape_signals();
+        let attested_active = scorer.uses_attested_word_counts();
+        let doc_wc_active = scorer.uses_doc_word_counts();
+        let slot_training = (counts_active || attested_active)
+            .then(|| session.training_of(slot_idx))
+            .flatten();
+        let active_doc = doc.filter(|_| {
+            counts_active && scorer.uses_word_shape_document() && doc_owner == Some(slot_idx)
+        });
+        let active_doc_wc =
+            doc_word_counts.filter(|_| doc_wc_active && doc_owner == Some(slot_idx));
+        let signals = ranking::suggest_signals(
+            session,
+            slot_idx,
+            bounds,
+            slot_training.as_deref().filter(|_| counts_active),
+            active_doc,
+            slot_training
+                .as_deref()
+                .filter(|_| attested_active)
+                .and_then(Training::word_counts),
+            active_doc_wc,
+            None,
+            max_cost,
+            scorer.cheapest_flat_edit(),
+        );
+        ranking::with_slot_scorer(session, slot_idx, scorer, |active| {
+            ranking::rerank_suggest_group(session, slot_idx, group, bounds, active, &signals);
+        });
+    }
+}
+
+/// Runs `suggest` with the training counts it holds named: one set for the key, the search and the ranking.
+pub(super) fn run_with_training(
+    session: &Session,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    training: Option<&crate::morpheme_stats::Training>,
+) -> Result<SuggestAnswer, ErrorBody> {
+    if session.is_multi_grammar() && request.languages.is_none() {
+        return Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            "this session holds multiple grammars; \"languages\" is required",
+        )
+        .with_field("reason", "languages_required"));
+    }
+    let weights = weights_of(request)?;
+    let (doc_owner, doc_coverage, doc_shape, doc_word_counts) = match &request.document_id {
+        Some(doc_id) => {
+            let snap = {
+                let mut docs = session
+                    .documents()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                docs.rank_snapshot(
+                    doc_id,
+                    session,
+                    weights.any_uses_word_shape_document(),
+                    weights.any_uses_doc_word_counts(),
+                )
+                .map_err(|e| super::super::document_stats::rank_document_error("suggest", e))?
+            };
+            (
+                Some(snap.slot_idx),
+                Some(snap.coverage),
+                snap.live_shape,
+                snap.word_counts,
+            )
+        }
+        None => (None, None, None, None),
+    };
+    let use_cache = doc_shape.is_none() && doc_word_counts.is_none();
+    let slot_revisions: Vec<(usize, pg_lexicon::Revision)> = (0..session.grammar_count())
+        .map(|i| (i, session.lexicon_revision_of(i)))
+        .collect();
+    let training_key = if session.is_multi_grammar() {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        for i in 0..session.grammar_count() {
+            session.training_of(i).map_or(0, |t| t.id()).hash(&mut h);
+        }
+        h.finish()
+    } else {
+        training.map_or(0, |t| t.id())
+    };
+    let key = stage::key_of(
+        session,
+        request,
+        bounds,
+        training_key,
+        slot_revisions,
+        &weights,
+    );
+    // Active open-document signals skip SuggestCache to prevent cross-document poisoning; a cancelled request always stops via the search.
+    if use_cache {
+        if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
+            let mut answer = SuggestAnswer {
+                stage: request.first_answer_ms.map(|_| 2),
+                document_coverage: doc_coverage,
+                ..(*hit).clone()
+            };
+            rerank_cached_answer(
+                session,
+                &mut answer,
+                bounds,
+                doc_owner,
+                doc_shape.as_ref(),
+                doc_word_counts.as_deref(),
+                &weights,
+                request.max_cost.map(CostTable::units_of),
+            );
+            return Ok(answer);
+        }
+    }
+    let answer = run_pooled_with_doc(
+        session,
+        request,
+        bounds,
+        true,
+        candidates::MAX_COSTED_CANDIDATES,
+        RankContext {
+            training,
+            doc_owner,
+            doc_shape: doc_shape.as_ref(),
+            doc_word_counts: doc_word_counts.as_deref(),
+            document_coverage: doc_coverage,
+            weights: &weights,
+        },
+    )?;
+    if use_cache && stage::cacheable(&answer) {
+        stage::keep(session, key, &answer);
+    }
+    Ok(answer)
+}
+
+/// Runs `suggest` with the cost pool's edit-2 cap named.
+#[cfg(test)]
+pub(super) fn run_pooled(
+    session: &Session,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    use_ball: bool,
+    pool_cap: usize,
+    (training, weights): (Option<&crate::morpheme_stats::Training>, &Weights),
+) -> Result<SuggestAnswer, ErrorBody> {
+    run_pooled_with_doc(
+        session,
+        request,
+        bounds,
+        use_ball,
+        pool_cap,
+        RankContext {
+            training,
+            doc_owner: None,
+            doc_shape: None,
+            doc_word_counts: None,
+            document_coverage: None,
+            weights,
+        },
+    )
+}
+
+struct RankContext<'a> {
+    training: Option<&'a Training>,
+    doc_owner: Option<usize>,
+    doc_shape: Option<&'a LiveShape>,
+    doc_word_counts: Option<&'a SurfaceWordCounts>,
+    document_coverage: Option<CoverageState>,
+    weights: &'a Weights,
+}
+
+fn run_pooled_with_doc(
+    session: &Session,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    use_ball: bool,
+    pool_cap: usize,
+    ctx: RankContext<'_>,
+) -> Result<SuggestAnswer, ErrorBody> {
+    let RankContext {
+        training,
+        doc_owner,
+        doc_shape,
+        doc_word_counts,
+        document_coverage,
+        weights,
+    } = ctx;
+    let started = Instant::now();
+    let timeout = timeout_duration(request.timeout_ms);
+    let order: Vec<Option<&str>> = match &request.languages {
+        None => vec![None],
+        Some(set) => set.iter().map(|tag| Some(tag.as_str())).collect(),
+    };
+    let stage = stage::Stage::of(
+        request,
+        bounds,
+        request.word.nfc().collect(),
+        document_coverage,
+    );
+    let mut held: Vec<(Option<String>, SpellingSource<'_>)> = Vec::new();
+    for tag in order {
+        let entry = match tag {
+            None => Some((
+                session.check_language().map(str::to_string),
+                SpellingSource::Grammar(0),
+            )),
+            Some(tag) => session
+                .spelling_source(tag)
+                .map(|(own, source)| (Some(own.to_string()), source)),
+        };
+        if let Some(entry) = entry {
+            if !held.iter().any(|(language, _)| *language == entry.0) {
+                held.push(entry);
+            }
+        }
+    }
+    let first_grammar_slot = held.iter().find_map(|(_, source)| match source {
+        SpellingSource::Grammar(idx) => Some(*idx),
+        SpellingSource::Dictionary(_) => None,
+    });
+    let screen = if held.is_empty() {
+        Some(screen_state_of(session, 0))
+    } else {
+        first_grammar_slot.map(|idx| screen_state_of(session, idx))
+    };
+    let costing = match &request.cost_table {
+        Some(wire) => {
+            let table = session
+                .cost_table_of(first_grammar_slot.unwrap_or(0), wire)
+                .map_err(|message| ErrorBody::new(ErrorCode::BadRequest, message))?;
+            Some(Costing {
+                table,
+                max_cost: request.max_cost.map(CostTable::units_of),
+                pool_cap,
+            })
+        }
+        None => None,
+    };
+    if let Some(stage) = &stage {
+        stage.set_screen(screen);
+    }
+    let mut results = Vec::new();
+    if held.is_empty() {
+        let language = request.languages.as_ref().and_then(|s| s.first().cloned());
+        let scorer =
+            WeightedLinearScorer::new(Arc::clone(weights.for_language(language.as_deref())));
+        results.push(SuggestGroup {
+            language,
+            source: Source::Grammar,
+            status: SuggestStatus::UnknownLanguage,
+            max_edits_applied: 0,
+            suggestions: Vec::new(),
+            complete: true,
+            stop_reason: None,
+            limits: Vec::new(),
+            candidates_tried: 0,
+            verified: 0,
+            screened_out: 0,
+            candidates_made: 0,
+            weights: scorer.weights_used(),
+            screen: None,
+        });
+    }
+    for (language, source) in held {
+        let own: &Arc<SuggestWeights> = weights.for_language(language.as_deref());
+        let scorer = WeightedLinearScorer::new(Arc::clone(own));
+        let group = match source {
+            SpellingSource::Grammar(slot_idx) => {
+                let slot_screen = if Some(slot_idx) == first_grammar_slot {
+                    screen.unwrap_or(ScreenState::Absent)
+                } else {
+                    screen_state_of(session, slot_idx)
+                };
+                let held_training = if slot_idx == 0 {
+                    None
+                } else {
+                    session.training_of(slot_idx)
+                };
+                let slot_training = if slot_idx == 0 {
+                    training
+                } else {
+                    held_training.as_deref()
+                };
+                let active_doc = doc_shape
+                    .filter(|_| scorer.uses_word_shape_document() && doc_owner == Some(slot_idx));
+                let active_doc_wc = doc_word_counts
+                    .filter(|_| scorer.uses_doc_word_counts() && doc_owner == Some(slot_idx));
+                ranking::with_slot_scorer(session, slot_idx, scorer, |active| {
+                    search_grammar_slot(
+                        (session, slot_idx),
+                        request,
+                        bounds,
+                        (slot_screen, use_ball, stage.as_ref()),
+                        (started, timeout),
+                        language,
+                        (costing.as_ref(), pool_cap),
+                        (slot_training, active_doc, active_doc_wc),
+                        active,
+                    )
+                })
+            }
+            SpellingSource::Dictionary(pack) => suggest_dictionary::search_dictionary(
+                pack,
+                request,
+                bounds,
+                started,
+                timeout,
+                language.expect("a dictionary has a language"),
+                &scorer,
+            )?,
+        };
+        if let Some(stage) = &stage {
+            let mut shown = group.clone();
+            capitals::apply(&mut shown, &request.word, bounds);
+            stage.finished(&shown);
+        }
+        results.push(group);
+    }
+    let applied = results
+        .iter()
+        .map(|group| group.max_edits_applied)
+        .max()
+        .unwrap_or(0);
+    Ok(SuggestAnswer {
+        word: request.word.nfc().collect(),
+        screen,
+        document_coverage,
+        max_edits_applied: applied,
+        results,
+        stage: request.first_answer_ms.map(|_| 2),
+    })
+}

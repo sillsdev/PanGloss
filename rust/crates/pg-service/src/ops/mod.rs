@@ -32,6 +32,8 @@ pub mod stems_detail;
 mod stems_display;
 pub mod stems_group;
 pub mod suggest;
+#[allow(dead_code)]
+pub(crate) mod suggest_budget;
 pub mod suggest_dictionary;
 mod suggest_screen;
 mod suggest_types;

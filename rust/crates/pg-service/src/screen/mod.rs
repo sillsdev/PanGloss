@@ -5,7 +5,7 @@
 //! or `no`, and the codes that say why. Adapters pass words in and write the rows out; none of them decides an outcome.
 
 mod ball;
-pub(crate) use ball::{Ball, BallFilter, Undecided};
+pub(crate) use ball::{Ball, BallDetail, BallFilter, Undecided};
 
 /// Plants or removes the wrong exclusion `ball_excludes` makes for the tests that prove the comparison catches one.
 #[cfg(test)]
