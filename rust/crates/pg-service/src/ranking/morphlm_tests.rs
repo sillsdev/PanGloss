@@ -621,6 +621,76 @@ fn morphlm_loader_rejects_oversized_payload_and_suggest_key_tracks_model() {
 }
 
 #[test]
+fn derived_reading_is_scored_with_the_roots_lexical_pos() {
+    let (grammar, source, _) = load_fixture_session("tests/data/stems-guess.xml");
+    let pos_of = |xml_id: &str| {
+        let entry = grammar
+            .entries
+            .iter()
+            .find(|e| e.authored_id == xml_id)
+            .expect("fixture entry");
+        let pos = match grammar
+            .fs_interner
+            .get(entry.syn_fs)
+            .get(grammar.syn_features.pos)
+        {
+            Some(pg_featstruct::FeatureValue::Symbolic(bits)) => bits.first(),
+            _ => None,
+        };
+        (entry.morpheme.0, pos.expect("entry POS"))
+    };
+    let (noun_root, noun_pos) = pos_of("eGa");
+    let (_, verb_pos) = pos_of("eGv");
+    assert_ne!(noun_pos, verb_pos);
+
+    let bytes = synthetic_mlm_bytes(
+        morphlm_grammar_hash(&source.semantic_hash),
+        morphlm_vocab_hash(&grammar).expect("vocab hash"),
+    );
+    let (loaded, _) =
+        crate::ranking::load_verified_morphlm(&bytes, bytes.len(), &source.semantic_hash, &grammar);
+    let loaded = loaded.expect("runtime");
+    let root_id = noun_root as usize;
+    assert_eq!(
+        loaded.root_pos_id(root_id, verb_pos as usize),
+        noun_pos as usize
+    );
+
+    let without_lexicon = MorphLmRuntime::from_bytes_verified(
+        &bytes,
+        &morphlm_grammar_hash(&source.semantic_hash),
+        &morphlm_vocab_hash(&grammar).expect("vocab hash"),
+    )
+    .expect("runtime");
+    let reading = |pos_id| WordAnalysis {
+        morpheme_ids: vec![noun_root],
+        morph_occurrences: vec![],
+        root_morpheme_index: 0,
+        pos_id: Some(pos_id),
+        syn_fs: pg_featstruct::FeatureStruct::default(),
+        mpr: pg_grammar_model::model::MprSet::default(),
+        guessed: false,
+        guessed_string: None,
+        guessed_pattern: None,
+        provenance: pg_parse::AnalysisProvenance::Grammar,
+        supplied_root: None,
+        morpheme_roots: vec![None],
+        compound_plan: None,
+    };
+    let derived = [reading(verb_pos)];
+    assert_ne!(
+        loaded.score_readings_nll(&derived),
+        without_lexicon.score_readings_nll(&derived),
+        "the lexical root POS must reach the model"
+    );
+    let underived = [reading(noun_pos)];
+    assert_eq!(
+        loaded.score_readings_nll(&underived),
+        without_lexicon.score_readings_nll(&underived)
+    );
+}
+
+#[test]
 fn additive_stems_metadata_omits_none_and_roundtrips_some() {
     // SuggestedGloss & LikelyProperNoun omit None and round-trip Some cleanly.
     let gloss_plain = SuggestedGloss {

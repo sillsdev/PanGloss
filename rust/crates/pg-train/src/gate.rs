@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Minimum corpus size (in verses) required before `MLM1` deployment is allowed.
-pub const DEFAULT_MIN_VERSES: usize = 500;
+pub const DEFAULT_MIN_VERSES: usize = 2000;
 /// Maximum allowed held-out `Δ NLL` (in nats); more negative is better.
 pub const DEFAULT_MAX_DELTA_NLL: f64 = -0.30;
 /// Minimum required recovery lift (in percentage points) over symbolic + `OpenDocCache`.
@@ -178,7 +178,7 @@ mod tests {
 
     fn passing_metrics() -> HeldOutMetrics {
         HeldOutMetrics {
-            corpus_verses: 1_000,
+            corpus_verses: 2_000,
             delta_nll: -0.42,
             recovery_lift_pp: 3.1,
             far: 0.02,
@@ -221,7 +221,7 @@ mod tests {
     fn collects_every_failing_threshold_reason() {
         let config = DeployGateConfig::default();
         let metrics = HeldOutMetrics {
-            corpus_verses: 499,
+            corpus_verses: 1_999,
             delta_nll: -0.29,
             recovery_lift_pp: 1.99,
             far: 0.051,

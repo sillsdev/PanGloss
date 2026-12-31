@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use pg_featstruct::FeatureValue;
 use pg_grammar::model::Grammar;
 use pg_morphlm::{Backend, FormatError, ModelConfig, MorphLm, ReadingInput, Workspace};
 use pg_parse::WordAnalysis;
@@ -82,6 +83,8 @@ const MAX_POOLED_WORKSPACE_BYTES: usize = 16 * 1024 * 1024;
 pub struct MorphLmRuntime {
     model: Arc<MorphLm>,
     workspaces: Mutex<Vec<Workspace>>,
+    // Each root morpheme's lexical POS ordinal, indexed by morpheme id.
+    root_pos: Vec<Option<u32>>,
 }
 
 impl std::fmt::Debug for MorphLmRuntime {
@@ -119,6 +122,7 @@ impl MorphLmRuntime {
         Ok(Self {
             model: Arc::new(model),
             workspaces: Mutex::new(vec![ws]),
+            root_pos: Vec::new(),
         })
     }
 
@@ -128,7 +132,43 @@ impl MorphLmRuntime {
         Ok(Self {
             model,
             workspaces: Mutex::new(vec![ws]),
+            root_pos: Vec::new(),
         })
+    }
+
+    /// Records each lexical entry's own POS, so a derived reading is scored with its root's POS.
+    pub fn with_lexicon(mut self, grammar: &Grammar) -> Self {
+        let mut root_pos = vec![None; grammar.morphemes.len()];
+        for entry in &grammar.entries {
+            let pos = match grammar
+                .fs_interner
+                .get(entry.syn_fs)
+                .get(grammar.syn_features.pos)
+            {
+                Some(FeatureValue::Symbolic(bits)) => bits.first(),
+                _ => None,
+            };
+            if let Some(slot) = root_pos.get_mut(entry.morpheme.0 as usize) {
+                *slot = pos;
+            }
+        }
+        self.root_pos = root_pos;
+        self
+    }
+
+    /// The `root_pos_id` model input: the root's lexical POS, else the reading's `pos_id`.
+    pub(crate) fn root_pos_id(&self, root_id: usize, pos_id: usize) -> usize {
+        let id = self
+            .root_pos
+            .get(root_id)
+            .copied()
+            .flatten()
+            .map_or(pos_id, |id| id as usize);
+        if id < self.model.config.n_root_pos {
+            id
+        } else {
+            0
+        }
     }
 
     /// Returns the loaded `MorphLm` model.
@@ -171,11 +211,7 @@ impl MorphLmRuntime {
             .map(|&(pos_id, root_id)| ReadingInput {
                 root_id,
                 pos_id,
-                root_pos_id: if cfg.n_root_pos > 0 && pos_id < cfg.n_root_pos {
-                    pos_id
-                } else {
-                    0
-                },
+                root_pos_id: self.root_pos_id(root_id, pos_id),
                 affixes: &[],
                 weight: q,
             })
@@ -306,7 +342,7 @@ pub(crate) fn load_verified_morphlm(
     };
     match MorphLmRuntime::from_bytes_verified(bytes, &expected_grammar, &expected_vocab) {
         Ok(runtime) => (
-            Some(Arc::new(runtime)),
+            Some(Arc::new(runtime.with_lexicon(grammar))),
             MorphLmReport {
                 status: MorphLmStatus::Loaded,
                 grammar_hash: Some(encode_hex_32(&expected_grammar)),
