@@ -94,6 +94,31 @@ struct TrieEdge {
     target: usize,
 }
 
+/// What [`distinct_segments_match`] needs to know about one side's char-def.
+#[derive(Clone, Copy)]
+pub(crate) struct SegmentKind {
+    pub(crate) featureless: bool,
+    pub(crate) defined: bool,
+}
+
+/// Lane match of two different char-defs: featureless segments stay apart from each other, and match a defined segment on phonological lanes alone.
+pub(crate) fn distinct_segments_match(
+    (a, a_lanes): (SegmentKind, &[u64]),
+    (b, b_lanes): (SegmentKind, &[u64]),
+    feat_width: usize,
+) -> bool {
+    if a.featureless && b.featureless {
+        return false;
+    }
+    if (a.featureless && b.defined) || (a.defined && b.featureless) {
+        return flat_unifiable(
+            &a_lanes[..a_lanes.len().min(feat_width)],
+            &b_lanes[..b_lanes.len().min(feat_width)],
+        );
+    }
+    flat_unifiable(a_lanes, b_lanes)
+}
+
 /// One stratum's root-allomorph trie (C# `RootAllomorphTrie`). Built once and searched many times.
 #[derive(Debug)]
 pub struct RootAllomorphTrie {
@@ -106,6 +131,8 @@ pub struct RootAllomorphTrie {
     featureless: bool,
     /// Segments with neither authored features nor provisional status.
     featureless_cds: CdBits,
+    /// Segments with authored features.
+    defined_cds: CdBits,
     /// Number of root allomorphs indexed (C# `_shapeCount`).
     allomorph_count: usize,
 }
@@ -140,9 +167,13 @@ impl RootAllomorphTrie {
         let feat_width = grammar.phon_features.len();
 
         let mut featureless_cds = CdBits::empty();
+        let mut defined_cds = CdBits::empty();
         for (id, cd) in table_ref.iter() {
             if cd.is_featureless() {
                 featureless_cds.insert(id.0);
+            }
+            if cd.is_defined() {
+                defined_cds.insert(id.0);
             }
         }
         let mut trie = RootAllomorphTrie {
@@ -151,6 +182,7 @@ impl RootAllomorphTrie {
             feat_width,
             featureless: grammar.phon_features.is_empty(),
             featureless_cds,
+            defined_cds,
             allomorph_count: 0,
         };
 
@@ -265,20 +297,18 @@ impl RootAllomorphTrie {
         if !cd_ok {
             return false;
         }
-        if cd != NO_CHAR_DEF && e.char_def != NO_CHAR_DEF {
-            if cd != e.char_def
-                && self.featureless_cds.contains(cd)
-                && self.featureless_cds.contains(e.char_def)
-            {
-                return false;
-            }
-            flat_unifiable(
-                &lanes[..lanes.len().min(self.feat_width)],
-                &e.lanes[..e.lanes.len().min(self.feat_width)],
-            )
-        } else {
-            flat_unifiable(lanes, &e.lanes)
+        if cd == NO_CHAR_DEF || e.char_def == NO_CHAR_DEF || cd == e.char_def {
+            return flat_unifiable(lanes, &e.lanes);
         }
+        let kind = |cd| SegmentKind {
+            featureless: self.featureless_cds.contains(cd),
+            defined: self.defined_cds.contains(cd),
+        };
+        distinct_segments_match(
+            (kind(cd), lanes),
+            (kind(e.char_def), &e.lanes),
+            self.feat_width,
+        )
     }
 
     /// Whether a query node limited to the char-defs `q` may take edge `e` (C# StrRep set unification).

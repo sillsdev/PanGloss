@@ -1,4 +1,4 @@
-use crate::root_trie::TrieEdit;
+use crate::root_trie::{distinct_segments_match, SegmentKind, TrieEdit};
 use pg_featstruct::{flat_unifiable, FeatureStruct};
 use pg_grammar_model::chardef::{CharDefId, CharDefTable};
 use pg_grammar_model::model::{Grammar, MprSet, StratumId, TableId};
@@ -995,22 +995,22 @@ fn edge_lanes_match(
     query_cd: u32,
     query_lanes: &[u64],
 ) -> bool {
-    if query_cd != NO_CHAR_DEF && edge_cd != NO_CHAR_DEF {
-        if query_cd != edge_cd
-            && (query_cd as usize) < table.len()
-            && (edge_cd as usize) < table.len()
-            && table.get(CharDefId(query_cd)).is_featureless()
-            && table.get(CharDefId(edge_cd)).is_featureless()
-        {
-            return false;
-        }
-        flat_unifiable(
-            &query_lanes[..query_lanes.len().min(feat_width)],
-            &edge_lanes[..edge_lanes.len().min(feat_width)],
-        )
-    } else {
-        flat_unifiable(query_lanes, edge_lanes)
+    let known = |cd: u32| cd != NO_CHAR_DEF && (cd as usize) < table.len();
+    if query_cd == edge_cd || !known(query_cd) || !known(edge_cd) {
+        return flat_unifiable(query_lanes, edge_lanes);
     }
+    let kind = |cd| {
+        let def = table.get(CharDefId(cd));
+        SegmentKind {
+            featureless: def.is_featureless(),
+            defined: def.is_defined(),
+        }
+    };
+    distinct_segments_match(
+        (kind(query_cd), query_lanes),
+        (kind(edge_cd), edge_lanes),
+        feat_width,
+    )
 }
 
 fn lanes(

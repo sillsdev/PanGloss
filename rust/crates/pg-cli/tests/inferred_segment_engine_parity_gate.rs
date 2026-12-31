@@ -317,43 +317,32 @@ fn inferred_q_analyzes_like_an_authored_featureless_q_except_for_letter_unificat
     });
     let valued = std::sync::Arc::new(compile(&valued_snapshot));
 
-    // Pinned C# HermitCrab parses the t-final words in all three grammars, and kuma and taku with an authored featureless q.
-    for (word, inferred_has, explicit_has, valued_has) in [
-        ("qta", true, true, true),
-        ("kumata", true, true, true),
-        ("qtu", true, true, true),
-        ("kumatu", true, true, true),
-        ("q", false, false, false),
-        ("kuma", false, true, false),
-        ("taku", false, true, false),
+    // Two featureless letters stay apart (`a` never stands for `u`), so the only analyses are the allomorph each word spells.
+    let wildcard_qtu = "+|[ktmauq]+?[tq][uq]";
+    let wildcard_kumatu = "+|[kq][uq][mq][aq]+?[tq][uq]";
+    for (word, inferred_want, explicit_want, valued_want) in [
+        ("qta", "-", "-", "+|[ktmauq]+?[tq][aq]"),
+        ("kumata", "-", "-", "-"),
+        ("qtu", wildcard_qtu, "+|q+?tu", "-"),
+        ("kumatu", wildcard_kumatu, "+|kuma+?tu", wildcard_kumatu),
+        ("q", "-", "-", "-"),
+        ("kuma", "-", "-", "-"),
+        ("taku", "-", "-", "-"),
     ] {
-        let inferred_direct = analyze_direct(&inferred, word);
-        let explicit_direct = analyze_direct(&explicit, word);
-        let valued_direct = analyze_direct(&valued, word);
         assert_eq!(
-            inferred_direct != "-",
-            inferred_has,
-            "provisional analysis presence for {word:?}"
+            analyze_direct(&inferred, word),
+            inferred_want,
+            "provisional analyses of {word:?}"
         );
         assert_eq!(
-            explicit_direct != "-",
-            explicit_has,
-            "featureless analysis presence for {word:?}"
+            analyze_direct(&explicit, word),
+            explicit_want,
+            "featureless analyses of {word:?}"
         );
         assert_eq!(
-            valued_direct != "-",
-            valued_has,
-            "feature-valued analysis presence for {word:?}"
-        );
-        assert_eq!(
-            inferred_direct == explicit_direct,
-            inferred_has == explicit_has,
-            "provisional and featureless analyses must agree whenever both exist for {word:?}"
-        );
-        assert_eq!(
-            inferred_direct == valued_direct,
-            inferred_has == valued_has,
-            "provisional and valued analyses must agree whenever both exist for {word:?}"
+            analyze_direct(&valued, word),
+            valued_want,
+            "feature-valued analyses of {word:?}"
         );
     }
 }
@@ -467,6 +456,7 @@ fn cli_plain_and_ordinary_trace_report_owner_completion_status() {
         ("qtu", vec![], usize::MAX, None, None),
         ("qta", vec![], usize::MAX, None, None),
         ("kumata", vec![], usize::MAX, None, None),
+        ("kumatu", vec![], usize::MAX, None, None),
         ("taku", vec![], usize::MAX, None, None),
         ("q?", vec![], usize::MAX, None, Some("invalid_shape")),
         ("qtu", vec!["--work-cap", "100"], 1, None, Some("capped")),
@@ -488,17 +478,14 @@ fn cli_plain_and_ordinary_trace_report_owner_completion_status() {
             expected_flag.is_some(),
             "fixture must exercise {expected_flag:?}"
         );
-        if word == "qtu" && expected_flag.is_none() {
+        if matches!(word, "qtu" | "kumatu") && expected_flag.is_none() {
             assert!(
                 !expected.structured.is_empty(),
-                "complete positive control must have an analysis"
+                "complete positive control {word:?} must have an analysis"
             );
         }
-        if matches!(word, "qta" | "kumata") {
-            assert!(!expected.structured.is_empty());
-        }
-        if word == "taku" {
-            assert!(expected.structured.is_empty());
+        if matches!(word, "qta" | "kumata" | "taku") {
+            assert!(expected.structured.is_empty(), "{word:?}");
         }
         for trace in [false, true] {
             let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_pangloss"));

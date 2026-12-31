@@ -83,6 +83,11 @@ impl CharDef {
         self.kind == CharDefKind::Segment && !self.has_authored_features && !self.provisional
     }
 
+    /// A segment whose phonological values were authored.
+    pub fn is_defined(&self) -> bool {
+        self.kind == CharDefKind::Segment && self.has_authored_features && !self.provisional
+    }
+
     pub fn membership_bits(&self) -> u64 {
         if self.kind == CharDefKind::Boundary {
             crate::membership::BOUNDARY
