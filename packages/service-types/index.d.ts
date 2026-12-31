@@ -2763,6 +2763,10 @@ export interface Ready {
    */
   inputsStamp: string;
   /**
+   * The canonical `Language.Name` that `lexicon` validates `grammarName` against; omitted when the grammar has no name.
+   */
+  languageName?: string | null;
+  /**
    * The per-word ceilings every request runs under.
    */
   limits: Limits;
@@ -2885,6 +2889,10 @@ export interface GrammarEntry {
    * Per-grammar `inputsStamp` covering this grammar, its lexicon, and its spelling marks / word lists.
    */
   inputsStamp: string;
+  /**
+   * The canonical `Language.Name` that `lexicon` validates `grammarName` against; omitted when the grammar has no name.
+   */
+  languageName?: string | null;
   /**
    * Ordered language tags bound to this grammar (explicit `--grammar` tag or project vernacular writing systems).
    */

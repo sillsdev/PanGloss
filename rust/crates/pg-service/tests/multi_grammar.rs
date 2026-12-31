@@ -839,3 +839,84 @@ fn multi_grammar_duplicate_grammar_id_combines_stamps() {
         .to_string();
     assert_ne!(combined2, combined1);
 }
+
+#[test]
+fn multi_grammar_ready_language_name_matches_each_slot() {
+    let input_with_name = |xml_name: &str, semantic_hex: &str, lang: &str| {
+        let xml = TOY_XML.replace(
+            "<Name>LexiconToy</Name>",
+            &format!("<Name>{xml_name}</Name>"),
+        );
+        let grammar = Arc::new(pg_grammar::load(&xml).expect("fixture grammar loads"));
+        GrammarInput {
+            grammar,
+            source: GrammarSource {
+                semantic_hash: semantic_hex.repeat(32),
+                writing_system_digest: Some(semantic_hex.repeat(32)),
+            },
+            config: EngineConfig::cli().with_work_cap(5_000_000),
+            report: LoadReport {
+                metadata: TraceMetadata {
+                    vernacular_writing_systems: vec![lang.to_string()],
+                    exemplar_characters: vec!["a".into(), "i".into(), "u".into()],
+                    ..TraceMetadata::default()
+                },
+                ..LoadReport::default()
+            },
+            language_override: None,
+        }
+    };
+
+    let session = Session::open_multi(vec![
+        input_with_name("  FirstLang  ", "11", "ga"),
+        input_with_name("SecondLang", "22", "gb"),
+    ])
+    .unwrap();
+    let ready = serde_json::to_value(session.ready()).unwrap();
+    assert_eq!(ready["languageName"], "FirstLang", "{ready}");
+    assert_eq!(ready["grammars"][0]["languageName"], "FirstLang", "{ready}");
+    assert_eq!(
+        ready["grammars"][1]["languageName"], "SecondLang",
+        "{ready}"
+    );
+
+    for (lang, own, other) in [
+        ("ga", "FirstLang", "SecondLang"),
+        ("gb", "SecondLang", "FirstLang"),
+    ] {
+        let ok = ask(
+            &session,
+            "lexicon",
+            json!({
+                "language": lang,
+                "document": {
+                    "schemaVersion": 2,
+                    "grammarName": own,
+                    "sourceGrammarFingerprint": "sha256_any",
+                    "glossLanguage": null,
+                    "signatures": [],
+                    "entries": []
+                }
+            }),
+        );
+        assert_eq!(ok["type"], "result", "{ok}");
+
+        let err = ask(
+            &session,
+            "lexicon",
+            json!({
+                "language": lang,
+                "document": {
+                    "schemaVersion": 2,
+                    "grammarName": other,
+                    "sourceGrammarFingerprint": "sha256_any",
+                    "glossLanguage": null,
+                    "signatures": [],
+                    "entries": []
+                }
+            }),
+        );
+        assert_eq!(err["code"], "lexicon_grammar_mismatch", "{err}");
+        assert_eq!(err["grammarName"], own, "{err}");
+    }
+}
