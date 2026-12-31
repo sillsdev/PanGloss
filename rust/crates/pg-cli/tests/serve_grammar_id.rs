@@ -271,6 +271,23 @@ fn an_fwdata_edit_that_cannot_change_a_parse_keeps_the_identity() {
 }
 
 #[test]
+fn renaming_an_fwdata_file_keeps_the_grammar_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let alpha = dir.path().join("alpha.fwdata");
+    let beta = dir.path().join("beta.fwdata");
+    std::fs::copy(fixture_fwdata(), &alpha).unwrap();
+    std::fs::copy(fixture_fwdata(), &beta).unwrap();
+    let (alpha_ready, _) = serve(&alpha, &[]);
+    let (beta_ready, _) = serve(&beta, &[]);
+    assert_eq!(
+        parts(&alpha_ready)[0],
+        parts(&beta_ready)[0],
+        "semantic part must not depend on the .fwdata filename"
+    );
+    assert_eq!(id(&alpha_ready), id(&beta_ready));
+}
+
+#[test]
 fn a_writing_system_store_change_beside_an_fwdata_project_gives_a_new_identity() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("Proj.fwdata");

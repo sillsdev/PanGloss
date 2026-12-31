@@ -44,7 +44,7 @@ After loading and compiling, one line:
 
 `grammarId` identifies the grammar that answers, and every `result` echoes it with `configHash`. Key caches on `(grammarId, configHash, ...)`, never on the project file's bytes or mtime. `grammarId` is `pg1:<semantic>:<writingSystems>:<engineBuild>`, and `grammarIdParts` gives the three parts so a host can see which one changed:
 
-- `semantic`: the first 32 hex digits of `Snapshot::grammar_hash()`, the SHA-256 of every semantic snapshot field (project, feature systems, phonology, morphology, lexicon) except the conversion provenance. An fwdata or snapshot input has one; for HC XML, which has no snapshot, it is the hash of the file bytes. A text, a note or any other `.fwdata` change the import does not read leaves it unchanged.
+- `semantic`: the first 32 hex digits of `Snapshot::grammar_hash()`, the SHA-256 of every semantic snapshot field (project without `name`, feature systems, phonology, morphology, lexicon) except the conversion provenance. An fwdata or snapshot input has one; for HC XML, which has no snapshot, it is the hash of the file bytes. Renaming or copying a `.fwdata` file, or a text, note or other `.fwdata` change the import does not read, leaves it unchanged.
 - `writingSystems`: the first 16 hex digits of the digest of the writing-system tags and the default vernacular writing system's exemplar characters (the sibling `WritingSystemStore/*.ldml` the import reads). `none` for HC XML.
 - `engineBuild`: the engine release and the first 12 hex digits of its source digest, `0.39.18+0123456789ab` (the whole build text when it has no digest). Only a release build hashes its sources; every other build says `+unknown`.
 

@@ -9,8 +9,9 @@ architecture (`.fwdata → pg-fwdata → Snapshot → pg_grammar::compile → Gr
 The immutable SQLite projection built from this format is specified in
 [`grammar-facts-format.md`](grammar-facts-format.md). It retains the exact Snapshot source digest
 separately from `Snapshot::grammar_hash()` and the compiler-bound model fingerprint.
-`Snapshot::grammar_digest()`, which `import --digest` prints, is `grammar_hash()` without `project.name`
-and without `lexicon.entries[].citationForm`, `lexicon.homographNumbers`, or `lexicon.missingLexemeForms` when `morphology.parserParameters.strata` is absent or blank
+`Snapshot::grammar_hash()` excludes `project.name` (the `.fwdata` file stem) so renaming or copying a `.fwdata` file leaves it unchanged.
+`Snapshot::grammar_digest()`, which `import --digest` prints, is `grammar_hash()`
+without `lexicon.entries[].citationForm`, `lexicon.homographNumbers`, or `lexicon.missingLexemeForms` when `morphology.parserParameters.strata` is absent or blank
 ([INTERFACES.md](formats/INTERFACES.md#grammar-digest)).
 
 - **Envelope.** Every document is `{ "schema": "pangloss.snapshot", "schemaVersion": 4, ... }`.
