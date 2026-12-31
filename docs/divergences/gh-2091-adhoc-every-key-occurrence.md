@@ -12,6 +12,8 @@ No `Reference-defect rows:` line yet: the pinned conformance suite predates `edg
 
 An `exclude` rule fails a word if any occurrence of its key has the others where the rule forbids them, as XAmple does. The scan list holds one entry per rule application or root, so the pieces of a split morph count once (as in C#) and an affix applied twice counts twice. `require` rules, which FieldWorks cannot write, keep the C# answer for a key that occurs once per allomorph.
 
+Only the key is anchored at every occurrence. The others are still matched as `CoOccurs` matches them, the first match in scan order, so an `adjacentTo` exclusion can still miss when another morpheme repeats: with others O and key K, `[O, F, K, O, K]` passes `adjacentToLeft` although O stands next to the second K. hc.dll passes it too.
+
 The printed morpheme sequence is unchanged: it keeps the C# one-entry-per-allomorph list. The suite's `kayaka` word, which expects the repeated affix twice in the signature, is therefore still answered as hc.dll answers it.
 
 ## C# site

@@ -534,9 +534,14 @@ impl Word {
         })
     }
 
-    /// The first record, in surface order, of each rule application or root: the pieces of one application count once, and an affix applied twice counts twice.
+    /// The first record, in surface order, of each rule application or root: the pieces of one application count once, including a `SubsumedChild` piece, and an affix applied twice counts twice.
     pub fn applications_in_morph_order(&self) -> Vec<&MorphRecord> {
-        self.first_records_by(MorphRecord::shares_application)
+        // Not `shares_application`: that also asks whether the pieces share a span.
+        self.first_records_by(|a, b| {
+            a.allomorph == b.allomorph
+                && a.application != NO_APPLICATION
+                && a.application == b.application
+        })
     }
 
     fn first_records_by(
