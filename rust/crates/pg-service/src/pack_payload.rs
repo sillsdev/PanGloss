@@ -204,6 +204,8 @@ pub struct LoadedPackBundle {
     pub morphlm_payload: Option<Vec<u8>>,
     pub max_morphlm_bytes: usize,
     pub screen_layers: Option<pg_cascade::CascadeLayers>,
+    /// The finished screen of `screen_layers`, when the pack carries one.
+    pub screen_tables: Option<pg_cascade::screen::Screen>,
     /// [`ReadPack::total_unpacked_bytes`] plus what GUID expansion added to `RUNT` and `META`.
     pub total_unpacked_bytes: u64,
 }
@@ -576,7 +578,7 @@ pub fn decode_pack_bundle(
         None => None,
     };
 
-    let screen_layers = match read.screen_payload.as_deref() {
+    let (screen_layers, screen_tables) = match read.screen_payload.as_deref() {
         Some(raw) => {
             let screen_bytes = maybe_gunzip(
                 "SCRN",
@@ -585,12 +587,15 @@ pub fn decode_pack_bundle(
                 limits.version.max_screen_bytes,
             )?;
             let decode_limits = decode_limits_for_pack(limits);
-            Some(
-                pg_cascade::CascadeLayers::decode_bytes(&screen_bytes, decode_limits)
-                    .map_err(|e| PackPayloadError::Screen(e.to_string()))?,
+            let (layers, tables) = pg_cascade::CascadeLayers::decode_with_screen(
+                &screen_bytes,
+                decode_limits,
+                pg_cascade::screen::ScreenCaps::default(),
             )
+            .map_err(|e| PackPayloadError::Screen(e.to_string()))?;
+            (Some(layers), tables)
         }
-        None => None,
+        None => (None, None),
     };
 
     let max_training_bytes =
@@ -608,6 +613,7 @@ pub fn decode_pack_bundle(
         morphlm_payload: read.morphlm_payload.clone(),
         max_morphlm_bytes,
         screen_layers,
+        screen_tables,
         total_unpacked_bytes,
     })
 }
@@ -663,7 +669,11 @@ pub fn attach_pack_bundle_to_session(
         }
     }
     let session = match &bundle.screen_layers {
-        Some(layers) => session.with_slot_screen_layers(slot_idx, layers.clone()),
+        Some(layers) => session.with_slot_precompiled_screen(
+            slot_idx,
+            layers.clone(),
+            bundle.screen_tables.as_ref().map(|screen| screen.fork()),
+        ),
         None => session,
     };
     if bundle.text_policy.is_some() {

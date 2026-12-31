@@ -28,3 +28,23 @@ META  "PGGR" | version u32 LE (= 2) | JSON with references
 Expanding the references gives back the format 1 bytes exactly, so `grammarId`, the semantic hash, the writing-system digest and every id a host sees are the same in both formats. A table index never leaves the loader.
 
 The section byte limits (`PackLimits`) apply to the stored section and again to its expanded JSON. The total unpacked limit (`max_total_unpacked_bytes`) also counts the bytes expansion adds.
+
+## `SCRN`: cascade layers and the finished screen
+
+`SCRN` holds the compiled cascade layers (`PGCL`) and, from `pangloss pack`, the finished screen tables (`PGSR`) built from them, so a load does not reduce the layers or compute co-reachability again. The section is covered by the manifest's fingerprint and signature, gzipped by `--compress`, and bounded by `max_screen_bytes` like before.
+
+All integers are little-endian:
+
+| Bytes | Content |
+|---|---|
+| 4 | magic `PGSB` |
+| 4 | envelope version, `1` |
+| 8 | length `n` of the layers |
+| `n` | `PGCL` cascade layers |
+| rest | `PGSR` screen tables |
+
+A section that starts with `PGCL` is bare layers: older packs, and packs whose screen has no encoding (a refused screen). The loader then builds the screen from the layers. It does the same when the `PGSR` version is not the one it reads or the tables exceed its decode limits. A damaged envelope, layers or tables fail the load.
+
+`PGSR` version 3 stores the co-reachability bitset with equal rows, then equal columns, once: `n1` (columns in full), the two distinct counts, a row id per top state, a column id per last-layer state, then the distinct bits row by row in 64-bit words.
+
+The layers stay in the section because queries and added stems build on them.

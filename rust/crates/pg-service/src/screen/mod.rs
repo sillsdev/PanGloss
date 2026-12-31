@@ -54,7 +54,7 @@ use pg_cascade::layer::{ReduceCaps, Token};
 use pg_cascade::screen::{Screen, ScreenCaps, ScreenReason};
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
-use pg_cascade::{BuildMeter, BuildStop, Interrupt, InterruptReason};
+use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
 #[cfg(not(target_arch = "wasm32"))]
 use pg_foma::cascade_intersect::{
     build_cascade, build_cascade_staged, build_cascade_with_nets, compile_phon_nets,
@@ -320,6 +320,7 @@ impl ScreenSession {
             ScreenCaps::default(),
             QueryCaps::default(),
             BuildLimits::default(),
+            None,
         ) {
             Ok(session) => session,
             Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
@@ -332,12 +333,23 @@ impl ScreenSession {
         layers: CascadeLayers,
         limits: BuildLimits,
     ) -> Result<Self, InterruptReason> {
+        Self::from_precompiled(grammar, layers, None, limits)
+    }
+
+    /// [`Self::from_layers_within`] with `screen`, the finished tables of `layers`, when there are any.
+    pub(crate) fn from_precompiled(
+        grammar: Arc<Grammar>,
+        layers: CascadeLayers,
+        screen: Option<Screen>,
+        limits: BuildLimits,
+    ) -> Result<Self, InterruptReason> {
         Self::from_layers_inner(
             grammar,
             layers,
             ScreenCaps::default(),
             QueryCaps::default(),
             limits,
+            screen,
         )
     }
 
@@ -347,6 +359,7 @@ impl ScreenSession {
         caps: ScreenCaps,
         query_caps: QueryCaps,
         limits: BuildLimits,
+        prebuilt: Option<Screen>,
     ) -> Result<Self, InterruptReason> {
         let build_limits =
             BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1).limits();
@@ -385,20 +398,14 @@ impl ScreenSession {
                 staged_screen_cache_hit: false,
             });
         }
-        let reduced = layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
-        let mut screen = Screen::new(&reduced.refs(), caps);
-        if screen.refusal().is_none() {
-            let mut meter = BuildMeter::new(build_limits.0, build_limits.1)
-                .with_interrupt(limits.interrupt.clone());
-            // The table only prunes the fused search: a budget refusal keeps the screen, unpruned.
-            if let Err(refused) = screen.add_coreach(&mut meter) {
-                match refused.dim {
-                    BuildStop::Cancelled => return Err(InterruptReason::Cancelled),
-                    BuildStop::Deadline => return Err(InterruptReason::Deadline),
-                    _ => {}
-                }
+        let screen = match prebuilt {
+            Some(screen) => screen,
+            None => {
+                let mut meter = BuildMeter::new(build_limits.0, build_limits.1)
+                    .with_interrupt(limits.interrupt.clone());
+                layers.reduced_screen(ReduceCaps::default(), caps, &mut meter, &limits.interrupt)?
             }
-        }
+        };
         let screen_result = match screen.refusal() {
             None => Ok(screen),
             Some(reason) => Err(reason),
@@ -910,17 +917,8 @@ impl ScreenSession {
             });
         }
         // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
-        let reduced = analyzer.screen_layers_until(reduce_caps, &limits.interrupt)?;
-        let mut screen = Screen::new(&reduced.refs(), caps);
+        let screen = analyzer.reduced_screen(reduce_caps, caps, meter, &limits.interrupt)?;
         if screen.refusal().is_none() {
-            // The table only prunes the fused search: a budget refusal keeps the screen, unpruned.
-            if let Err(refused) = screen.add_coreach(meter) {
-                match refused.dim {
-                    BuildStop::Cancelled => return Err(InterruptReason::Cancelled),
-                    BuildStop::Deadline => return Err(InterruptReason::Deadline),
-                    _ => {}
-                }
-            }
             if let Some((cache, key)) = cache_slot {
                 cache::store_screen_entry(cache, &key, &screen, &analyzer.char_ids);
             }
@@ -997,16 +995,9 @@ impl ScreenSession {
             }
         };
         // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
-        let reduced = layers.screen_layers_until(reduce_caps, &limits.interrupt)?;
-        let mut screen = Screen::new(&reduced.refs(), caps);
+        let screen = layers.reduced_screen(reduce_caps, caps, meter, &limits.interrupt)?;
         if let Some(reason) = screen.refusal() {
             return Ok(Err(StageStatus::Refused(reason.code().to_string())));
-        }
-        // the table only prunes the stage's search: a budget refusal keeps the stage, unpruned
-        if let Err(refused) = screen.add_coreach(meter) {
-            if let Some(reason) = BuildError::from(refused).interrupted() {
-                return Err(reason);
-            }
         }
         if let Some((cache, key)) = cache_slot {
             cache::store_screen_entry(cache, &key, &screen, &layers.char_ids);

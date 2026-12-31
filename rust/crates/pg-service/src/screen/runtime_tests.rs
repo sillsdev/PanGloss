@@ -138,7 +138,7 @@ fn screen_session_from_layers_within_honors_interrupt() {
 fn screen_builds_and_session_with_screen_layers_back_suggest_without_foma() {
     let g = Arc::new(grammar());
     let layers = roundtripped_kat_layers();
-    let builds = ScreenBuilds::from_layers(Arc::clone(&g), layers.clone(), 64 << 20);
+    let builds = ScreenBuilds::from_layers(Arc::clone(&g), layers.clone(), None, 64 << 20);
     assert!(builds.has_source());
     let built = builds.get(&Interrupt::never()).expect("builds from layers");
     assert!(built.refusal().is_none());

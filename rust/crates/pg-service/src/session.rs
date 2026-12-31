@@ -676,14 +676,25 @@ impl Session {
 
     /// Loads precompiled cascade `layers` into grammar slot `slot_idx`.
     pub fn with_slot_screen_layers(
+        self,
+        slot_idx: usize,
+        layers: pg_cascade::CascadeLayers,
+    ) -> Self {
+        self.with_slot_precompiled_screen(slot_idx, layers, None)
+    }
+
+    /// [`Self::with_slot_screen_layers`] with the finished screen tables of `layers`, when there are any.
+    pub(crate) fn with_slot_precompiled_screen(
         mut self,
         slot_idx: usize,
         layers: pg_cascade::CascadeLayers,
+        screen: Option<pg_cascade::screen::Screen>,
     ) -> Self {
         let slot = &mut self.grammars[slot_idx];
         slot.screens = crate::screen::builds::ScreenBuilds::from_layers(
             Arc::clone(&slot.grammar),
             layers,
+            screen,
             slot.screens.screen_bytes(),
         );
         self
