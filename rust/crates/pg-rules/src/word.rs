@@ -526,28 +526,43 @@ impl Word {
             .and_then(|m| m.runtime_root.as_deref())
     }
 
-    /// Morpheme ids in morph (surface) order — the sequence the batch signature joins with `+`.
-    /// Deduped by allomorph and runtime realization in first-occurrence order. The runtime
-    /// identity is load-bearing because supplied roots share a sentinel allomorph while still
-    /// representing distinct morphemes. A discontinuous morph also splits into one `MorphRecord`
-    /// per contiguous run, all sharing both identities.
+    /// C# `Word.AllomorphsInMorphOrder`: the first record, in surface order, of each distinct allomorph and runtime realization. The runtime identity matters because supplied roots share a sentinel allomorph, and a discontinuous morph splits into one record per contiguous run.
+    pub fn allomorphs_in_morph_order(&self) -> Vec<&MorphRecord> {
+        self.first_records_by(|a, b| {
+            a.allomorph == b.allomorph
+                && runtime_id(a.runtime_root.as_deref()) == runtime_id(b.runtime_root.as_deref())
+        })
+    }
+
+    /// The first record, in surface order, of each rule application or root: the pieces of one application count once, including a `SubsumedChild` piece, and an affix applied twice counts twice.
+    pub fn applications_in_morph_order(&self) -> Vec<&MorphRecord> {
+        // Not `shares_application`: that also asks whether the pieces share a span.
+        self.first_records_by(|a, b| {
+            a.allomorph == b.allomorph
+                && a.application != NO_APPLICATION
+                && a.application == b.application
+        })
+    }
+
+    fn first_records_by(
+        &self,
+        same: impl Fn(&MorphRecord, &MorphRecord) -> bool,
+    ) -> Vec<&MorphRecord> {
+        let mut records: Vec<&MorphRecord> = self.morphs.iter().collect();
+        records.sort_by_key(|m| m.order);
+        let mut first: Vec<&MorphRecord> = Vec::new();
+        for record in records {
+            if !first.iter().any(|seen| same(seen, record)) {
+                first.push(record);
+            }
+        }
+        first
+    }
+
+    /// Morpheme ids of [`Self::allomorphs_in_morph_order`], the sequence the batch signature joins with `+`.
     pub fn morpheme_sequence(&self) -> Vec<MorphemeId> {
-        let mut ms = self.morphs.clone();
-        ms.sort_by_key(|m| m.order);
-        let mut seen: Vec<(AllomorphId, Option<String>)> = Vec::new();
-        ms.into_iter()
-            .filter(|m| {
-                let key = (
-                    m.allomorph,
-                    runtime_id(m.runtime_root.as_deref()).map(str::to_owned),
-                );
-                if seen.contains(&key) {
-                    false
-                } else {
-                    seen.push(key);
-                    true
-                }
-            })
+        self.allomorphs_in_morph_order()
+            .into_iter()
             .map(|m| m.morpheme)
             .collect()
     }

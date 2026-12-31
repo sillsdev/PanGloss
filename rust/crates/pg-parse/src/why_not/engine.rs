@@ -496,17 +496,10 @@ impl<'a> Searcher<'a> {
 }
 
 fn word_application_sequence(w: &Word) -> Vec<(u32, u32)> {
-    let mut ms = w.morphs.clone();
-    ms.sort_by_key(|m| m.order);
-    let mut seen: Vec<pg_rules::word::MorphRecord> = Vec::new();
-    let mut out = Vec::new();
-    for m in ms {
-        if !seen.iter().any(|prev| prev.shares_application(&m)) {
-            out.push((m.morpheme.0, m.allomorph.0));
-            seen.push(m);
-        }
-    }
-    out
+    w.applications_in_morph_order()
+        .into_iter()
+        .map(|m| (m.morpheme.0, m.allomorph.0))
+        .collect()
 }
 
 fn stop(reason: StopReason, note: &str) -> WhyNotOutcome {

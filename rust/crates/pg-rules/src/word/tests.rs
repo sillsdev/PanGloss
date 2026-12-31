@@ -74,3 +74,28 @@ fn application_ids_run_out_into_a_record_no_other_record_shares() {
     assert!(!record(2).shares_application(&child));
     assert!(!child.shares_application(&child));
 }
+
+#[test]
+fn a_subsumed_piece_counts_with_its_application() {
+    // An infixed root (application 0) whose first segment a later prefix replaces.
+    let record = |allomorph: u32, order: u32, application: u8, status: MorphStatus| {
+        let mut record = MorphRecord::new(AllomorphId(allomorph), MorphemeId(allomorph), order);
+        record.application = application;
+        record.status = status;
+        record
+    };
+    let mut word = w();
+    word.morphs = vec![
+        record(1, 0, 0, MorphStatus::SubsumedChild),
+        record(2, 0, 2, MorphStatus::Real),
+        record(3, 1, 1, MorphStatus::Real),
+        record(1, 2, 0, MorphStatus::Real),
+        record(3, 3, 3, MorphStatus::Real),
+    ];
+    let listed: Vec<u32> = word
+        .applications_in_morph_order()
+        .iter()
+        .map(|m| m.allomorph.0)
+        .collect();
+    assert_eq!(listed, [1, 2, 3, 3]);
+}

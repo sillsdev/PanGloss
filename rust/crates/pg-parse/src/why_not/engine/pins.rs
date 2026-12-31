@@ -34,7 +34,7 @@ pub(in crate::why_not) struct ResolvedSequence {
     pub choices: Vec<ExpectedMorph>,
 }
 
-/// The `(morpheme, allomorph)` pairs of an analysis in surface order, collapsing only pieces of one application,
+/// The `(morpheme, allomorph)` pairs of an analysis in surface order, grouped as `Word::applications_in_morph_order` groups them,
 /// plus the root's index in that sequence (or `-1` when absent).
 pub(super) fn analysis_sequence(a: &WordAnalysis) -> (Vec<(u32, u32)>, i32) {
     let mut occurrences: Vec<_> = a.morph_occurrences.iter().collect();
@@ -42,12 +42,11 @@ pub(super) fn analysis_sequence(a: &WordAnalysis) -> (Vec<(u32, u32)>, i32) {
     let mut seen: Vec<&crate::MorphOccurrence> = Vec::new();
     let mut out = Vec::new();
     for o in occurrences {
+        // Not `shares_application`: a subsumed piece of a split morph still belongs to it.
         let same_application = seen.iter().any(|prev| {
-            if prev.application.is_some() || o.application.is_some() {
-                prev.shares_application(o)
-            } else {
-                prev.allomorph_id == o.allomorph_id
-            }
+            prev.allomorph_id == o.allomorph_id
+                && o.application.is_some()
+                && prev.application == o.application
         });
         if !same_application {
             seen.push(o);
@@ -66,7 +65,7 @@ pub(super) fn analysis_sequence(a: &WordAnalysis) -> (Vec<(u32, u32)>, i32) {
         }
         dedup.get(idx).map(|&(a, _)| a)
     });
-    // Prefer the primary (head) root (`application == Some(0)`, non-subsumed), then exact `(morpheme, allomorph)`, then `morpheme`.
+    // Prefer the primary (head) root (`application == Some(0)`), then exact `(morpheme, allomorph)`, then `morpheme`.
     let root_index = root_morpheme
         .and_then(|root_m| {
             seen.iter()
@@ -74,7 +73,6 @@ pub(super) fn analysis_sequence(a: &WordAnalysis) -> (Vec<(u32, u32)>, i32) {
                     o.morpheme_id == root_m
                         && root_allomorph.is_none_or(|root_a| o.allomorph_id == root_a)
                         && o.application == Some(0)
-                        && o.subsumed != Some(true)
                 })
                 .or_else(|| {
                     root_allomorph.and_then(|root_a| {
@@ -130,6 +128,27 @@ mod tests {
             morpheme_roots: Vec::new(),
             compound_plan: None,
         }
+    }
+
+    #[test]
+    fn analysis_sequence_counts_a_subsumed_piece_with_its_split_root() {
+        let piece = |order, allomorph_id, application, subsumed| MorphOccurrence {
+            allomorph_id,
+            morpheme_id: allomorph_id,
+            order,
+            application: Some(application),
+            subsumed,
+        };
+        let split = analysis_with(
+            vec![7, 9],
+            0,
+            vec![
+                piece(0, 7, 0, Some(true)),
+                piece(1, 9, 1, None),
+                piece(2, 7, 0, None),
+            ],
+        );
+        assert_eq!(analysis_sequence(&split), (vec![(7, 7), (9, 9)], 0));
     }
 
     #[test]
