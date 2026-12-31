@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use pg_grammar_model::model::{Grammar, MRuleId, MprSet, StratumId, TemplateId};
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{CacheSwitches, EngineConfig, EngineSwitches};
 use pg_parse::{
     Morpher, ParseOptions, ParseOutcome, ParseRun, RootAuthority, SuppliedRoot, SuppliedRootOverlay,
 };
@@ -387,7 +387,10 @@ fn config(filter: bool) -> EngineConfig {
     EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            affixed_non_head_filter: filter,
+            cache: CacheSwitches {
+                affixed_non_head_filter: filter,
+                ..CacheSwitches::default()
+            },
             ..Default::default()
         })
 }

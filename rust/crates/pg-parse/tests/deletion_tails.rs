@@ -1,7 +1,7 @@
 //! Undoing a deletion only where the deleted segment can stand finds the readings that undoing it everywhere finds, and the ones forward generation makes, for small invented grammars; `x` and `y` are triggers that rules read and later rules delete.
 #![allow(clippy::print_stderr)]
 
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{EngineConfig, EngineSwitches, SearchSwitches};
 use pg_parse::morpher::GenMorpheme;
 use pg_parse::{Morpher, RootAuthority, SuppliedRoot, SuppliedRootOverlay};
 use pg_rules::cache::TailOff;
@@ -240,7 +240,10 @@ fn config(on: bool) -> EngineConfig {
     EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            deletion_tails: on,
+            search: SearchSwitches {
+                deletion_tails: on,
+                ..SearchSwitches::default()
+            },
             ..Default::default()
         })
 }

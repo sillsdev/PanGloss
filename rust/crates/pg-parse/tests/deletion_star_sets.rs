@@ -1,5 +1,5 @@
 //! Where one restored segment node per gap holds a set of sounds, every reading found without the deletion filter is still found; each invented grammar loses one when one reader of such a node ignores the set.
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{EngineConfig, EngineSwitches, SearchSwitches};
 use pg_parse::{Morpher, ParseOptions, ParseOutcome, ParseRun};
 use pg_rules::observations::{Decision, Recorder};
 use pg_rules::trace::TreeTraceSink;
@@ -34,7 +34,10 @@ fn morpher(xml: &str, deletion_tails: bool) -> Morpher {
     EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            deletion_tails,
+            search: SearchSwitches {
+                deletion_tails,
+                ..SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(grammar)

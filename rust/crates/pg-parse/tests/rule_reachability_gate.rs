@@ -1,6 +1,6 @@
 //! Per-word affix segment reachability and compounding/affix category propagation.
 
-use pg_parse::engine_config::EngineSwitches;
+use pg_parse::engine_config::{CacheSwitches, EngineSwitches};
 use pg_parse::{EngineConfig, Morpher, ParseOptions, ParseRun};
 use pg_rules::observations::{Decision, Recorder};
 use pg_rules::trace::{TraceHandle, TreeTraceSink};
@@ -28,14 +28,20 @@ fn build_pair(xml: &str) -> (Morpher, Morpher) {
     let on = EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            rule_reachability: true,
+            cache: CacheSwitches {
+                rule_reachability: true,
+                ..CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
     let off = EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            rule_reachability: false,
+            cache: CacheSwitches {
+                rule_reachability: false,
+                ..CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g);
@@ -741,7 +747,10 @@ fn saturated_recorder_stats_isolation_and_tight_work_cap_preserve_parity() {
     let on = EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            rule_reachability: true,
+            cache: CacheSwitches {
+                rule_reachability: true,
+                ..CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -760,7 +769,10 @@ fn saturated_recorder_stats_isolation_and_tight_work_cap_preserve_parity() {
     let off = EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            rule_reachability: false,
+            cache: CacheSwitches {
+                rule_reachability: false,
+                ..CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -805,7 +817,10 @@ fn saturated_recorder_stats_isolation_and_tight_work_cap_preserve_parity() {
     let tight = EngineConfig::cli()
         .with_work_cap(plain.work_steps)
         .with_switches(EngineSwitches {
-            rule_reachability: true,
+            cache: CacheSwitches {
+                rule_reachability: true,
+                ..CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g);

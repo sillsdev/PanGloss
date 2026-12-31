@@ -1,6 +1,6 @@
 //! Seeded grammars inside the deletion filter's condition (and outside variants to check refusal), verifying every reading without the filter is still found with it.
 use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{EngineConfig, EngineSwitches, SearchSwitches};
 use pg_parse::morpher::GenMorpheme;
 use pg_parse::{result_multiset, Morpher};
 use std::collections::BTreeSet;
@@ -710,7 +710,10 @@ pub(crate) fn compare(g: &Arc<Grammar>) -> Outcome {
         EngineConfig::cli()
             .with_work_cap(400_000)
             .with_switches(EngineSwitches {
-                deletion_tails,
+                search: SearchSwitches {
+                    deletion_tails,
+                    ..SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone())

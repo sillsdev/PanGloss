@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{EngineConfig, EngineSwitches, SearchSwitches};
 use pg_parse::{
     GenMorpheme, Morpher, ParseOptions, ParseOutcome, ParseRun, RootAuthority, SuppliedRoot,
     SuppliedRootOverlay,
@@ -347,7 +347,10 @@ fn parser(g: &Arc<Grammar>, rows: bool, cap: usize, supplied: Option<&str>) -> M
     let config = EngineConfig::cli()
         .with_work_cap(cap)
         .with_switches(EngineSwitches {
-            compound_rows: rows,
+            search: SearchSwitches {
+                compound_rows: rows,
+                ..SearchSwitches::default()
+            },
             ..Default::default()
         });
     let Some(form) = supplied else {

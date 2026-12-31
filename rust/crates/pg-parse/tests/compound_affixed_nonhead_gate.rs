@@ -1234,7 +1234,10 @@ fn a_depth_three_candidate_that_cannot_finish_does_not_report_capped() {
         let m = pg_parse::engine_config::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                affixed_non_head_filter: filter,
+                cache: pg_parse::engine_config::CacheSwitches {
+                    affixed_non_head_filter: filter,
+                    ..pg_parse::engine_config::CacheSwitches::default()
+                },
                 ..Default::default()
             })
             .build(Arc::clone(&g));

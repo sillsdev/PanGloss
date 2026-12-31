@@ -497,7 +497,7 @@ fn config_hash_under(config: EngineConfig) -> String {
 /// A configuration that sets what no request can (a switch, the capture cap, the final-template override) answers under another `configHash`.
 #[test]
 fn an_engine_override_no_request_can_set_changes_the_config_hash() {
-    use pg_parse::engine_config::EngineSwitches;
+    use pg_parse::engine_config::{CacheSwitches, EngineSwitches, SearchSwitches};
     let base = EngineConfig::cli().with_work_cap(5_000_000);
     let default_hash = config_hash_under(base);
     assert_eq!(
@@ -508,39 +508,66 @@ fn an_engine_override_no_request_can_set_changes_the_config_hash() {
     let production = EngineSwitches::default();
     let variants = [
         off(EngineSwitches {
-            edge_prefilter: false,
+            cache: CacheSwitches {
+                edge_prefilter: false,
+                ..production.cache
+            },
             ..production
         }),
         off(EngineSwitches {
-            edge_index: false,
+            cache: CacheSwitches {
+                edge_index: false,
+                ..production.cache
+            },
             ..production
         }),
         off(EngineSwitches {
-            mpr_pair_gate: false,
+            cache: CacheSwitches {
+                mpr_pair_gate: false,
+                ..production.cache
+            },
             ..production
         }),
         off(EngineSwitches {
-            allo_req_syn_prune: false,
+            cache: CacheSwitches {
+                allo_req_syn_prune: false,
+                ..production.cache
+            },
             ..production
         }),
         off(EngineSwitches {
-            lookup_replay: false,
+            search: SearchSwitches {
+                lookup_replay: false,
+                ..production.search
+            },
             ..production
         }),
         off(EngineSwitches {
-            final_template_pruning: false,
+            search: SearchSwitches {
+                final_template_pruning: false,
+                ..production.search
+            },
             ..production
         }),
         off(EngineSwitches {
-            early_root_check_from: None,
+            search: SearchSwitches {
+                early_root_check_from: None,
+                ..production.search
+            },
             ..production
         }),
         off(EngineSwitches {
-            prune_disagreeing_copies: false,
+            search: SearchSwitches {
+                prune_disagreeing_copies: false,
+                ..production.search
+            },
             ..production
         }),
         off(EngineSwitches {
-            required_slot_lookahead: Some(pg_rules::required_slots::RequiredSlotLookahead::Off),
+            search: SearchSwitches {
+                required_slot_lookahead: Some(pg_rules::required_slots::RequiredSlotLookahead::Off),
+                ..production.search
+            },
             ..production
         }),
         config_hash_under(base.with_capture_cap(None)),

@@ -24,7 +24,10 @@ fn shadow_replay_of_every_conformance_fixture_has_no_violation() {
             let morpher = pg_parse::EngineConfig::cli()
                 .with_work_cap(usize::MAX)
                 .with_switches(pg_parse::engine_config::EngineSwitches {
-                    required_slot_lookahead: Some(RequiredSlotLookahead::Shadow),
+                    search: pg_parse::engine_config::SearchSwitches {
+                        required_slot_lookahead: Some(RequiredSlotLookahead::Shadow),
+                        ..pg_parse::engine_config::SearchSwitches::default()
+                    },
                     ..Default::default()
                 })
                 .build(grammar.clone());

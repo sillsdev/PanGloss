@@ -774,7 +774,10 @@ fn reduplication_rules() {
         let m1 = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: prune,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: prune,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g1.clone());
@@ -800,7 +803,10 @@ fn reduplication_rules() {
         let m2 = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: prune,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: prune,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g2.clone());
@@ -1263,7 +1269,10 @@ fn modify_from_input_rules() {
         let m = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: prune,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: prune,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());

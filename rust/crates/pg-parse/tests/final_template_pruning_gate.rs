@@ -87,7 +87,10 @@ fn a_final_template_after_an_ordinary_rule_is_pruned_by_default_and_no_parse_cha
     let off = run(&pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            final_template_pruning: false,
+            search: pg_parse::engine_config::SearchSwitches {
+                final_template_pruning: false,
+                ..pg_parse::engine_config::SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone()));
@@ -120,7 +123,10 @@ fn a_partial_lexical_entry_alone_keeps_pruning_on() {
     let off = run(&pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            final_template_pruning: false,
+            search: pg_parse::engine_config::SearchSwitches {
+                final_template_pruning: false,
+                ..pg_parse::engine_config::SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone()));
@@ -187,7 +193,10 @@ fn a_lower_stratum_state_prunes_the_upper_strata_template_and_no_parse_changes()
         let unpruned = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                final_template_pruning: false,
+                search: pg_parse::engine_config::SearchSwitches {
+                    final_template_pruning: false,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());
@@ -348,7 +357,10 @@ fn parse_words(g: &std::sync::Arc<Grammar>, pruning: bool, words: &[&str]) -> Ru
     let morpher = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            final_template_pruning: pruning,
+            search: pg_parse::engine_config::SearchSwitches {
+                final_template_pruning: pruning,
+                ..pg_parse::engine_config::SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());

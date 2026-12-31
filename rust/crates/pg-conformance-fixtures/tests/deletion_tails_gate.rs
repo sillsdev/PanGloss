@@ -2,7 +2,7 @@
 #![allow(clippy::print_stderr)]
 
 use pg_conformance_fixtures::discover;
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{EngineConfig, EngineSwitches, SearchSwitches};
 
 #[test]
 fn undoing_deletions_in_fewer_places_keeps_every_fixture_reading() {
@@ -28,7 +28,10 @@ fn undoing_deletions_in_fewer_places_keeps_every_fixture_reading() {
                 EngineConfig::cli()
                     .with_work_cap(usize::MAX)
                     .with_switches(EngineSwitches {
-                        deletion_tails,
+                        search: SearchSwitches {
+                            deletion_tails,
+                            ..SearchSwitches::default()
+                        },
                         ..Default::default()
                     })
                     .build(grammar.clone())

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pg_featstruct::FeatureStruct;
 use pg_grammar_model::model::{MprSet, StratumId};
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{CacheSwitches, EngineConfig, EngineSwitches, SearchSwitches};
 use pg_parse::{
     AnalysisProvenance, Morpher, ParseOptions, ParseOutcome, ParseRun, RootAuthority, SuppliedRoot,
     SuppliedRootOverlay,
@@ -32,9 +32,14 @@ fn parse_with_switches(
     affixed_non_head_filter: bool,
 ) -> ParseOutcome {
     let config = EngineConfig::cli().with_switches(EngineSwitches {
-        compound_rows,
-        affixed_non_head_filter,
-        ..Default::default()
+        cache: CacheSwitches {
+            affixed_non_head_filter,
+            ..CacheSwitches::default()
+        },
+        search: SearchSwitches {
+            compound_rows,
+            ..SearchSwitches::default()
+        },
     });
     config.build(Arc::clone(g)).parse_word(word)
 }
@@ -474,14 +479,20 @@ fn compound_rows_and_recursive_compounding_agree_across_strata() {
     let opts = ParseOptions::default();
     let with_rows = EngineConfig::cli()
         .with_switches(EngineSwitches {
-            compound_rows: true,
+            search: SearchSwitches {
+                compound_rows: true,
+                ..SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(Arc::clone(&g))
         .parse_word_opts("fotiba", &opts);
     let without_rows = EngineConfig::cli()
         .with_switches(EngineSwitches {
-            compound_rows: false,
+            search: SearchSwitches {
+                compound_rows: false,
+                ..SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(Arc::clone(&g))

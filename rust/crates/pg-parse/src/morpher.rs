@@ -79,13 +79,13 @@ pub struct Morpher {
     max_stem_count: u32,
     /// C# `Morpher.PruneDisagreeingCopies`; on by default, as in C#.
     prune_disagreeing_copies: bool,
-    /// `EngineSwitches::compound_head_gate`.
+    /// `SearchSwitches::compound_head_gate`.
     head_gate_enabled: bool,
-    /// `EngineSwitches::required_root_gate`.
+    /// `SearchSwitches::required_root_gate`.
     required_root_gate_enabled: bool,
-    /// `EngineSwitches::compound_rows`.
+    /// `SearchSwitches::compound_rows`.
     compound_rows: bool,
-    /// The switch `EngineSwitches::deletion_tails`; see [`deletion_tails_hold`](Self::deletion_tails_hold).
+    /// The switch `SearchSwitches::deletion_tails`; see [`deletion_tails_hold`](Self::deletion_tails_hold).
     deletion_tails: bool,
     /// No root of the overlay breaks what the rule cache took from the grammar about where a deleted segment can stand.
     overlay_keeps_tails: bool,
@@ -229,13 +229,14 @@ impl Morpher {
         &self,
         switches: &crate::engine_config::EngineSwitches,
     ) -> bool {
-        self.cache.edge_prefilter_enabled() == switches.edge_prefilter
-            && self.cache.edge_index_enabled() == switches.edge_index
-            && self.cache.mpr_pair_gate_enabled() == switches.mpr_pair_gate
-            && self.cache.allo_req_syn_prune_enabled() == switches.allo_req_syn_prune
-            && self.cache.affixed_non_head_filter_enabled() == switches.affixed_non_head_filter
-            && self.cache.rule_reachability_enabled() == switches.rule_reachability
-            && self.cache.site_filter() == switches.site_filter
+        let cache = &switches.cache;
+        self.cache.edge_prefilter_enabled() == cache.edge_prefilter
+            && self.cache.edge_index_enabled() == cache.edge_index
+            && self.cache.mpr_pair_gate_enabled() == cache.mpr_pair_gate
+            && self.cache.allo_req_syn_prune_enabled() == cache.allo_req_syn_prune
+            && self.cache.affixed_non_head_filter_enabled() == cache.affixed_non_head_filter
+            && self.cache.rule_reachability_enabled() == cache.rule_reachability
+            && self.cache.site_filter() == cache.site_filter
     }
 
     pub(crate) fn rule_cache(&self) -> &RuleCache {

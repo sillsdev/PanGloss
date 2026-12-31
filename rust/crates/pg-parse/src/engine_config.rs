@@ -13,14 +13,9 @@ use pg_rules::rewrite::site_filter::SiteFilterMode;
 
 use crate::morpher::{Morpher, DEFAULT_WORD_MEM_CAP_BYTES, EARLY_ROOT_CHECK_WORDS};
 
-/// The experiment switches: each turns one optimisation or one C# toggle off (or, for the lookahead, to another mode)
-/// so a gate test can prove a finished search has the same analyses either way, but the filter's work is counted, so a word near the work cap can differ. `Default` is production.
-///
-/// These are for gate tests and measurements. No host request carries them: `serve`, the C ABI and WebAssembly take
-/// their configuration from a named [`EngineConfig`] constructor, which holds the defaults. A configuration that
-/// differs from the defaults changes `configHash`.
+/// Flags baked into the compiled rule cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EngineSwitches {
+pub struct CacheSwitches {
     /// The analysis edge-segment prefilter; it never changes an analysis, only matcher work.
     pub edge_prefilter: bool,
     /// The rule-level edge index and the refusal of an affix at dispatch, independent of the allomorph prefilter.
@@ -31,14 +26,42 @@ pub struct EngineSwitches {
     pub allo_req_syn_prune: bool,
     /// The lexicon filter of the bounded pass for an affixed compound non-head; it never changes an analysis, only which rules the pass unapplies.
     pub affixed_non_head_filter: bool,
+    /// Per-word dead-rule reachability filter over required segments and compounding/affix syntactic and MPR reachability; it never changes an analysis, only work.
+    pub rule_reachability: bool,
+    /// The skip of a rewrite rule with no site on a shape; its own work is counted, so a word near the work cap can stop or finish differently.
+    pub site_filter: SiteFilterMode,
+}
+
+impl CacheSwitches {
+    /// Production: every cache-level optimisation on.
+    pub const fn production() -> Self {
+        Self {
+            edge_prefilter: true,
+            edge_index: true,
+            mpr_pair_gate: true,
+            allo_req_syn_prune: true,
+            affixed_non_head_filter: true,
+            rule_reachability: true,
+            site_filter: SiteFilterMode::On,
+        }
+    }
+}
+
+impl Default for CacheSwitches {
+    fn default() -> Self {
+        Self::production()
+    }
+}
+
+/// Flags applied directly to search behaviour on the parser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSwitches {
     /// Reuse of a compounding rule's splits of an equal shape within one word; it never changes an analysis, only work.
     pub compound_rows: bool,
     /// Dropping of a compounding split whose head no root can start; it never changes an analysis, only work. A trace, a recorder that asks for every split, supplied or guessed roots and the census see every split regardless.
     pub compound_head_gate: bool,
     /// Refusal of a null affix whose required features no root in the word can give; it never changes an analysis, only work. A trace, a recorder that asks for every split, partials, guessed roots and the census unapply every affix regardless.
     pub required_root_gate: bool,
-    /// Per-word dead-rule reachability filter over required segments and compounding/affix syntactic and MPR reachability; it never changes an analysis, only work.
-    pub rule_reachability: bool,
     /// The lookup-time stem-name and MPR replay; it never changes an analysis.
     pub lookup_replay: bool,
     /// The grammar-derived final-template pruning of analysis, including the partial-aware refusal in a stratum with a partial rule that no word can reach; `always_enforce_final_templates` still forces the plain form.
@@ -51,30 +74,51 @@ pub struct EngineSwitches {
     pub deletion_tails: bool,
     /// C# `Morpher.RequiredSlotLookahead`; `None` keeps the parser's own (`On`, or what `HC_RSL=off|shadow|on` names).
     pub required_slot_lookahead: Option<RequiredSlotLookahead>,
-    /// The skip of a rewrite rule with no site on a shape; its own work is counted, so a word near the work cap can stop or finish differently.
-    pub site_filter: SiteFilterMode,
 }
 
-impl EngineSwitches {
-    /// Production: every optimisation on.
+impl SearchSwitches {
+    /// Production: every search-level optimisation on.
     pub const fn production() -> Self {
         Self {
-            edge_prefilter: true,
-            edge_index: true,
-            mpr_pair_gate: true,
-            allo_req_syn_prune: true,
-            affixed_non_head_filter: true,
             compound_rows: true,
             compound_head_gate: true,
             required_root_gate: true,
-            rule_reachability: true,
             lookup_replay: true,
             final_template_pruning: true,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
             prune_disagreeing_copies: true,
             deletion_tails: true,
             required_slot_lookahead: None,
-            site_filter: SiteFilterMode::On,
+        }
+    }
+}
+
+impl Default for SearchSwitches {
+    fn default() -> Self {
+        Self::production()
+    }
+}
+
+/// The experiment switches: each turns one optimisation or one C# toggle off (or, for the lookahead, to another mode)
+/// so a gate test can prove a finished search has the same analyses either way, but the filter's work is counted, so a word near the work cap can differ. `Default` is production.
+///
+/// These are for gate tests and measurements. No host request carries them: `serve`, the C ABI and WebAssembly take
+/// their configuration from a named [`EngineConfig`] constructor, which holds the defaults. A configuration that
+/// differs from the defaults changes `configHash`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineSwitches {
+    /// Flags baked into the compiled rule cache.
+    pub cache: CacheSwitches,
+    /// Flags applied directly to search behaviour on the parser.
+    pub search: SearchSwitches,
+}
+
+impl EngineSwitches {
+    /// Production: every optimisation on.
+    pub const fn production() -> Self {
+        Self {
+            cache: CacheSwitches::production(),
+            search: SearchSwitches::production(),
         }
     }
 
@@ -321,7 +365,10 @@ mod tests {
             assert_eq!(config.identity_overrides(), None);
         }
         let off = EngineConfig::cli().with_switches(EngineSwitches {
-            lookup_replay: false,
+            search: SearchSwitches {
+                lookup_replay: false,
+                ..SearchSwitches::default()
+            },
             ..EngineSwitches::default()
         });
         assert!(off.identity_overrides().is_some());
