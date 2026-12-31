@@ -98,6 +98,21 @@ fn pos(g: &Grammar, fs: FsId) -> Option<u64> {
     }
 }
 
+/// Input PoS bits from which applying rule `r` can yield a PoS meeting `goal`.
+fn can_reach(g: &Grammar, r: MRuleId, goal: u64) -> u64 {
+    let (required, out) = match &g.mrules[r.0 as usize] {
+        MorphRuleDef::AffixProcess(d) => (pos(g, d.required_syn_fs), pos(g, d.out_syn_fs)),
+        MorphRuleDef::Realizational(d) => (pos(g, d.required_syn_fs), None),
+        MorphRuleDef::Compounding(d) => (pos(g, d.head_required_syn_fs), pos(g, d.out_syn_fs)),
+    };
+    let req = required.unwrap_or(ANY);
+    match out {
+        Some(o) if o & goal != 0 => req,
+        Some(_) => 0,
+        None => req & goal,
+    }
+}
+
 /// The parts of speech left when rule `r` applies to a word with `word`; `None` when it cannot.
 fn after(g: &Grammar, r: MRuleId, word: u64) -> Option<u64> {
     let (required, out) = match &g.mrules[r.0 as usize] {
@@ -152,7 +167,21 @@ pub(super) fn non_head_exits(g: &Grammar, order: &SuffixOrder) -> Vec<NonHeadExi
                     allowed.insert(i);
                 }
             }
-            let target = pos(g, c.non_head_required_syn_fs).unwrap_or(ANY);
+            // Expand target backward over allowed non-suffixing rules (prefix or null) that can supply the compound's PoS after the outermost suffix.
+            let mut goal = pos(g, c.non_head_required_syn_fs).unwrap_or(ANY);
+            loop {
+                let mut next = goal;
+                for i in allowed.iter() {
+                    let u = &order.uses[i];
+                    if u.bare {
+                        next |= can_reach(g, u.rule, goal);
+                    }
+                }
+                if next == goal {
+                    break;
+                }
+                goal = next;
+            }
             let mut outermost = Bits::of(order.uses.len());
             for i in allowed.iter() {
                 let u = &order.uses[i];
@@ -160,7 +189,7 @@ pub(super) fn non_head_exits(g: &Grammar, order: &SuffixOrder) -> Vec<NonHeadExi
                     continue;
                 }
                 // Pass ANY because template_admits checks unifiability and forwards the word's PoS unchanged.
-                if after(g, u.rule, ANY).is_some_and(|p| p & target != 0) {
+                if after(g, u.rule, ANY).is_some_and(|p| p & goal != 0) {
                     outermost.insert(i);
                 }
             }

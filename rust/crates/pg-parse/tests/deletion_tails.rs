@@ -2119,3 +2119,59 @@ fn nonhead_circumfix_null_between_both_flags_nested_pos_coexist_and_strata() {
     ws5.extend(["kita".into(), "kakta".into(), "ik".into()]);
     compare_multiset("multi-stratum isolation", &on5, &off5, &ws5);
 }
+
+#[test]
+fn nonhead_prefix_or_null_supplying_compound_pos_keeps_outermost_suffix() {
+    // 1. deriveBeforeCompounding: suffix -x (n>n) + prefix t- (n>v) before v+v compound -> tkiti.
+    let md = affix_xml("md", "-x n>n", "md");
+    let mp = affix_xml("mp", "t- n>v", "mp");
+    let c = compound_with_flags("c", true, "v", "v", "v", false, true);
+    let strata = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"md mp c\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{md}{mp}{c}</MorphologicalRuleDefinitions><AffixTemplates/><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g = custom_grammar(
+        &["ka:n", "ti:v"],
+        &["a > i / _ x", "x > "],
+        &strata,
+        &["n", "v"],
+    );
+    let (on, off) = both(&g);
+    let mut ws = words("ktai", LONGEST);
+    ws.push("tkiti".into());
+    compare_multiset("derive prefix pos", &on, &off, &ws);
+    assert_has_morphemes(&on, "tkiti", &["eka", "md", "mp", "eti"]);
+
+    // 2. deriveBeforeCompounding: suffix -x (n>n) + null affix (n>v) before v+v compound -> kiti.
+    let mn = affix_xml("mn", "- n>v", "mn");
+    let strata_null = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"md mn c\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{md}{mn}{c}</MorphologicalRuleDefinitions><AffixTemplates/><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g_null = custom_grammar(
+        &["ka:n", "ti:v"],
+        &["a > i / _ x", "x > "],
+        &strata_null,
+        &["n", "v"],
+    );
+    let (on_null, off_null) = both(&g_null);
+    let mut ws_null = words("ktai", LONGEST);
+    ws_null.push("kiti".into());
+    compare_multiset("derive null pos", &on_null, &off_null, &ws_null);
+    assert_has_morphemes(&on_null, "kiti", &["eka", "md", "mn", "eti"]);
+
+    // 3. inflectBeforeCompounding: non-final slot 0 -x (n>n) + slot 1 t- (n>v) before v+v compound -> tkiti.
+    let mnf = affix_xml("mnf", "-x n>n", "mnf");
+    let mpf = affix_xml("mpf", "t- n>v", "mpf");
+    let ci = compound_with_flags("ci", true, "v", "v", "v", true, false);
+    let strata_infl = format!(
+        "<Stratum characterDefinitionTable=\"t\" morphologicalRuleOrder=\"unordered\" morphologicalRules=\"ci\" phonologicalRules=\"p0 p1\"><Name>S0</Name><MorphologicalRuleDefinitions>{mnf}{mpf}{ci}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"v\" final=\"true\"><Name>TFV</Name></AffixTemplate><AffixTemplate requiredPartsOfSpeech=\"n\" final=\"false\"><Name>TNF</Name><Slot morphologicalRules=\"mnf\" optional=\"true\"><Name>0</Name></Slot><Slot morphologicalRules=\"mpf\" optional=\"true\"><Name>1</Name></Slot></AffixTemplate></AffixTemplates><LexicalEntries>{{ROOTS}}</LexicalEntries></Stratum>"
+    );
+    let g_infl = custom_grammar(
+        &["ka:n", "ti:v"],
+        &["a > i / _ x", "x > "],
+        &strata_infl,
+        &["n", "v"],
+    );
+    let (on_infl, off_infl) = both(&g_infl);
+    compare_multiset("inflect prefix pos", &on_infl, &off_infl, &ws);
+    assert_has_morphemes(&on_infl, "tkiti", &["eka", "mnf", "mpf", "eti"]);
+}
