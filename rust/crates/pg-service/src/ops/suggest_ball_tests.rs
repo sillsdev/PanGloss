@@ -1596,34 +1596,34 @@ fn edit2_ball_limit_is_quarter_remaining_and_max_when_unbounded() {
     let bounds = crate::bounds::Bounds::unbounded(&cancel);
     let scorer = crate::ranking::WeightedLinearScorer::default_static();
     let signals = crate::ranking::SignalStore::empty();
-    let screening = Screening {
+    let screening = super::Screening {
         stage: None,
         state: ScreenState::Used,
         ball: true,
-        scorer: &scorer,
+        scorer,
         signals: &signals,
     };
-    let bounded = Search::new(
+    let bounded = super::Search::new(
         &session,
         0,
         &bounds,
         screening,
         web_time::Instant::now(),
-        Duration::from_millis(1_000),
+        web_time::Duration::from_millis(1_000),
         5,
     );
     let e2 = bounded.edit2_ball_limit();
-    assert!(e2 <= Duration::from_millis(250), "{e2:?}");
-    assert!(e2 > Duration::from_millis(100), "{e2:?}");
+    assert!(e2 <= web_time::Duration::from_millis(250), "{e2:?}");
+    assert!(e2 > web_time::Duration::from_millis(100), "{e2:?}");
 
-    let unbounded = Search::new(
+    let unbounded = super::Search::new(
         &session,
         0,
         &bounds,
         screening,
         web_time::Instant::now(),
-        Duration::MAX,
+        web_time::Duration::MAX,
         5,
     );
-    assert_eq!(unbounded.edit2_ball_limit(), Duration::MAX);
+    assert_eq!(unbounded.edit2_ball_limit(), web_time::Duration::MAX);
 }

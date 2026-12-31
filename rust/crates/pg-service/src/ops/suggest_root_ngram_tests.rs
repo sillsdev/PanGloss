@@ -1080,7 +1080,7 @@ fn deferred_root_ngram_suppresses_cap_when_tier2_completes_and_dedups_seen() {
                 stage: None,
                 state: ScreenState::Used,
                 ball: true,
-                scorer: &scorer,
+                scorer,
                 signals: &signals,
             },
             web_time::Instant::now(),

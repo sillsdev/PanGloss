@@ -18,14 +18,16 @@ use super::{suggest_dictionary, suggest_words};
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind};
 use crate::cost_table::{self, CostTable};
-use crate::envelope::{ErrorBody, ErrorCode};
-use crate::morpheme_stats::LiveShape;
+use crate::envelope::ErrorBody;
+#[cfg(test)]
+use crate::envelope::ErrorCode;
+use crate::morpheme_stats::{LiveShape, Training};
 use crate::ranking::{
     self, CandidateOrigin, CandidateScorer, SignalStore, SuggestFeatures, SuggestScore,
     SuggestSearchPolicy, SurfaceWordCounts,
 };
 use crate::session::Session;
-use crate::suggest_weights::Weights;
+use crate::suggest_weights::{SuggestWeights, Weights};
 use crate::verdict::{
     casing_locale, judge_marked_with_case_eval, judge_with_case_eval_bounded, Status,
 };
@@ -325,7 +327,7 @@ impl<'a> Search<'a> {
             return;
         }
         let budget = limit.min(self.remaining());
-        let Some(outcome) = super::suggest_screen::ball_filter_for_words(
+        let Some((outcome, detail)) = super::suggest_screen::ball_filter_with_detail_for_words(
             self.session,
             self.slot_idx,
             word,
@@ -343,6 +345,11 @@ impl<'a> Search<'a> {
                     self.ball_limited = true;
                 }
                 self.note(why.limit_code().to_string());
+                if matches!(why, Undecided::Capped) {
+                    if let Some(detail) = detail {
+                        self.note(detail.limit_code().to_string());
+                    }
+                }
             }
             Ball::Stopped => {
                 if self.bounds.is_cancelled() {
@@ -352,6 +359,9 @@ impl<'a> Search<'a> {
                 } else {
                     self.ball_limited = true;
                     self.note("ball_stopped".to_string());
+                    if let Some(detail) = detail {
+                        self.note(detail.limit_code().to_string());
+                    }
                 }
             }
         }

@@ -287,3 +287,104 @@ fn the_ball_keeps_a_word_one_unit_that_carries_its_own_mark_away() {
         );
     }
 }
+
+#[test]
+fn ball_filter_with_detail_reports_phase_codes() {
+    use super::ball::{BallCapKind, BallDetail, BallPhaseCode};
+
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::Build,
+            cap: Some(BallCapKind::Bytes),
+        }
+        .limit_code(),
+        "ball_capped_build_bytes"
+    );
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::Build,
+            cap: None,
+        }
+        .limit_code(),
+        "ball_stopped_build"
+    );
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::Load,
+            cap: Some(BallCapKind::Steps),
+        }
+        .limit_code(),
+        "ball_capped_load_steps"
+    );
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::Backward,
+            cap: Some(BallCapKind::States),
+        }
+        .limit_code(),
+        "ball_capped_backward_states"
+    );
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::BackwardDet,
+            cap: Some(BallCapKind::Bytes),
+        }
+        .limit_code(),
+        "ball_capped_backward_det_bytes"
+    );
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::Forward,
+            cap: Some(BallCapKind::Steps),
+        }
+        .limit_code(),
+        "ball_capped_forward_steps"
+    );
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::ForwardDet,
+            cap: None,
+        }
+        .limit_code(),
+        "ball_stopped_forward_det"
+    );
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::Strings,
+            cap: Some(BallCapKind::Survivors),
+        }
+        .limit_code(),
+        "ball_capped_strings"
+    );
+    assert_eq!(
+        BallDetail {
+            phase: BallPhaseCode::Strings,
+            cap: None,
+        }
+        .limit_code(),
+        "ball_stopped_strings"
+    );
+
+    let g = Arc::new(grammar());
+    let alphabet = alphabet_of(&g);
+    let caps = ScreenCaps {
+        max_steps: 5,
+        ..ScreenCaps::default()
+    };
+    let capped = ScreenSession::build_capped(g, caps, QueryCaps::default());
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let (ball, detail) =
+        capped.ball_filter_with_detail("kat", 2, &alphabet, &bounds, Duration::from_secs(60));
+    assert!(matches!(ball, Ball::Undecided(Undecided::Capped)));
+    let detail = detail.expect("capped ball must report detail");
+    assert!(
+        detail.limit_code().starts_with("ball_capped_"),
+        "{detail:?}"
+    );
+
+    let (off_ball, off_detail) =
+        capped.ball_filter_with_detail("q", 1, &alphabet, &bounds, Duration::from_secs(60));
+    assert!(matches!(off_ball, Ball::Undecided(Undecided::OffAlphabet)));
+    assert_eq!(off_detail, None);
+}

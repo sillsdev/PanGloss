@@ -24,6 +24,16 @@ const BALL_STEP_FACTOR: u64 = 8;
 /// Nodes the forward product visits between two polls of the stop test.
 const POLL_NODES: usize = 256;
 
+/// Phase of a ball screen run where a cap or stop occurred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BallPhase {
+    Load,
+    Backward,
+    BackwardDet,
+    Forward,
+    ForwardDet,
+}
+
 /// What a ball screen found.
 pub enum BallOutcome {
     /// `ball ∩ range`, possibly empty; empty is a proven `no` for every candidate.
@@ -49,35 +59,48 @@ impl From<ScreenReason> for Halt {
 impl Screen {
     /// The candidates of `ball` the layers write; a cap gives `Undecided` for the whole ball, `stop(steps)` ends it, nothing is kept.
     pub fn screen_ball(&mut self, ball: &Ball, stop: &mut dyn FnMut(u64) -> bool) -> BallOutcome {
+        self.screen_ball_with_phase(ball, stop).0
+    }
+
+    /// Runs `screen_ball` and also returns the active phase when a cap or stop ends the run early.
+    pub fn screen_ball_with_phase(
+        &mut self,
+        ball: &Ball,
+        stop: &mut dyn FnMut(u64) -> bool,
+    ) -> (BallOutcome, Option<BallPhase>) {
         if let Some(r) = self.refusal {
             self.stats.undecided += 1;
-            return BallOutcome::Undecided(r);
+            return (BallOutcome::Undecided(r), None);
         }
         if !self.top_mode.is_base() {
             self.stats.undecided += 1;
-            return BallOutcome::Undecided(ScreenReason::SuppliedRoots);
+            return (BallOutcome::Undecided(ScreenReason::SuppliedRoots), None);
         }
         if ball
             .max_token()
             .is_some_and(|t| t as usize >= self.universe)
         {
             self.stats.undecided += 1;
-            return BallOutcome::Undecided(ScreenReason::TokenOutsideAlphabet);
+            return (
+                BallOutcome::Undecided(ScreenReason::TokenOutsideAlphabet),
+                None,
+            );
         }
         let mut steps = 0u64;
+        let mut phase = None;
         let word_steps = self.caps.max_steps;
         self.caps.max_steps = word_steps.saturating_mul(BALL_STEP_FACTOR);
-        let out = self.ball_run(ball, &mut steps, stop);
+        let out = self.ball_run(ball, &mut steps, &mut phase, stop);
         self.scratch.trim_excess(self.caps.max_bytes);
         self.caps.max_steps = word_steps;
         self.stats.steps += steps;
         match out {
-            Ok(survivors) => BallOutcome::Survivors(survivors),
+            Ok(survivors) => (BallOutcome::Survivors(survivors), None),
             Err(Halt::Reason(r)) => {
                 self.stats.undecided += 1;
-                BallOutcome::Undecided(r)
+                (BallOutcome::Undecided(r), phase)
             }
-            Err(Halt::Stopped) => BallOutcome::Stopped,
+            Err(Halt::Stopped) => (BallOutcome::Stopped, phase),
         }
     }
 
@@ -85,6 +108,7 @@ impl Screen {
         &mut self,
         ball: &Ball,
         steps: &mut u64,
+        phase: &mut Option<BallPhase>,
         stop: &mut dyn FnMut(u64) -> bool,
     ) -> Result<Ball, Halt> {
         let empty = || Ball {
@@ -95,6 +119,7 @@ impl Screen {
             return Ok(empty());
         }
         self.scratch.labels.begin_word(self.universe as u32, None);
+        *phase = Some(BallPhase::Load);
         let ball = self.load_ball(ball, steps, stop)?;
         if ball.is_empty() {
             return Ok(empty());
@@ -117,6 +142,7 @@ impl Screen {
                 &mut kept,
                 &mut kept_bytes,
                 steps,
+                phase,
                 stop,
             )?;
             k -= b.unit.len() * b.reps;
@@ -131,6 +157,7 @@ impl Screen {
         }
         let mut f = universal(&mut self.scratch.labels, self.universe as u32);
         for j in 0..layers {
+            *phase = Some(BallPhase::Forward);
             if stop(*steps) {
                 return Err(Halt::Stopped);
             }
@@ -139,6 +166,7 @@ impl Screen {
                 .expect("every tape above layer 0 has a backward language");
             f = self.image(self.ids[j], &f, above, kept_bytes, steps, stop)?;
             if f.states() > DETERMINISE_MIN_STATES {
+                *phase = Some(BallPhase::ForwardDet);
                 f = self
                     .determinise(Rc::new(f), kept_bytes, steps, stop)?
                     .as_ref()
@@ -225,6 +253,7 @@ impl Screen {
         kept: &mut [Option<Rc<TokenNfa>>],
         kept_bytes: &mut u64,
         steps: &mut u64,
+        phase: &mut Option<BallPhase>,
         stop: &mut dyn FnMut(u64) -> bool,
     ) -> Result<Rc<TokenNfa>, Halt> {
         let u = unit.len();
@@ -239,13 +268,16 @@ impl Screen {
             let mut cur = Rc::clone(&seen[t - 1]);
             let mut inter = Vec::with_capacity(u);
             for (m, &id) in unit.iter().enumerate() {
+                *phase = Some(BallPhase::Backward);
                 if stop(*steps) {
                     return Err(Halt::Stopped);
                 }
                 let mut next = Rc::new(self.step_stoppable(id, &cur, steps, Some(stop))?);
                 if next.states() > DETERMINISE_MIN_STATES {
+                    *phase = Some(BallPhase::BackwardDet);
                     next = self.determinise(next, *kept_bytes, steps, stop)?;
                 }
+                *phase = Some(BallPhase::Backward);
                 kept[layer_at(t - 1, m)] = Some(Rc::clone(&next));
                 *kept_bytes += next.bytes();
                 if self.stats.table_bytes + *kept_bytes > self.caps.max_bytes {

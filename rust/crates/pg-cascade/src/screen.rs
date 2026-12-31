@@ -86,8 +86,8 @@ use super::layer::{
 mod ball;
 mod ball_run;
 pub use ball::{build as ball_build, Ball, StringsStop};
-pub use ball_run::BallOutcome;
 use ball_run::Halt;
+pub use ball_run::{BallOutcome, BallPhase};
 
 #[cfg(test)]
 mod ball_tests;

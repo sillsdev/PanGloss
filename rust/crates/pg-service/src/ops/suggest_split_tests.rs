@@ -275,14 +275,14 @@ fn compound_separators_emit_casing_preserving_splits_and_internal_replacement() 
     assert!(upper_words.contains(&"KAT-KOM"), "{upper:?}");
     assert!(upper_words.contains(&"KAT'KOM"), "{upper:?}");
 
-    // maxCost excludes only the hyphen insertion while keeping space.
-    let table_ins = json!({
+    // maxCost excludes only the omitted-hyphen edit (`del["-"]`) while keeping space.
+    let table_del = json!({
         "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
         "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
-        "ins": {"-": 2.0}
+        "del": {"-": 2.0}
     });
     let filtered_req: crate::ops::suggest::SuggestRequest = serde_json::from_value(
-        json!({"word": "katkom", "maxEdits": 1, "costTable": table_ins, "maxCost": 1.2}),
+        json!({"word": "katkom", "maxEdits": 1, "costTable": table_del, "maxCost": 1.2}),
     )
     .unwrap();
     let filtered = crate::ops::suggest::run(&s, &filtered_req, &bounds).unwrap();

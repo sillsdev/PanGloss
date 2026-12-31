@@ -32,9 +32,10 @@ impl<'a> Search<'a> {
             if !self.run_structured_d2(word, alphabet, seen, None, true) {
                 return;
             }
-            let locale = super::casing_locale(self.bounds.text_policy(), self.language.as_deref());
+            let locale = super::casing_locale(self.bounds.text_policy(), self.language.as_deref())
+                .map(str::to_string);
             let rn = self.maybe_run_root_ngram_deferred(
-                (word, locale, seen),
+                (word, locale.as_deref(), seen),
                 self.requested_max_edits,
                 None,
                 true,
@@ -145,7 +146,7 @@ impl<'a> Search<'a> {
     }
 
     /// Lower-bound score for each unverified tail of prior-sorted edit-2 survivors, tightened only by `max_prior_bonus`.
-    fn ball_edit2_remaining_floors(
+    pub(super) fn ball_edit2_remaining_floors(
         &self,
         survivors: &[(bool, f64, &str)],
         saw_non_finite_hint: bool,

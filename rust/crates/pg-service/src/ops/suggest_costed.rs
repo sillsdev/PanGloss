@@ -460,9 +460,10 @@ impl Search<'_> {
             if !self.run_structured_d2(word, alphabet, &mut seen_d2, Some(costing), true) {
                 return Some(seen_d2);
             }
-            let locale = super::casing_locale(self.bounds.text_policy(), self.language.as_deref());
+            let locale = super::casing_locale(self.bounds.text_policy(), self.language.as_deref())
+                .map(str::to_string);
             let rn = self.maybe_run_root_ngram_deferred(
-                (word, locale, &mut seen_d2),
+                (word, locale.as_deref(), &mut seen_d2),
                 self.requested_max_edits,
                 Some(costing),
                 true,
@@ -582,9 +583,10 @@ impl Search<'_> {
             let mut exhausted = false;
             if run_after_d2 && (has_next || tier2.capped || tier2.stopped || tier2.work_stopped) {
                 let locale =
-                    super::casing_locale(self.bounds.text_policy(), self.language.as_deref());
+                    super::casing_locale(self.bounds.text_policy(), self.language.as_deref())
+                        .map(str::to_string);
                 rn = self.maybe_run_root_ngram_deferred(
-                    (word, locale, seen_d2),
+                    (word, locale.as_deref(), seen_d2),
                     self.requested_max_edits,
                     Some(costing),
                     has_next,
