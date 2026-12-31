@@ -1,6 +1,6 @@
+use super::deletion::{Ends, Pass, StarSets};
 use super::env::{env_input, left_env_ok, right_env_ok, EnvFst};
 use super::mut_shape::{full_mask, generated_full, MutNode, MutShape};
-use super::star_set::{Ends, Pass, StarSets};
 use crate::bridge::{AgreementNode, VarOccur};
 use pg_fst::{FstResult, Segment, ENTIRE_MATCH};
 use pg_grammar_model::featsys::FlatIndex;

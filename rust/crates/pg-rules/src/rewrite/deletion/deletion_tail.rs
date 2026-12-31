@@ -2,11 +2,11 @@
 use super::deletion_condition::unproved_rules;
 use super::deletion_shapes::unsound_rules;
 use super::deletion_star::preimages;
-use super::mut_shape::{node_full_lanes, segment_class_members, MutNode};
-use super::prule_cache::SubruleCache;
 use super::suffix_order::{non_head_exits, Bits, NonHeadExit, SuffixOrder};
 use crate::cache::{owning_table_for_prule, PruleCacheEntry};
 use crate::grammar_facts::GrammarFacts;
+use crate::rewrite::mut_shape::{node_full_lanes, segment_class_members, MutNode};
+use crate::rewrite::prule_cache::SubruleCache;
 use pg_grammar_model::chardef::{CharDefId, CharDefKind, CharDefTable};
 use pg_grammar_model::model::{
     AffixAllomorphDef, CompoundingSubruleDef, Grammar, MRuleId, MorphRuleDef, OutputAction,
@@ -1093,7 +1093,7 @@ impl DeletionTail {
     }
 
     /// Per gap `i` (before node `i`), the spellings that can have stood there given everything to its right.
-    pub(super) fn fits(&self, table: &CharDefTable, nodes: &[MutNode]) -> Vec<CdBits> {
+    pub(in crate::rewrite) fn fits(&self, table: &CharDefTable, nodes: &[MutNode]) -> Vec<CdBits> {
         let live: Vec<(usize, &MutNode, CdBits)> = nodes
             .iter()
             .enumerate()

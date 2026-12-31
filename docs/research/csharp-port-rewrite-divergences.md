@@ -67,7 +67,7 @@ entirely — independent of char_def staleness. Two bugs, found by direct instru
    environment holds only at position 0 can never fire during synthesis. C#'s
    `SynthesisRewriteRuleSpec`'s pattern walk starts before the first segment annotation, so
    position 0 is an ordinary application site there. Fixed by adding the site-0 gap (splice after
-   `ms.nodes[0]`, the left anchor), the synthesis twin of `ana_narrow_deletion`'s already-landed
+   `ms.nodes[0]`, the left anchor), the synthesis twin of `unapply_deletion`'s already-landed
    fix. Unit gate: `pg-rules/tests/rewrite_gate.rs::epenthesis_synthesis_word_initial_site`.
 2. **Analysis-side direction inversion for multi-node targets.** This rule's RHS is 2 nodes, and
    `compile_lane_fst` compiled multi-node analysis targets in document order for a `RightToLeft`
@@ -193,7 +193,7 @@ default `Morpher`, so the gold expectations come from a single analysis pass. Wi
 `NarrowAnalysisRewriteRuleSpec.Unapply` re-inserts each deleted segment as an **optional** node.
 The "power set of reinsertion subsets" is realized downstream at root lookup: the FST traversal
 may consume or skip each optional annotation independently, so one optional-decorated shape
-reaches all four gold roots with no rule-level enumeration at all. Rust's `ana_narrow_deletion`
+reaches all four gold roots with no rule-level enumeration at all. Rust's `unapply_deletion`
 implements exactly this shape (all-sites-in-one-pass optional inserts, with skip-or-consume
 branching in `pg_parse::root_trie::search_segs_opt`). Oracle fixture:
 `rust/conformance/rewrite/deletion-reinsertion/`.

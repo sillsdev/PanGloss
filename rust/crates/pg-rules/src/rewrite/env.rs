@@ -1,6 +1,6 @@
 use super::agreement::{environment_bindings, match_binding_environment, Bindings};
+use super::deletion::{Ends, Pass};
 use super::mut_shape::full_mask;
-use super::star_set::{Ends, Pass};
 use crate::bridge::{AgreementNode, PatternBridge, VarOccur};
 use pg_fst::{
     CompileInput, CompileNode, Direction, Fst, FstResult, Segment, Transduce, ENTIRE_MATCH,

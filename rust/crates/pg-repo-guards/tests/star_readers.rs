@@ -1,4 +1,4 @@
-//! Every reader of a restored-segment node must handle a set of sounds: `pg-rules/src/rewrite/star_set.rs`.
+//! Every reader of a restored-segment node must handle a set of sounds: `pg-rules/src/rewrite/deletion/star_set.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,12 +22,13 @@ const HANDLED: &[(&str, usize)] = &[
     // Bails out on iterative inserted nodes and lets a set-holding star match zero or more run elements against its union lanes.
     ("pg-rules/src/partial_lookahead.rs", 2),
     ("pg-rules/src/required_slots/embed.rs", 9),
-    ("pg-rules/src/rewrite/analysis_narrowing.rs", 10),
-    ("pg-rules/src/rewrite/deletion_star.rs", 1),
-    ("pg-rules/src/rewrite/deletion_tail.rs", 1),
+    ("pg-rules/src/rewrite/analysis_narrowing.rs", 1),
+    ("pg-rules/src/rewrite/deletion/deletion_star.rs", 1),
+    ("pg-rules/src/rewrite/deletion/deletion_tail.rs", 1),
+    ("pg-rules/src/rewrite/deletion/deletion_unapply.rs", 9),
+    ("pg-rules/src/rewrite/deletion/star_set.rs", 5),
     ("pg-rules/src/rewrite/mut_shape.rs", 3),
     ("pg-rules/src/rewrite/site_filter.rs", 1),
-    ("pg-rules/src/rewrite/star_set.rs", 5),
     ("pg-shape/src/lib.rs", 3),
 ];
 
@@ -85,6 +86,6 @@ fn every_reader_of_the_iterative_flag_is_listed() {
     assert_eq!(
         found, listed,
         "a reader of a restored-segment node changed: it must handle a node that holds a set of sounds \
-         (see pg-rules/src/rewrite/star_set.rs), then update HANDLED"
+         (see pg-rules/src/rewrite/deletion/star_set.rs), then update HANDLED"
     );
 }

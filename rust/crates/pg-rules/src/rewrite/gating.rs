@@ -107,7 +107,7 @@ pub(super) fn subrule_gate_reason(
 }
 
 /// The reapplications a deletion subrule gets. With the deletion pruning on, a one-segment deletion re-inserts a Kleene star (any number of copies) in one pass, so it gets none (`docs/divergences/141-deletion-star.md`).
-pub(super) fn del_reapps(g: &Grammar, star: Option<super::deletion_star::StarBound>) -> u32 {
+pub(super) fn del_reapps(g: &Grammar, star: Option<super::deletion::StarBound>) -> u32 {
     if star.is_some() {
         0
     } else {

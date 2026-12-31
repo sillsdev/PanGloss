@@ -1,8 +1,8 @@
 //! How many star nodes a one-segment deletion needs at one place, and whether undoing it feeds itself (`docs/divergences/141-deletion-star.md`).
-use super::gating::star_deletion;
-use super::mut_shape::{explicit_full_of, full_mask, node_full_lanes};
 use crate::bridge::pattern_var_occurrences;
 use crate::morph::lanes::{cd_lanes, ctx_lanes};
+use crate::rewrite::gating::star_deletion;
+use crate::rewrite::mut_shape::{explicit_full_of, full_mask, node_full_lanes};
 use pg_grammar_model::chardef::CharDefTable;
 use pg_grammar_model::model::{
     AffixAllomorphDef, Grammar, MRuleId, MorphRuleDef, NaturalClassKind, OutputAction, PartRef,
@@ -340,7 +340,7 @@ impl StarFacts {
 }
 
 /// Grows `boxes` (feature lanes only) by every segment rewrite `r` can turn into a segment of one of them, to a fixpoint, so a rule that applies more than once is covered. A feature the output sets is any value matching the input; one it copies by a variable the input node binds the same way keeps its value; one it copies from elsewhere is any value. `None` when `r` holds a node the closure does not read or the boxes pass a cap.
-pub(super) fn preimages(
+pub(in crate::rewrite) fn preimages(
     g: &Grammar,
     table: &CharDefTable,
     r: &RewriteRuleDef,
@@ -657,7 +657,7 @@ fn ids_meet(a: &Option<Vec<u32>>, b: &Option<Vec<u32>>) -> bool {
 }
 
 /// Whether a segment equal to `target` could satisfy the environment node `env` (a node that is not a plain class or segment always can).
-pub(super) fn env_meets_target(
+pub(in crate::rewrite) fn env_meets_target(
     g: &Grammar,
     table: &CharDefTable,
     env: &PatternNode,
@@ -677,7 +677,7 @@ pub(super) fn env_meets_target(
 }
 
 /// Whether every segment equal to `target` satisfies the environment node `env` (a plain class or segment whose lanes and spellings contain the target's), so a restored copy of the target is certainly the neighbour `env` asks for. Any other node is not certain.
-pub(super) fn env_holds_target(
+pub(in crate::rewrite) fn env_holds_target(
     g: &Grammar,
     table: &CharDefTable,
     env: &PatternNode,
@@ -747,7 +747,7 @@ pub(crate) fn run_capable(
 }
 
 /// The star a deletion subrule re-inserts, or `None` when it is not a one-segment deletion under the pruning. `facts` is `None` only when the grammar has no such deletion.
-pub(super) fn star_bound(
+pub(in crate::rewrite) fn star_bound(
     facts: Option<&StarFacts>,
     g: &Grammar,
     table: &CharDefTable,
@@ -787,10 +787,10 @@ fn group_star(
 }
 
 /// One optional, iterative node that admits every segment of the group `nodes`, so it holds any number of copies of the group in any order (a superset of the group repeated; the re-generation check keeps only what the grammar generates).
-pub(super) fn group_star_node(
+pub(in crate::rewrite) fn group_star_node(
     table: &CharDefTable,
-    nodes: &[super::mut_shape::MutNode],
-) -> super::mut_shape::MutNode {
+    nodes: &[crate::rewrite::mut_shape::MutNode],
+) -> crate::rewrite::mut_shape::MutNode {
     let mut star = nodes[0].clone();
     let mut ids = Some(pg_shape::CdBits::empty());
     for n in nodes {

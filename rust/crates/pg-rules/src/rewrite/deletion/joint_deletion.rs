@@ -1,14 +1,14 @@
 //! Joint un-application of a simultaneous deletion rule's one-segment deleting subrules (PanGloss #1135, fpc `xsub`).
 //!
 //! A simultaneous rule matches its input once, so every deleted copy was present when the others' environments were tested. The per-subrule passes test each subrule on the shape the previous one left, and a copy is put back only where its own environment already holds there. When two subrules each need the copy the other deletes (`a -> 0 / p _ a` with `a -> 0 / a _ k` on `paak`), neither fires on `pk`. This pass puts back an ordered run of two or more copies per gap and keeps it when every copy's own environment holds with the whole run present. One round, no fixpoint.
-use super::agreement::{environment_bindings, Bindings};
-use super::analysis_narrowing::{deletion_copies, own_copy_at};
 use super::deletion_star::{env_holds_target, star_bound, StarBound, StarFacts};
-use super::env::{compile_env_analysis, EnvFst};
-use super::mut_shape::{MutNode, MutShape};
-use super::prule_cache::SubruleCache;
+use super::deletion_unapply::{deletion_copies, own_copy_at};
 use super::star_set::{Ends, Pass, StarSets};
 use crate::bridge::pattern_var_occurrences;
+use crate::rewrite::agreement::{environment_bindings, Bindings};
+use crate::rewrite::env::{compile_env_analysis, EnvFst};
+use crate::rewrite::mut_shape::{MutNode, MutShape};
+use crate::rewrite::prule_cache::SubruleCache;
 use pg_grammar_model::chardef::CharDefTable;
 use pg_grammar_model::model::{
     Grammar, Pattern, PatternNode, RewriteMode, RewriteRuleDef, RewriteSubruleDef, TableId,
@@ -16,18 +16,18 @@ use pg_grammar_model::model::{
 use pg_shape::NodeKind;
 
 /// One subrule of the joint pass: the subrule, its compiled analysis environments and its star bound.
-pub(super) struct JointMember<'a> {
-    pub(super) idx: usize,
-    pub(super) sr: &'a RewriteSubruleDef,
-    pub(super) left: &'a Option<EnvFst>,
-    pub(super) right: &'a Option<EnvFst>,
-    pub(super) bound: Option<StarBound>,
+pub(in crate::rewrite) struct JointMember<'a> {
+    pub(in crate::rewrite) idx: usize,
+    pub(in crate::rewrite) sr: &'a RewriteSubruleDef,
+    pub(in crate::rewrite) left: &'a Option<EnvFst>,
+    pub(in crate::rewrite) right: &'a Option<EnvFst>,
+    pub(in crate::rewrite) bound: Option<StarBound>,
 }
 
 /// The ordered pairs of subrules (indices into `rule.subrules`) that can stand side by side in a joint run, empty when the rule does not qualify. Derived from the rule alone, so a cache computes it once per rule at load.
 ///
 /// A rule qualifies when it is simultaneous, deletes a single variable-free segment, and has two subrules with different environments that delete it, where `(s, t)` can stand side by side: the first environment node of `s` to its right and of `t` to its left, past boundaries, each hold for a copy of the target (or the side is open), and at least one of those sides asks for a copy. A node that only unifies with the target, as an underspecified class does, is not a copy's neighbour: such a rule takes the per-subrule passes alone.
-pub(super) fn joint_pairs(
+pub(in crate::rewrite) fn joint_pairs(
     g: &Grammar,
     table: &CharDefTable,
     rule: &RewriteRuleDef,
@@ -111,7 +111,7 @@ fn runs(pairs: &[(usize, usize)]) -> Vec<Vec<usize>> {
 }
 
 /// Put back, at each gap, every ordered run of copies whose subrules' environments all hold with the whole run present, as optional nodes. Returns whether any run went in.
-pub(super) fn ana_joint_deletion(
+pub(in crate::rewrite) fn ana_joint_deletion(
     g: &Grammar,
     table: &CharDefTable,
     rule: &RewriteRuleDef,
@@ -211,7 +211,7 @@ pub(super) fn ana_joint_deletion(
 }
 
 /// The joint pass for a rule `analyze` compiles per call.
-pub(super) fn joint_uncached(
+pub(in crate::rewrite) fn joint_uncached(
     g: &Grammar,
     table: &CharDefTable,
     table_id: TableId,
@@ -254,7 +254,7 @@ pub(super) fn joint_uncached(
 
 /// The joint pass for a rule whose members and environments the cache holds.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn joint_cached(
+pub(in crate::rewrite) fn joint_cached(
     g: &Grammar,
     table: &CharDefTable,
     rule: &RewriteRuleDef,
