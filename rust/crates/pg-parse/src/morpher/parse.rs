@@ -393,7 +393,17 @@ impl Morpher {
                     )
                 });
                 let mut aw_matched = false;
+                let equiv_mode =
+                    self.equiv_root_mode(tree_tracing, recorder, lex_entry_filter, stats);
                 for syn_word in looked_up {
+                    // Charge nothing to the primary budget when observing a non-canonical equivalent root.
+                    let _free = (equiv_mode == lookup::EquivRootMode::ObserveSuspended
+                        && syn_word.root_allomorph.is_some_and(|allo| {
+                            self.cache.facts().equiv_root_canonical(allo).is_some()
+                        }))
+                    .then(pg_fst::work::active_budget)
+                    .flatten()
+                    .map(|budget| budget.suspend_counted());
                     if !consume_parser_work(
                         stats,
                         ParserWork::CandidateExpansion,
@@ -863,7 +873,9 @@ impl Morpher {
             (guess_matches, guessed)
         } else {
             let mut out = matches.into_vec();
-            if self.equiv_root_merging_enabled(tree_tracing, recorder, lex_entry_filter, stats) {
+            if self.equiv_root_mode(tree_tracing, recorder, lex_entry_filter, stats)
+                == lookup::EquivRootMode::Merge
+            {
                 self.expand_equiv_roots(&mut out);
             }
             (out, false)

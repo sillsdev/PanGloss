@@ -491,7 +491,8 @@ fn equiv_roots_bypass_on_stats_trace_observer_filter_overlay_and_partials() {
         4
     );
 
-    // 3. Observer sees all four materialized lookups.
+    // 3. Observer sees all four materialized lookups and keeps plain work steps.
+    let ordinary = morpher.parse_word("ab");
     let recorder = CountingRecorder {
         lookups: std::cell::Cell::new(0),
     };
@@ -505,6 +506,29 @@ fn equiv_roots_bypass_on_stats_trace_observer_filter_overlay_and_partials() {
     );
     assert_eq!(observed.analyses.len(), 4);
     assert_eq!(recorder.lookups.get(), 4);
+    assert_eq!(observed.work_steps, ordinary.work_steps);
+
+    // At a work cap equal to the merged parse's cost, plain and observed both finish identically.
+    let tight = Morpher::new(g.clone(), ordinary.work_steps);
+    let plain_tight = tight.parse_word("ab");
+    let tight_recorder = CountingRecorder {
+        lookups: std::cell::Cell::new(0),
+    };
+    let (observed_tight, _) = tight.parse_word_run(
+        "ab",
+        &crate::morpher::options::ParseOptions::default(),
+        &crate::morpher::options::ParseRun {
+            sink: Some(crate::morpher::options::RunSink::Observer(&tight_recorder)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(plain_tight.capped, observed_tight.capped);
+    assert_eq!(
+        reading_multiset(&observed_tight),
+        reading_multiset(&plain_tight)
+    );
+    assert_eq!(observed_tight.work_steps, plain_tight.work_steps);
+    assert_eq!(tight_recorder.lookups.get(), 4);
 
     // 4. lex_entry_filter selecting only a non-canonical homophone returns that reading.
     let only_hom2 = hom_entries[1];
@@ -558,7 +582,6 @@ fn equiv_roots_bypass_on_stats_trace_observer_filter_overlay_and_partials() {
         .is_some_and(|r| r.entry_id == "hom1_override")));
 
     // 6. Partials keep merging so work steps and candidate counts match ordinary parses.
-    let ordinary = morpher.parse_word("ab");
     let partial_opts = crate::morpher::options::ParseOptions {
         partials: 3,
         ..Default::default()
