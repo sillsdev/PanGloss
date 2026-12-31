@@ -78,7 +78,7 @@ Integrate onto main with the repository's linear-history workflow, preserving un
 Before an authorized merge, inspect actual checks, review requirements, and unresolved findings.
 After merging or closing a PR, the merging agent or owner removes any non-lane worktree created for
 it (`stile worktree remove <path>`) once it is idle with no unpushed work, while persistent lanes
-(`lane-core`, `lane-app`) stay and switch branches.
+(those holding `.stile-keep` or a `.keep` marker inside their build directory) stay and switch branches.
 Do not copy FieldWorks release branches or merge settings.
 
 Preserve verified Jira keys exactly in development links; local plan IDs are not Jira keys by default.

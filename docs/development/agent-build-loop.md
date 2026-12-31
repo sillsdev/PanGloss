@@ -136,9 +136,17 @@ own cache.
 
 ## One worktree per lane
 
-Persistent lanes (`lane-core`, `lane-app`) keep one worktree and switch branches in it (`git fetch origin && git switch -c <branch> origin/main`). When a PR merges or closes, whoever merges or closes it removes any non-lane worktree created for that PR immediately with `stile worktree remove <path>` after confirming it is idle and has no unpushed work. Cargo then rebuilds only the crates that differ and
+Persistent lanes (worktrees holding `.stile-keep` or a `.keep` marker inside their build directory) keep one worktree and switch branches in it (`git fetch origin && git switch -c <branch> origin/main`). When a PR merges or closes, whoever merges or closes it removes any non-lane worktree created for that PR immediately with `stile worktree remove <path>` after confirming it is idle and has no unpushed work. Cargo then rebuilds only the crates that differ and
 their dependents. A new worktree has no `rust/target` and costs about 512 MB and 4 to 5 minutes the first time
 `pg-service` is tested. When `rust/target` passes about 8 GB, run `cargo clean` in `rust/` and rebuild once.
+
+## Probe builds
+
+`-Mode build` lints first and stops on a clippy error (exit 40) before the release build starts. A temporary probe need not pass clippy: build and run it with `-Mode run -Bin <name>` or `-Example <name>` and `-Heavy`, which has no lint gate.
+
+## Pass reuse
+
+`-Mode check` and `-Mode test` hand `stile run` a key of their inputs (`rust/tools/_pass-key.ps1`), so the same inputs passed in the last 24 h return at once. A run that skipped part of its claim, or saw a file written while it ran, is not reused. CI, `STILE_NO_REUSE=1` and any input the key cannot read run the check.
 
 ## Run receipts
 

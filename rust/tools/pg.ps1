@@ -48,6 +48,12 @@
   Heavy modes (all compile modes, and `run -Heavy`) re-run themselves under `stile run --class <class>` before taking a
   slot (-Class urgent|normal|background). Skipped when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1.
 
+  -Mode check and -Mode test hand `stile run` a key of their inputs (_pass-key.ps1): the same key passed in the last
+  24 h returns at once. CI, STILE_NO_REUSE=1 and any unkeyable input run the check.
+
+  A temporary probe need not pass clippy: build and run it with `-Mode run -Bin|-Example <name> -Heavy`, which has no
+  lint gate. -Mode build lints first and stops before the build.
+
   Each run appends one JSON line to ~/.cache/pangloss/timings/pg-runs.jsonl (PANGLOSS_TIMINGS_LOG=<path|off>);
   `pg-timings.ps1` reports medians by mode.
 #>
@@ -104,6 +110,10 @@ param(
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$ExtraArgs = @()
 )
 
+# Read before anything here sets a variable: the pass-reuse key hashes what the caller passed in.
+$entryEnvironment = @{}
+foreach ($entry in [Environment]::GetEnvironmentVariables().GetEnumerator()) { $entryEnvironment[$entry.Key] = $entry.Value }
+
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_timings.ps1"
 
@@ -116,6 +126,12 @@ $script:PgBuildMark = $null
 $script:PgSlotSeconds = $null
 $script:PgBuildSince = $null
 $script:PgTestWriteBytes = $null
+$script:PgVoidReason = ''
+$script:PgSkipped = [Collections.Generic.List[string]]::new()
+# Set on the run under `stile run --key`: the key it was recorded under and the state hash behind it.
+$script:PgPassKey = "$env:PANGLOSS_PASS_KEY"
+$passState = "$env:PANGLOSS_PASS_STATE"
+Remove-Item Env:PANGLOSS_PASS_KEY, Env:PANGLOSS_PASS_STATE -ErrorAction SilentlyContinue
 function Save-PgRunReceipt {
     param([int]$ExitCode)
     try {
@@ -126,6 +142,7 @@ function Save-PgRunReceipt {
         $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode `
             -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
             -Output $output -TestWriteBytes $script:PgTestWriteBytes `
+            -Filter $Filter -Key $script:PgPassKey -Void $script:PgVoidReason `
             -Packages @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs)
         $null = Write-PgTimingRecord -Record $rec
     } catch { }
@@ -214,6 +231,7 @@ Remove-Item Env:PANGLOSS_PREFLIGHT_DONE -ErrorAction SilentlyContinue
 
 $repoRoot = Get-RepoRoot
 $rustRoot = Get-RustRoot
+$startTimes = if ($script:PgPassKey) { try { Get-PgWriteTimes -RepoRoot $repoRoot } catch { $null } }
 
 function Get-DiskRecoveryHint {
     'recovery: remove finished worktrees (stile worktree list PanGloss, then stile worktree remove <path>), or run cargo clean in a lane you keep.'
@@ -667,6 +685,7 @@ if ($Affected) {
         Write-Host "[pg] -Affected: $($affScope.Reason); running the full suite." -ForegroundColor Yellow
     } elseif ($affScope -and $affScope.Changed.Count -eq 0) {
         Write-Host "[pg] -Affected: no Rust crate changed since $AffectedBase; nothing to run." -ForegroundColor Green
+        Set-PgRunVoid
         exit 0
     } elseif ($affScope) {
         Write-Host "[pg] -Affected: changed $($affScope.Changed -join ', '); linting and testing $($affScope.Test -join ', ')." -ForegroundColor Cyan
@@ -764,8 +783,26 @@ if ($driverCheckRequested) {
     if (-not $bashCmd) { $driverCheckMissing += 'bash on PATH' } else { $driverBashExe = $bashCmd.Source }
     if (-not (Get-Command python3 -ErrorAction SilentlyContinue)) { $driverCheckMissing += 'python3 on PATH' }
     $driverCheckReady = ($driverCheckMissing.Count -eq 0)
+    $machineProblem = if ($driverCheckReady) { Get-PgMachineProblem -RepoRoot $repoRoot }
+    if ($machineProblem) { Write-Host "[pg] WARNING: the C# driver check does not speak for the pinned reference engine: $machineProblem" -ForegroundColor Yellow }
     $confTargetDir = if ($targetDir) { $targetDir } else { Get-CargoTargetDir -RustRoot $rustRoot }
     $driverPanglossBin = Join-Path $confTargetDir (Join-Path 'debug' $(if ($IsWindows) { 'pangloss.exe' } else { 'pangloss' }))
+}
+
+# The pass-reuse key: after rustfmt, which may have changed files, and before the fresh probe, which the target marker affects.
+$passKey = $null
+if (-not $preflightDone -and $Mode -in @('check', 'test') -and (Get-PgStileReuse)) {
+    $made = Get-PgPassKey -Mode $Mode -RepoRoot $repoRoot -Bound $PSBoundParameters -Environment $entryEnvironment
+    if ($made.Key) {
+        try {
+            $names = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot | ForEach-Object Name)
+            $own = if ($targetDir) { $targetDir } else { Get-CargoTargetDir -RustRoot $rustRoot }
+            if (Confirm-PgTargetTrust -TargetDir $own -RepoRoot $repoRoot -CrateNames $names) { $passKey = $made }
+            else { $made.Reason = "$own was not built by this worktree (no .pg-built-here marker)" }
+        } catch { $made.Reason = "cannot check the target folder: $($_.Exception.Message)" }
+    }
+    if ($passKey) { $script:PgPassKey = $passKey.Key; Write-Host "[pg] pass key: $($passKey.Key)" }
+    else { Write-Host "[pg] no pass key, so this run is not reusable: $($made.Reason)" -ForegroundColor DarkGray }
 }
 
 # Fresh tree: the clippy and compile-only steps would compile nothing, so skip admission, the build slot and both steps.
@@ -773,6 +810,8 @@ $freshTree = $false
 if (-not $preflightDone -and $IsLinux -and -not $inCi -and $Mode -in @('check', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
     $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs; ,@(Get-CompileOnlyArgs -CargoArgs $guardArgs)) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
+    # A recorded pass goes through stile, which returns it without admission.
+    if ($freshTree -and $passKey -and (Test-PgRecordedPass -Key $passKey.Key)) { $freshTree = $false }
     if ($freshTree) { $lintArgs = $null }
 }
 # `run` still takes a slot, but its own pool; -Heavy opts a build-sized probe back into the build pool.
@@ -784,9 +823,15 @@ $script:CurrentPgMode = $Mode
 $script:CurrentPgClass = if ($NoSccache -and $Class -eq 'urgent') { 'normal' } else { $Class }
 # Heavy modes re-run themselves under `stile run` before taking a slot, after every refusal above so a refused run never waits.
 if (-not $freshTree -and ($Mode -in @('check', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'wasm-check') -or ($Mode -eq 'run' -and $Heavy))) {
-    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class -PreflightDone
-    if ($null -ne $wrapped) { exit $wrapped }
+    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class -PreflightDone `
+        -Key "$($passKey.Key)" -State "$($passKey.State)"
+    if ($null -ne $wrapped) {
+        if ($script:PgStileReused) { Save-PgRunReceipt -ExitCode $wrapped }
+        exit $wrapped
+    }
 }
+# stile recorded nothing for a run that did not go under it.
+if (-not $preflightDone) { $script:PgPassKey = '' }
 if ($freshTree) { $slotPool = 'run'; $slotLimit = $runSlots }
 $slotClock = [Diagnostics.Stopwatch]::StartNew()
 $sem = if ($freshTree -and $Mode -eq 'check') { $null } else { Enter-ResourceSlot -Pool $slotPool -MaxConcurrent $slotLimit -TimeoutSeconds $BuildSlotTimeoutSeconds }
@@ -952,6 +997,7 @@ try {
                             }
                         } elseif ($code -eq 0 -and $driverCheckRequested) {
                             Write-Host "[pg] WARNING: C# conformance driver check (rust/tools/run-conformance.sh / conformance/status.yaml) NOT run; missing: $($driverCheckMissing -join ', ')." -ForegroundColor Yellow
+                            $script:PgSkipped.Add('C# conformance driver check')
                         }
                     }
                 }
@@ -1024,6 +1070,7 @@ try {
             if ($code -eq 0 -and $IsLinux -and (Get-Command bash -ErrorAction SilentlyContinue)) {
                 $svcPaths = @()
                 try { $svcPaths = @(Get-ChangedPaths -RepoRoot $repoRoot) } catch {
+                    $script:PgSkipped.Add('service-types check of committed changes (origin/main unavailable)')
                     Write-Host '[pg] warning: origin/main unavailable; checking uncommitted changes against HEAD only (committed branch changes in pg-service are not checked).' -ForegroundColor Yellow
                     $svcPaths = @(& git -C $repoRoot diff --name-only --no-renames HEAD 2>$null) + @(& git -C $repoRoot ls-files --others --exclude-standard 2>$null)
                 }
@@ -1034,6 +1081,7 @@ try {
                     $missing = @('node', 'npm', 'sha256sum' | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) })
                     if ($missing.Count -gt 0) {
                         Write-Host "[pg] warning: skipping service-types check (missing: $($missing -join ', '))." -ForegroundColor Yellow
+                        $script:PgSkipped.Add('service-types check')
                     } else {
                         $bashExe = (Get-Command bash).Source
                         Write-Host '[pg] service-types check: bash rust/tools/gen-service-types.sh --check' -ForegroundColor Cyan
@@ -1126,6 +1174,18 @@ if ($Mode -eq 'release' -and $code -eq 0) {
     }
 }
 
+# A pass that skipped part of its claim, or whose inputs moved while it ran, is never reused.
+if ($code -eq 0) {
+    if ($preflightDone -and $script:PgPassKey) {
+        $base = if ($Affected) { $AffectedBase } else { '' }
+        $script:PgVoidReason = Get-PgVoidReason -Skipped $script:PgSkipped -RepoRoot $repoRoot -Environment $entryEnvironment `
+            -State $passState -AffectedBase $base -StartTimes $startTimes
+    } elseif ($script:PgSkipped.Count) { $script:PgVoidReason = "skipped: $($script:PgSkipped -join '; ')" }
+    if ($script:PgVoidReason) {
+        Set-PgRunVoid
+        Write-Host "[pg] this pass will not be reused: $($script:PgVoidReason)" -ForegroundColor Yellow
+    }
+}
 Save-PgRunReceipt -ExitCode $code
 exit $code
 

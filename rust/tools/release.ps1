@@ -267,7 +267,7 @@ function Invoke-LaneCorpusCheck {
             if ($LASTEXITCODE -ne 0) { Write-Host "[release] could not download $asset from $tag" -ForegroundColor Red; return 1 }
             if (-not $IsWindows) { chmod +x $before }
         }
-        Remove-OldReleaseBinaries -CacheRoot $cacheRoot -KeepTag $tag -Keep 5
+        Remove-OldReleaseBinaries -CacheRoot $cacheRoot -KeepTag $tag -Keep 4
         Write-Host "[release] lane-corpus check: before = last release $tag"
     }
     $after = $LaneAfter

@@ -161,7 +161,7 @@ Test-Case 'a suite with uncommitted changes is left alone when the pin moved' {
     Assert-Equal 'my local edit' ((Get-Content (Join-Path $suite 'constructs.txt')).Trim()) 'the edit survived'
 }
 
-Test-Case 'a dirty suite already at the pin is not a problem' {
+Test-Case 'a dirty suite already at the pin is not the pinned suite' {
     $source = New-SuiteSourceRepo
     $pin = (git -C $source rev-parse HEAD).Trim()
     $root = New-PinnedRepoRoot -Pin $pin
@@ -169,8 +169,9 @@ Test-Case 'a dirty suite already at the pin is not a problem' {
     Assert-True (Sync-ConformanceSuite -RepoRoot $root).Ok
     Set-Content -Path (Join-Path $root 'conformance/constructs.txt') -Value 'edit'
     $r = Sync-ConformanceSuite -RepoRoot $root
-    Assert-True $r.Ok
-    Assert-Equal 'already-present' $r.Mode
+    Assert-False $r.Ok
+    Assert-Equal 'dirty' $r.Mode
+    Assert-Equal 'edit' ((Get-Content (Join-Path $root 'conformance/constructs.txt')).Trim()) 'the edit survived'
 }
 
 # --- Failure shapes ---

@@ -2114,6 +2114,10 @@ function Sync-ConformanceSuite {
         $headExit = $LASTEXITCODE
         $head = if ($headExit -eq 0 -and $head) { "$head".Trim() } else { '' }
         if ($head -eq $pin) {
+            $edits = @(& git --no-optional-locks -C $suiteDir status --porcelain 2>$null | Where-Object { $_ -notmatch '__pycache__/$' })
+            if ($LASTEXITCODE -ne 0 -or $edits.Count -gt 0) {
+                return & $fail 'dirty' "conformance/ is at the pinned commit $short but has local changes ($($edits.Count) path(s): $($edits | Select-Object -First 3)), so it is not the pinned suite; left alone. Commit or discard them in $suiteDir, or set HC_CONFORMANCE_SUITE to use that copy as is." "git -C `"$suiteDir`" status"
+            }
             return [PSCustomObject]@{ Ok = $true; Mode = 'already-present'; Detail = "conformance is at the pinned commit $short (local git reads only, no network)"; RecoveryCommand = '' }
         }
         # A different commit: a stale suite must never run silently, but local edits must never be thrown away.
@@ -2374,7 +2378,10 @@ function Invoke-PgUnderStileRun {
         [string]$MemoryMax = $(if (-not [string]::IsNullOrWhiteSpace($env:PANGLOSS_STILE_MEMORY_MAX)) { $env:PANGLOSS_STILE_MEMORY_MAX.Trim() } else { '16G' }),
         [string]$ScriptPath = (Join-Path $PSScriptRoot 'pg.ps1'),
         [scriptblock]$Runner = $null,
-        [switch]$PreflightDone
+        [switch]$PreflightDone,
+        # The pass-reuse key and the state hash behind it (_pass-key.ps1); '' records and reuses nothing.
+        [string]$Key = '',
+        [string]$State = ''
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] stile run: skipped (PANGLOSS_SKIP_ADMIT=1)'; return $null }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] stile run: skipped (already running under stile run)'; return $null }
@@ -2391,22 +2398,30 @@ function Invoke-PgUnderStileRun {
     $memMaxOff = $memMaxTrimmed -in @('off', 'none')
     $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode")
     if (-not $memMaxOff) { $stileArgs += @('--memory-max', $memMaxTrimmed) }
+    if ($Key) { $stileArgs += @('--key', $Key, '--reuse-pass', '24h') }
     $stileArgs += @('--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
     $memMaxLabel = if ($memMaxOff) { 'off' } else { $memMaxTrimmed }
     Write-Host "[pg] stile run --class $Class --memory-max $memMaxLabel for -Mode $Mode"
     $prevAdmitted = $env:PANGLOSS_ADMITTED
     $prevPreflight = $env:PANGLOSS_PREFLIGHT_DONE
     $env:PANGLOSS_ADMITTED = '1'
+    $env:PANGLOSS_PASS_KEY = $Key
+    $env:PANGLOSS_PASS_STATE = $State
+    $script:PgStileReused = $false
     if ($PreflightDone) { $env:PANGLOSS_PREFLIGHT_DONE = '1' } else { $env:PANGLOSS_PREFLIGHT_DONE = $null }
     # Pass the child's output on; `$code = & stile ...` swallowed it (#1346). The one [int] the runner emits is the exit code.
     $code = 1
     try {
         & $Runner $stileArgs | ForEach-Object {
-            if ($_ -is [int]) { $code = $_ } else { Write-Host "$_" }
+            if ($_ -is [int]) { $code = $_; return }
+            if ("$_" -match '^stile run: (reused pass|joined) ') { $script:PgStileReused = $true }
+            Write-Host "$_"
         }
     } finally {
         $env:PANGLOSS_ADMITTED = $prevAdmitted
         $env:PANGLOSS_PREFLIGHT_DONE = $prevPreflight
+        $env:PANGLOSS_PASS_KEY = $null
+        $env:PANGLOSS_PASS_STATE = $null
     }
     if ($code -eq 137) { Write-Host "[pg] the run was killed (exit 137), most likely by a memory limit on it or on the pane it runs in; test temp files in RAM count against that limit. The next run removes any temp root it left." -ForegroundColor Red }
     return [int]$code
