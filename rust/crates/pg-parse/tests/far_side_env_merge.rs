@@ -578,8 +578,8 @@ fn free_fluctuation_and_adhoc_prohibition_remain_intact() {
 }
 
 #[test]
-fn adjacent_sibling_runs_preserve_reading_counts() {
-    // [a1(e1), a1(e2), b1(e1), b1(e2)]: must not create spurious free fluctuation.
+fn adjacent_sibling_runs_are_order_independent() {
+    // [a1(e1), a1(e2), b1(e1), b1(e2)]: equal environment sets free-vary in both positions.
     let same_order = affix_entry_xml(AffixEntry {
         entry_guid: "00000000-0000-0000-0000-000000000200",
         msa_guid: "00000000-0000-0000-0000-000000000202",
@@ -606,10 +606,10 @@ fn adjacent_sibling_runs_preserve_reading_counts() {
         )],
     });
     let (_, m_same) = compile_and_parse(&same_order);
-    assert_eq!(run(&m_same, "kasba").0, 1);
-    assert_eq!(run(&m_same, "kasda").0, 1);
+    assert_eq!(run(&m_same, "kasba").0, 2);
+    assert_eq!(run(&m_same, "kasda").0, 2);
 
-    // [a1(e1), a1(e2), b1(e2), b1(e1)]: only the touching e2 pair free-fluctuates.
+    // [a1(e2), a1(e1), b1(e1), b1(e2)]: reversed sibling order gives the same counts.
     let reversed = affix_entry_xml(AffixEntry {
         entry_guid: "00000000-0000-0000-0000-000000000200",
         msa_guid: "00000000-0000-0000-0000-000000000202",
@@ -637,7 +637,7 @@ fn adjacent_sibling_runs_preserve_reading_counts() {
     });
     let (g_rev, m_rev) = compile_and_parse(&reversed);
     assert_eq!(target_rule(&g_rev, "TGT").allomorphs.len(), 4);
-    assert_eq!(run(&m_rev, "kasba").0, 1);
+    assert_eq!(run(&m_rev, "kasba").0, 2);
     assert_eq!(run(&m_rev, "kasda").0, 2);
 }
 

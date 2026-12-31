@@ -8,9 +8,10 @@
 //! 1. each Q-derived pass has a compiled surface environment of a gated shape (`classify_pass`), and a
 //!    root allomorph's every Q environment does;
 //! 2. the FieldWorks allomorph keeps an environment outside Q (`U` non-empty);
-//! 3. no free-fluctuation pair is created or broken by Q: for affix passes the non-Q neighbours of each
-//!    block of Q passes are not constraints-equal; for roots every allomorph carrying Q differs from every
-//!    sibling, also with Q removed from both;
+//! 3. no free-fluctuation or overlap pair is created or broken by Q: for affix passes, removing Q from
+//!    merged or separate passes must not equalize or overlap any pair separated only by constrained
+//!    siblings of either end; for roots every allomorph carrying Q differs from every sibling, also
+//!    with Q removed from both;
 //! 4. (followed members only: the caller refuses a query whose member this run did not follow);
 //! 5. (budget-exhausted words stay undecided: the screen has no per-word parse budget, see the doc).
 //!
@@ -22,6 +23,10 @@ use std::collections::BTreeSet;
 use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{
     AffixAllomorphDef, EnvironmentDef, Grammar, Pattern, PatternNode, RootAllomorphDef,
+};
+use pg_rules::morph::synthesis_affix::{
+    affix_non_env_constraints_equal, env_set_equal, env_sets_overlap, has_env_or_near_side_context,
+    same_affix_form,
 };
 use pg_rules::validity::root_constraints_equal;
 use pg_shape::NodeKind;
@@ -105,24 +110,6 @@ fn pass_is_q(a: &AffixAllomorphDef, q: &BTreeSet<String>) -> bool {
 
 /// Why an owner cannot be gated; the caller keeps the owner's marks for every word.
 pub type Wide = &'static str;
-
-fn env_set_equal(a: &[EnvironmentDef], b: &[EnvironmentDef]) -> bool {
-    a.iter().all(|x| b.contains(x)) && b.iter().all(|y| a.contains(y))
-}
-
-fn constraints_equal_with_envs(
-    g: &Grammar,
-    a: &AffixAllomorphDef,
-    a_envs: &[EnvironmentDef],
-    b: &AffixAllomorphDef,
-    b_envs: &[EnvironmentDef],
-) -> bool {
-    env_set_equal(a_envs, b_envs)
-        && a.required_mpr == b.required_mpr
-        && a.excluded_mpr == b.excluded_mpr
-        && a.lhs == b.lhs
-        && g.fs_interner.get(a.required_syn_fs) == g.fs_interner.get(b.required_syn_fs)
-}
 
 fn env_matches_guid(e: &EnvironmentDef, guid: &str) -> bool {
     e.source.as_ref().is_some_and(|s| match &s.guid {
@@ -213,13 +200,28 @@ pub fn affix_rule(
             (!remaining.is_empty()).then_some((i, true, remaining))
         })
         .collect();
-    for pair in after_q.windows(2) {
-        let (prev_i, prev_shrunk, ref prev_envs) = pair[0];
-        let (cur_i, cur_shrunk, ref cur_envs) = pair[1];
-        if (prev_shrunk || cur_shrunk || cur_i != prev_i + 1)
-            && constraints_equal_with_envs(g, &passes[prev_i], prev_envs, &passes[cur_i], cur_envs)
-        {
-            return Err("wide.free-fluctuation-across-the-query");
+    for i in 0..after_q.len() {
+        let (i_orig, i_shrunk, ref i_envs) = after_q[i];
+        for j in i + 1..after_q.len() {
+            let (j_orig, j_shrunk, ref j_envs) = after_q[j];
+            if !(i_shrunk || j_shrunk || j_orig != i_orig + 1) {
+                continue;
+            }
+            if !affix_non_env_constraints_equal(g, &passes[i_orig], &passes[j_orig]) {
+                continue;
+            }
+            let between_ok = (i + 1..j).all(|k| {
+                let mid = &passes[after_q[k].0];
+                has_env_or_near_side_context(g, mid)
+                    && (same_affix_form(g, mid, &passes[i_orig])
+                        || same_affix_form(g, mid, &passes[j_orig]))
+            });
+            if !between_ok {
+                continue;
+            }
+            if env_set_equal(i_envs, j_envs) || env_sets_overlap(i_envs, j_envs) {
+                return Err("wide.free-fluctuation-across-the-query");
+            }
         }
     }
     Ok(())
@@ -413,6 +415,113 @@ mod tests {
                 &mut gate,
             ),
             Err("wide.free-fluctuation-across-the-query")
+        );
+    }
+
+    #[test]
+    fn non_adjacent_per_env_siblings_across_query_stay_wide() {
+        use pg_grammar::model::{
+            AllomorphSource, MprSet, ReduplicationHint, SourceMorphPlacement, VarTable,
+        };
+        let mut g = grammar();
+        let u = env(0, "u");
+        let v = env(0, "v");
+        let mut q = env(0, "q");
+        q.right = Some(Pattern {
+            nodes: vec![PatternNode::CharDef(pg_grammar::chardef::CharDefId(0))],
+        });
+        for form in ["f-a", "f-a", "f-b"] {
+            g.allomorph_sources.push(AllomorphSource {
+                form_guids: vec![Some(form.into())],
+                form_texts: vec![Some("-a".into())],
+                omitted: false,
+                placement: SourceMorphPlacement::Append,
+            });
+        }
+        let make = |id: u32, envs: Vec<EnvironmentDef>, guids: Vec<&str>| AffixAllomorphDef {
+            id: AllomorphId(id),
+            xml_key: String::new(),
+            environments: envs,
+            env_guids: guids.into_iter().map(str::to_string).collect(),
+            co_occurrence: Vec::new(),
+            required_syn_fs: pg_featstruct::FsId(0),
+            vars: VarTable::default(),
+            required_mpr: MprSet::EMPTY,
+            excluded_mpr: MprSet::EMPTY,
+            out_mpr: MprSet::EMPTY,
+            redup_hint: ReduplicationHint::Suffix,
+            lhs: Vec::new(),
+            rhs: Vec::new(),
+            properties: Vec::new(),
+        };
+        let query: BTreeSet<String> = ["q".to_string()].into();
+        let mut gate = EnvGate::default();
+        assert_eq!(
+            affix_rule(
+                &g,
+                &[
+                    make(0, vec![u.clone(), q], vec!["u", "q"]),
+                    make(1, vec![v], vec!["v"]),
+                    make(2, vec![u], vec!["u"]),
+                ],
+                &query,
+                &mut gate,
+            ),
+            Err("wide.free-fluctuation-across-the-query")
+        );
+    }
+
+    #[test]
+    fn distinct_intervening_form_keeps_non_adjacent_passes_narrow() {
+        use pg_grammar::model::{
+            AllomorphSource, MprSet, ReduplicationHint, SourceMorphPlacement, VarTable,
+        };
+        let mut g = grammar();
+        let u = env(0, "u");
+        let v = env(0, "v");
+        let mut q = env(0, "q");
+        q.right = Some(Pattern {
+            nodes: vec![PatternNode::CharDef(pg_grammar::chardef::CharDefId(0))],
+        });
+        for form in ["f-a", "f-mid", "f-b"] {
+            g.allomorph_sources.push(AllomorphSource {
+                form_guids: vec![Some(form.into())],
+                form_texts: vec![Some("-a".into())],
+                omitted: false,
+                placement: SourceMorphPlacement::Append,
+            });
+        }
+        let make =
+            |id: u32, envs: Vec<EnvironmentDef>, guids: Vec<&str>, mpr: u64| AffixAllomorphDef {
+                id: AllomorphId(id),
+                xml_key: String::new(),
+                environments: envs,
+                env_guids: guids.into_iter().map(str::to_string).collect(),
+                co_occurrence: Vec::new(),
+                required_syn_fs: pg_featstruct::FsId(0),
+                vars: VarTable::default(),
+                required_mpr: MprSet::from_bits(mpr),
+                excluded_mpr: MprSet::EMPTY,
+                out_mpr: MprSet::EMPTY,
+                redup_hint: ReduplicationHint::Suffix,
+                lhs: Vec::new(),
+                rhs: Vec::new(),
+                properties: Vec::new(),
+            };
+        let query: BTreeSet<String> = ["q".to_string()].into();
+        let mut gate = EnvGate::default();
+        assert_eq!(
+            affix_rule(
+                &g,
+                &[
+                    make(0, vec![u.clone(), q], vec!["u", "q"], 0),
+                    make(1, vec![v], vec!["v"], 1),
+                    make(2, vec![u], vec!["u"], 0),
+                ],
+                &query,
+                &mut gate,
+            ),
+            Ok(())
         );
     }
 }

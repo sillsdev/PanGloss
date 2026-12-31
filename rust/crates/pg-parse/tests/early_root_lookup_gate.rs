@@ -38,14 +38,20 @@ fn sweep_part(part: usize) {
         let early = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                early_root_check_from: Some(0),
+                search: pg_parse::engine_config::SearchSwitches {
+                    early_root_check_from: Some(0),
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(grammar.clone());
         let late = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                early_root_check_from: None,
+                search: pg_parse::engine_config::SearchSwitches {
+                    early_root_check_from: None,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(grammar.clone());
@@ -123,7 +129,10 @@ fn a_capped_word_gives_the_same_partial_result_either_way() {
                 let a = pg_parse::EngineConfig::cli()
                     .with_work_cap(cap)
                     .with_switches(pg_parse::engine_config::EngineSwitches {
-                        early_root_check_from: Some(0),
+                        search: pg_parse::engine_config::SearchSwitches {
+                            early_root_check_from: Some(0),
+                            ..pg_parse::engine_config::SearchSwitches::default()
+                        },
                         ..Default::default()
                     })
                     .build(grammar.clone())
@@ -131,7 +140,10 @@ fn a_capped_word_gives_the_same_partial_result_either_way() {
                 let b = pg_parse::EngineConfig::cli()
                     .with_work_cap(cap)
                     .with_switches(pg_parse::engine_config::EngineSwitches {
-                        early_root_check_from: None,
+                        search: pg_parse::engine_config::SearchSwitches {
+                            early_root_check_from: None,
+                            ..pg_parse::engine_config::SearchSwitches::default()
+                        },
                         ..Default::default()
                     })
                     .build(grammar.clone())
@@ -164,7 +176,10 @@ fn a_trace_keeps_every_node_whatever_the_setting() {
             let run = |early: bool| {
                 let sink = TreeTraceSink::new();
                 let switches = pg_parse::engine_config::EngineSwitches {
-                    early_root_check_from: early.then_some(0),
+                    search: pg_parse::engine_config::SearchSwitches {
+                        early_root_check_from: early.then_some(0),
+                        ..pg_parse::engine_config::SearchSwitches::default()
+                    },
                     ..Default::default()
                 };
                 let morpher = pg_parse::EngineConfig::cli()
@@ -213,7 +228,10 @@ fn rejection_observer_keeps_the_early_root_gate_and_ordinary_cost() {
         let morpher = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                early_root_check_from: Some(0),
+                search: pg_parse::engine_config::SearchSwitches {
+                    early_root_check_from: Some(0),
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(grammar.clone());

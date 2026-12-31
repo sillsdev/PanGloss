@@ -589,7 +589,10 @@ fn shared_base_morpher_reuses_rule_cache_across_revisions_and_previews() {
     // Mismatched cache switches are ignored rather than silently sharing the wrong cache.
     let alt_policy =
         pg_parse::EngineConfig::browser().with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: false,
+                ..pg_parse::engine_config::CacheSwitches::production()
+            },
             ..pg_parse::engine_config::EngineSwitches::production()
         });
     let mismatched = SuppliedLexiconRuntime::with_policy(Arc::clone(&grammar), XML, alt_policy)

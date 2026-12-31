@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn gate_stats_observe_real_exclusions_and_preserve_parse_results() {
-    use pg_parse::engine_config::EngineSwitches;
+    use pg_parse::engine_config::{EngineSwitches, SearchSwitches};
     let declarations = r#"<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="exception-tag">Exception</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures>"#;
     for tagged in [false, true] {
         let mut xml = PRUNE_FIRING_GRAMMAR
@@ -27,7 +27,10 @@ fn gate_stats_observe_real_exclusions_and_preserve_parse_results() {
             let morpher = pg_parse::EngineConfig::cli()
                 .with_work_cap(usize::MAX)
                 .with_switches(EngineSwitches {
-                    lookup_replay: replay,
+                    search: SearchSwitches {
+                        lookup_replay: replay,
+                        ..SearchSwitches::default()
+                    },
                     ..Default::default()
                 })
                 .build(g.clone());

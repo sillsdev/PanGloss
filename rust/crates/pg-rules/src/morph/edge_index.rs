@@ -16,7 +16,7 @@ use crate::bridge::{id_lane_width, push_id_lane, StrRepMatcher};
 use crate::cache::{owning_table_for_morpheme, RuleCache};
 
 /// Maximum retained index size; oversized grammars use the original unindexed path.
-const MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_BYTES: usize = 1024 * 1024;
 /// A rule whose edge cannot be excluded by this index.
 const FALLBACK: u32 = u32::MAX;
 
@@ -54,13 +54,17 @@ impl EdgeIndex {
         let Some(words) = rows.checked_mul(row_words) else {
             return Self::default();
         };
-        let Some(bytes) = words
-            .checked_mul(8)
-            .and_then(|n| n.checked_add((offsets.len() + g.mrules.len()).checked_mul(4)?))
-        else {
+        let Some(bytes) = words.checked_mul(8).and_then(|n| {
+            n.checked_add(
+                offsets
+                    .len()
+                    .saturating_add(g.mrules.len())
+                    .checked_mul(4)?,
+            )
+        }) else {
             return Self::default();
         };
-        if bytes > MAX_BYTES - std::mem::size_of::<Self>() {
+        if bytes > MAX_BYTES.saturating_sub(std::mem::size_of::<Self>()) {
             return Self::default();
         }
         let mut tables = vec![FALLBACK; g.mrules.len()];
@@ -207,5 +211,40 @@ impl EdgeCandidates<'_> {
             .iter()
             .flatten()
             .any(|bits| bits[i / 64] & (1 << (i % 64)) == 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_grammar_model::model::{AffixProcessRuleDef, MorphemeId};
+
+    #[test]
+    fn oversized_grammar_falls_back_to_empty_index() {
+        let mut g = crate::morph::recorded_skip_tests::load_alpha_grammar();
+        // Enough rules that 2 * chars * row_words * 8 bytes exceeds MAX_BYTES (1 MiB).
+        let rules_needed = (MAX_BYTES / (g.char_tables[0].len() * 2 * 8) + 2) * 64;
+        g.mrules.reserve(rules_needed);
+        for _ in 0..rules_needed {
+            g.mrules
+                .push(MorphRuleDef::AffixProcess(AffixProcessRuleDef {
+                    morpheme: MorphemeId(0),
+                    name: None,
+                    blockable: false,
+                    partial_reason: None,
+                    max_apps: 1,
+                    required_syn_fs: pg_featstruct::FsId(0),
+                    out_syn_fs: pg_featstruct::FsId(0),
+                    required_stem_name: None,
+                    obligatory_features: Vec::new(),
+                    allomorphs: Vec::new(),
+                    is_template_rule: false,
+                    is_clitic_rule: Some(false),
+                }));
+        }
+        let cache = RuleCache::build(&g);
+        let index = EdgeIndex::build(&g, &cache);
+        assert!(index.candidates.is_empty());
+        assert_eq!(index.tables.len(), 0);
     }
 }

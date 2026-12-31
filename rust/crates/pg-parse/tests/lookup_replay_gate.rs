@@ -71,14 +71,20 @@ fn the_replay_keeps_every_analysis_and_saves_synthesis_work() {
     let on = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            lookup_replay: true,
+            search: pg_parse::engine_config::SearchSwitches {
+                lookup_replay: true,
+                ..pg_parse::engine_config::SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            lookup_replay: false,
+            search: pg_parse::engine_config::SearchSwitches {
+                lookup_replay: false,
+                ..pg_parse::engine_config::SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -144,14 +150,20 @@ fn exclude_anywhere_root_and_affix_owned_pruned_in_lookup_replay() {
         let on = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                lookup_replay: true,
+                search: pg_parse::engine_config::SearchSwitches {
+                    lookup_replay: true,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());
         let off = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                lookup_replay: false,
+                search: pg_parse::engine_config::SearchSwitches {
+                    lookup_replay: false,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g);

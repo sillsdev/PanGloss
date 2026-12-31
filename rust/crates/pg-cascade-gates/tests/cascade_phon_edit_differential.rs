@@ -37,7 +37,10 @@ fn build_morpher(
     deletion_tails: bool,
 ) -> pg_parse::Morpher {
     let switches = pg_parse::engine_config::EngineSwitches {
-        deletion_tails,
+        search: pg_parse::engine_config::SearchSwitches {
+            deletion_tails,
+            ..pg_parse::engine_config::SearchSwitches::default()
+        },
         ..Default::default()
     };
     match flavor {

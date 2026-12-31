@@ -1,7 +1,7 @@
 //! Early pruning for `AffixAllomorphDef::required_syn_fs` on immutable syntactic features (#1691).
 
 use pg_grammar_model::model::{Grammar, MRuleId, MorphRuleDef};
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{CacheSwitches, EngineConfig, EngineSwitches, SearchSwitches};
 use pg_parse::Morpher;
 use std::sync::Arc;
 
@@ -114,17 +114,27 @@ fn morphers(g: &Arc<Grammar>) -> (Morpher, Morpher) {
     let on = EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            lookup_replay: true,
-            allo_req_syn_prune: true,
-            ..Default::default()
+            cache: CacheSwitches {
+                allo_req_syn_prune: true,
+                ..CacheSwitches::default()
+            },
+            search: SearchSwitches {
+                lookup_replay: true,
+                ..SearchSwitches::default()
+            },
         })
         .build(Arc::clone(g));
     let off = EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(EngineSwitches {
-            lookup_replay: false,
-            allo_req_syn_prune: false,
-            ..Default::default()
+            cache: CacheSwitches {
+                allo_req_syn_prune: false,
+                ..CacheSwitches::default()
+            },
+            search: SearchSwitches {
+                lookup_replay: false,
+                ..SearchSwitches::default()
+            },
         })
         .build(Arc::clone(g));
     (on, off)

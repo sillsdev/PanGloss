@@ -13,17 +13,17 @@ impl Morpher {
     /// Applies `config` over the grammar's own settings and the constructor's defaults. The one place a parser's caps and switches are set: [`EngineConfig::build`] is its only caller.
     pub(crate) fn configure(self, config: &EngineConfig) -> Self {
         let mut morpher = self.configure_without_cache(config);
-        let switches = &config.switches;
+        let cache = &config.switches.cache;
         morpher.cache = Arc::new(
             Arc::try_unwrap(morpher.cache)
                 .unwrap_or_else(|_| unreachable!("a freshly built parser owns its cache"))
-                .with_edge_prefilter(switches.edge_prefilter)
-                .with_edge_index(switches.edge_index)
-                .with_mpr_pair_gate(switches.mpr_pair_gate)
-                .with_allo_req_syn_prune(switches.allo_req_syn_prune)
-                .with_affixed_non_head_filter(switches.affixed_non_head_filter)
-                .with_rule_reachability(switches.rule_reachability)
-                .with_site_filter(switches.site_filter),
+                .with_edge_prefilter(cache.edge_prefilter)
+                .with_edge_index(cache.edge_index)
+                .with_mpr_pair_gate(cache.mpr_pair_gate)
+                .with_allo_req_syn_prune(cache.allo_req_syn_prune)
+                .with_affixed_non_head_filter(cache.affixed_non_head_filter)
+                .with_rule_reachability(cache.rule_reachability)
+                .with_site_filter(cache.site_filter),
         );
         morpher
     }
@@ -48,18 +48,18 @@ impl Morpher {
         if let Some(on) = config.redundant_deletions {
             self.remove_redundant_deletion_unapplications = on;
         }
-        let switches = &config.switches;
-        self.compound_rows = switches.compound_rows;
-        self.head_gate_enabled = switches.compound_head_gate;
-        self.required_root_gate_enabled = switches.required_root_gate;
-        self.prune_final_templates = switches.final_template_pruning;
-        self.early_root_check_from = switches.early_root_check_from;
-        self.prune_disagreeing_copies = switches.prune_disagreeing_copies;
-        self.deletion_tails = switches.deletion_tails;
-        if let Some(mode) = switches.required_slot_lookahead {
+        let search = &config.switches.search;
+        self.compound_rows = search.compound_rows;
+        self.head_gate_enabled = search.compound_head_gate;
+        self.required_root_gate_enabled = search.required_root_gate;
+        self.prune_final_templates = search.final_template_pruning;
+        self.early_root_check_from = search.early_root_check_from;
+        self.prune_disagreeing_copies = search.prune_disagreeing_copies;
+        self.deletion_tails = search.deletion_tails;
+        if let Some(mode) = search.required_slot_lookahead {
             self.required_slot_lookahead = mode;
         }
-        if !switches.lookup_replay {
+        if !search.lookup_replay {
             self.lookup_replay = None;
         }
         self

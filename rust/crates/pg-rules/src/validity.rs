@@ -61,8 +61,7 @@
 
 use crate::observations::Decision;
 use pg_grammar_model::model::{
-    AllomorphCoOccurrenceRuleDef, AllomorphId, AllomorphOwner, CoOccurrenceAdjacency,
-    EnvironmentDef, Grammar, MorphemeCoOccurrenceRuleDef, MorphemeId, RootAllomorphDef, StemNameId,
+    AllomorphId, AllomorphOwner, EnvironmentDef, Grammar, MorphemeId, RootAllomorphDef, StemNameId,
     TableId,
 };
 use pg_shape::Shape;
@@ -199,6 +198,56 @@ impl EnvCheck<'_> {
             .is_ok()
     }
 
+    fn eval_one_env(
+        g: &Grammar,
+        env: &EnvironmentDef,
+        cached: Option<&(Option<EnvFst>, Option<EnvFst>)>,
+        segs: &[pg_fst::Segment],
+        start: u32,
+        end: u32,
+    ) -> bool {
+        match cached {
+            Some((left, right)) => env_side_ok(g, env, left, right, segs, start, end),
+            None => {
+                let left = compile_env_allomorph(g, TABLE, env.left.as_ref());
+                let right = compile_env_allomorph(g, TABLE, env.right.as_ref());
+                env_side_ok(g, env, &left, &right, segs, start, end)
+            }
+        }
+    }
+
+    fn blocking_envs_ok(
+        &self,
+        g: &Grammar,
+        id: AllomorphId,
+        cand_envs: &[EnvironmentDef],
+        used_envs: &[EnvironmentDef],
+        shape: &Shape,
+        span: (u32, u32),
+    ) -> bool {
+        if cand_envs.is_empty() {
+            return true;
+        }
+        let _time_owner = self.time_owner(g, id);
+        let (segs, _node_of) = segs_of(g, TABLE, shape, true);
+        let cached = match self {
+            EnvCheck::Fresh => None,
+            EnvCheck::Cached(cache, _) => Some(&cache.allomorph(id).envs),
+        };
+        for (index, env) in cand_envs.iter().enumerate() {
+            if used_envs.contains(env) {
+                continue;
+            }
+            if !pg_fst::work::consume() {
+                return false;
+            }
+            if Self::eval_one_env(g, env, cached.map(|c| &c[index]), &segs, span.0, span.1) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Retain evaluated alternatives on rejection without visiting any successful branch's remainder.
     fn evaluate(
         &self,
@@ -224,17 +273,7 @@ impl EnvCheck<'_> {
             if !pg_fst::work::consume() {
                 return Err(results);
             }
-            let accepted = match cached {
-                Some(cache) => {
-                    let (left, right) = &cache[index];
-                    env_side_ok(g, env, left, right, &segs, start, end)
-                }
-                None => {
-                    let left = compile_env_allomorph(g, TABLE, env.left.as_ref());
-                    let right = compile_env_allomorph(g, TABLE, env.right.as_ref());
-                    env_side_ok(g, env, &left, &right, &segs, start, end)
-                }
-            };
+            let accepted = Self::eval_one_env(g, env, cached.map(|c| &c[index]), &segs, start, end);
             if accepted {
                 return Ok(());
             }
@@ -477,7 +516,7 @@ fn earlier_stem_name_may_block(
     required_ok && !stem_names_exclude(g, allos, earlier, fs, stats)
 }
 
-/// Walks every adjacent pair between `i` and `j`, unlike `morph.rs::free_fluctuates_with`'s adjacent-only callers; `i == j` is vacuously true.
+/// Walks every adjacent pair between `i` and `j`; `i == j` is vacuously true.
 pub(crate) fn free_fluctuates<T>(
     allos: &[T],
     i: usize,
@@ -512,214 +551,13 @@ fn disjunctive_candidates(m: &MorphRecord, own_index: usize) -> Vec<usize> {
     }
 }
 
-// W6: co-occurrence gates sit between the bound-root/required-syn-fs check and the environments check; every attached rule must pass (AND, not "any").
-
-/// Generic co-occurrence walk over whichever id space the rule uses; `others` is consumed left-to-right, positionally, not as a set.
-fn co_occurs<T: Copy + PartialEq>(
-    key: T,
-    others: &[T],
-    adjacency: CoOccurrenceAdjacency,
-    morph_list: &[T],
-) -> bool {
-    let mut rest: Vec<T> = others.to_vec();
-    match adjacency {
-        CoOccurrenceAdjacency::Anywhere => {
-            for &cur in morph_list {
-                if let Some(pos) = rest.iter().position(|&o| o == cur) {
-                    rest.remove(pos);
-                }
-            }
-        }
-        CoOccurrenceAdjacency::SomewhereToLeft | CoOccurrenceAdjacency::AdjacentToLeft => {
-            for i in 0..morph_list.len() {
-                let cur = morph_list[i];
-                if key == cur {
-                    break;
-                }
-                if !rest.is_empty() && rest[0] == cur {
-                    if adjacency == CoOccurrenceAdjacency::AdjacentToLeft {
-                        if i == morph_list.len() - 1 {
-                            return false;
-                        }
-                        let next = morph_list[i + 1];
-                        if rest.len() > 1 {
-                            if rest[1] != next {
-                                return false;
-                            }
-                        } else if key != next {
-                            return false;
-                        }
-                    }
-                    rest.remove(0);
-                }
-            }
-        }
-        CoOccurrenceAdjacency::SomewhereToRight | CoOccurrenceAdjacency::AdjacentToRight => {
-            for i in (0..morph_list.len()).rev() {
-                let cur = morph_list[i];
-                if key == cur {
-                    break;
-                }
-                if !rest.is_empty() && *rest.last().unwrap() == cur {
-                    if adjacency == CoOccurrenceAdjacency::AdjacentToRight {
-                        if i == 0 {
-                            return false;
-                        }
-                        let prev = morph_list[i - 1];
-                        if rest.len() > 1 {
-                            if rest[rest.len() - 2] != prev {
-                                return false;
-                            }
-                        } else if key != prev {
-                            return false;
-                        }
-                    }
-                    rest.pop();
-                }
-            }
-        }
-    }
-    rest.is_empty()
-}
-
-/// `require` passes iff `co_occurs`; `exclude` (the DTD default) passes iff it does not.
-fn co_occurrence_rule_ok<T: Copy + PartialEq>(
-    require: bool,
-    key: T,
-    others: &[T],
-    adjacency: CoOccurrenceAdjacency,
-    morph_list: &[T],
-) -> bool {
-    let co = co_occurs(key, others, adjacency, morph_list);
-    if require {
-        co
-    } else {
-        !co
-    }
-}
-
-/// Every rule in `rules` must pass against `key`; factored out so the guessed-root branch can key on a different id than "whose rules" it checks.
-fn morpheme_co_occurrence_rules_ok(
-    rules: &[MorphemeCoOccurrenceRuleDef],
-    key: MorphemeId,
-    morph_list_morphemes: &[MorphemeId],
-) -> bool {
-    first_failed_morpheme_co_occurrence_rule(rules, key, morph_list_morphemes).is_none()
-}
-
-/// Preserve the first failed rule from the same ordered traversal used for validity.
-fn first_failed_morpheme_co_occurrence_rule(
-    rules: &[MorphemeCoOccurrenceRuleDef],
-    key: MorphemeId,
-    morph_list_morphemes: &[MorphemeId],
-) -> Option<usize> {
-    rules.iter().position(|rule| {
-        !co_occurrence_rule_ok(
-            rule.require,
-            key,
-            &rule.others,
-            rule.adjacency,
-            morph_list_morphemes,
-        )
-    })
-}
-
-fn morpheme_co_occurrence_evidence(
-    rules: &[MorphemeCoOccurrenceRuleDef],
-    rule_index: usize,
-    object: MorphemeId,
-    constraint_owner: MorphemeId,
-    actual: &[MorphemeId],
-) -> RejectionEvidence {
-    let rule = &rules[rule_index];
-    RejectionEvidence::CoOccurrence {
-        object: TraceObject::Morpheme(object),
-        constraint_owner: TraceObject::Morpheme(constraint_owner),
-        rule_index,
-        require: rule.require,
-        adjacency: rule.adjacency,
-        others: rule
-            .others
-            .iter()
-            .copied()
-            .map(TraceObject::Morpheme)
-            .collect(),
-        actual: actual.iter().copied().map(TraceObject::Morpheme).collect(),
-    }
-}
-
-/// Every `MorphemeCoOccurrenceRule` attached to `morpheme` must pass (AND across rules).
-fn morpheme_co_occurrence_ok(
-    g: &Grammar,
-    morpheme: MorphemeId,
-    morph_list_morphemes: &[MorphemeId],
-) -> bool {
-    morpheme_co_occurrence_rules_ok(
-        &g.morphemes[morpheme.0 as usize].co_occurrence,
-        morpheme,
-        morph_list_morphemes,
-    )
-}
-
-/// Whether `morphemes`, taken as one candidate's whole sequence, satisfies every morpheme's own
-/// `MorphemeCoOccurrenceRule`s against that same sequence. The only tape-derivable (no allomorph
-/// identity needed) member of `allomorphs_valid_impl`'s gate list, so a proposer-side filter can
-/// call it directly on a `MorphemeId` sequence rather than a built `Word`.
-pub fn candidate_morpheme_co_occurrence_ok(g: &Grammar, morphemes: &[MorphemeId]) -> bool {
-    morphemes
-        .iter()
-        .all(|&m| morpheme_co_occurrence_ok(g, m, morphemes))
-}
-
-/// Every rule in `rules` must pass against `key`; `key` is a parameter because the disjunctive re-check checks a candidate's own rules against the originally-used allomorph.
-fn allomorph_co_occurrence_ok(
-    rules: &[AllomorphCoOccurrenceRuleDef],
-    key: AllomorphId,
-    morph_list_allomorphs: &[AllomorphId],
-) -> bool {
-    first_failed_allomorph_co_occurrence_rule(rules, key, morph_list_allomorphs).is_none()
-}
-
-/// Same single-pass result for allomorph-level constraints.
-fn first_failed_allomorph_co_occurrence_rule(
-    rules: &[AllomorphCoOccurrenceRuleDef],
-    key: AllomorphId,
-    morph_list_allomorphs: &[AllomorphId],
-) -> Option<usize> {
-    rules.iter().position(|rule| {
-        !co_occurrence_rule_ok(
-            rule.require,
-            key,
-            &rule.others,
-            rule.adjacency,
-            morph_list_allomorphs,
-        )
-    })
-}
-
-fn allomorph_co_occurrence_evidence(
-    rules: &[AllomorphCoOccurrenceRuleDef],
-    rule_index: usize,
-    object: AllomorphId,
-    constraint_owner: AllomorphId,
-    actual: &[AllomorphId],
-) -> RejectionEvidence {
-    let rule = &rules[rule_index];
-    RejectionEvidence::CoOccurrence {
-        object: TraceObject::Allomorph(object),
-        constraint_owner: TraceObject::Allomorph(constraint_owner),
-        rule_index,
-        require: rule.require,
-        adjacency: rule.adjacency,
-        others: rule
-            .others
-            .iter()
-            .copied()
-            .map(TraceObject::Allomorph)
-            .collect(),
-        actual: actual.iter().copied().map(TraceObject::Allomorph).collect(),
-    }
-}
+mod co_occurrence;
+pub use co_occurrence::candidate_morpheme_co_occurrence_ok;
+use co_occurrence::{
+    allomorph_co_occurrence_evidence, allomorph_co_occurrence_ok,
+    first_failed_allomorph_co_occurrence_rule, first_failed_morpheme_co_occurrence_rule,
+    morpheme_co_occurrence_evidence,
+};
 
 /// C# `Morpher.IsWordValid`'s final clause (Morpher.cs:581): every *distinct* allomorph used
 /// anywhere in the word (compounding synthesis already flattens non-head morphs into `w.morphs`
@@ -1222,7 +1060,23 @@ fn allomorphs_valid_impl(
                     if free_fluctuates(allos, ci, idx as usize, root_constraints_equal) {
                         continue;
                     }
-                    if check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
+                    let cand_matches = if cand.is_bound == def.is_bound
+                        && crate::morph::synthesis_affix::env_sets_overlap(
+                            &cand.environments,
+                            &def.environments,
+                        ) {
+                        check.blocking_envs_ok(
+                            g,
+                            cand.id,
+                            &cand.environments,
+                            &def.environments,
+                            &w.shape,
+                            span,
+                        )
+                    } else {
+                        check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
+                    };
+                    if cand_matches
                         && !(cand.is_bound && lone_bound_root(&sorted, m.allomorph, distinct_count))
                         && earlier_stem_name_may_block(
                             g,
@@ -1361,12 +1215,32 @@ fn allomorphs_valid_impl(
                         return false;
                     }
                     let cand = &allos[ci];
-                    if free_fluctuates(allos, ci, idx as usize, |a, b| {
-                        crate::morph::synthesis_affix::constraints_equal(g, a, b)
-                    }) {
+                    if crate::morph::synthesis_affix::affix_free_fluctuates(
+                        g,
+                        allos,
+                        ci,
+                        idx as usize,
+                    ) {
                         continue;
                     }
-                    if check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
+                    let cand_matches = if crate::morph::synthesis_affix::affix_overlap_exempt(
+                        g,
+                        allos,
+                        ci,
+                        idx as usize,
+                    ) {
+                        check.blocking_envs_ok(
+                            g,
+                            cand.id,
+                            &cand.environments,
+                            &def.environments,
+                            &w.shape,
+                            span,
+                        )
+                    } else {
+                        check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
+                    };
+                    if cand_matches
                         && observe_syn(
                             g,
                             check.stats(),

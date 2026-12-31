@@ -121,14 +121,20 @@ fn identical(g: &std::sync::Arc<Grammar>, letters: &[&str], depth: usize) -> (u6
     let on = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: true,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: true,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(std::sync::Arc::clone(g));
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(std::sync::Arc::clone(g));
@@ -298,14 +304,20 @@ fn a_second_stratum_does_not_hide_a_class_written_in_between() {
     let on = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: true,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: true,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -341,14 +353,20 @@ fn several_msas_per_affix_do_not_multiply_the_search() {
     let on = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: true,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: true,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -374,14 +392,20 @@ fn same(g: &std::sync::Arc<Grammar>, words: &[String]) -> usize {
     let on = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: true,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: true,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(std::sync::Arc::clone(g));
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            mpr_pair_gate: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                mpr_pair_gate: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(std::sync::Arc::clone(g));

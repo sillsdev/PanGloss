@@ -116,7 +116,10 @@ fn root_ids(
         .with_redundant_deletions(Some(default))
         // hc.dll has no deletion filter, whose star holds several copies.
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            deletion_tails: default,
+            search: pg_parse::engine_config::SearchSwitches {
+                deletion_tails: default,
+                ..pg_parse::engine_config::SearchSwitches::default()
+            },
             ..Default::default()
         })
         .build(std::sync::Arc::clone(grammar));

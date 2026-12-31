@@ -1,6 +1,6 @@
 //! The one disjunctive allomorph walk shared by all six synthesis callers: the control flow that must stay identical across them.
 
-use super::synthesis_affix::free_fluctuates_with;
+use super::synthesis_affix::affix_free_fluctuates;
 use crate::word::Word;
 use pg_grammar_model::model::{AffixAllomorphDef, AllomorphId, Grammar};
 
@@ -82,19 +82,17 @@ pub(super) trait Walk {
     fn blocked(&self, _blocked: AllomorphId, _blocker: usize) {}
 }
 
-/// The disjunctive-allomorph break: stop after the first match unless that allomorph is environment or syn-constrained, or free-fluctuates with the next one.
+/// Stop after the first match unless constrained or free-fluctuating with a later allomorph.
 pub(super) fn breaks_after_allomorph(
     g: &Grammar,
     allomorphs: &[AffixAllomorphDef],
     i: usize,
 ) -> bool {
     let allo = &allomorphs[i];
-    let next_free_fluctuates = allomorphs
-        .get(i + 1)
-        .is_some_and(|next| free_fluctuates_with(g, allo, next));
-    !next_free_fluctuates
-        && allo.environments.is_empty()
-        && g.fs_interner.get(allo.required_syn_fs).is_empty()
+    if !allo.environments.is_empty() || !g.fs_interner.get(allo.required_syn_fs).is_empty() {
+        return false;
+    }
+    !(i + 1..allomorphs.len()).any(|j| affix_free_fluctuates(g, allomorphs, i, j))
 }
 
 pub(super) fn walk<W: Walk>(w: &mut W, mode: Mode) -> Outcome {

@@ -59,10 +59,8 @@ fn reference(g: &Grammar, word: &Word, rule: &AffixProcessRuleDef) -> Answer {
             out.push(w);
         }
         applied.push(i as u16);
-        let next_free = rule
-            .allomorphs
-            .get(i + 1)
-            .is_some_and(|n| synthesis_affix::free_fluctuates_with(g, allo, n));
+        let next_free = (i + 1..rule.allomorphs.len())
+            .any(|j| synthesis_affix::affix_free_fluctuates(g, &rule.allomorphs, i, j));
         if !next_free && allo.environments.is_empty() {
             break;
         }
@@ -143,10 +141,8 @@ fn reference_realizational(g: &Grammar, word: &Word, rule: &RealizationalRuleDef
         };
         out.push(w);
         applied.push(i as u16);
-        let next_free = rule
-            .allomorphs
-            .get(i + 1)
-            .is_some_and(|n| synthesis_affix::free_fluctuates_with(g, allo, n));
+        let next_free = (i + 1..rule.allomorphs.len())
+            .any(|j| synthesis_affix::affix_free_fluctuates(g, &rule.allomorphs, i, j));
         if !next_free && allo.environments.is_empty() {
             break;
         }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use fixture::*;
 use pg_grammar_model::model::{Grammar, MprSet, StratumId};
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{CacheSwitches, EngineConfig, EngineSwitches, SearchSwitches};
 use pg_parse::{
     Morpher, ParseOptions, ParseOutcome, ParseRun, RootAuthority, SuppliedRoot, SuppliedRootOverlay,
 };
@@ -64,7 +64,10 @@ const CHARS: &str = "abdhikmnopstuz";
 
 fn config(gate: bool) -> EngineConfig {
     EngineConfig::cli().with_switches(EngineSwitches {
-        compound_head_gate: gate,
+        search: SearchSwitches {
+            compound_head_gate: gate,
+            ..SearchSwitches::default()
+        },
         ..Default::default()
     })
 }
@@ -388,8 +391,11 @@ fn a_star_that_holds_several_deleted_segments_can_start_the_head() {
             EngineConfig::cli()
                 .with_work_cap(usize::MAX)
                 .with_switches(EngineSwitches {
-                    compound_head_gate: gate,
-                    deletion_tails,
+                    search: SearchSwitches {
+                        compound_head_gate: gate,
+                        deletion_tails,
+                        ..SearchSwitches::default()
+                    },
                     ..Default::default()
                 })
         };
@@ -1203,15 +1209,23 @@ fn multi_rule_bare_and_affixed_compounds_keep_parity_and_reduce_work() {
         // Disabling `compound_rows` isolates the prefix walk comparison while keeping `affixed_memo` active.
         let fast_no_rows = EngineConfig::cli()
             .with_switches(EngineSwitches {
-                compound_rows: false,
+                search: SearchSwitches {
+                    compound_rows: false,
+                    ..SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(Arc::clone(&g));
         let no_affix_filter = EngineConfig::cli()
             .with_switches(EngineSwitches {
-                affixed_non_head_filter: false,
-                compound_rows: false,
-                ..Default::default()
+                cache: CacheSwitches {
+                    affixed_non_head_filter: false,
+                    ..CacheSwitches::default()
+                },
+                search: SearchSwitches {
+                    compound_rows: false,
+                    ..SearchSwitches::default()
+                },
             })
             .build(Arc::clone(&g));
         for word in words {

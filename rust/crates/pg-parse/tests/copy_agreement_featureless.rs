@@ -360,14 +360,20 @@ fn parses_do_not_change() {
         let on = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: true,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: true,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());
         let off = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: false,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: false,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());

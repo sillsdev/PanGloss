@@ -1328,7 +1328,10 @@ fn build_with_overlay_sharing_reuses_rule_cache_with_identical_parses() {
     // Mismatched cache switches rebuild instead of silently sharing base's rule cache.
     let alt_cfg =
         pg_parse::EngineConfig::cli().with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_prefilter: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_prefilter: false,
+                ..pg_parse::engine_config::CacheSwitches::production()
+            },
             ..pg_parse::engine_config::EngineSwitches::production()
         });
     let alt_overlay = std::sync::Arc::new(SuppliedRootOverlay::empty(&g));

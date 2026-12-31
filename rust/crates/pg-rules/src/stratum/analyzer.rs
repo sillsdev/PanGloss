@@ -1145,38 +1145,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                             crate::branch_census::node(&w),
                         );
                     }
-                    if let Some(idx) = state_canonical {
-                        if !keeps_alternatives(&mut rooted, &words, idx) {
-                            if census {
-                                crate::branch_census::record_early_root_refusal();
-                            }
-                            if let Some(recorder) = self.trace_mode.recorder() {
-                                recorder
-                                    .record_at(&w, Decision::RootNotViable { stratum: w.stratum });
-                            }
-                            return;
-                        }
-                        merged = true;
-                        if let Some(w) = dedup_alternative(
-                            &mut words,
-                            &mut alt_keys,
-                            idx,
-                            &dedup_key,
-                            w,
-                            &|f| self.g.syn_features.mask(f),
-                            self.trace_mode.recorder(),
-                        ) {
-                            words.fold_alternative(idx, w);
-                            let stored = words.alternatives(idx).iter().next_back();
-                            live_bytes.set(
-                                live_bytes.get()
-                                    + stored.map_or(0, |alt| alt.estimated_bytes()) as u64,
-                            );
-                        }
-                        return;
-                    }
-                    // `WordKey` ignores syntactic FS, so a distinct state key can still collide here; fold rather than let output dedup drop it silently.
-                    if let Some(idx) = words.position(&dedup_key) {
+                    // State key hits and WordKey collisions both fold rather than drop silently.
+                    if let Some(idx) = canonical {
                         if !keeps_alternatives(&mut rooted, &words, idx) {
                             if census {
                                 crate::branch_census::record_early_root_refusal();

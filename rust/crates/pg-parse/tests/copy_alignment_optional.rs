@@ -94,14 +94,20 @@ fn syncope_reduplication_reading_is_unchanged() {
         let on = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: true,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: true,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());
         let off = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: false,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: false,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());
@@ -229,14 +235,20 @@ fn star_edge_doubling_preserves_valid_readings() {
         let on = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: true,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: true,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());
         let off = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                prune_disagreeing_copies: false,
+                search: pg_parse::engine_config::SearchSwitches {
+                    prune_disagreeing_copies: false,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());

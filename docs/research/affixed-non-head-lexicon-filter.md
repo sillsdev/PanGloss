@@ -4,7 +4,7 @@ A compound rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding
 
 `pg-rules/src/morph/affixed_filter.rs` turns the question round. One walk of the word through the root trie says where a root can end. From there the affixes' inserted segments, kept in a small trie, say where a root with one, two or three affixes can end, and which affix is then outermost. A split where no such form ends is skipped. Elsewhere only the rules the walk names are unapplied. The pass itself still does the unapplying and synthesis still confirms, so the filter never makes a reading. It only withholds rule applications.
 
-Three more parts work with it: the parts of speech a chain of rules needs, an early synthesis of the member alone, and a memo that lives for one parse. All four sit behind one switch, `EngineSwitches.affixed_non_head_filter` (on by default). With it off the pass tries every allowed rule at every split, which is how `pg-parse/tests/affixed_nonhead_filter_gate.rs` compares full readings.
+Three more parts work with it: the parts of speech a chain of rules needs, an early synthesis of the member alone, and a memo that lives for one parse. All four sit behind one switch, `EngineSwitches.cache.affixed_non_head_filter` (on by default). With it off the pass tries every allowed rule at every split, which is how `pg-parse/tests/affixed_nonhead_filter_gate.rs` compares full readings.
 
 ## What the filter promises
 

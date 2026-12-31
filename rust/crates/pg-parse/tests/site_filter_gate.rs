@@ -2,7 +2,7 @@
 
 #![cfg(debug_assertions)]
 
-use pg_parse::engine_config::{EngineConfig, EngineSwitches};
+use pg_parse::engine_config::{CacheSwitches, EngineConfig, EngineSwitches};
 use pg_parse::Morpher;
 use pg_rules::rewrite::site_filter::{checked_skips, SiteFilterMode};
 use std::fmt::Write;
@@ -241,7 +241,10 @@ fn words(letters: &[char], longest: usize) -> Vec<String> {
 fn morpher(xml: &str, mode: SiteFilterMode) -> Morpher {
     let grammar = Arc::new(pg_grammar::load(xml).unwrap_or_else(|e| panic!("{e}\n{xml}")));
     let switches = EngineSwitches {
-        site_filter: mode,
+        cache: CacheSwitches {
+            site_filter: mode,
+            ..CacheSwitches::production()
+        },
         ..EngineSwitches::production()
     };
     EngineConfig::cli()

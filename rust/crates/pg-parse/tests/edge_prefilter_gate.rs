@@ -72,14 +72,20 @@ fn the_prefilter_keeps_every_analysis_and_trace_and_saves_matcher_work() {
     let on = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_prefilter: true,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_prefilter: true,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_prefilter: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_prefilter: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -126,16 +132,22 @@ fn the_index_skips_rules_and_uses_each_intermediate_form() {
     let on = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_index: true,
-            rule_reachability: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_index: true,
+                rule_reachability: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_index: false,
-            rule_reachability: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_index: false,
+                rule_reachability: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -164,7 +176,10 @@ fn the_index_uses_the_shape_restored_by_a_deletion_rule() {
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_index: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_index: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone())
@@ -195,7 +210,10 @@ fn an_optional_word_edge_keeps_every_analysis_and_saves_matcher_work() {
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_prefilter: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_prefilter: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -273,16 +291,22 @@ fn an_affix_the_index_cannot_decide_is_refused_at_dispatch() {
     let on = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_index: true,
-            rule_reachability: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_index: true,
+                rule_reachability: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
         .with_switches(pg_parse::engine_config::EngineSwitches {
-            edge_index: false,
-            rule_reachability: false,
+            cache: pg_parse::engine_config::CacheSwitches {
+                edge_index: false,
+                rule_reachability: false,
+                ..pg_parse::engine_config::CacheSwitches::default()
+            },
             ..Default::default()
         })
         .build(g.clone());
@@ -376,7 +400,10 @@ fn a_refusal_at_dispatch_keeps_every_analysis_and_trace_of_every_affix_shape() {
         pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                edge_index,
+                cache: pg_parse::engine_config::CacheSwitches {
+                    edge_index,
+                    ..pg_parse::engine_config::CacheSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone())
@@ -428,8 +455,11 @@ fn refusal_agrees(
         pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                edge_index,
-                rule_reachability: false,
+                cache: pg_parse::engine_config::CacheSwitches {
+                    edge_index,
+                    rule_reachability: false,
+                    ..pg_parse::engine_config::CacheSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone())
@@ -573,7 +603,10 @@ fn the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps() {
         let off = pg_parse::EngineConfig::cli()
             .with_work_cap(cap)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                edge_prefilter: false,
+                cache: pg_parse::engine_config::CacheSwitches {
+                    edge_prefilter: false,
+                    ..pg_parse::engine_config::CacheSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());
@@ -629,7 +662,10 @@ fn the_lookup_replay_keeps_reference_corpus_analyses_and_reports_work_steps() {
         let off = pg_parse::EngineConfig::cli()
             .with_work_cap(cap)
             .with_switches(pg_parse::engine_config::EngineSwitches {
-                lookup_replay: false,
+                search: pg_parse::engine_config::SearchSwitches {
+                    lookup_replay: false,
+                    ..pg_parse::engine_config::SearchSwitches::default()
+                },
                 ..Default::default()
             })
             .build(g.clone());

@@ -44,41 +44,6 @@ const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
         "[\"K2|k\"]",
         "PanGloss#1556",
     ),
-    (
-        "edge-cases/disjunctive-recheck ôóòõ",
-        "[]",
-        "sillsdev/machine#748",
-    ),
-    (
-        "edge-cases/disjunctive-recheck úøúα",
-        "[]",
-        "sillsdev/machine#748",
-    ),
-    (
-        "edge-cases/disjunctive-recheck ûøþýøc",
-        "[]",
-        "sillsdev/machine#748",
-    ),
-    (
-        "edge-cases/disjunctive-recheck θøγη",
-        "[]",
-        "sillsdev/machine#748",
-    ),
-    (
-        "edge-cases/disjunctive-recheck κøδη",
-        "[]",
-        "sillsdev/machine#748",
-    ),
-    (
-        "edge-cases/disjunctive-recheck гуфп",
-        "[]",
-        "sillsdev/machine#748",
-    ),
-    (
-        "edge-cases/disjunctive-recheck гуфа",
-        "[]",
-        "sillsdev/machine#748",
-    ),
 ];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.
