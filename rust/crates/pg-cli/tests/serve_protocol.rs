@@ -873,3 +873,130 @@ fn serve_classify_op_and_describe_capability() {
     let desc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(desc["interfaces"]["serveOps"]["classify"].is_object());
 }
+
+fn start_with_args(args: &[String]) -> (Server, Value) {
+    let mut child = Command::new(BIN)
+        .arg("serve")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("pangloss serve must start");
+    let stdin = child.stdin.take();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut server = Server {
+        child,
+        stdin,
+        stdout,
+    };
+    let ready = server.read_line();
+    (server, ready)
+}
+
+#[test]
+fn multi_grammar_partial_load_serves_good_and_reports_failed() {
+    let good = data("../../../pg-parse/tests/data/trace-family.xml");
+    let missing = "no-such-secondary-grammar.xml";
+    let (mut server, ready) = start_with_args(&[
+        "--grammar".into(),
+        format!("bad={missing}"),
+        "--grammar".into(),
+        format!("good={good}"),
+    ]);
+    assert_eq!(ready["type"], "ready", "{ready}");
+    assert!(ready.get("grammars").is_none(), "{ready}");
+    assert!(
+        !ready["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "multiGrammar"),
+        "{ready}"
+    );
+    let failed = ready["failedGrammars"].as_array().expect("failedGrammars");
+    assert_eq!(failed.len(), 1, "{ready}");
+    assert_eq!(failed[0]["path"], missing);
+    assert_eq!(failed[0]["languages"], json!(["bad"]));
+    assert_eq!(failed[0]["code"], "grammar_load_failed");
+    assert!(failed[0].get("grammarId").is_none());
+    assert!(failed[0]["message"].as_str().is_some_and(|m| !m.is_empty()));
+
+    let parsed_default = server.parse("p1", "a", false);
+    assert_eq!(parsed_default["type"], "result", "{parsed_default}");
+    let parsed_good =
+        server.ask(json!({"id": "p2", "op": "parse", "word": "a", "language": "good"}));
+    assert_eq!(parsed_good["type"], "result", "{parsed_good}");
+    let parsed_bad = server.ask(json!({"id": "p3", "op": "parse", "word": "a", "language": "bad"}));
+    assert_eq!(parsed_bad["type"], "error", "{parsed_bad}");
+    assert_eq!(parsed_bad["reason"], "language_unknown", "{parsed_bad}");
+
+    assert_eq!(
+        server.ask(json!({"id": "bye", "op": "shutdown"})),
+        json!({"id": "bye", "type": "bye"})
+    );
+    assert!(server.finish().success());
+}
+
+#[test]
+fn multi_grammar_partial_load_with_corrupt_pack_and_two_good_grammars() {
+    let dir = tempfile::tempdir().unwrap();
+    let corrupt_pack = dir.path().join("broken.pgpack");
+    std::fs::write(&corrupt_pack, b"not a valid pgpack").unwrap();
+    let g1 = data("../../../pg-parse/tests/data/trace-family.xml");
+    let g2 = circumfix_project();
+    let (mut server, ready) = start_with_args(&[
+        "--grammar".into(),
+        format!("bad={}", corrupt_pack.display()),
+        "--grammar".into(),
+        format!("g1={g1}"),
+        "--grammar".into(),
+        format!("g2={g2}"),
+    ]);
+    assert_eq!(ready["type"], "ready", "{ready}");
+    assert!(
+        ready["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "multiGrammar"),
+        "{ready}"
+    );
+    let grammars = ready["grammars"].as_array().expect("grammars");
+    assert_eq!(grammars.len(), 2, "{ready}");
+    assert_eq!(grammars[0]["languages"], json!(["g1"]));
+    assert_eq!(grammars[1]["languages"], json!(["g2"]));
+    let failed = ready["failedGrammars"].as_array().expect("failedGrammars");
+    assert_eq!(failed.len(), 1, "{ready}");
+    assert_eq!(failed[0]["path"], corrupt_pack.to_string_lossy().as_ref());
+    assert_eq!(failed[0]["languages"], json!(["bad"]));
+    assert_eq!(failed[0]["code"], "grammar_load_failed");
+    assert!(failed[0]["message"].as_str().is_some_and(|m| !m.is_empty()));
+
+    let p1 = server.ask(json!({"id": "p1", "op": "parse", "word": "a", "language": "g1"}));
+    assert_eq!(p1["type"], "result", "{p1}");
+    let p2 = server.ask(json!({"id": "p2", "op": "parse", "word": "kati", "language": "g2"}));
+    assert_eq!(p2["type"], "result", "{p2}");
+
+    assert_eq!(
+        server.ask(json!({"id": "bye", "op": "shutdown"})),
+        json!({"id": "bye", "type": "bye"})
+    );
+    assert!(server.finish().success());
+}
+
+#[test]
+fn multi_grammar_all_failed_stays_fatal() {
+    let (server, fatal) = start_with_args(&[
+        "--grammar".into(),
+        "bad1=missing-one.xml".into(),
+        "--grammar".into(),
+        "bad2=missing-two.xml".into(),
+    ]);
+    assert_eq!(fatal["type"], "fatal", "{fatal}");
+    assert_eq!(fatal["code"], "grammar_load_failed", "{fatal}");
+    let msg = fatal["message"].as_str().expect("fatal message");
+    assert!(msg.contains("missing-one.xml"), "{msg}");
+    assert!(msg.contains("missing-two.xml"), "{msg}");
+    assert_eq!(server.finish().code(), Some(1));
+}

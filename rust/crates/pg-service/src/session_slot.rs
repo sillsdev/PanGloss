@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 use crate::envelope::{ErrorBody, ErrorCode, Limits};
 use crate::grammar_runtime::GrammarRuntime;
 use crate::rich_trace::TraceMetadata;
-use crate::session::{GrammarIdParts, GrammarSource, LoadReport, LoadTiming, WritingSystems};
+use crate::session::{
+    Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming, Ready, WritingSystems,
+};
 
 /// One grammar supplied to [`crate::Session::open_multi`].
 pub struct GrammarInput {
@@ -117,8 +119,53 @@ impl Segmentation {
     }
 }
 
+/// One grammar that failed to load during startup (`ready.failedGrammars[]`).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FailedGrammarEntry {
+    /// The grammar path passed on the command line (`--project` or `--grammar`).
+    pub path: String,
+    /// The `grammarId` when the grammar decoded far enough to compute one before failing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar_id: Option<String>,
+    /// Ordered language tags requested or discovered for this grammar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
+    /// Error code for the failure (`grammar_load_failed`).
+    pub code: String,
+    /// Human-readable reason the grammar failed to load.
+    pub message: String,
+}
+
+impl Engine {
+    /// The current compiled engine version and build string.
+    pub fn current() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            build: crate::ENGINE_BUILD.to_string(),
+        }
+    }
+}
+
+impl Ready {
+    /// Records grammars that failed to load during startup; empty leaves `failedGrammars` omitted.
+    pub fn with_failed_grammars(mut self, failed_grammars: Vec<FailedGrammarEntry>) -> Self {
+        self.failed_grammars = failed_grammars;
+        self
+    }
+}
+
+/// Validates that one compiled grammar can build its parser without panicking.
+pub fn check_grammar_loadable(grammar: &Grammar, grammar_id: &str) -> Result<(), String> {
+    grammar
+        .final_template_prune_facts()
+        .map(|_| ())
+        .map_err(|e| format!("grammar {grammar_id} cannot build its parser: {e}"))
+}
+
 /// Ordered, case-insensitive-deduped bound tags; an explicit override replaces vernacular writing systems.
-pub(crate) fn compute_bound_languages(
+pub fn compute_bound_languages(
     metadata: &TraceMetadata,
     language_override: Option<&str>,
 ) -> Vec<String> {

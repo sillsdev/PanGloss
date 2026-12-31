@@ -21,7 +21,9 @@ use crate::session_slot::{
 };
 use crate::workspace_overlay::WorkspaceOverlay;
 
-pub use crate::session_slot::{GrammarEntry, GrammarInput};
+pub use crate::session_slot::{
+    check_grammar_loadable, compute_bound_languages, FailedGrammarEntry, GrammarEntry, GrammarInput,
+};
 
 /// The engine that answers: its release and the build it came from.
 #[derive(Debug, Clone, Serialize)]
@@ -162,10 +164,7 @@ impl Session {
                 "at least one grammar is required",
             ));
         };
-        let engine = Engine {
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            build: crate::ENGINE_BUILD.to_string(),
-        };
+        let engine = Engine::current();
         let ceilings = Limits::of(&first.config);
         let grammars: Vec<GrammarRuntime> = inputs
             .into_iter()
@@ -812,9 +811,7 @@ impl Session {
     /// Whether every grammar can build its parser, as an error instead of the panic the first parse would raise.
     pub fn check_loadable(&self) -> Result<(), String> {
         for slot in &self.grammars {
-            slot.grammar
-                .final_template_prune_facts()
-                .map_err(|e| format!("grammar {} cannot build its parser: {e}", slot.grammar_id))?;
+            check_grammar_loadable(&slot.grammar, &slot.grammar_id)?;
             slot.grammar_morpher();
         }
         Ok(())
@@ -1063,6 +1060,7 @@ impl Session {
                 })
                 .collect(),
             grammars,
+            failed_grammars: Vec::new(),
             spelling_marks: Vec::new(),
             timing: primary.report.timing,
             training_counts: self.training_report_of(0),
@@ -1254,6 +1252,9 @@ pub struct Ready {
     /// All grammars held by this session in load order (`grammars[0]` is primary). Omitted when the session holds only one grammar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grammars: Vec<GrammarEntry>,
+    /// Grammars that failed to load during startup; omitted when every grammar loaded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_grammars: Vec<FailedGrammarEntry>,
     /// The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spelling_marks: Vec<crate::SpellingMarksEntry>,
