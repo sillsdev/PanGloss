@@ -3,26 +3,48 @@
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 
+use pg_featstruct::FsId;
 use pg_fst::work::{Equivalent, MemoTable, OptionalGenCache, WorkBudget};
-use pg_grammar_model::model::{MRuleId, StratumId};
+use pg_grammar_model::model::{CompoundingRuleDef, MRuleId, MprSet, StratumId};
 use pg_shape::Shape;
 
 use super::affixed_non_head::FirstMemberEnds;
 use crate::word::bytes::estimate_words_bytes;
 use crate::word::Word;
 
-type Key = (MRuleId, StratumId, Shape);
+/// Non-head specification determining a compounding rule's affixed prefix ends within one stratum.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct NonHeadSpec {
+    non_head_required_syn_fs: FsId,
+    non_head_prod_restrictions_mpr: MprSet,
+    inflect_before_compounding: bool,
+    derive_before_compounding: bool,
+}
+
+impl NonHeadSpec {
+    pub(super) fn from_rule(rule: &CompoundingRuleDef) -> Self {
+        Self {
+            non_head_required_syn_fs: rule.non_head_required_syn_fs,
+            non_head_prod_restrictions_mpr: rule.non_head_prod_restrictions_mpr.clone(),
+            inflect_before_compounding: rule.inflect_before_compounding,
+            derive_before_compounding: rule.derive_before_compounding,
+        }
+    }
+}
+
+type EndsKey = (NonHeadSpec, StratumId, Shape);
+type MembersKey = (MRuleId, StratumId, Shape);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum MemoKey {
-    Ends(Key),
-    Members(Key),
+    Ends(EndsKey),
+    Members(MembersKey),
 }
 
 #[derive(Hash)]
 enum LookupKey<'a> {
-    Ends(&'a Key),
-    Members(&'a Key),
+    Ends(&'a EndsKey),
+    Members(&'a MembersKey),
 }
 
 impl Equivalent<MemoKey> for LookupKey<'_> {
@@ -73,14 +95,14 @@ impl AffixedMemo {
         self.0.borrow_mut()
     }
 
-    pub(super) fn ends(&self, key: &Key) -> Option<Rc<FirstMemberEnds>> {
+    pub(super) fn ends(&self, key: &EndsKey) -> Option<Rc<FirstMemberEnds>> {
         match self.cache().get(&LookupKey::Ends(key))? {
             Entry::Ends(ends) => Some(Rc::clone(ends)),
             Entry::Members(_) => None,
         }
     }
 
-    pub(super) fn keep_ends(&self, key: Key, ends: &Rc<FirstMemberEnds>) {
+    pub(super) fn keep_ends(&self, key: EndsKey, ends: &Rc<FirstMemberEnds>) {
         // An answer found while work is suspended was not paid for, and one the budget cut short is not whole.
         if pg_fst::work::suspended() || pg_fst::work::stopped() {
             return;
@@ -97,14 +119,14 @@ impl AffixedMemo {
         );
     }
 
-    pub(super) fn members(&self, key: &Key) -> Option<Members> {
+    pub(super) fn members(&self, key: &MembersKey) -> Option<Members> {
         match self.cache().get(&LookupKey::Members(key))? {
             Entry::Members(members) => Some(members.clone()),
             Entry::Ends(_) => None,
         }
     }
 
-    pub(super) fn keep_members(&self, key: Key, members: &Members) {
+    pub(super) fn keep_members(&self, key: MembersKey, members: &Members) {
         // An answer found while work is suspended was not paid for, and one the budget cut short is not whole.
         if pg_fst::work::suspended() || pg_fst::work::stopped() {
             return;
@@ -138,7 +160,20 @@ mod tests {
         builder.finish()
     }
 
-    fn key(rule: u32, n: u32) -> Key {
+    fn ends_key(spec_fs: u32, n: u32) -> EndsKey {
+        (
+            NonHeadSpec {
+                non_head_required_syn_fs: FsId(spec_fs),
+                non_head_prod_restrictions_mpr: MprSet::EMPTY,
+                inflect_before_compounding: true,
+                derive_before_compounding: false,
+            },
+            StratumId(0),
+            shape(n),
+        )
+    }
+
+    fn members_key(rule: u32, n: u32) -> MembersKey {
         (MRuleId(rule), StratumId(0), shape(n))
     }
 
@@ -165,9 +200,9 @@ mod tests {
         for n in 0u32..500 {
             let before = memo.cache().rollovers();
             if n.is_multiple_of(2) {
-                memo.keep_ends(key(0, n), &sample_ends());
+                memo.keep_ends(ends_key(0, n), &sample_ends());
             } else {
-                memo.keep_members(key(0, n), &sample_members(n));
+                memo.keep_members(members_key(0, n), &sample_members(n));
             }
             assert_eq!(budget.memo_optional_bytes(), memo.cache().bytes());
             assert_eq!(budget.optional_bytes(), memo.cache().bytes());
@@ -184,11 +219,11 @@ mod tests {
         assert!(first_rollover.is_some(), "expected two-generation rollover");
         assert!(budget.memo_capped());
         assert!(budget.memo_overflow().has(MemoTable::AffixedMemo));
-        assert!(memo.ends(&key(0, 0)).is_none());
+        assert!(memo.ends(&ends_key(0, 0)).is_none());
         if last.is_multiple_of(2) {
-            assert!(memo.ends(&key(0, last)).is_some());
+            assert!(memo.ends(&ends_key(0, last)).is_some());
         } else {
-            assert!(memo.members(&key(0, last)).is_some());
+            assert!(memo.members(&members_key(0, last)).is_some());
         }
         drop(memo);
         assert_eq!(budget.memo_optional_bytes(), 0);
@@ -201,8 +236,8 @@ mod tests {
             .with_word_cap(Some(1))
             .with_memo_cap(Some(8 * 1024));
         let memo = AffixedMemo::new(Some(budget.clone()));
-        memo.keep_ends(key(0, 1), &sample_ends());
-        assert!(memo.ends(&key(0, 1)).is_none());
+        memo.keep_ends(ends_key(0, 1), &sample_ends());
+        assert!(memo.ends(&ends_key(0, 1)).is_none());
         assert!(!budget.word_capped());
         assert!(budget.memo_capped());
         assert!(budget.memo_overflow().has(MemoTable::AffixedMemo));
@@ -219,7 +254,7 @@ mod tests {
         let affixed = memos.affixed().expect("affixed memo active");
         let splits = memos.splits().expect("split memo active");
         for n in 0u32..200 {
-            affixed.keep_ends(key(0, n), &sample_ends());
+            affixed.keep_ends(ends_key(0, n), &sample_ends());
             let head = Word::new(shape(n), StratumId(0));
             let mut split = head.clone();
             split.non_head_unapplied(Word::new(shape(n), StratumId(0)));
@@ -236,5 +271,42 @@ mod tests {
         drop(memos);
         assert_eq!(budget.memo_optional_bytes(), 0);
         assert_eq!(budget.optional_bytes(), 0);
+    }
+
+    #[test]
+    fn ends_key_shares_identical_non_head_specs_and_separates_distinct_ones() {
+        let memo = AffixedMemo::default();
+        let base = NonHeadSpec {
+            non_head_required_syn_fs: FsId(1),
+            non_head_prod_restrictions_mpr: MprSet::from_bits(1),
+            inflect_before_compounding: true,
+            derive_before_compounding: false,
+        };
+        let key_a = (base.clone(), StratumId(0), shape(7));
+        memo.keep_ends(key_a.clone(), &sample_ends());
+        assert!(memo.ends(&key_a).is_some());
+
+        let same_spec_other_rule = (base.clone(), StratumId(0), shape(7));
+        assert!(memo.ends(&same_spec_other_rule).is_some());
+
+        let diff_fs = NonHeadSpec {
+            non_head_required_syn_fs: FsId(2),
+            ..base.clone()
+        };
+        let diff_mpr = NonHeadSpec {
+            non_head_prod_restrictions_mpr: MprSet::from_bits(2),
+            ..base.clone()
+        };
+        let diff_inflect = NonHeadSpec {
+            inflect_before_compounding: false,
+            ..base.clone()
+        };
+        let diff_derive = NonHeadSpec {
+            derive_before_compounding: true,
+            ..base
+        };
+        for other in [diff_fs, diff_mpr, diff_inflect, diff_derive] {
+            assert!(memo.ends(&(other, StratumId(0), shape(7))).is_none());
+        }
     }
 }

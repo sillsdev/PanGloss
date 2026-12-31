@@ -52,7 +52,7 @@ In the analysis stratum's morphological-rule cascade (`Cascade::permutation_prep
 
 In the pass that finds a compound's first member with its affixes on (`AffixedMemo`, `rust/crates/pg-rules/src/morph/affixed_memo.rs`, held in `CompoundMemos` in `rust/crates/pg-rules/src/stratum.rs`). Only a compound rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` reaches it.
 
-- **Key and value:** By rule, stratum and exact shape: where the first members of a shape can end, and the members the pass found at a split. The pass starts from a new word with no trail, so those three determine the answer.
+- **Key and value:** By non-head spec, stratum and exact shape for where the first members of a shape can end, and by rule, stratum and exact shape for the members the pass found at a split. The pass starts from a new word with no trail, so those determine the answer.
 - **Work accounting:** A repeat is charged 1 unit for the ends and `1 + words` for the members, never more than the first search cost. The capped flag is stored with the members and raised again on a repeat. Nothing is stored while the work meter is suspended or has stopped the word.
 - **Memory & lifetime:** Backed by the shared two-generation `OptionalGenCache` (`rust/crates/pg-fst/src/work/memo.rs`), sharing the aggregate 1 MiB optional-memo pool (256 KiB per table / two 128 KiB generations by default) via `WorkBudget::try_charge_memo_table`. Rolls over deterministically on overflow, sets `ParseOutcome::memo_capped` without changing parse results, releases bytes on drop, and drops with the parse.
 - **Tracing & stats:** The members carry their own trail, so a trace names the same rules on a repeat. A branch census keeps the memo active so its totals match production runs.

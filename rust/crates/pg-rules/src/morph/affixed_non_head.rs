@@ -30,7 +30,7 @@ use super::affixed_filter::{
     stem_takes_root, stem_takes_root_need, step_mpr_back, AffixTable, Chains, IndexSet, MprNeed,
     BARE,
 };
-use super::affixed_memo::{AffixedMemo, Members};
+use super::affixed_memo::{AffixedMemo, Members, NonHeadSpec};
 use super::analysis_non_head::lexicon_non_head_word;
 use super::transfer::segs_of;
 use super::{analyze_cached_non_head, analyze_stats};
@@ -445,6 +445,7 @@ impl FirstMemberEnds {
 /// `FirstMemberEnds` for the input whose segments are `probe`; `None` when there is no answer and every split must be tried.
 pub(super) fn first_member_ends(
     g: &Grammar,
+    rule: &CompoundingRuleDef,
     ctx: Option<Ctx<'_>>,
     stratum: StratumId,
     active_strata: &[StratumId],
@@ -452,7 +453,7 @@ pub(super) fn first_member_ends(
     lookup: NonHeadRootFilter,
 ) -> Option<Rc<FirstMemberEnds>> {
     let filter = Filter::new(g, ctx, stratum, active_strata, lookup)?;
-    let key = (filter.mrid, stratum, probe.clone());
+    let key = (NonHeadSpec::from_rule(rule), stratum, probe.clone());
     let memo = ctx.and_then(|c| c.memo);
     if let Some(kept) = memo.and_then(|memo| memo.ends(&key)) {
         return pg_fst::work::consume().then_some(kept);

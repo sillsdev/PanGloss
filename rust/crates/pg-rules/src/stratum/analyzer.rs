@@ -583,6 +583,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                         self.cfg.prune_disagreeing_copies,
                         Some(self.budget.shape_graph()),
                         self.compound_memos,
+                        dispatch,
+                        self.admitted_mrules.as_deref(),
                     ),
                     None => morph::analyze_with_root_filter_stats(
                         self.g,
