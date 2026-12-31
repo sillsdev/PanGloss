@@ -110,6 +110,11 @@ fn plan(parsed: &crate::cli_args::Parsed) -> Result<Plan<'_>, String> {
             // A limit is refused before this; `all` is a run without the flag, so it is not keyed.
             "--out" | "--max-words" => {}
             "--threads" | "--no-flush" => inner.push(flag.token()),
+            // A counts file is keyed by its bytes, not its path, so another file at that path is another key.
+            "--training-counts" => {
+                inner.push(flag.token());
+                key_tokens.push(crate::rank_readings::counts_key_token(flag.arg())?);
+            }
             name => {
                 if REFUSED.iter().any(|p| name.starts_with(p)) {
                     return Err(crate::cli_error::usage(format!(

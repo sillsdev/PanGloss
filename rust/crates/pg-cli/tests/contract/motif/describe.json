@@ -149,6 +149,14 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--rank-readings",
+                  "takes_value": false
+                },
+                {
+                  "name": "--training-counts",
+                  "takes_value": true
+                },
+                {
                   "name": "--retire",
                   "takes_value": true
                 },
@@ -630,6 +638,14 @@
                 {
                   "name": "--morph-occurrences",
                   "takes_value": false
+                },
+                {
+                  "name": "--rank-readings",
+                  "takes_value": false
+                },
+                {
+                  "name": "--training-counts",
+                  "takes_value": true
                 },
                 {
                   "name": "--name",

@@ -8,6 +8,7 @@ use pg_parse::{
     PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
 };
 
+use crate::rank_readings::Ranker;
 use crate::{batch_facts, batch_query, batch_rules, engine};
 
 #[derive(serde::Serialize)]
@@ -60,10 +61,19 @@ pub(crate) struct RowTranslation<'a> {
     pub(crate) include_wfi_glosses: bool,
 }
 
-/// A reading as written: the plain v1 shape, or the `--query-fields` shape with entry and signature members.
+/// A reading as written: its body, then `shapeScore` when `--rank-readings` scored it.
+#[derive(serde::Serialize)]
+pub(crate) struct ReadingOut {
+    #[serde(flatten)]
+    body: ReadingBody,
+    #[serde(rename = "shapeScore", skip_serializing_if = "Option::is_none")]
+    shape_score: Option<f64>,
+}
+
+/// A reading's members: the plain v1 shape, or the `--query-fields` shape with entry and signature members.
 #[derive(serde::Serialize)]
 #[serde(untagged)]
-pub(crate) enum ReadingOut {
+enum ReadingBody {
     Plain(pg_service::readings::ReadingRow),
     Query(batch_query::QueryReading),
     /// The plain shape, then `facts`, as `--analysis-facts` asks.
@@ -98,6 +108,7 @@ fn projected_analyses(
     facts: Option<&batch_facts::AnalysisFacts<'_>>,
     morph_occurrences: bool,
     check_occurrences: bool,
+    ranker: Option<&Ranker>,
 ) -> (Vec<ReadingOut>, Vec<String>) {
     if outcome.invalid_shape {
         return (Vec::new(), Vec::new());
@@ -105,7 +116,13 @@ fn projected_analyses(
     let mut analyses = Vec::with_capacity(outcome.structured.len());
     let mut unavailable = Vec::new();
     let mut splits = pg_parse::listed_entry_splits(&outcome.structured, grammar);
-    for (index, analysis) in outcome.structured.iter().enumerate() {
+    let ranked = ranker.map(|ranker| ranker.rank(&outcome.structured));
+    let order: Vec<usize> = ranked.as_ref().map_or_else(
+        || (0..outcome.structured.len()).collect(),
+        |r| r.order.clone(),
+    );
+    let mut project = |index: usize| -> Result<ReadingBody, String> {
+        let analysis = &outcome.structured[index];
         let spans = reports.filter(|r| r.morph_spans).map(|r| {
             pg_service::readings::render_morph_spans(
                 word,
@@ -123,77 +140,57 @@ fn projected_analyses(
             })
         });
         let occurrences = if morph_occurrences || check_occurrences {
-            match project_parse_analysis_occurrences(analysis, grammar) {
-                Ok(occurrences) => morph_occurrences.then_some(occurrences),
-                Err(error) => {
-                    unavailable.push(error.to_string());
-                    continue;
-                }
-            }
+            let occurrences = project_parse_analysis_occurrences(analysis, grammar)
+                .map_err(|error| error.to_string())?;
+            morph_occurrences.then_some(occurrences)
         } else {
             None
         };
         let split = splits[index].take();
         if let Some(facts) = facts {
-            match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
-                Ok(projected) => {
-                    let facts = facts.render(analysis, &projected);
-                    analyses.push(if query {
-                        let mut reading = batch_query::reading(
-                            analysis,
-                            projected,
-                            grammar,
-                            spans,
-                            rules,
-                            occurrences,
-                        );
-                        reading.split_of_listed_entry = split;
-                        ReadingOut::QueryFacts(Box::new(WithFacts { reading, facts }))
-                    } else {
-                        let mut reading = pg_service::readings::reading_with_occurrences(
-                            projected.analysis,
-                            spans,
-                            rules,
-                            occurrences,
-                        );
-                        reading.split_of_listed_entry = split;
-                        ReadingOut::PlainFacts(Box::new(WithFacts { reading, facts }))
-                    });
-                }
-                Err(error) => unavailable.push(error.to_string()),
-            }
-            continue;
-        }
-        if query {
-            match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
-                Ok(projected) => {
-                    let mut reading = batch_query::reading(
-                        analysis,
-                        projected,
-                        grammar,
-                        spans,
-                        rules,
-                        occurrences,
-                    );
-                    reading.split_of_listed_entry = split;
-                    analyses.push(ReadingOut::Query(reading));
-                }
-                Err(error) => unavailable.push(error.to_string()),
-            }
-            continue;
-        }
-        match project_parse_analysis(analysis, grammar) {
-            Ok(projected) => {
+            let projected =
+                pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar)
+                    .map_err(|error| error.to_string())?;
+            let facts = facts.render(analysis, &projected);
+            return Ok(if query {
+                let mut reading =
+                    batch_query::reading(analysis, projected, grammar, spans, rules, occurrences);
+                reading.split_of_listed_entry = split;
+                ReadingBody::QueryFacts(Box::new(WithFacts { reading, facts }))
+            } else {
                 let mut reading = pg_service::readings::reading_with_occurrences(
-                    projected,
+                    projected.analysis,
                     spans,
                     rules,
                     occurrences,
                 );
                 reading.split_of_listed_entry = split;
-                analyses.push(ReadingOut::Plain(reading));
-            }
-            Err(error) => unavailable.push(error.to_string()),
+                ReadingBody::PlainFacts(Box::new(WithFacts { reading, facts }))
+            });
+        }
+        if query {
+            let projected =
+                pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar)
+                    .map_err(|error| error.to_string())?;
+            let mut reading =
+                batch_query::reading(analysis, projected, grammar, spans, rules, occurrences);
+            reading.split_of_listed_entry = split;
+            return Ok(ReadingBody::Query(reading));
+        }
+        let projected =
+            project_parse_analysis(analysis, grammar).map_err(|error| error.to_string())?;
+        let mut reading =
+            pg_service::readings::reading_with_occurrences(projected, spans, rules, occurrences);
+        reading.split_of_listed_entry = split;
+        Ok(ReadingBody::Plain(reading))
+    };
+    for index in order {
+        match project(index) {
+            Ok(body) => analyses.push(ReadingOut {
+                body,
+                shape_score: ranked.as_ref().and_then(|ranked| ranked.scores[index]),
+            }),
+            Err(error) => unavailable.push(error),
         }
     }
     (analyses, unavailable)
@@ -211,6 +208,7 @@ pub(crate) fn write_parse_analysis_row<W: Write>(
 ) -> std::io::Result<()> {
     write_parse_analysis_row_spans(
         w, index, word, elapsed_ms, outcome, grammar, engine, None, None, None, false, false, None,
+        None,
     )
 }
 
@@ -229,6 +227,7 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
     screened: bool,
     morph_occurrences: bool,
     translation: Option<RowTranslation<'_>>,
+    ranker: Option<&Ranker>,
 ) -> std::io::Result<()> {
     let (analyses, unavailable) = projected_analyses(
         word,
@@ -239,6 +238,7 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
         facts,
         morph_occurrences,
         translation.is_some(),
+        ranker,
     );
     let query =
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
