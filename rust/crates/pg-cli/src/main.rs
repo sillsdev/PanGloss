@@ -46,7 +46,7 @@
 //! choice (C# keys the split on flag presence; we key it on thread count).
 //!
 //! ## `import` and `.json`/`.fwdata`/`.fwbackup` grammar dispatch
-//! `import <project.fwdata/.fwbackup> [--out <out.json>]` loads via `pg_load::read_snapshot_with_extras` and writes the resulting
+//! `import <project.fwdata/.fwbackup> [--out <out.json>]` loads via `pg_load::read_snapshot_with_options` and writes the resulting
 //! `pg_snapshot::Snapshot::to_json()` to `--out <out.json>`. `ImportReport` warnings (dangling refs,
 //! unsupported constructs, log-and-skip decisions) and `Snapshot::validate()` warnings (dangling
 //! GUID cross-references *within* the snapshot) are printed to stderr, clearly labeled and kept
@@ -316,15 +316,16 @@ fn run_import(args: &[String]) -> Result<(), String> {
             "import {fwdata_path}: expected a FieldWorks project (.fwdata or .fwbackup)"
         ));
     }
+    let full_provenance = !digest_only && !no_provenance;
     let read_options = pg_load::LoadOptions {
         // Neither --digest nor --no-provenance emits full conversionProvenance, so a lean import suffices.
-        import: if digest_only || no_provenance {
-            pg_load::ImportDetail::Lean
-        } else {
+        import: if full_provenance {
             pg_load::ImportDetail::Full
+        } else {
+            pg_load::ImportDetail::Lean
         },
-        include_stored_analyses: false,
-        include_wfi_glosses: false,
+        include_stored_analyses: full_provenance,
+        include_wfi_glosses: full_provenance,
         ..Default::default()
     };
     let read =

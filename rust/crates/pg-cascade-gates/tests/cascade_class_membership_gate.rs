@@ -473,6 +473,14 @@ fn membership_gate_goes_red_when_a_rewrite_focus_token_is_dropped() {
 </HermitCrabInput>
 "#;
     let g = pg_grammar::load(xml).expect("inline rewrite grammar loads");
+    let mut clean = Tally::default();
+    check_grammar_with("inline-drop-clean", &g, GateFault::None, &mut clean);
+    assert!(clean.under.is_empty(), "{:?}", clean.under);
+    assert!(
+        clean.missing_images.is_empty(),
+        "{:?}",
+        clean.missing_images
+    );
     let mut tally = Tally::default();
     check_grammar_with("inline-drop", &g, GateFault::DropLastMember, &mut tally);
     assert!(
@@ -536,6 +544,14 @@ fn image_gate_goes_red_when_a_modify_image_is_uncovered() {
 </HermitCrabInput>
 "#;
     let g = pg_grammar::load(xml).expect("inline modify grammar loads");
+    let mut clean = Tally::default();
+    check_grammar_with("inline-modify-clean", &g, GateFault::None, &mut clean);
+    assert!(clean.under.is_empty(), "{:?}", clean.under);
+    assert!(
+        clean.missing_images.is_empty(),
+        "{:?}",
+        clean.missing_images
+    );
     let mut tally = Tally::default();
     check_grammar_with(
         "inline-modify",

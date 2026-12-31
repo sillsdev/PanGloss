@@ -689,7 +689,7 @@ fn strip_tags(layer: &NfaLayer) -> NfaLayer {
     b.finish()
 }
 
-/// Build an independent firing/skip two-track NFA that marks firing arcs with [`CHANGED`].
+/// Build an independent firing/skip two-track NFA that marks firing arcs with `CHANGED`.
 fn firing_or_skip_tagged(layer: &NfaLayer, counts_tag: &impl Fn(Tag) -> bool) -> Option<NfaLayer> {
     let mut meter = BuildMeter::default_limits();
     let mut b = NfaBuilder::new("reference-skip-track", layer.universe(), &mut meter);

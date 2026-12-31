@@ -251,3 +251,99 @@ fn a_refused_import_writes_the_report_but_no_snapshot_or_facts() {
     assert!(!snapshot.exists() && !facts.exists());
     assert!(!dir.join("i.json").exists());
 }
+
+fn fixture_with_wfi(dir: &Path) -> PathBuf {
+    let base = fixture(dir);
+    let mut xml = std::fs::read_to_string(&base).unwrap();
+    let extra = r#"
+<rt class="CmAgent" guid="00000000-0000-0000-0000-000000000901">
+<Human val="True" />
+<Approves><objsur guid="00000000-0000-0000-0000-000000000911" t="r" /></Approves>
+</rt>
+<rt class="WfiWordform" guid="00000000-0000-0000-0000-000000000902">
+<Checksum val="0" />
+<Form><AUni ws="fx">kala</AUni></Form>
+<SpellingStatus val="2" />
+<Analyses><objsur guid="00000000-0000-0000-0000-000000000903" t="o" /></Analyses>
+</rt>
+<rt class="WfiAnalysis" guid="00000000-0000-0000-0000-000000000903" ownerguid="00000000-0000-0000-0000-000000000902">
+<MorphBundles><objsur guid="00000000-0000-0000-0000-000000000904" t="o" /></MorphBundles>
+<Evaluations><objsur guid="00000000-0000-0000-0000-000000000911" t="r" /></Evaluations>
+<Meanings><objsur guid="00000000-0000-0000-0000-000000000905" t="o" /></Meanings>
+</rt>
+<rt class="WfiMorphBundle" guid="00000000-0000-0000-0000-000000000904" ownerguid="00000000-0000-0000-0000-000000000903">
+<Form><AUni ws="fx">kala</AUni></Form>
+</rt>
+<rt class="WfiGloss" guid="00000000-0000-0000-0000-000000000905" ownerguid="00000000-0000-0000-0000-000000000903">
+<Form><AUni ws="en">fish</AUni></Form>
+</rt>
+"#;
+    let marker = "</languageproject>";
+    xml = xml.replacen(marker, &format!("{extra}{marker}"), 1);
+    let path = dir.join("project-wfi.fwdata");
+    std::fs::write(&path, xml).unwrap();
+    path
+}
+
+#[test]
+fn wfi_provenance_matches_across_import_and_grammar_health() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let project = fixture_with_wfi(dir);
+    let import_snapshot = dir.join("import.json");
+    let health_snapshot = dir.join("health.json");
+    let health_report = dir.join("report.json");
+    let minimal_snapshot = dir.join("minimal.json");
+
+    let imported = run(&[&text("import"), &project, &text("--out"), &import_snapshot]);
+    assert!(imported.status.success(), "{}", stderr(&imported));
+    let health = run(&[
+        &text("grammar-health"),
+        &project,
+        &text("--out"),
+        &health_report,
+        &text("--snapshot-out"),
+        &health_snapshot,
+    ]);
+    assert!(health.status.success(), "{}", stderr(&health));
+
+    let import_bytes = std::fs::read(&import_snapshot).unwrap();
+    let health_bytes = std::fs::read(&health_snapshot).unwrap();
+    assert_eq!(import_bytes, health_bytes);
+
+    let doc: serde_json::Value = serde_json::from_slice(&import_bytes).unwrap();
+    assert!(doc.get("wfiGlosses").is_none());
+    let objects = doc["conversionProvenance"]["sourceObjects"]
+        .as_array()
+        .expect("sourceObjects array");
+    for class_name in [
+        "CmAgent",
+        "WfiWordform",
+        "WfiAnalysis",
+        "WfiMorphBundle",
+        "WfiGloss",
+    ] {
+        let obj = objects
+            .iter()
+            .find(|o| o["className"] == class_name)
+            .unwrap_or_else(|| panic!("missing {class_name} in sourceObjects"));
+        assert_eq!(obj["handled"], true, "{class_name}");
+        assert_eq!(obj["retained"], true, "{class_name}");
+    }
+
+    let minimal = run(&[
+        &text("import"),
+        &project,
+        &text("--no-provenance"),
+        &text("--out"),
+        &minimal_snapshot,
+    ]);
+    assert!(minimal.status.success(), "{}", stderr(&minimal));
+    let digest = run(&[&text("import"), &project, &text("--digest")]);
+    assert!(digest.status.success(), "{}", stderr(&digest));
+    let min_doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&minimal_snapshot).unwrap()).unwrap();
+    assert!(min_doc.get("wfiGlosses").is_none());
+    let digest_doc: serde_json::Value = serde_json::from_slice(&digest.stdout).unwrap();
+    assert!(digest_doc["grammarDigest"].is_string());
+}

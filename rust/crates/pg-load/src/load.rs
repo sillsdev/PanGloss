@@ -164,7 +164,7 @@ pub fn read_snapshot(
     Ok((read.snapshot, read.warnings))
 }
 
-/// As `read_snapshot`, also returning FieldWorks extras (`stored_analyses`, `wordform_spellings`).
+/// As `read_snapshot`, also returning FieldWorks extras (`stored_analyses`, `wordform_spellings`, `wfi_glosses`).
 pub fn read_snapshot_with_extras(
     path: &Path,
     import: ImportDetail,
@@ -280,10 +280,12 @@ fn read_fieldworks(
     path: &Path,
     options: &LoadOptions,
 ) -> Result<(Snapshot, Vec<Warning>, Extras), LoadRefusal> {
+    let full = matches!(options.import, ImportDetail::Full);
+    // Full provenance retains every class `import_file` retains without opting the snapshot into `wfi_glosses`.
     let import_options = pg_fwdata::ImportOptions {
-        lean: matches!(options.import, ImportDetail::Lean),
-        include_stored_analyses: options.include_stored_analyses,
-        include_wfi_glosses: options.include_wfi_glosses,
+        lean: !full,
+        include_stored_analyses: options.include_stored_analyses || full,
+        include_wfi_glosses: options.include_wfi_glosses || full,
     };
     let (snapshot, report) = pg_fwdata::import_file_with_options(path, import_options)
         .map_err(|error| LoadRefusal::Input(format!("import {}: {error}", path.display())))?;
