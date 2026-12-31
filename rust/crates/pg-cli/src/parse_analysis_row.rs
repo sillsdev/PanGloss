@@ -102,6 +102,7 @@ fn projected_analyses(
     }
     let mut analyses = Vec::with_capacity(outcome.structured.len());
     let mut unavailable = Vec::new();
+    let mut splits = pg_parse::listed_entry_splits(&outcome.structured, grammar);
     for (index, analysis) in outcome.structured.iter().enumerate() {
         let spans = reports.filter(|r| r.morph_spans).map(|r| {
             pg_service::readings::render_morph_spans(
@@ -130,32 +131,31 @@ fn projected_analyses(
         } else {
             None
         };
+        let split = splits[index].take();
         if let Some(facts) = facts {
             match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
                 Ok(projected) => {
                     let facts = facts.render(analysis, &projected);
                     analyses.push(if query {
-                        ReadingOut::QueryFacts(Box::new(WithFacts {
-                            reading: batch_query::reading(
-                                analysis,
-                                projected,
-                                grammar,
-                                spans,
-                                rules,
-                                occurrences,
-                            ),
-                            facts,
-                        }))
+                        let mut reading = batch_query::reading(
+                            analysis,
+                            projected,
+                            grammar,
+                            spans,
+                            rules,
+                            occurrences,
+                        );
+                        reading.split_of_listed_entry = split;
+                        ReadingOut::QueryFacts(Box::new(WithFacts { reading, facts }))
                     } else {
-                        ReadingOut::PlainFacts(Box::new(WithFacts {
-                            reading: pg_service::readings::reading_with_occurrences(
-                                projected.analysis,
-                                spans,
-                                rules,
-                                occurrences,
-                            ),
-                            facts,
-                        }))
+                        let mut reading = pg_service::readings::reading_with_occurrences(
+                            projected.analysis,
+                            spans,
+                            rules,
+                            occurrences,
+                        );
+                        reading.split_of_listed_entry = split;
+                        ReadingOut::PlainFacts(Box::new(WithFacts { reading, facts }))
                     });
                 }
                 Err(error) => unavailable.push(error.to_string()),
@@ -164,27 +164,33 @@ fn projected_analyses(
         }
         if query {
             match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
-                Ok(projected) => analyses.push(ReadingOut::Query(batch_query::reading(
-                    analysis,
-                    projected,
-                    grammar,
-                    spans,
-                    rules,
-                    occurrences,
-                ))),
+                Ok(projected) => {
+                    let mut reading = batch_query::reading(
+                        analysis,
+                        projected,
+                        grammar,
+                        spans,
+                        rules,
+                        occurrences,
+                    );
+                    reading.split_of_listed_entry = split;
+                    analyses.push(ReadingOut::Query(reading));
+                }
                 Err(error) => unavailable.push(error.to_string()),
             }
             continue;
         }
         match project_parse_analysis(analysis, grammar) {
-            Ok(projected) => analyses.push(ReadingOut::Plain(
-                pg_service::readings::reading_with_occurrences(
+            Ok(projected) => {
+                let mut reading = pg_service::readings::reading_with_occurrences(
                     projected,
                     spans,
                     rules,
                     occurrences,
-                ),
-            )),
+                );
+                reading.split_of_listed_entry = split;
+                analyses.push(ReadingOut::Plain(reading));
+            }
             Err(error) => unavailable.push(error.to_string()),
         }
     }

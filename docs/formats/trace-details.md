@@ -61,6 +61,10 @@ A reader must explicitly support the profile before accepting it. Unknown future
 versions must be rejected clearly. A details document is self-contained: consumers must not replace its
 captured labels, writing systems, or source IDs with a live project lookup.
 
+## Splits of a listed word
+
+A `result.analyses[]` item that only splits a listed entry into its parts carries the optional `splitOfListedEntry`, that entry's id ([serve-protocol.md](serve-protocol.md#compound-readings-that-split-a-listed-word)). The member does not change `schemaVersion`.
+
 ## Rule costs
 
 `ruleCosts` ranks the objects that reserved the most work steps for this word, so a word the parser stopped on shows which rule spent the budget. It is the per-object form of the `categories.<kind>.work_steps` totals and works whether or not the word finished.

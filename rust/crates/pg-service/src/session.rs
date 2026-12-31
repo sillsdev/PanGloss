@@ -1016,15 +1016,15 @@ impl Session {
             text_policy_sha256s: policy_stamps,
         };
         let primary = &self.grammars[0];
-        let mut capabilities: Vec<String> = Op::NAMES
+        let capabilities: Vec<String> = Op::NAMES
             .iter()
             .copied()
             .filter(|name| self.screen_enabled || *name != "screen")
             .chain((!self.dictionaries.is_empty()).then_some("dictionaries"))
             .chain((self.grammars.len() > 1).then_some("multiGrammar"))
+            .chain([pg_parse::COMPOUND_SPLIT_CAPABILITY])
             .map(str::to_string)
             .collect();
-        let _ = &mut capabilities;
         Ready {
             type_: ReadyType::Ready,
             schema: SCHEMA.to_string(),

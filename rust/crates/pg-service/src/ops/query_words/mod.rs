@@ -201,6 +201,7 @@ pub fn describe() -> Value {
         "answers": ["used", "not-used", "undecided", "ignored"],
         "sources": ["index", "screen", "parse", "query"],
         "matchedReadings": true,
+        "splitOfListedEntry": "an analyses reading that only splits a listed stem into parts names that entry, as parse does",
         "casePolicies": ["written-then-lower", "exact"],
         "forms": ["written", "lowercase"],
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
@@ -1032,7 +1033,8 @@ fn analyses_opt_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         "items": {
             "type": "object",
             "properties": {
-                "morphs": {"type": "array", "items": morph}
+                "morphs": {"type": "array", "items": morph},
+                "splitOfListedEntry": {"type": "string"}
             },
             "required": ["morphs"]
         }

@@ -154,6 +154,8 @@ pub(super) struct InterfacesDescribe {
     /// Object kinds accepted by `--without`, derived directly from the `--without` parser.
     pub(super) without_kinds: Vec<&'static str>,
     pub(super) serve_ops: serde_json::Value,
+    /// The mark on a compound reading that only splits a listed stem; absent from a build that marks none.
+    pub(super) compound_split_mark: serde_json::Value,
     /// The error document a failing `--json` command prints on stdout, and the codes every command shares.
     pub(super) error: serde_json::Value,
 }
@@ -188,6 +190,11 @@ pub(super) fn interfaces() -> InterfacesDescribe {
         },
         without_kinds: crate::without::supported_kinds(),
         serve_ops: serde_json::Value::Object(pg_service::ops::describe_all()),
+        compound_split_mark: serde_json::json!({
+            "field": pg_parse::COMPOUND_SPLIT_FIELD,
+            "readyCapability": pg_parse::COMPOUND_SPLIT_CAPABILITY,
+            "replies": ["parse analyses", "parse traceDetails result.analyses", "queryWords analyses", "batch --analyses"],
+        }),
         error: serde_json::json!({
             "schema": "pangloss.error",
             "schemaVersion": crate::cli_error::SCHEMA_VERSION,

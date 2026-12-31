@@ -1261,6 +1261,16 @@
               "schema": "pangloss.batch-tsv",
               "schemaVersion": 5
             },
+            "compoundSplitMark": {
+              "field": "splitOfListedEntry",
+              "readyCapability": "compoundSplitMarks",
+              "replies": [
+                "parse analyses",
+                "parse traceDetails result.analyses",
+                "queryWords analyses",
+                "batch --analyses"
+              ]
+            },
             "diagnostic": {
               "batchCostColumn": "unavailable_when_tracing",
               "engine": "hc",
@@ -3250,6 +3260,7 @@
                 ],
                 "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace",
+                "splitOfListedEntry": "a reading of two or more stems carries the entry id of a listed stem that another reading of the word has, with the same part of speech, syntactic and MPR features and the same morphs before and after the stems; in analyses and in traceDetails result.analyses, never removing or reordering a reading",
                 "translation": "true, \"explain\", or native-only \"ir\" (only with analyses) adds a top-level translation member: status (ok, partial after a limit, or unavailable with a reason), readings in English best first, leftOut for omitted literal readings, optional per-piece explain provenance and named ties for \"explain\", and irSchemaVersion/translationRevision/irReadings for \"ir\" (docs/formats/serve-protocol.md, \"`parse` with `translation`\")",
                 "verdict": "true answers with the one member verdict: status, analyses, structured, revision and the stop flags of the word, never guessed. Each structured analysis goes back to generate as analysis, with the verdict's revision. It cannot be combined with analyses, traceDetails, ruleTrace or ruleCosts"
               },
@@ -3363,6 +3374,7 @@
                   "parse",
                   "query"
                 ],
+                "splitOfListedEntry": "an analyses reading that only splits a listed stem into parts names that entry, as parse does",
                 "stopReasons": [
                   "work_limit",
                   "deadline",

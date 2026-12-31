@@ -24,6 +24,9 @@ pub struct ReadingRow {
     pub rules_fired: Option<Value>,
     #[serde(rename = "morphOccurrences", skip_serializing_if = "Option::is_none")]
     pub morph_occurrences: Option<Vec<ParseMorphOccurrence>>,
+    /// The listed entry this compound reading only splits into parts ([`pg_parse::listed_entry_splits`]).
+    #[serde(rename = "splitOfListedEntry", skip_serializing_if = "Option::is_none")]
+    pub split_of_listed_entry: Option<String>,
 }
 
 /// The readings of a finished parse and the reasons the rest could not be projected. `morph_spans` adds each reading's
@@ -96,6 +99,7 @@ pub(crate) fn project_structured_readings_indexed(
     let mut analyses = Vec::with_capacity(structured.len());
     let mut unavailable = Vec::new();
     let mut kept_indices = Vec::with_capacity(structured.len());
+    let mut splits = pg_parse::listed_entry_splits(structured, grammar);
     for (index, analysis) in structured.iter().enumerate() {
         let spans = morph_spans
             .then(|| render_morph_spans(word, reports.spans.get(index).and_then(Option::as_ref)));
@@ -117,12 +121,9 @@ pub(crate) fn project_structured_readings_indexed(
             }
         };
         kept_indices.push(index);
-        analyses.push(reading_with_occurrences(
-            projected,
-            spans,
-            None,
-            occurrences,
-        ));
+        let mut row = reading_with_occurrences(projected, spans, None, occurrences);
+        row.split_of_listed_entry = splits[index].take();
+        analyses.push(row);
     }
     (analyses, unavailable, kept_indices)
 }
@@ -148,6 +149,7 @@ pub fn reading_with_occurrences(
         morph_spans,
         rules_fired,
         morph_occurrences,
+        split_of_listed_entry: None,
     }
 }
 

@@ -1238,6 +1238,7 @@ fn grammar_analyses(
     rules_fired: Option<&[Vec<FiredRule>]>,
     sink_slots: &SlotMap<'_>,
 ) -> Vec<Value> {
+    let mut splits = pg_parse::listed_entry_splits(&outcome.structured, grammar);
     outcome.analyses.iter().enumerate().map(|(index, (morphemes, surface))| {
         let reading_slots = rules_fired.map(|per_reading| {
             slot_map_from_fired_rules(grammar, per_reading.get(index).map_or(&[], Vec::as_slice))
@@ -1285,6 +1286,10 @@ fn grammar_analyses(
         let mut entry = json!({ "analysisId": analysis_id(index), "index": index, "morphemes": morphemes, "surface": surface, "projection": projection, "morphs": morphs });
         if let Some(occurrences) = occurrences {
             entry["morphOccurrences"] = Value::Array(occurrences);
+        }
+        let listed = splits.get_mut(index).and_then(Option::take);
+        if let Some(listed) = listed.filter(|_| entry["projection"]["status"] == "available") {
+            entry[pg_parse::COMPOUND_SPLIT_FIELD] = Value::String(listed);
         }
         entry
     }).collect()
