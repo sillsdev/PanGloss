@@ -245,3 +245,63 @@ fn an_edit_layer_gives_no_set_arc_for_an_edit_arc() {
     let pairs = super::set_arc_tests::expand(&out, &labels);
     assert_eq!(pairs, [(2, 2, s1)].into_iter().collect());
 }
+
+#[test]
+fn each_target_indexes_small_set_on_wide_narrow_row() {
+    let uni = 200u32;
+    let mut meter = crate::BuildMeter::default_limits();
+    let mut full = NfaBuilder::new("full", uni, &mut meter);
+    let s0 = full.add_state(false).unwrap();
+    let s1 = full.add_state(true).unwrap();
+    for tok in 0..uni {
+        full.add_arc(s0, Input::Tok(tok), Output::Tok(tok), s1, &[], 0, 0)
+            .unwrap();
+    }
+    let full_table = Table::read(&full.finish(), u64::MAX).unwrap();
+
+    let mut gaps = NfaBuilder::new("gaps", uni, &mut meter);
+    let g0 = gaps.add_state(false).unwrap();
+    let g1 = gaps.add_state(true).unwrap();
+    for tok in (2..uni - 2).step_by(2) {
+        gaps.add_arc(g0, Input::Tok(tok), Output::Tok(tok), g1, &[], 0, 0)
+            .unwrap();
+    }
+    let gaps_table = Table::read(&gaps.finish(), u64::MAX).unwrap();
+
+    let mut empty = NfaBuilder::new("empty", uni, &mut meter);
+    empty.add_state(true).unwrap();
+    let empty_table = Table::read(&empty.finish(), u64::MAX).unwrap();
+
+    let mut word = LabelTable::default();
+    word.begin_word(uni, None);
+    let mut make_set = |members: &[u32]| {
+        word.acc_clear();
+        for &m in members {
+            word.acc_add(m);
+        }
+        word.acc_finish()
+    };
+
+    let hit_set = make_set(&[0, uni - 1]);
+    let miss_set = make_set(&[3, uni - 3]);
+    let out_of_range = make_set(&[0, uni - 1]);
+    let empty_set = make_set(&[]);
+
+    assert!(targets_agree(&full_table, &word, 0, hit_set));
+    assert!(targets_agree(&gaps_table, &word, 0, miss_set));
+    assert!(targets_agree(&gaps_table, &word, 0, out_of_range));
+    assert!(targets_agree(&full_table, &word, 0, empty_set));
+
+    let hit_steps = full_table.each_target(0, &word, hit_set, |_| {});
+    assert_eq!(hit_steps, 2);
+    assert!(hit_steps < full_table.narrow[0].len() as u64);
+
+    let miss_steps = gaps_table.each_target(0, &word, miss_set, |_| {});
+    assert_eq!(miss_steps, 2);
+    assert!(miss_steps < gaps_table.narrow[0].len() as u64);
+
+    let below_above_steps = gaps_table.each_target(0, &word, out_of_range, |_| {});
+    assert_eq!(below_above_steps, 2);
+
+    assert_eq!(empty_table.each_target(0, &word, hit_set, |_| {}), 0);
+}

@@ -1356,6 +1356,7 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     assert!(!cold_plain.staged_cache_hit);
     assert!(!cold_plain.plain_screen_cache_hit);
     assert!(!cold_plain.staged_screen_cache_hit);
+    assert!(cold_plain.has_coreach());
 
     let warm_plain = ScreenSession::build_within(
         Arc::clone(&g),
@@ -1369,6 +1370,7 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     assert!(!warm_plain.staged_cache_hit);
     assert!(warm_plain.plain_screen_cache_hit);
     assert!(!warm_plain.staged_screen_cache_hit);
+    assert!(warm_plain.has_coreach());
     assert_eq!(run_rows(&warm_plain), run_rows(&cold_plain));
 
     let cold_staged = ScreenSession::build_within(
@@ -1440,7 +1442,73 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     assert!(rebuilt_plain.plain_cache_hit);
     assert!(!rebuilt_plain.plain_screen_cache_hit);
     assert!(rebuilt_plain.rebuilt_damaged_cache());
+    assert!(rebuilt_plain.has_coreach());
     assert_eq!(run_rows(&rebuilt_plain), run_rows(&cold_plain));
+}
+
+#[test]
+fn plain_screen_upgrades_from_v1_pgsr_key_and_does_not_loop_on_budget_refused_v2() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = Arc::new(grammar(STAGE_GRAMMAR));
+    let cache = super::CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
+    let limits = BuildLimits::default();
+    let build_limits = pg_cascade::BuildMeter::new(
+        limits.bytes,
+        pg_cascade::BuildMeter::default_limits().limits().1,
+    )
+    .limits();
+    let v1_key = super::cache::screen_cache_key_for_version(
+        &cache.grammar_sha256,
+        build_limits,
+        None,
+        pg_cascade::ReduceCaps::default(),
+        ScreenCaps::default().max_bytes,
+        pg_cascade::screen::SCREEN_CODEC_VERSION - 1,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join(format!("{v1_key}.pgsr")), b"stale-v1").unwrap();
+
+    let upgraded = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache.clone()),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(!upgraded.rebuilt_damaged_cache());
+    assert!(!upgraded.plain_screen_cache_hit);
+    assert!(upgraded.has_coreach());
+
+    // Store a valid v2 screen without co-reachability (simulating a budget refusal).
+    let v2_key = super::cache::screen_cache_key(
+        &cache.grammar_sha256,
+        build_limits,
+        None,
+        pg_cascade::ReduceCaps::default(),
+        ScreenCaps::default().max_bytes,
+    )
+    .unwrap();
+    let reduced = upgraded
+        .analyzer
+        .as_ref()
+        .unwrap()
+        .screen_layers(pg_cascade::ReduceCaps::default());
+    let unpruned = pg_cascade::screen::Screen::new(&reduced.refs(), ScreenCaps::default());
+    assert!(!unpruned.has_coreach());
+    super::cache::store_screen_entry(&cache, &v2_key, &unpruned);
+
+    let warm = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(warm.plain_screen_cache_hit);
+    assert!(!warm.rebuilt_damaged_cache());
+    assert!(!warm.has_coreach());
 }
 
 #[test]

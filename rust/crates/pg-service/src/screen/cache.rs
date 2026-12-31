@@ -138,6 +138,31 @@ pub(crate) fn screen_cache_key(
     ))
 }
 
+#[cfg(test)]
+pub(super) fn screen_cache_key_for_version(
+    grammar_sha256: &str,
+    build_limits: (u64, u64),
+    template_stage: Option<TemplateStage>,
+    reduce_caps: ReduceCaps,
+    screen_max_bytes: u64,
+    screen_codec_version: u32,
+) -> Option<String> {
+    let engine = crate::engine_identity()?;
+    Some(screen_cache_key_with_parts(
+        engine,
+        CASCADE_CODEC_VERSION,
+        screen_codec_version,
+        grammar_sha256,
+        build_limits,
+        false,
+        FOMA_BUILD_UNITS,
+        OpCaps::SCREEN,
+        template_stage,
+        reduce_caps,
+        screen_max_bytes,
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn screen_cache_key_with_parts(
     engine_build: &str,

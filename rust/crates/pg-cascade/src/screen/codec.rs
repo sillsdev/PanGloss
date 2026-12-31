@@ -12,7 +12,8 @@ use crate::layer::reduce::SET;
 use crate::layer::{LabelTable, SetArc, SetOut};
 
 /// Binary format version written and accepted by `Screen::encode_tables` and `Screen::decode_tables`.
-pub const SCREEN_CODEC_VERSION: u32 = 1;
+/// v2: plain screens attempt co-reachability before encoding so tag 0 records a budget refusal rather than skipped work.
+pub const SCREEN_CODEC_VERSION: u32 = 2;
 
 const MAGIC: [u8; 4] = *b"PGSR";
 
@@ -691,6 +692,14 @@ mod tests {
             Screen::decode_tables(&bad_version, DecodeLimits::default(), ScreenCaps::default())
                 .err(),
             Some(CodecError::UnsupportedVersion(SCREEN_CODEC_VERSION + 1))
+        );
+
+        let mut old_version = valid.clone();
+        old_version[4..8].copy_from_slice(&(SCREEN_CODEC_VERSION - 1).to_le_bytes());
+        assert_eq!(
+            Screen::decode_tables(&old_version, DecodeLimits::default(), ScreenCaps::default())
+                .err(),
+            Some(CodecError::UnsupportedVersion(SCREEN_CODEC_VERSION - 1))
         );
 
         assert_eq!(
