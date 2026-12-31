@@ -2577,18 +2577,31 @@ fn preview_stops_when_cancelled_or_deadline_passed() {
     assert_eq!(cancelled["stopReason"], "cancelled", "{cancelled}");
     assert_eq!(cancelled["status"], "none", "{cancelled}");
 
-    let heavy = session(&grown(70, 9));
-    let heavy_class = heavy.lexicon().unwrap().catalog().signatures()[0]
-        .id
-        .as_str()
-        .to_string();
-    let timed_out = ask(
-        &heavy,
-        "stems",
-        json!({"word": "dadddddddddd", "stem": "da", "class": heavy_class, "timeoutMs": 1}),
-    );
+    let mut request = Request::from_value(json!({
+        "id": "s",
+        "op": "stems",
+        "word": "dad",
+        "stem": "da",
+        "class": class,
+    }))
+    .expect("a valid request");
+    // Set after parsing, which requires 1..=10000 ms, so the deadline is already passed.
+    if let Op::Stems(stems) = &mut request.op {
+        stems.timeout_ms = Some(0);
+    }
+    let cancel = CancelToken::new();
+    let timed_out = serde_json::to_value(pg_service::handle(
+        &sess,
+        request,
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    ))
+    .unwrap();
     assert_eq!(timed_out["complete"], false, "{timed_out}");
     assert_eq!(timed_out["stopReason"], "deadline", "{timed_out}");
+    assert_eq!(timed_out["status"], "none", "{timed_out}");
 }
 
 #[test]
