@@ -7,7 +7,9 @@ use pg_grammar_model::model::{
     Pattern, PatternNode, RootAllomorphDef,
 };
 
-use crate::morph::synthesis_affix::constraints_equal;
+use crate::morph::synthesis_affix::{
+    affix_free_fluctuates, affix_overlap_exempt, env_sets_overlap,
+};
 use crate::validity::{free_fluctuates, root_constraints_equal};
 
 /// Typed result for one alternate.
@@ -174,8 +176,24 @@ fn root_pair(g: &Grammar, allos: &[RootAllomorphDef], i: usize, j: usize) -> Jud
     if ai.is_bound && !aj.is_bound {
         return Judge::No;
     }
+    let non_shared;
+    let earlier_envs =
+        if ai.is_bound == aj.is_bound && env_sets_overlap(&ai.environments, &aj.environments) {
+            non_shared = ai
+                .environments
+                .iter()
+                .filter(|e| !aj.environments.contains(e))
+                .cloned()
+                .collect::<Vec<_>>();
+            if non_shared.is_empty() {
+                return Judge::No;
+            }
+            non_shared.as_slice()
+        } else {
+            ai.environments.as_slice()
+        };
     let mut out = and(
-        env_cover(&aj.environments, &ai.environments),
+        env_cover(&aj.environments, earlier_envs),
         stem_cover(g, ai, aj),
     );
     if !ai.co_occurrence.is_empty() {
@@ -243,7 +261,7 @@ fn has_required_segment(p: &Pattern) -> bool {
 }
 
 fn affix_pair(g: &Grammar, allos: &[AffixAllomorphDef], i: usize, j: usize) -> Judge {
-    if free_fluctuates(allos, i, j, |a, b| constraints_equal(g, a, b)) {
+    if affix_free_fluctuates(g, allos, i, j) {
         return Judge::No;
     }
     let (ai, aj) = (&allos[i], &allos[j]);
@@ -261,7 +279,22 @@ fn affix_pair(g: &Grammar, allos: &[AffixAllomorphDef], i: usize, j: usize) -> J
             Judge::Maybe(vec![MPR_UNDECIDED])
         },
     );
-    out = and(out, env_cover(&aj.environments, &ai.environments));
+    let non_shared;
+    let earlier_envs = if affix_overlap_exempt(g, allos, i, j) {
+        non_shared = ai
+            .environments
+            .iter()
+            .filter(|e| !aj.environments.contains(e))
+            .cloned()
+            .collect::<Vec<_>>();
+        if non_shared.is_empty() {
+            return Judge::No;
+        }
+        non_shared.as_slice()
+    } else {
+        ai.environments.as_slice()
+    };
+    out = and(out, env_cover(&aj.environments, earlier_envs));
     let fi = g.fs_interner.get(ai.required_syn_fs);
     let fj = g.fs_interner.get(aj.required_syn_fs);
     out = and(
