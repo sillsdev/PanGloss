@@ -30,6 +30,19 @@ pub struct ContextSignals<'a> {
     pub priors: Option<&'a HashMap<String, f64>>,
     /// Optional dynamic signal provider.
     pub extra: Option<&'a dyn ContextSignalSource>,
+    /// The sentence around the word being scored, for a context-aware language model.
+    pub sentence_tokens: &'a [MorphLmToken<'a>],
+    /// The slot of the word being scored in `sentence_tokens`.
+    pub target_idx: Option<usize>,
+}
+
+/// One token of the sentence around the word being scored.
+#[derive(Clone, Copy, Debug)]
+pub struct MorphLmToken<'a> {
+    /// Its parses; empty for a word that did not parse.
+    pub readings: &'a [WordAnalysis],
+    /// Whether it is punctuation.
+    pub is_punct: bool,
 }
 
 impl std::fmt::Debug for ContextSignals<'_> {
@@ -39,6 +52,8 @@ impl std::fmt::Debug for ContextSignals<'_> {
             .field("prefix", &self.prefix)
             .field("has_priors", &self.priors.is_some())
             .field("has_extra", &self.extra.is_some())
+            .field("sentence_len", &self.sentence_tokens.len())
+            .field("target_idx", &self.target_idx)
             .finish()
     }
 }

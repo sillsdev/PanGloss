@@ -12,7 +12,7 @@ use super::scorer::{
     CachedSuggestFeatures, CandidateScorer, PredictFeatures, StemScorer, SuggestFeatures,
     SuggestScore, SuggestSearchPolicy,
 };
-use super::{MorphLmReport, MorphLmStatus, SignalStore, WeightedLinearScorer};
+use super::{MorphLmReport, MorphLmStatus, MorphLmToken, SignalStore, WeightedLinearScorer};
 use crate::cost_table::UNIT;
 use crate::ops::suggest::{SuggestWeightsUsed, Suggestion};
 
@@ -79,12 +79,39 @@ const MAX_POOLED_WORKSPACES: usize = 2;
 /// Maximum total retained bytes across pooled `Workspace` buffers per `MorphLmRuntime` (16 MiB).
 const MAX_POOLED_WORKSPACE_BYTES: usize = 16 * 1024 * 1024;
 
+// Special ids of the training vocabulary.
+const ID_UNK: usize = 1;
+const ID_UNPARSED: usize = 3;
+// Affixes kept per reading, and the first suffix ordinal (prefixes count 1..=8 outward from the root).
+const MAX_AFFIXES: usize = 8;
+const FIRST_SUFFIX_ORD: usize = 9;
+// Slot ids 0 and 1 are padding and unslotted; template slots follow.
+const UNSLOTTED: usize = 1;
+const FIRST_SLOT: usize = 2;
+
+/// What the grammar says about one morpheme id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Morpheme {
+    Root { pos: Option<u32> },
+    Affix { slot: usize },
+}
+
+type Affix = (usize, usize, usize);
+
+/// One encoded context reading: root id, POS id, root POS id and affixes.
+struct ContextReading {
+    root_id: usize,
+    pos_id: usize,
+    root_pos_id: usize,
+    affixes: Vec<Affix>,
+}
+
 /// Verified runtime handle for a loaded `PGMLM1` Enhancer Transformer and its reusable workspace pool.
 pub struct MorphLmRuntime {
     model: Arc<MorphLm>,
     workspaces: Mutex<Vec<Workspace>>,
-    // Each root morpheme's lexical POS ordinal, indexed by morpheme id.
-    root_pos: Vec<Option<u32>>,
+    // Indexed by morpheme id; empty until `with_lexicon`.
+    morphemes: Vec<Morpheme>,
 }
 
 impl std::fmt::Debug for MorphLmRuntime {
@@ -122,7 +149,7 @@ impl MorphLmRuntime {
         Ok(Self {
             model: Arc::new(model),
             workspaces: Mutex::new(vec![ws]),
-            root_pos: Vec::new(),
+            morphemes: Vec::new(),
         })
     }
 
@@ -132,13 +159,29 @@ impl MorphLmRuntime {
         Ok(Self {
             model,
             workspaces: Mutex::new(vec![ws]),
-            root_pos: Vec::new(),
+            morphemes: Vec::new(),
         })
     }
 
-    /// Records each lexical entry's own POS, so a derived reading is scored with its root's POS.
+    /// Records each root's lexical POS and each affix's template slot.
     pub fn with_lexicon(mut self, grammar: &Grammar) -> Self {
-        let mut root_pos = vec![None; grammar.morphemes.len()];
+        let mut morphemes = vec![Morpheme::Affix { slot: UNSLOTTED }; grammar.morphemes.len()];
+        let slots = grammar.templates.iter().flat_map(|t| &t.slots);
+        for (index, slot) in slots.enumerate() {
+            for rule in &slot.rules {
+                let id = grammar
+                    .mrules
+                    .get(rule.0 as usize)
+                    .and_then(|r| r.morpheme());
+                if let Some(m) = id.and_then(|id| morphemes.get_mut(id.0 as usize)) {
+                    if *m == (Morpheme::Affix { slot: UNSLOTTED }) {
+                        *m = Morpheme::Affix {
+                            slot: FIRST_SLOT + index,
+                        };
+                    }
+                }
+            }
+        }
         for entry in &grammar.entries {
             let pos = match grammar
                 .fs_interner
@@ -148,22 +191,20 @@ impl MorphLmRuntime {
                 Some(FeatureValue::Symbolic(bits)) => bits.first(),
                 _ => None,
             };
-            if let Some(slot) = root_pos.get_mut(entry.morpheme.0 as usize) {
-                *slot = pos;
+            if let Some(m) = morphemes.get_mut(entry.morpheme.0 as usize) {
+                *m = Morpheme::Root { pos };
             }
         }
-        self.root_pos = root_pos;
+        self.morphemes = morphemes;
         self
     }
 
     /// The `root_pos_id` model input: the root's lexical POS, else the reading's `pos_id`.
     pub(crate) fn root_pos_id(&self, root_id: usize, pos_id: usize) -> usize {
-        let id = self
-            .root_pos
-            .get(root_id)
-            .copied()
-            .flatten()
-            .map_or(pos_id, |id| id as usize);
+        let id = match self.morphemes.get(root_id) {
+            Some(&Morpheme::Root { pos: Some(pos) }) => pos as usize,
+            _ => pos_id,
+        };
         if id < self.model.config.n_root_pos {
             id
         } else {
@@ -178,37 +219,14 @@ impl MorphLmRuntime {
 
     /// Scores one candidate's readings via `-ln P(pos) - ln P(root | pos)` (`None` if empty, OOB, or non-finite).
     pub fn score_readings_nll(&self, readings: &[WordAnalysis]) -> Option<f64> {
-        if readings.is_empty() {
-            return None;
-        }
-        let cfg = &self.model.config;
-        let mut valid: Vec<(usize, usize)> = Vec::with_capacity(readings.len());
-        for reading in readings {
-            let Some(root_id) = usize::try_from(reading.root_morpheme_index)
-                .ok()
-                .and_then(|idx| reading.morpheme_ids.get(idx).copied())
-                .filter(|&id| id != u32::MAX)
-                .map(|id| id as usize)
-                .filter(|&id| id < cfg.n_roots)
-            else {
-                continue;
-            };
-            let Some(pos_id) = reading
-                .pos_id
-                .map(|id| id as usize)
-                .filter(|&id| id < cfg.n_pos)
-            else {
-                continue;
-            };
-            valid.push((pos_id, root_id));
-        }
+        let valid = self.valid_readings(readings);
         if valid.is_empty() {
             return None;
         }
         let q = 1.0f32 / (valid.len() as f32);
         let inputs: Vec<ReadingInput<'_>> = valid
             .iter()
-            .map(|&(pos_id, root_id)| ReadingInput {
+            .map(|&(_, pos_id, root_id)| ReadingInput {
                 root_id,
                 pos_id,
                 root_pos_id: self.root_pos_id(root_id, pos_id),
@@ -216,7 +234,146 @@ impl MorphLmRuntime {
                 weight: q,
             })
             .collect();
+        // Single-token unmasked pass evaluates the candidate without surrounding sentence context.
+        self.nll_after_pass(&[&inputs], &[false], 0, &valid)
+    }
 
+    /// Scores one candidate's readings as a masked cloze at `target_idx` of the sentence (`None` also if `target_idx` is outside it).
+    pub fn score_readings_nll_ctx(
+        &self,
+        sentence_tokens: &[MorphLmToken<'_>],
+        target_idx: usize,
+        readings: &[WordAnalysis],
+    ) -> Option<f64> {
+        let len = sentence_tokens.len();
+        if target_idx >= len {
+            return None;
+        }
+        let valid = self.valid_readings(readings);
+        if valid.is_empty() {
+            return None;
+        }
+        let window = self.model.config.max_seq_len.min(len);
+        let start = target_idx.saturating_sub(window / 2).min(len - window);
+        let target = target_idx - start;
+        let encoded: Vec<Vec<ContextReading>> = sentence_tokens[start..start + window]
+            .iter()
+            .enumerate()
+            .map(|(t, token)| {
+                if t == target {
+                    Vec::new()
+                } else {
+                    self.encode_token(token)
+                }
+            })
+            .collect();
+        let inputs: Vec<Vec<ReadingInput<'_>>> = encoded
+            .iter()
+            .map(|readings| {
+                let weight = 1.0f32 / (readings.len() as f32);
+                readings
+                    .iter()
+                    .map(|r| ReadingInput {
+                        root_id: r.root_id,
+                        pos_id: r.pos_id,
+                        root_pos_id: r.root_pos_id,
+                        affixes: &r.affixes,
+                        weight,
+                    })
+                    .collect()
+            })
+            .collect();
+        let slices: Vec<&[ReadingInput<'_>]> = inputs.iter().map(Vec::as_slice).collect();
+        let masked: Vec<bool> = (0..window).map(|t| t == target).collect();
+        self.nll_after_pass(&slices, &masked, target, &valid)
+    }
+
+    // `(reading index, pos_id, root_id)` for each reading whose ids the model holds.
+    fn valid_readings(&self, readings: &[WordAnalysis]) -> Vec<(usize, usize, usize)> {
+        let cfg = &self.model.config;
+        readings
+            .iter()
+            .enumerate()
+            .filter_map(|(index, reading)| {
+                let root_id = usize::try_from(reading.root_morpheme_index)
+                    .ok()
+                    .and_then(|idx| reading.morpheme_ids.get(idx).copied())
+                    .filter(|&id| id != u32::MAX)
+                    .map(|id| id as usize)
+                    .filter(|&id| id < cfg.n_roots)?;
+                let pos_id = reading
+                    .pos_id
+                    .map(|id| id as usize)
+                    .filter(|&id| id < cfg.n_pos)?;
+                Some((index, pos_id, root_id))
+            })
+            .collect()
+    }
+
+    // A context token's readings; punctuation and unparsed words become one special-id reading.
+    fn encode_token(&self, token: &MorphLmToken<'_>) -> Vec<ContextReading> {
+        let cfg = &self.model.config;
+        let special = |id: usize| {
+            (id < cfg.n_roots && id < cfg.n_pos).then(|| ContextReading {
+                root_id: id,
+                pos_id: id,
+                root_pos_id: if id < cfg.n_root_pos { id } else { 0 },
+                affixes: Vec::new(),
+            })
+        };
+        if token.is_punct {
+            return special(ID_UNK).into_iter().collect();
+        }
+        let valid = self.valid_readings(token.readings);
+        if valid.is_empty() {
+            return special(ID_UNPARSED).into_iter().collect();
+        }
+        valid
+            .into_iter()
+            .map(|(index, pos_id, root_id)| ContextReading {
+                root_id,
+                pos_id,
+                root_pos_id: self.root_pos_id(root_id, pos_id),
+                affixes: self.affixes_of(&token.readings[index]),
+            })
+            .collect()
+    }
+
+    // Provisional `(morph, slot, ord)` encoding: `PGMLM1` v1 carries no affix id map.
+    pub(crate) fn affixes_of(&self, reading: &WordAnalysis) -> Vec<Affix> {
+        let cfg = &self.model.config;
+        let Ok(root) = usize::try_from(reading.root_morpheme_index) else {
+            return Vec::new();
+        };
+        let ids = &reading.morpheme_ids;
+        let prefixes = ids.iter().take(root).rev().enumerate();
+        let suffixes = ids.iter().skip(root + 1).enumerate();
+        prefixes
+            .map(|(dist, &id)| (id, 1 + dist.min(MAX_AFFIXES - 1)))
+            .chain(suffixes.map(|(dist, &id)| (id, FIRST_SUFFIX_ORD + dist.min(MAX_AFFIXES - 1))))
+            .filter_map(|(id, ord)| {
+                let morph = id as usize;
+                let slot = match self.morphemes.get(morph) {
+                    Some(Morpheme::Root { .. }) => return None,
+                    Some(&Morpheme::Affix { slot }) => slot,
+                    None => UNSLOTTED,
+                };
+                (morph != 0 && morph < cfg.n_morph && slot < cfg.n_slot && ord < cfg.n_ord)
+                    .then_some((morph, slot, ord))
+            })
+            .take(MAX_AFFIXES)
+            .collect()
+    }
+
+    // Runs the backbone once, then scores every reading from the hidden vector at `target`.
+    fn nll_after_pass(
+        &self,
+        tokens: &[&[ReadingInput<'_>]],
+        masked: &[bool],
+        target: usize,
+        valid: &[(usize, usize, usize)],
+    ) -> Option<f64> {
+        let cfg = &self.model.config;
         let mut ws = {
             let mut pool = self
                 .workspaces
@@ -226,28 +383,25 @@ impl MorphLmRuntime {
         }
         .or_else(|| allocate_checked_workspace(cfg).ok())?;
 
-        // Single-token unmasked pass evaluates the candidate without surrounding sentence context.
-        let slices: [&[ReadingInput<'_>]; 1] = [&inputs];
-        let masked = [false];
         self.model
-            .forward_readings(&slices, &masked, &mut ws, Backend::Auto);
+            .forward_readings(tokens, masked, &mut ws, Backend::Auto);
 
         let mut total_nll = 0.0f64;
-        // Condition `root_logits` in-place once per distinct `pos_id` rather than `argmax(pos_logits)`.
+        // Condition `root_logits` once per distinct `pos_id` rather than `argmax(pos_logits)`.
         let mut failed = false;
-        for (idx, &(pos_id, _)) in valid.iter().enumerate() {
-            if valid[..idx].iter().any(|&(prev_pos, _)| prev_pos == pos_id) {
+        for (idx, &(_, pos_id, _)) in valid.iter().enumerate() {
+            if valid[..idx].iter().any(|&(_, prev, _)| prev == pos_id) {
                 continue;
             }
             self.model
-                .forward_head(1, Some(&[pos_id]), None, &mut ws, Backend::Auto);
+                .forward_head_at(target, Some(pos_id), None, &mut ws, Backend::Auto);
             let Some(pos_nll) = logit_nll(&ws.pos_logits[..cfg.n_pos], pos_id) else {
                 failed = true;
                 break;
             };
             let root_logits = &ws.root_logits[..cfg.n_roots];
             let mut ok = true;
-            for &(_, root_id) in valid.iter().skip(idx).filter(|&&(p, _)| p == pos_id) {
+            for &(_, _, root_id) in valid.iter().skip(idx).filter(|&&(_, p, _)| p == pos_id) {
                 let Some(root_nll) = logit_nll(root_logits, root_id) else {
                     ok = false;
                     break;
@@ -438,11 +592,18 @@ impl MorphLmScorer {
         &self.runtime
     }
 
-    fn lm_penalty_units(&self, readings: &[WordAnalysis]) -> u64 {
+    fn lm_penalty_units(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> u64 {
         if self.lm_units_per_nat <= 0.0 || readings.is_empty() {
             return 0;
         }
-        let Some(nll) = self.runtime.score_readings_nll(readings) else {
+        let context = signals.context();
+        let nll = match context.target_idx {
+            Some(target) if target < context.sentence_tokens.len() => self
+                .runtime
+                .score_readings_nll_ctx(context.sentence_tokens, target, readings),
+            _ => self.runtime.score_readings_nll(readings),
+        };
+        let Some(nll) = nll else {
             return 0;
         };
         (nll * self.lm_units_per_nat * (UNIT as f64))
@@ -520,7 +681,7 @@ impl CandidateScorer for MorphLmScorer {
         {
             return base_score;
         }
-        let lm_penalty = self.lm_penalty_units(features.readings);
+        let lm_penalty = self.lm_penalty_units(features.readings, signals);
         if lm_penalty == 0 {
             return base_score;
         }
@@ -548,7 +709,7 @@ impl CandidateScorer for MorphLmScorer {
         if !cached.from_grammar || cached.kind == crate::ops::suggest::SuggestionKind::Script {
             return base_score;
         }
-        let lm_penalty = self.lm_penalty_units(cached.readings);
+        let lm_penalty = self.lm_penalty_units(cached.readings, signals);
         if lm_penalty == 0 {
             return base_score;
         }
@@ -571,6 +732,6 @@ impl CandidateScorer for MorphLmScorer {
 
     fn score_predict(&self, features: &PredictFeatures<'_>, signals: &SignalStore<'_>) -> u64 {
         let base_cost = self.base.score_predict(features, signals);
-        base_cost.saturating_add(self.lm_penalty_units(features.readings))
+        base_cost.saturating_add(self.lm_penalty_units(features.readings, signals))
     }
 }

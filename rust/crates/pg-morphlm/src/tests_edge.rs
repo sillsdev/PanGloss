@@ -405,3 +405,27 @@ fn untied_root_out_and_no_qk_norm_and_mixed_gate_quantization() {
     mixed.forward_full(&roots, &pos, None, None, &mut ws_mixed, Backend::Auto);
     assert!(cosine_sim(&ws_ref.x[..4 * cfg.d_model], &ws_mixed.x[..4 * cfg.d_model]) > 0.9995);
 }
+
+#[test]
+fn forward_head_at_matches_the_same_hidden_vector_at_slot_zero() {
+    let cfg = small_cfg();
+    let d = cfg.d_model;
+    let model = MorphLm::synthetic(cfg.clone(), 31, Precision::I8);
+    let mut ws = Workspace::new(&cfg);
+    model.forward_backbone(&[1, 2, 3], &[1, 1, 2], &mut ws, Backend::Scalar);
+    let hidden = ws.x[..3 * d].to_vec();
+
+    model.forward_head_at(2, Some(1), None, &mut ws, Backend::Scalar);
+    assert_eq!(
+        &ws.x[..3 * d],
+        &hidden[..],
+        "hidden vectors must be left intact"
+    );
+    let pos = ws.pos_logits[..cfg.n_pos].to_vec();
+    let root = ws.root_logits[..cfg.n_roots].to_vec();
+
+    ws.x.copy_within(2 * d..3 * d, 0);
+    model.forward_head(1, Some(&[1]), None, &mut ws, Backend::Scalar);
+    assert_eq!(&ws.pos_logits[..cfg.n_pos], &pos[..]);
+    assert_eq!(&ws.root_logits[..cfg.n_roots], &root[..]);
+}

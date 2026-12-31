@@ -626,6 +626,7 @@ fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session
         prefix: Some("fom"),
         priors: None,
         extra: Some(&extra),
+        ..ContextSignals::default()
     });
     let mut predictions = [
         (

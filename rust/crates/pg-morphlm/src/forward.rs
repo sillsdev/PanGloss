@@ -499,6 +499,41 @@ impl MorphLm {
         ws: &mut Workspace,
         backend: Backend,
     ) {
+        self.forward_head_rows(0, seq_len, force_pos, force_root, ws, backend);
+    }
+
+    /// Runs the head on the hidden vector of token `target_idx`, leaving `ws.x` intact and writing the outputs at row 0.
+    pub fn forward_head_at(
+        &self,
+        target_idx: usize,
+        force_pos: Option<usize>,
+        force_root: Option<usize>,
+        ws: &mut Workspace,
+        backend: Backend,
+    ) {
+        assert!(target_idx < ws.max_len);
+        let pos = force_pos.map(|p| [p]);
+        let root = force_root.map(|r| [r]);
+        self.forward_head_rows(
+            target_idx,
+            1,
+            pos.as_ref().map(<[usize; 1]>::as_slice),
+            root.as_ref().map(<[usize; 1]>::as_slice),
+            ws,
+            backend,
+        );
+    }
+
+    // Reads hidden rows `start..start + seq_len`; every output starts at row 0.
+    fn forward_head_rows(
+        &self,
+        start: usize,
+        seq_len: usize,
+        force_pos: Option<&[usize]>,
+        force_root: Option<&[usize]>,
+        ws: &mut Workspace,
+        backend: Backend,
+    ) {
         let c = &self.config;
         let d = c.d_model;
         let d_stride = pad_stride_32(d);
@@ -508,7 +543,7 @@ impl MorphLm {
         // POS logits batched over all tokens.
         if matches!(h.pos_w, Linear::I8(_)) {
             quantize_matrix_i8(
-                &ws.x[..seq_len * d],
+                &ws.x[start * d..(start + seq_len) * d],
                 seq_len,
                 d,
                 d_stride,
@@ -517,7 +552,7 @@ impl MorphLm {
             );
         }
         h.pos_w.forward_batch(
-            &ws.x[..seq_len * d],
+            &ws.x[start * d..(start + seq_len) * d],
             &ws.x_q[..seq_len * d_stride],
             &ws.x_scales[..seq_len],
             d_stride,
@@ -607,7 +642,7 @@ impl MorphLm {
             }
         }
         for i in 0..(seq_len * d) {
-            ws.head_buf1[i] += ws.x[i];
+            ws.head_buf1[i] += ws.x[start * d + i];
         }
         if matches!(h.root_proj_w, Linear::I8(_)) {
             quantize_matrix_i8(
@@ -703,7 +738,7 @@ impl MorphLm {
             backend,
         );
         for i in 0..(seq_len * d) {
-            ws.head_buf2[i] += ws.x[i];
+            ws.head_buf2[i] += ws.x[start * d + i];
         }
         if h.excl_w.is_i8() || h.rep_w.is_i8() {
             quantize_matrix_i8(
