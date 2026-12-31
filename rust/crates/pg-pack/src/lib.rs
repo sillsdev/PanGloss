@@ -35,6 +35,7 @@ pub mod compat;
 pub mod format;
 pub mod license;
 pub mod manifest;
+pub mod payload;
 pub mod signature;
 pub mod tier0;
 
@@ -52,6 +53,10 @@ pub use license::{LicenseClass, LicenseDeclaration};
 pub use manifest::{
     backend_assessments, BackendAdviceReference, BackendAssessment, BackendCostEvidence,
     PackManifest, MANIFEST_SCHEMA_VERSION,
+};
+pub use payload::{
+    decode_payload_header, encode_payload_header, type_fingerprint, validate_payload_header,
+    wrap_payload, PayloadEncoding, PayloadHeader, PAYLOAD_HEADER_LEN, PAYLOAD_HEADER_MAGIC,
 };
 pub use signature::{sign, verify, SignatureBlock, SignatureState};
 pub use tier0::{Tier0AcceptedList, Tier0Error, MAX_TIER0_WORDS};

@@ -43,6 +43,8 @@ mod lexicon_search;
 mod lexicon_supplied_roots;
 #[path = "../multi_grammar.rs"]
 mod multi_grammar;
+#[path = "../pack_update_safety.rs"]
+mod pack_update_safety;
 #[path = "../parse_trace_agreement.rs"]
 mod parse_trace_agreement;
 #[path = "../predict.rs"]
