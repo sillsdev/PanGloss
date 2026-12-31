@@ -206,7 +206,7 @@ pub(crate) fn run_slot(
     request: &IntakeRequest,
     bounds: &Bounds,
 ) -> Result<IntakeAnswer, ErrorBody> {
-    let policy_snap = bounds.text_policy();
+    let policy_snap = bounds.text_policy_of(slot);
     let eff = &policy_snap.effective;
     let slot_lang = session.check_language_of(slot);
     let case_eval =
@@ -262,11 +262,12 @@ pub(crate) fn run_slot(
         .map(|i| session.lexicon_content_hash_of(i))
         .collect();
     let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
-    let inputs_stamp = session.inputs_stamp_with_hashes(
+    let policy_stamps = bounds.text_policy_stamps();
+    let inputs_stamp = session.inputs_stamp_with_policies(
         bounds.marks(),
         bounds.lists(),
         &hash_refs,
-        policy_snap.stamp_sha256.as_deref(),
+        &policy_stamps,
     );
     let locale = case_eval
         .locale

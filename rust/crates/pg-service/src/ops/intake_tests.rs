@@ -56,7 +56,7 @@ fn open_multi_session() -> Session {
 fn set_policy(session: &Session, toml: &str) {
     let delta = TextPolicyDelta::from_text(toml).expect("valid policy");
     session
-        .set_workspace_text_policy(delta)
+        .set_workspace_text_policy_of(0, delta)
         .expect("workspace policy sets");
 }
 
