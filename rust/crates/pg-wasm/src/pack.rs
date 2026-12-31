@@ -44,8 +44,8 @@ pub use pg_health::runtime_features::RUNTIME_FEATURE_REDUPLICATION_PEEL as OP_RE
 /// the `required ⊆ provided` containment check) — never read from any `.pgpack` file, always
 /// derived from this build itself:
 ///
-/// - `payload_format_versions`: every `.pgpack` container framing version this build's
-///   `pg_pack::read_pack` understands (currently just `pg_pack::CONTAINER_VERSION`).
+/// - `payload_format_versions`: [`pg_service::SUPPORTED_RUNTIME_PAYLOAD_FORMATS`], which are not
+///   container framing versions.
 /// - `runtime_operations`: stable operation identifiers this build's analysis pipeline actually
 ///   implements (today: `OP_REDUPLICATION_PEEL`, the compiler-side reduplication-peel identifier
 ///   `pg_health::runtime_features` declares so both sides read the same string).
@@ -55,7 +55,7 @@ pub use pg_health::runtime_features::RUNTIME_FEATURE_REDUPLICATION_PEEL as OP_RE
 /// - `extensions`: empty — no named optional extensions in this build yet.
 pub fn provided_runtime_features() -> ProvidedRuntimeFeatures {
     ProvidedRuntimeFeatures {
-        payload_format_versions: vec![pg_pack::CONTAINER_VERSION_V1, pg_pack::CONTAINER_VERSION],
+        payload_format_versions: pg_service::SUPPORTED_RUNTIME_PAYLOAD_FORMATS.to_vec(),
         runtime_operations: vec![OP_REDUPLICATION_PEEL.to_string()],
         foma_feature_level: FOMA_FEATURE_LEVEL,
         hc_port_semver: this_crate_semver(),

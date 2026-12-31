@@ -76,6 +76,7 @@ mod morpheme_index;
 pub mod morpheme_stats;
 pub mod non_word_rules;
 pub mod ops;
+mod pack_guid_table;
 pub mod pack_payload;
 mod predict_cache;
 pub mod ranking;
@@ -131,10 +132,12 @@ pub use morpheme_stats::{
 pub use non_word_rules::{
     match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
 };
+pub use pack_guid_table::intern_pack_guids;
 pub use pack_payload::{
     attach_pack_bundle_to_session, build_pack_metadata, decode_pack_bundle, encode_pack_metadata,
     encode_runtime_payload, EncodedRuntime, LoadedPackBundle, PackMetadata, PackPayloadError,
     RuntimePayload, PACK_METADATA_VERSION, RUNTIME_PAYLOAD_FORMAT_VERSION,
+    SUPPORTED_RUNTIME_PAYLOAD_FORMATS,
 };
 pub use pg_analyzer::DictionaryPack;
 pub use pg_parse::UnsegmentableAt;
