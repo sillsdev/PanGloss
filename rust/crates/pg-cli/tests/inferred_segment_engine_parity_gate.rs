@@ -317,7 +317,7 @@ fn inferred_q_analyzes_like_an_authored_featureless_q_except_for_letter_unificat
     });
     let valued = std::sync::Arc::new(compile(&valued_snapshot));
 
-    // Two featureless letters stay apart (`a` never stands for `u`), so the only analyses are the allomorph each word spells.
+    // Authored featureless `a` and `u` stay apart (PanGloss#1260), so `kumata`, `kuma`, `taku` and the inferred and featureless `qta` have no analysis.
     let wildcard_qtu = "+|[ktmauq]+?[tq][uq]";
     let wildcard_kumatu = "+|[kq][uq][mq][aq]+?[tq][uq]";
     for (word, inferred_want, explicit_want, valued_want) in [

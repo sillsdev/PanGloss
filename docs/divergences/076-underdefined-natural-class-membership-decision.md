@@ -29,10 +29,13 @@ remain separate decisions, [072](README.md#retired-entries) and
 The separate XAMPLE-measurement lane reports that C# HermitCrab subsumption excludes
 featureless segments from constrained classes in environments and synthesis: a featureless
 `x` is not subsumed by `V=[voc +]`. Its analysis-side unification lets an authored featureless
-letter stand for a feature-valued one, which yields an extra root analysis. PanGloss does the same
-for authored featureless letters (two featureless letters still stay apart, PanGloss#1260), so no
-analysis-side difference remains for them. Natural-class membership is unchanged, and a
-provisional letter does not stand for another letter in root lookup.
+letter stand for a feature-valued one, which yields an extra root analysis. In root lookup
+PanGloss does the same for authored featureless letters (two of them still stay apart,
+PanGloss#1260). Natural-class membership is unchanged: a feature class holds feature-valued
+segments only, so unapplying a rule in a constrained context such as `[V]_` still refuses a
+featureless `x` where C# unifies it, and that divergence remains. A provisional letter does not
+stand for a defined or authored featureless letter in root lookup (two provisional letters
+still unify, PanGloss#1175).
 Unconstrained wildcard matching is preserved.
 C# does not supply PanGloss's provisional letter definitions; that separate behavior is
 covered by the linked entries above.

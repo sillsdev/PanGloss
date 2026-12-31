@@ -830,3 +830,49 @@ fn fuzzy_prefix_walk_handles_sub_ins_del_trans_and_exact_first() {
         );
     }
 }
+
+#[test]
+fn distinct_segments_match_by_definition_status() {
+    use pg_grammar_model::membership::{ALL, DEFINED, FEATURELESS, PROVISIONAL};
+    let kind = |featureless, defined| SegmentKind {
+        featureless,
+        defined,
+    };
+    let defined = (kind(false, true), [0b01, DEFINED]);
+    let other_defined = (kind(false, true), [0b10, DEFINED]);
+    let featureless = (kind(true, false), [ALL, FEATURELESS]);
+    let provisional = (kind(false, false), [ALL, PROVISIONAL]);
+    for (a, b, want) in [
+        (provisional, defined, false),
+        (provisional, featureless, false),
+        (provisional, provisional, true),
+        (featureless, defined, true),
+        (featureless, featureless, false),
+        (defined, defined, true),
+        (defined, other_defined, false),
+    ] {
+        for ((x, x_lanes), (y, y_lanes)) in [(a, b), (b, a)] {
+            assert_eq!(
+                distinct_segments_match((x, &x_lanes), (y, &y_lanes), 1),
+                want,
+                "{x_lanes:?} against {y_lanes:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_same_or_absent_char_def_compares_every_lane() {
+    let mut trie = tiny_trie();
+    trie.featureless_cds.insert(10);
+    let edge = TrieEdge {
+        char_def: 10,
+        lanes: vec![0b01, 0b10],
+        cd_set: CdSet::Unrestricted,
+        target: 0,
+    };
+    for cd in [10, NO_CHAR_DEF] {
+        assert!(trie.edge_matches(&edge, cd, &[0b01, 0b10], None));
+        assert!(!trie.edge_matches(&edge, cd, &[0b01, 0b01], None));
+    }
+}
