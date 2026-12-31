@@ -1,14 +1,12 @@
 //! Real-grammar regression guard: Indonesian's 3 actual reduplication subrules must keep resynthesizing their gold-matching surfaces under `classify_redup`'s fix; the hand-built mechanism gate lives in `pg-rules/tests/redup_and_free_fluctuation_gate.rs`, this is the belt-and-suspenders "did the real grammar regress" check. Self-skips (like `batch_determinism.rs`) when the untracked corpus is absent, and stays `#[ignore]`d unconditionally.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_grammar::load;
 use pg_parse::Morpher;
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 #[test]

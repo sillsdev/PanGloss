@@ -1,16 +1,13 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! Compiles every phonological-rule pattern from two real sample grammars — LHS, each subrule's RHS, and each subrule's environment — through `pg_rules::bridge` into a frozen `pg_fst::Fst` without error, proving the bridge handles real authored constructs, not a hand-built subset. Self-skips when the untracked sample grammars are absent.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_grammar_model::model::{Grammar, Pattern, PhonRuleDef};
 use pg_rules::bridge::PatternBridge;
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    // CARGO_MANIFEST_DIR = .../rust/crates/pg-rules ; samples live at repo_root/samples/data.
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 /// Compiles one pattern both deterministically and nondeterministically, asserting a non-degenerate FST in each case.

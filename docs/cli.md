@@ -20,8 +20,8 @@ pangloss parse <grammar> <word> [--gloss] [--without <guid>[,<guid>...]] [--work
 ```
 
 `--without` parses as if the named lexical entries, allomorphs, phonological rules, compound rules,
-affix templates or ad hoc co-occurrence rules were deleted. `batch` takes it too (see
-[`retire-format.md`](retire-format.md)).
+affix templates or ad hoc co-occurrence rules were deleted; it accepts repeated flags or
+comma-separated GUIDs. `batch` takes it too (see [`retire-format.md`](retire-format.md)).
 
 Plain parsing and ordinary tracing exit 0 when the HC engine reports `capped`,
 `timed_out` or `invalid_shape`. The applicable flags appear in a `parse incomplete: ...` note on

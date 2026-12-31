@@ -319,7 +319,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--retire",
         takes_value: true,
-        summary: "comma-separated entry or allomorph guids: what-if-retire; parse with them deleted in memory and write one pangloss.retire row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",
+        summary: "entry or allomorph guids (repeatable or comma-separated): what-if-retire; parse with them deleted in memory and write one pangloss.retire row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",
     },
     FlagSpec {
         name: "--retire-out",
@@ -329,7 +329,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--without",
         takes_value: true,
-        summary: "comma-separated guids of lexical entries, allomorphs, phonological rules, compound rules, affix templates or ad hoc co-occurrence rules to leave out: parse as if they were deleted from the grammar; a template slot or any other object, or an unknown guid, is an error naming its kind; needs a .fwdata, .fwbackup or snapshot .json grammar",
+        summary: "guids (repeatable or comma-separated) of lexical entries, allomorphs, phonological rules, compound rules, affix templates or ad hoc co-occurrence rules to leave out: parse as if they were deleted from the grammar; a template slot or any other object, or an unknown guid, is an error naming its kind; needs a .fwdata, .fwbackup or snapshot .json grammar",
     },
     FlagSpec {
         name: "--query-fields",
@@ -626,7 +626,7 @@ const PARSE_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--without",
         takes_value: true,
-        summary: "comma-separated guids of lexical entries, allomorphs, phonological rules, compound rules, affix templates or ad hoc co-occurrence rules to leave out: parse as if they were deleted from the grammar; a template slot or any other object, or an unknown guid, is an error naming its kind; needs a .fwdata, .fwbackup or snapshot .json grammar",
+        summary: "guids (repeatable or comma-separated) of lexical entries, allomorphs, phonological rules, compound rules, affix templates or ad hoc co-occurrence rules to leave out: parse as if they were deleted from the grammar; a template slot or any other object, or an unknown guid, is an error naming its kind; needs a .fwdata, .fwbackup or snapshot .json grammar",
     },
     crate::diagnostic::FLAGS[0],
     crate::diagnostic::FLAGS[1],

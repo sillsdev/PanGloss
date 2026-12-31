@@ -1,14 +1,12 @@
 //! Corpus-gated regression: with `samples/data/sena-hc.xml` present, Sena's word "ana" must recover all 4 sub-analyses via `PatternBridge::id_lane`'s `StrRep` identity dimension; self-skips (like `batch_determinism.rs`) when the untracked corpus is absent, and stays `#[ignore]`d unconditionally so the default local run never depends on it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_grammar::load;
 use pg_parse::Morpher;
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 #[test]

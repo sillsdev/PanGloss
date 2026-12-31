@@ -136,8 +136,7 @@ own cache.
 
 ## One worktree per lane
 
-A lane keeps one worktree, switches branches in it (`git fetch origin && git switch -c <branch> origin/main`) and
-removes it when the lane ends (`stile worktree remove <path>`). Cargo then rebuilds only the crates that differ and
+Persistent lanes (`lane-core`, `lane-app`) keep one worktree and switch branches in it (`git fetch origin && git switch -c <branch> origin/main`). When a PR merges or closes, whoever merges or closes it removes any non-lane worktree created for that PR immediately with `stile worktree remove <path>` after confirming it is idle and has no unpushed work. Cargo then rebuilds only the crates that differ and
 their dependents. A new worktree has no `rust/target` and costs about 512 MB and 4 to 5 minutes the first time
 `pg-service` is tested. When `rust/target` passes about 8 GB, run `cargo clean` in `rust/` and rebuild once.
 

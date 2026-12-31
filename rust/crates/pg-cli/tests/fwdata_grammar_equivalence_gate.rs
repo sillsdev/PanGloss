@@ -45,11 +45,9 @@ fn project_fwdata(project_dir_name: &str) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// Locates a file under `samples/data/`, or `None` if absent.
+/// Locates a corpus file via the shared corpus root; see `pg_conformance_fixtures::corpus::path`.
 fn sample_path(name: &str) -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 /// Imports `<fwdata_path>` through the new pipeline; warnings are printed, not asserted on, since this test's job is grammar-content equivalence, not warning-shape.

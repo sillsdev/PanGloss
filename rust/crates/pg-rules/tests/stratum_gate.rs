@@ -1219,21 +1219,14 @@ fn synthesis_template_optional_slot_yields_filled_and_skipped() {
 
 // Part 2 — Sena structural coverage.
 
-fn sena_path() -> String {
-    format!(
-        "{}/../../../samples/data/sena-hc.xml",
-        env!("CARGO_MANIFEST_DIR")
-    )
-}
-
 #[test]
 #[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-rules"]
 fn sena_analysis_stratum_terminates_on_short_words() {
-    let path = sena_path();
-    let Ok(xml) = std::fs::read_to_string(&path) else {
-        eprintln!("skipping Sena structural test: {path} not found");
+    let Some(path) = pg_conformance_fixtures::corpus::path("sena-hc.xml") else {
+        eprintln!("skipping Sena structural test: sena-hc.xml not found");
         return;
     };
+    let xml = std::fs::read_to_string(&path).expect("read sena-hc.xml");
     let g = pg_grammar::load(&xml).expect("Sena grammar loads");
 
     // Pick the analysis stratum: the one carrying morphological rules / templates.

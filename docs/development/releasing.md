@@ -87,7 +87,7 @@ locked metadata validation, and the changelog has the version section. The workf
 | `pangloss-linux-x64` | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` |
 | `pangloss-linux-arm64` | `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` |
 | `pangloss-osx-arm64` | `aarch64-apple-darwin` | `macos-15` |
-| `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15-intel` |
+| `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15` (cross-compiled, Rosetta 2) |
 | `pangloss-win-arm64.exe` | `aarch64-pc-windows-msvc` | `windows-11-arm` (native) |
 | `pangloss-wasm-web.tar.gz` | `wasm32-unknown-unknown` | `ubuntu-24.04` |
 
@@ -101,8 +101,7 @@ see [wasm size budget](wasm-size-budget.md).
 
 Downloads are not executable and the macOS files are unsigned: run `chmod +x`, and on macOS
 `xattr -d com.apple.quarantine <file>` after a browser download. `macos-smoke.yml` builds both macOS targets once per night (when `main`
-moved in the last day) and on manual `workflow_dispatch` — never on PRs, pushes, or the merge queue, because macOS runners cost money. The release needs every leg: one failed or unavailable runner (the Intel macOS image is due to be
-retired) fails `build` and blocks `publish`; retry the failed job, or re-run the workflow, and publish resumes safely. Run an
+moved in the last day) and on manual `workflow_dispatch` — never on PRs, pushes, or the merge queue, because macOS runners cost money. The release needs every leg: one failed or unavailable runner (for example, `macos-smoke.yml` still uses the `macos-15-intel` image, which is due to be retired) fails `build` and blocks `publish`; retry the failed job, or re-run the workflow, and publish resumes safely. Run an
 `assets_only` rehearsal on a branch before tagging a change to platform-specific code. All runners are free for this public repository; the arm64 Linux
 runner keeps the glibc 2.35 baseline of the x64 one. CI never commits to `main` or creates or moves a tag.
 

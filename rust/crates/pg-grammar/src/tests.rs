@@ -1,5 +1,5 @@
 use super::*;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[test]
 fn crate_builds() {
@@ -160,12 +160,9 @@ fn dump_char_defs_is_deterministic() {
     assert!(d1.contains("char_defs=5"));
 }
 
-/// Locates a real sample grammar file on disk; these are untracked corpus files, present on this development machine but not guaranteed present elsewhere. Returns `None` if absent so callers can self-skip rather than fail.
+/// Locates a corpus file via the shared corpus root; see `pg_conformance_fixtures::corpus::path`.
 fn sample_path(name: &str) -> Option<PathBuf> {
-    // CARGO_MANIFEST_DIR = .../rust/crates/pg-grammar ; samples live at repo_root/samples/data.
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 fn load_words(name: &str) -> Option<Vec<String>> {

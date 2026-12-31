@@ -76,6 +76,9 @@ alone does not exclude unrelated files already staged: use a clean isolated work
 scoped commit, and verify the complete commit path list. Never clear someone else's index.
 Integrate onto main with the repository's linear-history workflow, preserving unrelated working files.
 Before an authorized merge, inspect actual checks, review requirements, and unresolved findings.
+After merging or closing a PR, the merging agent or owner removes any non-lane worktree created for
+it (`stile worktree remove <path>`) once it is idle with no unpushed work, while persistent lanes
+(`lane-core`, `lane-app`) stay and switch branches.
 Do not copy FieldWorks release branches or merge settings.
 
 Preserve verified Jira keys exactly in development links; local plan IDs are not Jira keys by default.

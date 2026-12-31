@@ -2,17 +2,14 @@
 //! Census of the `NaturalClassKind::Segments` union over-approximation under id-lane-off matching: on the reference grammars every `Segments`-kind class union is exact, and no unifiable distinct char-def pair occurs in any `<PhoneticShape>`. A failure means the grammar data on disk changed, not that engine code broke. Self-skips when the untracked sample grammars are absent.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_featstruct::bitvec::flat_unifiable;
 use pg_grammar_model::chardef::{CharDefId, CharDefKind};
 use pg_grammar_model::model::{Grammar, NaturalClassKind, TableId};
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    // CARGO_MANIFEST_DIR = .../rust/crates/pg-rules ; samples live at repo_root/samples/data.
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 fn load(name: &str) -> Option<(Grammar, String)> {

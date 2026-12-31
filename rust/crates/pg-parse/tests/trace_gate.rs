@@ -5,12 +5,10 @@ mod csharp_port_common;
 use csharp_port_common::build_grammar;
 use pg_parse::{Morpher, ParseOptions};
 use pg_rules::trace::{FailureReason, TraceHandle, TraceType, TreeTraceSink};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 /// The shared `ed_suffix`-shaped grammar, duplicated here to keep this file self-contained: `posV` entry "32" = "sag", rule `ed_suffix` appends "+d" -- a trivially-valid word.

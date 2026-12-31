@@ -1,14 +1,12 @@
 //! `hc_parse_batch` must produce byte-identical per-word signatures regardless of `max_threads`; runs uncapped (`usize::MAX`) so a work-cap-truncation flake can never be mistaken for scheduling nondeterminism. Self-skips (like `root_trie_gate.rs`) when the untracked Indonesian sample is absent, and stays `#[ignore]`d unconditionally.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pg_grammar::load;
 use pg_parse::{hc_parse_batch, Morpher};
 
 fn sample_path(name: &str) -> Option<PathBuf> {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = manifest_dir.join("../../../samples/data").join(name);
-    path.exists().then_some(path)
+    pg_conformance_fixtures::corpus::path(name)
 }
 
 #[test]

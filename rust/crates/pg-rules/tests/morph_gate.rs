@@ -814,21 +814,14 @@ fn ana_compound_dedup_is_scoped_per_subrule_not_shared_across_the_rule() {
 
 // Sena structural coverage.
 
-fn sena_path() -> String {
-    format!(
-        "{}/../../../samples/data/sena-hc.xml",
-        env!("CARGO_MANIFEST_DIR")
-    )
-}
-
 #[test]
 #[ignore = "needs local gitignored corpus data (samples/data/sena-hc.xml); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-rules"]
 fn sena_affix_and_compounding_rules_compile_and_run_without_panic() {
-    let path = sena_path();
-    let Ok(xml) = std::fs::read_to_string(&path) else {
-        eprintln!("skipping Sena structural test: {path} not found");
+    let Some(path) = pg_conformance_fixtures::corpus::path("sena-hc.xml") else {
+        eprintln!("skipping Sena structural test: sena-hc.xml not found");
         return;
     };
+    let xml = std::fs::read_to_string(&path).expect("read sena-hc.xml");
     let g = pg_grammar::load(&xml).expect("Sena grammar loads");
 
     // A probe word from the first lexical entry's first allomorph (guaranteed segmentable).

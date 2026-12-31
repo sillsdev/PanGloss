@@ -1178,6 +1178,7 @@ dependencies = [
 name = "pg-realize"
 version = "0.64.0"
 dependencies = [
+ "pg-conformance-fixtures",
  "pg-grammar",
  "pg-parse",
  "pg-test-features",
