@@ -308,11 +308,7 @@ pub struct ClassifySummary {
 pub struct ClassifyAnswer {
     pub inputs_stamp: String,
     /// Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.
-    #[serde(
-        rename = "grammarInputsStamps",
-        default,
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub grammar_inputs_stamps: BTreeMap<String, String>,
     pub complete: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

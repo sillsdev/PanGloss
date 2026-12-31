@@ -303,11 +303,7 @@ pub struct CheckAnswer {
     /// Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.
     pub inputs_stamp: String,
     /// Per-grammar content stamps keyed by `grammarId`, matching `ready.grammars[].inputsStamp`.
-    #[serde(
-        rename = "grammarInputsStamps",
-        default,
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub grammar_inputs_stamps: BTreeMap<String, String>,
     /// One per check (or segmented word in `text` mode), in order.
     pub results: Vec<CheckResult>,
@@ -538,13 +534,19 @@ pub(crate) fn reply_inputs_stamps(
     let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
     let inputs_stamp =
         session.inputs_stamp_with_hashes(marks, &verdicts.lists, &hash_refs, policy_sha);
-    let grammar_inputs_stamps = (0..session.grammar_count())
-        .map(|i| {
-            let id = session.grammar_id_of(i).to_string();
-            let stamp = session.grammar_stamp(i, marks, &verdicts.lists, hash_refs[i], policy_sha);
-            (id, stamp)
-        })
-        .collect();
+    let mut grammar_inputs_stamps: BTreeMap<String, String> = BTreeMap::new();
+    for (i, hash_ref) in hash_refs.iter().enumerate() {
+        let id = session.grammar_id_of(i).to_string();
+        let stamp = session.grammar_stamp(i, marks, &verdicts.lists, hash_ref, policy_sha);
+        grammar_inputs_stamps
+            .entry(id)
+            .and_modify(|existing| {
+                // Combine duplicate grammarIds in load order so edits to an earlier slot are never lost.
+                *existing =
+                    crate::session_slot::sha256_hex(format!("{existing}\0{stamp}").as_bytes());
+            })
+            .or_insert(stamp);
+    }
     (inputs_stamp, grammar_inputs_stamps)
 }
 

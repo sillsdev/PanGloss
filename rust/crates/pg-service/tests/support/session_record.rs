@@ -66,6 +66,7 @@ fn without_host_caps(mut record: Vec<Value>) -> Vec<Value> {
         let object = answer.as_object_mut().unwrap();
         object.remove("configHash");
         object.remove("inputsStamp");
+        object.remove("grammarInputsStamps");
     }
     record[0]["limits"]
         .as_object_mut()

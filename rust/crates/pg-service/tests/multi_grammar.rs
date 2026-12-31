@@ -732,3 +732,110 @@ fn single_grammar_check_and_classify_emit_grammar_inputs_stamps() {
     assert_eq!(classify["inputsStamp"], stamp);
     assert_eq!(classify["grammarInputsStamps"], json!({ id: stamp }));
 }
+
+#[test]
+fn single_grammar_with_dictionary_separates_grammar_and_session_stamps() {
+    let session = Session::open_multi(vec![grammar_input("aa", &["ga"], None)])
+        .unwrap()
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let ready = session.ready();
+    let id_ga = ready.grammar_id.clone();
+
+    let check0 = ask(&session, "check", json!({"checks": [{"word": "paka"}]}));
+    let session_stamp0 = check0["inputsStamp"].as_str().unwrap().to_string();
+    let ga_stamp0 = check0["grammarInputsStamps"][&id_ga]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Editing a dictionary's word list changes session inputsStamp but not the grammar's entry.
+    let wl_dict = ask(
+        &session,
+        "wordLists",
+        json!({
+            "document": "format = \"pangloss-word-lists/v2\"\nlanguage = \"xx\"\naccepted = [\"xyz\"]\nignored = []\n"
+        }),
+    );
+    assert_eq!(wl_dict["type"], "result", "{wl_dict}");
+    let check1 = ask(&session, "check", json!({"checks": [{"word": "paka"}]}));
+    assert_ne!(check1["inputsStamp"], session_stamp0);
+    assert_eq!(check1["grammarInputsStamps"][&id_ga], ga_stamp0);
+    assert_ne!(check1["grammarInputsStamps"][&id_ga], check1["inputsStamp"]);
+
+    // Editing the grammar's own word list changes both stamps.
+    let wl_ga = ask(
+        &session,
+        "wordLists",
+        json!({
+            "document": "format = \"pangloss-word-lists/v2\"\nlanguage = \"ga\"\naccepted = [\"abc\"]\nignored = []\n"
+        }),
+    );
+    assert_eq!(wl_ga["type"], "result", "{wl_ga}");
+    let classify2 = ask(&session, "classify", json!({"words": ["paka"]}));
+    assert_ne!(classify2["inputsStamp"], check1["inputsStamp"]);
+    assert_ne!(classify2["grammarInputsStamps"][&id_ga], ga_stamp0);
+}
+
+#[test]
+fn multi_grammar_duplicate_grammar_id_combines_stamps() {
+    let session = Session::open_multi(vec![
+        grammar_input("aa", &["ga"], None),
+        grammar_input("aa", &["gb"], None),
+    ])
+    .unwrap();
+    let ready = session.ready();
+    let shared_id = ready.grammars[0].grammar_id.clone();
+    assert_eq!(ready.grammars[1].grammar_id, shared_id);
+
+    let check0 = ask(
+        &session,
+        "check",
+        json!({"languages": ["ga", "gb"], "checks": [{"word": "paka"}]}),
+    );
+    let combined0 = check0["grammarInputsStamps"][&shared_id]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(check0["grammarInputsStamps"].as_object().unwrap().len(), 1);
+
+    // Editing slot 0 must change the combined entry rather than being overwritten by slot 1.
+    let wl_a = ask(
+        &session,
+        "wordLists",
+        json!({
+            "document": "format = \"pangloss-word-lists/v2\"\nlanguage = \"ga\"\naccepted = [\"xyz\"]\nignored = []\n"
+        }),
+    );
+    assert_eq!(wl_a["type"], "result", "{wl_a}");
+    let check1 = ask(
+        &session,
+        "check",
+        json!({"languages": ["ga", "gb"], "checks": [{"word": "paka"}]}),
+    );
+    let combined1 = check1["grammarInputsStamps"][&shared_id]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(combined1, combined0);
+
+    // Editing slot 1 must also change the combined entry.
+    let wl_b = ask(
+        &session,
+        "wordLists",
+        json!({
+            "document": "format = \"pangloss-word-lists/v2\"\nlanguage = \"gb\"\naccepted = [\"uvw\"]\nignored = []\n"
+        }),
+    );
+    assert_eq!(wl_b["type"], "result", "{wl_b}");
+    let classify2 = ask(
+        &session,
+        "classify",
+        json!({"languages": ["ga", "gb"], "words": ["paka"]}),
+    );
+    let combined2 = classify2["grammarInputsStamps"][&shared_id]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(combined2, combined1);
+}
