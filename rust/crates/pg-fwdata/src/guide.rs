@@ -136,7 +136,7 @@ pub fn read_guide_and_issues_from_path(path: &Path) -> Result<GuideAndIssues, Im
         return read_from_fwbackup(path);
     }
     let file = File::open(path).map_err(ImportError::Io)?;
-    let mut parsed = read_guide_and_issues_from_reader(BufReader::new(file))?;
+    let mut parsed = read_guide_and_issues_from_reader(BufReader::with_capacity(64 * 1024, file))?;
     parsed.project_name = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -183,7 +183,8 @@ fn read_from_fwbackup(path: &Path) -> Result<GuideAndIssues, ImportError> {
         )));
     }
     let mut limited = entry.take(MAX_FWDATA_BYTES.saturating_add(1));
-    let mut parsed = read_guide_and_issues_from_reader(BufReader::new(&mut limited))?;
+    let mut parsed =
+        read_guide_and_issues_from_reader(BufReader::with_capacity(64 * 1024, &mut limited))?;
     if limited.limit() == 0 {
         return Err(ImportError::Backup(format!(
             "{fwdata_name}: uncompressed size exceeds {MAX_FWDATA_BYTES} bytes"

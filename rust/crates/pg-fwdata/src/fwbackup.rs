@@ -7,7 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use pg_snapshot::{InventoryDelta, Snapshot, Warning};
 
-use crate::{extract, xml, ImportError, ImportReport};
+use crate::{extract, xml, ImportError, ImportOptions, ImportReport};
 
 /// The embedded `.fwdata` graph, the archive member's stem, and each exemplar LDML as (name, text).
 type BackupContents = (xml::RawGraph, String, Vec<(String, String)>);
@@ -54,7 +54,7 @@ pub(crate) fn parse_limited_fwdata<R: Read>(
     entry_name: &str,
     max_bytes: u64,
 ) -> Result<xml::RawGraph, ImportError> {
-    parse_limited_fwdata_with_observer(entry, entry_name, max_bytes, None)
+    parse_limited_fwdata_with_observer(entry, entry_name, max_bytes, None, true, true)
 }
 
 fn parse_limited_fwdata_with_observer<R: Read>(
@@ -62,10 +62,16 @@ fn parse_limited_fwdata_with_observer<R: Read>(
     entry_name: &str,
     max_bytes: u64,
     observer: Option<&mut dyn xml::FwdataRtObserver>,
+    retain_stored: bool,
+    retain_glosses: bool,
 ) -> Result<xml::RawGraph, ImportError> {
     let mut limited = entry.take(max_bytes.saturating_add(1));
-    let result =
-        xml::parse_fwdata_reader_with_observer(std::io::BufReader::new(&mut limited), observer);
+    let result = xml::parse_fwdata_reader_with_observer(
+        std::io::BufReader::with_capacity(64 * 1024, &mut limited),
+        observer,
+        retain_stored,
+        retain_glosses,
+    );
     if limited.limit() == 0 {
         return Err(size_limit_error(entry_name, max_bytes));
     }
@@ -86,6 +92,8 @@ fn read_backup_with_limits(
         max_ldml_bytes,
         max_ldml_total_bytes,
         None,
+        true,
+        true,
     )
 }
 
@@ -95,6 +103,8 @@ fn read_backup_with_limits_inner(
     max_ldml_bytes: u64,
     max_ldml_total_bytes: u64,
     observer: Option<&mut dyn xml::FwdataRtObserver>,
+    retain_stored: bool,
+    retain_glosses: bool,
 ) -> Result<BackupContents, ImportError> {
     let file = std::fs::File::open(path).map_err(ImportError::Io)?;
     let mut archive = zip::ZipArchive::new(file)
@@ -141,7 +151,14 @@ fn read_backup_with_limits_inner(
         if entry.size() > max_fwdata_bytes {
             return Err(size_limit_error(&fwdata_name, max_fwdata_bytes));
         }
-        parse_limited_fwdata_with_observer(entry, &fwdata_name, max_fwdata_bytes, observer)?
+        parse_limited_fwdata_with_observer(
+            entry,
+            &fwdata_name,
+            max_fwdata_bytes,
+            observer,
+            retain_stored,
+            retain_glosses,
+        )?
     };
     let stem = crate::file_stem(Path::new(&fwdata_name));
     Ok((graph, stem, ldml))
@@ -212,7 +229,7 @@ fn apply_exemplars(snapshot: &mut Snapshot, ldml: &[(String, String)]) {
 
 pub(crate) fn import_fwbackup_with_observer(
     path: &Path,
-    lean: bool,
+    options: ImportOptions,
     observer: Option<&mut dyn xml::FwdataRtObserver>,
 ) -> Result<(Snapshot, ImportReport), ImportError> {
     let (graph, stem, ldml) = read_backup_with_limits_inner(
@@ -221,21 +238,30 @@ pub(crate) fn import_fwbackup_with_observer(
         MAX_LDML_BYTES,
         MAX_LDML_TOTAL_BYTES,
         observer,
+        options.include_stored_analyses,
+        options.include_wfi_glosses,
     )?;
-    let (mut snapshot, mut warnings) = if lean {
+    let (mut snapshot, mut warnings) = if options.lean {
         extract::extract_lean(&graph, &stem)?
     } else {
         extract::extract(&graph, &stem)?
     };
-    let stored_analyses =
-        extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
+    let stored_analyses = if options.include_stored_analyses {
+        extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems)
+    } else {
+        Vec::new()
+    };
     let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
-    let wfi_glosses = extract::wfi_glosses(
-        &graph,
-        &snapshot.project.vernacular_writing_systems,
-        &snapshot.project.analysis_writing_systems,
-    );
+    let wfi_glosses = if options.include_wfi_glosses {
+        extract::wfi_glosses(
+            &graph,
+            &snapshot.project.vernacular_writing_systems,
+            &snapshot.project.analysis_writing_systems,
+        )
+    } else {
+        std::collections::BTreeMap::new()
+    };
     warnings.extend(spelling_warnings);
     let store_label = format!("{}:WritingSystemStore", path.display());
     apply_writing_system_store(
@@ -267,6 +293,8 @@ pub(crate) fn import_fwbackup_measured(
         MAX_LDML_BYTES,
         MAX_LDML_TOTAL_BYTES,
         None,
+        true,
+        true,
     )?;
     let (mut snapshot, mut warnings, recorder) = extract::extract_recording(&graph, &stem)?;
     let stored_analyses =

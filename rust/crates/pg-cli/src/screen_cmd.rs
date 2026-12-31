@@ -360,8 +360,16 @@ fn screen_inner(
         .as_ref()
         .and_then(|_| cache_grammar_digest(grammar_path, &grammar_bytes));
     drop(grammar_bytes);
-    let loaded = crate::load_grammar_impl(grammar_path, false, crate::StatsIdentityRequest::None)
-        .map_err(|error| error.into_command_error())?;
+    let loaded = crate::load_grammar_capturing_with(
+        grammar_path,
+        false,
+        crate::StatsIdentityRequest::None,
+        None,
+        None,
+        false,
+        false,
+    )
+    .map_err(|error| error.into_command_error())?;
     let warnings: Vec<String> = loaded.warnings.iter().map(|w| w.to_string()).collect();
     let session = Session::open(
         Arc::clone(&loaded.grammar),

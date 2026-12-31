@@ -84,3 +84,94 @@ fn lean_import_matches_previous_snapshot_on_staged_projects() {
         }
     }
 }
+
+fn fixture_with_wfi_records(dir: &Path) -> PathBuf {
+    let mut xml = std::fs::read_to_string(fixture_path()).unwrap();
+    let extra = r#"
+<rt class="CmAgent" guid="00000000-0000-0000-0000-000000000901">
+<Human val="True" />
+<Approves><objsur guid="00000000-0000-0000-0000-000000000911" t="r" /></Approves>
+</rt>
+<rt class="WfiWordform" guid="00000000-0000-0000-0000-000000000902">
+<Checksum val="0" />
+<Form><AUni ws="fx">kala</AUni></Form>
+<SpellingStatus val="2" />
+<Analyses><objsur guid="00000000-0000-0000-0000-000000000903" t="o" /></Analyses>
+</rt>
+<rt class="WfiAnalysis" guid="00000000-0000-0000-0000-000000000903" ownerguid="00000000-0000-0000-0000-000000000902">
+<MorphBundles><objsur guid="00000000-0000-0000-0000-000000000904" t="o" /></MorphBundles>
+<Evaluations><objsur guid="00000000-0000-0000-0000-000000000911" t="r" /></Evaluations>
+<Meanings><objsur guid="00000000-0000-0000-0000-000000000905" t="o" /></Meanings>
+</rt>
+<rt class="WfiMorphBundle" guid="00000000-0000-0000-0000-000000000904" ownerguid="00000000-0000-0000-0000-000000000903">
+<Form><AUni ws="fx">kala</AUni></Form>
+</rt>
+<rt class="WfiGloss" guid="00000000-0000-0000-0000-000000000905" ownerguid="00000000-0000-0000-0000-000000000903">
+<Form><AUni ws="en">fish</AUni></Form>
+</rt>
+"#;
+    let marker = "</languageproject>";
+    xml = xml.replacen(marker, &format!("{extra}{marker}"), 1);
+    let out = dir.join("wfi.fwdata");
+    std::fs::write(&out, xml).unwrap();
+    out
+}
+
+fn assert_wfi_option_parity(path: &Path) {
+    let (base_snap, base_report) = pg_fwdata::import_file_lean(path).unwrap();
+    assert!(!base_report.stored_analyses.is_empty());
+    assert!(!base_report.wfi_glosses.is_empty());
+    assert!(!base_report.wordform_spellings.is_empty());
+
+    for (include_stored_analyses, include_wfi_glosses) in
+        [(false, false), (true, false), (false, true)]
+    {
+        let opts = pg_fwdata::ImportOptions {
+            lean: true,
+            include_stored_analyses,
+            include_wfi_glosses,
+        };
+        let (mut snap, report) = pg_fwdata::import_file_with_options(path, opts).unwrap();
+        assert_eq!(snap.grammar_hash(), base_snap.grammar_hash());
+        for obj in &mut snap.conversion_provenance.source_objects {
+            assert!(obj.handled, "{}", obj.class_name);
+            let expected_retained = match obj.class_name.as_str() {
+                "WfiMorphBundle" => include_stored_analyses,
+                "CmAgent" | "WfiGloss" => include_wfi_glosses,
+                "WfiAnalysis" => include_stored_analyses || include_wfi_glosses,
+                _ => true,
+            };
+            assert_eq!(obj.retained, expected_retained, "{}", obj.class_name);
+            obj.retained = true;
+        }
+        assert_eq!(snap, base_snap);
+        assert_eq!(report.warnings, base_report.warnings);
+        assert_eq!(report.wordform_spellings, base_report.wordform_spellings);
+        if include_stored_analyses {
+            assert_eq!(report.stored_analyses, base_report.stored_analyses);
+        } else {
+            assert!(report.stored_analyses.is_empty());
+        }
+        if include_wfi_glosses {
+            assert_eq!(report.wfi_glosses, base_report.wfi_glosses);
+        } else {
+            assert!(report.wfi_glosses.is_empty());
+        }
+    }
+}
+
+#[test]
+fn import_options_skip_wfi_records_with_lean_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata = fixture_with_wfi_records(dir.path());
+    assert_wfi_option_parity(&fwdata);
+
+    let backup = dir.path().join("wfi.fwbackup");
+    let file = std::fs::File::create(&backup).unwrap();
+    let mut z = zip::ZipWriter::new(file);
+    z.start_file("wfi.fwdata", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    z.write_all(&std::fs::read(&fwdata).unwrap()).unwrap();
+    z.finish().unwrap();
+    assert_wfi_option_parity(&backup);
+}

@@ -237,9 +237,15 @@ fn load_grammar_for_serve_checked(
     if let Some(dicts) = dictionary_packs.filter(|d| !d.is_empty()) {
         if kind != pg_load::SourceKind::HcXml {
             let import_started = Instant::now();
-            let mut read = match pg_load::read_snapshot_with_extras(
+            let read_options = pg_load::LoadOptions {
+                import: pg_load::ImportDetail::Lean,
+                include_wfi_glosses,
+                include_stored_analyses: false,
+                ..Default::default()
+            };
+            let mut read = match pg_load::read_snapshot_with_options(
                 std::path::Path::new(path),
-                pg_load::ImportDetail::Lean,
+                &read_options,
             ) {
                 Ok(read) => read,
                 Err(e) => return ServeLoadOutcome::LoadError(e.to_string()),

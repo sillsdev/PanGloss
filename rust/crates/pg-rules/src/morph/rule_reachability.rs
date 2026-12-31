@@ -156,11 +156,13 @@ impl StratumReachability {
         let earlier_rules = collect_earlier_rules(g, stratum);
 
         let mut constraints: Vec<Vec<u64>> = Vec::new();
+        let mut constraint_ids: FxHashMap<Vec<u64>, u32> = FxHashMap::default();
         let mut intern = |lanes: Vec<u64>| -> u32 {
-            if let Some(pos) = constraints.iter().position(|c| *c == lanes) {
-                pos as u32
+            if let Some(&id) = constraint_ids.get(&lanes) {
+                id
             } else {
                 let id = constraints.len() as u32;
+                constraint_ids.insert(lanes.clone(), id);
                 constraints.push(lanes);
                 id
             }

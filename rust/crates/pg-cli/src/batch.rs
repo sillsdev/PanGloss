@@ -600,6 +600,7 @@ fn run_batch_impl(
             None,
             analyses_path_arg.is_some().then_some(&mut digest),
             include_wfi_glosses,
+            false,
         )
         .map_err(|error| error.into_command_error())?;
         grammar_health::echo_substrate_report(&loaded.substrate);

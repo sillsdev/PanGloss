@@ -252,6 +252,7 @@ impl RuleCache {
     /// the Rust analog of C#'s `Morpher`/`XmlLanguageLoader` compile pass. See the module doc for
     /// the full per-site rationale.
     pub fn build(g: &Grammar) -> RuleCache {
+        let tables = OwningTables::build(g);
         let star_facts = rewrite::deletion_star::StarFacts::of(g);
         let mut prules: Vec<PruleCacheEntry> = g
             .prules
@@ -260,7 +261,7 @@ impl RuleCache {
             .map(|(idx, rule)| {
                 let pid = PRuleId(idx as u32);
                 // `None` means either an orphaned prule (provably dead code, never walked by `crate::stratum`) or a no-strata test fixture, where `TableId(0)` is the correct, not-a-guess answer.
-                let table = owning_table_for_prule(g, pid).unwrap_or(TableId(0));
+                let table = tables.prule(pid).unwrap_or(TableId(0));
                 match rule {
                     PhonRuleDef::Rewrite(r) => PruleCacheEntry::Rewrite(
                         rewrite::prule_cache::build_prule_cache(g, table, r, star_facts.as_ref()),
@@ -274,7 +275,7 @@ impl RuleCache {
         let allomorphs = g
             .allomorph_owners
             .iter()
-            .map(|owner| build_allomorph_cache(g, owner))
+            .map(|owner| build_allomorph_cache(g, &tables, owner))
             .collect::<Vec<_>>();
         let facts = crate::grammar_facts::GrammarFacts::build(g, &allomorphs);
         let deletion_tails = rewrite::deletion_tail::install(g, &mut prules, &facts);
@@ -285,8 +286,7 @@ impl RuleCache {
             .map(|(idx, mr)| match mr {
                 MorphRuleDef::Compounding(def) => {
                     // Compounding mints no `AllomorphOwner` for `owning_table_for_allomorph` to resolve through.
-                    let table =
-                        owning_table_for_mrule(g, MRuleId(idx as u32)).unwrap_or(TableId(0));
+                    let table = tables.mrule(MRuleId(idx as u32)).unwrap_or(TableId(0));
                     Some(morph::analysis_compound::build_compound_cache(
                         g, table, def, &facts,
                     ))
@@ -540,9 +540,55 @@ impl RuleCache {
     }
 }
 
-fn build_allomorph_cache(g: &Grammar, owner: &AllomorphOwner) -> AllomorphCache {
+struct OwningTables {
+    prules: Vec<Option<TableId>>,
+    mrules: Vec<Option<TableId>>,
+}
+
+impl OwningTables {
+    fn build(g: &Grammar) -> Self {
+        let mut prules = vec![None; g.prules.len()];
+        let mut mrules = vec![None; g.mrules.len()];
+        // One forward pass keeps first-stratum-wins semantics matching `owning_table_for_*`.
+        for s in &g.strata {
+            for &pid in &s.prules {
+                if let Some(slot) = prules.get_mut(pid.0 as usize) {
+                    if slot.is_none() {
+                        *slot = Some(s.table);
+                    }
+                }
+            }
+            for &mrid in &s.mrules {
+                if let Some(slot) = mrules.get_mut(mrid.0 as usize) {
+                    if slot.is_none() {
+                        *slot = Some(s.table);
+                    }
+                }
+            }
+        }
+        Self { prules, mrules }
+    }
+
+    fn prule(&self, pid: PRuleId) -> Option<TableId> {
+        self.prules.get(pid.0 as usize).copied().flatten()
+    }
+
+    fn mrule(&self, mrid: MRuleId) -> Option<TableId> {
+        self.mrules.get(mrid.0 as usize).copied().flatten()
+    }
+
+    fn allomorph(&self, g: &Grammar, owner: AllomorphOwner) -> Option<TableId> {
+        owning_table_for_allomorph(g, owner)
+    }
+}
+
+fn build_allomorph_cache(
+    g: &Grammar,
+    tables: &OwningTables,
+    owner: &AllomorphOwner,
+) -> AllomorphCache {
     // An allomorph's environments are compiled against its own owning stratum's table, never an implicit table-zero default.
-    let table = owning_table_for_allomorph(g, *owner).unwrap_or(TableId(0));
+    let table = tables.allomorph(g, *owner).unwrap_or(TableId(0));
     match *owner {
         AllomorphOwner::Root(le, idx) => {
             let def = &g.entries[le.0 as usize].allomorphs[idx as usize];

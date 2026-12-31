@@ -23,6 +23,8 @@ pub struct LoadOptions {
     pub capture_source_bytes: bool,
     /// Include human-approved `WfiGloss` entries in the compiled lexicon catalog (default `false`).
     pub include_wfi_glosses: bool,
+    /// Retain and extract FieldWorks `WfiAnalysis`/`WfiMorphBundle` stored analyses (default `false`).
+    pub include_stored_analyses: bool,
 }
 
 impl Default for LoadOptions {
@@ -33,6 +35,7 @@ impl Default for LoadOptions {
             semantic_loss: SemanticLossPolicy::Refuse,
             capture_source_bytes: false,
             include_wfi_glosses: false,
+            include_stored_analyses: false,
         }
     }
 }

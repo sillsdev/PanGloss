@@ -316,16 +316,20 @@ fn run_import(args: &[String]) -> Result<(), String> {
             "import {fwdata_path}: expected a FieldWorks project (.fwdata or .fwbackup)"
         ));
     }
-    let read = pg_load::read_snapshot_with_extras(
-        std::path::Path::new(fwdata_path),
+    let read_options = pg_load::LoadOptions {
         // Neither --digest nor --no-provenance emits full conversionProvenance, so a lean import suffices.
-        if digest_only || no_provenance {
+        import: if digest_only || no_provenance {
             pg_load::ImportDetail::Lean
         } else {
             pg_load::ImportDetail::Full
         },
-    )
-    .map_err(|e| e.to_string())?;
+        include_stored_analyses: false,
+        include_wfi_glosses: false,
+        ..Default::default()
+    };
+    let read =
+        pg_load::read_snapshot_with_options(std::path::Path::new(fwdata_path), &read_options)
+            .map_err(|e| e.to_string())?;
     let snapshot = read.snapshot;
 
     if pg_load::import_has_fatal_issues(&snapshot.conversion_provenance) {
@@ -426,7 +430,15 @@ fn load_grammar_impl(
     capture_metadata: bool,
     stats_request: StatsIdentityRequest,
 ) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
-    load_grammar_capturing_with(path, capture_metadata, stats_request, None, None, false)
+    load_grammar_capturing_with(
+        path,
+        capture_metadata,
+        stats_request,
+        None,
+        None,
+        false,
+        true,
+    )
 }
 
 pub(crate) fn load_grammar_impl_with_wfi_glosses(
@@ -442,6 +454,7 @@ pub(crate) fn load_grammar_impl_with_wfi_glosses(
         None,
         None,
         include_wfi_glosses,
+        false,
     )
 }
 
@@ -459,6 +472,7 @@ pub(crate) fn load_grammar_capturing(
         capture,
         digest,
         false,
+        true,
     )
 }
 
@@ -469,6 +483,7 @@ pub(crate) fn load_grammar_capturing_with(
     mut capture: Option<&mut ImportCapture>,
     digest: Option<&mut Option<grammar_digest::DigestReport>>,
     include_wfi_glosses: bool,
+    include_stored_analyses: bool,
 ) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
     let kind = pg_load::SourceKind::sniff(std::path::Path::new(path));
     let frozen = stats_request == StatsIdentityRequest::Frozen;
@@ -498,6 +513,7 @@ pub(crate) fn load_grammar_capturing_with(
         },
         capture_source_bytes,
         include_wfi_glosses,
+        include_stored_analyses,
         ..Default::default()
     };
     let loaded = match pg_load::load(pg_load::Source::Path(std::path::Path::new(path)), &options) {
