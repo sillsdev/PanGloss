@@ -101,6 +101,8 @@ mod environment_rebinding;
 mod environment_widened_segment;
 #[path = "../exact_analysis_fs_recall.rs"]
 mod exact_analysis_fs_recall;
+#[path = "../far_side_env_merge.rs"]
+mod far_side_env_merge;
 #[path = "../featureless_modify_from_input.rs"]
 mod featureless_modify_from_input;
 #[path = "../featureless_wide_class_rewrite.rs"]

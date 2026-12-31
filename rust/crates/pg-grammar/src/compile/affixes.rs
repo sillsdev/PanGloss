@@ -366,10 +366,7 @@ pub(crate) fn build_affix_rule(
 
     // A circumfix's allomorph set is the cross-product of its halves, not one def per stored form, so it is built from the whole bucket rather than per-allomorph.
     let pending_start = ctx.pending_rule_refusals.borrow().len();
-    let built: Vec<(Vec<String>, SourceMorphPlacement, AffixAllomorphDef)> = if entry
-        .lexeme_morph_type
-        == MorphType::Circumfix
-    {
+    let built = if entry.lexeme_morph_type == MorphType::Circumfix {
         build_circumfix_allomorphs(
             entry,
             &rule_form_allos,
@@ -395,6 +392,7 @@ pub(crate) fn build_affix_rule(
             })
             .collect()
     };
+    let built = super::env_merge::merge_far_side_envs(built);
 
     for allo in allos {
         let was_built = built

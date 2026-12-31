@@ -36,6 +36,7 @@ mod co_occurrence;
 pub(crate) mod compounding;
 mod ctx;
 mod entry;
+mod env_merge;
 mod environment;
 mod features;
 mod gates;
