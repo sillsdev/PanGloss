@@ -32,10 +32,6 @@ pub struct ScaleKnobs {
     /// recipe needs more distinct characters than requested (e.g. circumfix affix material) --
     /// see that module's doc.
     pub segment_inventory: usize,
-    /// For a future morphological-rule-count scale sweep.
-    pub mrules: usize,
-    /// For a future phonological-rule-count scale sweep.
-    pub prules: usize,
 }
 
 impl Default for ScaleKnobs {
@@ -44,8 +40,6 @@ impl Default for ScaleKnobs {
         ScaleKnobs {
             entries_per_stratum: 2,
             segment_inventory: 2,
-            mrules: 0,
-            prules: 0,
         }
     }
 }
