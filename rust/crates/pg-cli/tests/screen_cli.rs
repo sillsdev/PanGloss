@@ -671,6 +671,17 @@ fn pgcl_entries(cache_dir: &Path) -> Vec<std::path::PathBuf> {
     entries
 }
 
+fn pgsr_entries(cache_dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(cache_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "pgsr"))
+        .collect();
+    entries.sort();
+    entries
+}
+
 #[test]
 fn omitting_cache_dir_writes_nothing_to_ambient_cache_locations() {
     let dir = tempfile::tempdir().unwrap();
@@ -876,6 +887,25 @@ fn corrupt_truncated_bad_magic_and_bad_version_cache_files_fall_back_and_overwri
     let dir = tempfile::tempdir().unwrap();
     let cache_dir = tempfile::tempdir().unwrap();
     let cache_arg = cache_dir.path().to_string_lossy().into_owned();
+    let rebuild_warning = "warning: --cache-dir: a damaged or outdated cache entry was rebuilt\n";
+
+    let corrupt_variants = |valid_bytes: &[u8]| {
+        let mut bad_magic = valid_bytes.to_vec();
+        bad_magic[0..4].copy_from_slice(b"NOPE");
+        let mut bad_version = valid_bytes.to_vec();
+        bad_version[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        let truncated = valid_bytes[..valid_bytes.len() / 2].to_vec();
+        // One flipped bit that still decodes: it changed verdicts before entries carried a checksum.
+        let mut flipped = valid_bytes.to_vec();
+        flipped[17] ^= 1;
+        [
+            bad_magic,
+            bad_version,
+            truncated,
+            b"garbage".to_vec(),
+            flipped,
+        ]
+    };
 
     let cold = run(
         dir.path(),
@@ -885,27 +915,34 @@ fn corrupt_truncated_bad_magic_and_bad_version_cache_files_fall_back_and_overwri
     );
     assert!(cold.status.success());
     let expected_rows = std::fs::read(dir.path().join("rows.jsonl")).unwrap();
-    let entry = pgcl_entries(cache_dir.path()).pop().unwrap();
-    let valid_bytes = std::fs::read(&entry).unwrap();
+    let pgcl_entry = pgcl_entries(cache_dir.path()).pop().unwrap();
+    let valid_pgcl = std::fs::read(&pgcl_entry).unwrap();
+    let pgsr_entry = pgsr_entries(cache_dir.path()).pop().unwrap();
+    let valid_pgsr = std::fs::read(&pgsr_entry).unwrap();
 
-    let mut bad_magic = valid_bytes.clone();
-    bad_magic[0..4].copy_from_slice(b"NOPE");
-    let mut bad_version = valid_bytes.clone();
-    bad_version[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-    let truncated = valid_bytes[..valid_bytes.len() / 2].to_vec();
+    // Warm .pgsr hit skips reading .pgcl, so a damaged .pgcl triggers no warning.
+    std::fs::write(&pgcl_entry, b"garbage").unwrap();
+    let warm = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\ntak\n",
+        &["--cache-dir", &cache_arg],
+    );
+    assert!(
+        warm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&warm.stderr), "");
+    assert_eq!(
+        std::fs::read(dir.path().join("rows.jsonl")).unwrap(),
+        expected_rows
+    );
 
-    // One flipped bit that still decodes: it changed verdicts before entries carried a checksum.
-    let mut flipped = valid_bytes.clone();
-    flipped[17] ^= 1;
-
-    for corrupt in [
-        bad_magic,
-        bad_version,
-        truncated,
-        b"garbage".to_vec(),
-        flipped,
-    ] {
-        std::fs::write(&entry, &corrupt).unwrap();
+    // Removing .pgsr forces .pgcl to be read and rebuilt on every corrupt variant.
+    for corrupt in corrupt_variants(&valid_pgcl) {
+        let _ = std::fs::remove_file(&pgsr_entry);
+        std::fs::write(&pgcl_entry, &corrupt).unwrap();
         let o = run(
             dir.path(),
             GRAMMAR,
@@ -913,15 +950,30 @@ fn corrupt_truncated_bad_magic_and_bad_version_cache_files_fall_back_and_overwri
             &["--cache-dir", &cache_arg],
         );
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        assert_eq!(
-            String::from_utf8_lossy(&o.stderr),
-            "warning: --cache-dir: a damaged or outdated cache entry was rebuilt\n"
-        );
+        assert_eq!(String::from_utf8_lossy(&o.stderr), rebuild_warning);
         assert_eq!(
             std::fs::read(dir.path().join("rows.jsonl")).unwrap(),
             expected_rows
         );
-        assert_eq!(std::fs::read(&entry).unwrap(), valid_bytes);
+        assert_eq!(std::fs::read(&pgcl_entry).unwrap(), valid_pgcl);
+    }
+
+    // Corrupting .pgsr with valid .pgcl present rebuilds .pgsr and emits the warning.
+    for corrupt in corrupt_variants(&valid_pgsr) {
+        std::fs::write(&pgsr_entry, &corrupt).unwrap();
+        let o = run(
+            dir.path(),
+            GRAMMAR,
+            "kat\ntak\n",
+            &["--cache-dir", &cache_arg],
+        );
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(String::from_utf8_lossy(&o.stderr), rebuild_warning);
+        assert_eq!(
+            std::fs::read(dir.path().join("rows.jsonl")).unwrap(),
+            expected_rows
+        );
+        assert_eq!(std::fs::read(&pgsr_entry).unwrap(), valid_pgsr);
     }
 }
 

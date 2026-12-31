@@ -508,6 +508,7 @@ fn run_as_check(
         supplied,
         supplied_entries,
         bounds.mem_bytes().map(|bytes| bytes as u64),
+        &bounds.interrupt(),
         stop,
         |mut row| {
             while let Some(skipped) = ignored.next_if(|skipped| skipped.index < row.index) {

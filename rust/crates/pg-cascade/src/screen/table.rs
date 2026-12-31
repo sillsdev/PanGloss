@@ -196,7 +196,7 @@ impl Table {
 }
 
 impl Table {
-    /// Calls `f(to)` for every move of `q` that writes some token of `label`, a token or set of `word`, and returns the arcs visited.
+    /// Calls `f(to)` for every move of `q` that writes some token of `label`, returning arcs visited plus one per missing set probe.
     pub(super) fn each_target(
         &self,
         q: u32,
@@ -215,11 +215,32 @@ impl Table {
                 visited += 1;
                 f(to);
             }
-        } else {
-            for &(k, _, to) in row {
-                visited += 1;
-                if word.contains(label, k) {
-                    f(to);
+        } else if !row.is_empty() {
+            if row.len() <= word.len_of(label) as usize {
+                for &(k, _, to) in row {
+                    visited += 1;
+                    if word.contains(label, k) {
+                        f(to);
+                    }
+                }
+            } else {
+                let mut rest = row.as_slice();
+                for o in word.members(label) {
+                    let lo = rest.partition_point(|&(k, _, _)| k < o);
+                    rest = &rest[lo..];
+                    let mut end = 0;
+                    while end < rest.len() && rest[end].0 == o {
+                        visited += 1;
+                        f(rest[end].2);
+                        end += 1;
+                    }
+                    if end == 0 {
+                        visited += 1;
+                    }
+                    rest = &rest[end..];
+                    if rest.is_empty() {
+                        break;
+                    }
                 }
             }
         }

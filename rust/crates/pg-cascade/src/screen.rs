@@ -750,7 +750,7 @@ impl Screen {
     }
 
     /// Adds the table that lets the fused search drop pairs that cannot reach acceptance for any word, charged to `meter`.
-    /// Only the stage build calls it; a screen without the table answers the same, with more steps. A refusal leaves the screen without a table.
+    /// Called for plain and template-stage screens; a screen without the table answers the same, with more steps. A refusal leaves the screen without a table.
     pub fn add_coreach(&mut self, meter: &mut BuildMeter) -> Result<(), BuildRefused> {
         if self.refusal.is_some() || !self.fuses_last() || self.ids.len() < 2 {
             return Ok(());

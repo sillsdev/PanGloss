@@ -163,7 +163,7 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
         }],
     };
     let specs = vec![spec("a"), spec("b")];
-    let phonology = &session.analyzer.as_ref().unwrap().phonology;
+    let phonology = &session.analyzer.get().unwrap().phonology;
     let mut reasons = Reasons::default();
     // room for exactly one query's answers (1 B/cell)
     let one_query = 2 * CELL_BYTES as u64;
@@ -428,7 +428,7 @@ fn a_screen_refused_after_a_good_build_is_refused_in_the_summary() {
     };
     let g = Arc::new(grammar(ROOTS_GRAMMAR));
     let session = ScreenSession::build_capped(g, caps, QueryCaps::default());
-    assert!(session.analyzer.is_some(), "the cascade itself built");
+    assert!(session.analyzer.get().is_some(), "the cascade itself built");
     let build = session.build_json();
     assert_eq!(build["status"], "refused");
     assert_eq!(build["reason"], "budget.screen-bytes");
@@ -839,7 +839,7 @@ fn query_answers_on_several_threads_equal_those_on_one_in_the_same_order() {
     let specs = vec![spec("a", "le1"), spec("b", "le1")];
     let base = ["kat", "tak", "zzz", "ka", "katk", "a"];
     let list: Vec<&str> = (0..200).map(|i| base[i * 7 % base.len()]).collect();
-    let phonology = &session.analyzer.as_ref().unwrap().phonology;
+    let phonology = &session.analyzer.get().unwrap().phonology;
     let run = |threads: usize| {
         let mut reasons = Reasons::default();
         let runs = run_queries(
@@ -1356,6 +1356,7 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     assert!(!cold_plain.staged_cache_hit);
     assert!(!cold_plain.plain_screen_cache_hit);
     assert!(!cold_plain.staged_screen_cache_hit);
+    assert!(cold_plain.has_coreach());
 
     let warm_plain = ScreenSession::build_within(
         Arc::clone(&g),
@@ -1365,10 +1366,12 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
         },
     )
     .unwrap();
-    assert!(warm_plain.plain_cache_hit);
+    assert!(!warm_plain.plain_cache_hit);
     assert!(!warm_plain.staged_cache_hit);
     assert!(warm_plain.plain_screen_cache_hit);
     assert!(!warm_plain.staged_screen_cache_hit);
+    assert!(warm_plain.analyzer.get().is_none());
+    assert!(warm_plain.has_coreach());
     assert_eq!(run_rows(&warm_plain), run_rows(&cold_plain));
 
     let cold_staged = ScreenSession::build_within(
@@ -1396,10 +1399,11 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     )
     .unwrap();
     assert_eq!(warm_staged.template_stage(), &super::StageStatus::Built);
-    assert!(warm_staged.plain_cache_hit);
-    assert!(warm_staged.staged_cache_hit);
+    assert!(!warm_staged.plain_cache_hit);
+    assert!(!warm_staged.staged_cache_hit);
     assert!(!warm_staged.plain_screen_cache_hit);
     assert!(warm_staged.staged_screen_cache_hit);
+    assert!(warm_staged.analyzer.get().is_none());
     assert_eq!(run_rows(&warm_staged), run_rows(&cold_staged));
 
     let diff_reduce = ScreenSession::build_within_with_reduce_caps(
@@ -1440,7 +1444,149 @@ fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
     assert!(rebuilt_plain.plain_cache_hit);
     assert!(!rebuilt_plain.plain_screen_cache_hit);
     assert!(rebuilt_plain.rebuilt_damaged_cache());
+    assert!(rebuilt_plain.has_coreach());
     assert_eq!(run_rows(&rebuilt_plain), run_rows(&cold_plain));
+}
+
+#[test]
+fn plain_screen_upgrades_from_v1_pgsr_key_and_does_not_loop_on_budget_refused_v2() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = Arc::new(grammar(STAGE_GRAMMAR));
+    let cache = super::CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
+    let limits = BuildLimits::default();
+    let build_limits = pg_cascade::BuildMeter::new(
+        limits.bytes,
+        pg_cascade::BuildMeter::default_limits().limits().1,
+    )
+    .limits();
+    let v1_key = super::cache::screen_cache_key_for_domain_and_version(
+        b"pangloss-screen-tables-cache/1\n",
+        &cache.grammar_sha256,
+        build_limits,
+        None,
+        pg_cascade::ReduceCaps::default(),
+        ScreenCaps::default().max_bytes,
+        pg_cascade::screen::SCREEN_CODEC_VERSION - 1,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join(format!("{v1_key}.pgsr")), b"stale-v1").unwrap();
+
+    let upgraded = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache.clone()),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(!upgraded.rebuilt_damaged_cache());
+    assert!(!upgraded.plain_screen_cache_hit);
+    assert!(upgraded.has_coreach());
+
+    // Store a valid v2 screen without co-reachability (simulating a budget refusal).
+    let v2_key = super::cache::screen_cache_key(
+        &cache.grammar_sha256,
+        build_limits,
+        None,
+        pg_cascade::ReduceCaps::default(),
+        ScreenCaps::default().max_bytes,
+    )
+    .unwrap();
+    let analyzer = upgraded.analyzer.get().unwrap();
+    let reduced = analyzer.screen_layers(pg_cascade::ReduceCaps::default());
+    let unpruned = pg_cascade::screen::Screen::new(&reduced.refs(), ScreenCaps::default());
+    assert!(!unpruned.has_coreach());
+    super::cache::store_screen_entry(&cache, &v2_key, &unpruned, &analyzer.char_ids);
+
+    let warm = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(warm.plain_screen_cache_hit);
+    assert!(!warm.rebuilt_damaged_cache());
+    assert!(!warm.has_coreach());
+}
+
+#[test]
+fn plain_pgsr_hit_succeeds_without_pgcl_and_query_rebuilds_missing_pgcl() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = Arc::new(grammar(STAGE_GRAMMAR));
+    let cache = super::CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
+    let list = ["at", "ab", "zzz"];
+    let specs = vec![QuerySpec {
+        name: "m0".to_string(),
+        objects: vec![QueryObject {
+            kind: "affix".to_string(),
+            id: Some("mr0".to_string()),
+            may_be_absent: false,
+        }],
+    }];
+    let run_query_rows = |session: &ScreenSession| {
+        let mut out = Vec::new();
+        session
+            .run(
+                &words(&list),
+                &specs,
+                1,
+                None,
+                |_| false,
+                |row| {
+                    out.push(serde_json::to_string(&row).unwrap());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        out
+    };
+    let count_pgcl = || {
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("pgcl"))
+            .count()
+    };
+
+    let cold = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache.clone()),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    let cold_plain_rows = answers(&cold, &list);
+    let cold_query_rows = run_query_rows(&cold);
+
+    for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+        if entry.path().extension().and_then(|e| e.to_str()) == Some("pgcl") {
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    assert_eq!(count_pgcl(), 0);
+
+    let warm = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(warm.plain_screen_cache_hit);
+    assert!(!warm.plain_cache_hit);
+    assert!(!warm.rebuilt_damaged_cache());
+    assert!(warm.analyzer.get().is_none());
+    assert_eq!(answers(&warm, &list), cold_plain_rows);
+    assert!(warm.analyzer.get().is_none());
+    assert_eq!(count_pgcl(), 0);
+
+    assert_eq!(run_query_rows(&warm), cold_query_rows);
+    assert!(warm.analyzer.get().is_some());
+    assert!(count_pgcl() >= 1);
 }
 
 #[test]
@@ -1747,6 +1893,7 @@ fn a_cased_run_with_tight_query_caps_answers_every_row() {
             &crate::screen::SuppliedOverlay::None,
             &[],
             None,
+            &pg_cascade::Interrupt::never(),
             |_| false,
             |row| {
                 rows.push(serde_json::to_value(row).unwrap());

@@ -261,3 +261,30 @@ fn screen_session_from_layers_refuses_supplied_roots() {
         )]
     );
 }
+
+#[test]
+fn from_layers_attaches_coreach_on_multi_layer_stack() {
+    let kat = roundtripped_kat_layers();
+    let two_layers = CascadeLayers {
+        layers: vec![kat.layers[0].clone(), kat.layers[0].clone()],
+        names: vec!["lex".to_string(), "phon".to_string()],
+        phonology: Vec::new(),
+        char_ids: kat.char_ids.clone(),
+        supplied_roots: false,
+    };
+    let g = Arc::new(grammar());
+    let session = ScreenSession::from_layers(Arc::clone(&g), two_layers.clone());
+    assert!(session.refusal().is_none());
+    assert!(session.has_coreach());
+
+    let stop = Interrupt::from_poll(|| Some(InterruptReason::Cancelled));
+    let err = ScreenSession::from_layers_within(
+        g,
+        two_layers,
+        super::BuildLimits {
+            interrupt: stop,
+            ..super::BuildLimits::default()
+        },
+    );
+    assert!(matches!(err, Err(InterruptReason::Cancelled)));
+}

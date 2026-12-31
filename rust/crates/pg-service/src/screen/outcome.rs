@@ -64,7 +64,7 @@ impl Tokenized {
 impl ScreenSession {
     /// `None` when the session is refused: every wordform is then undecided with the refusal's code.
     pub(super) fn tokenize(&self, wordform: &str) -> Option<Tokenized> {
-        let (Answerer::Screen(_), Some(analyzer)) = (&self.answerer, &self.analyzer) else {
+        let (Answerer::Screen(_), Some(ids)) = (&self.answerer, &self.char_ids) else {
             return None;
         };
         let Some(surface) = self.grammar.strata.last() else {
@@ -78,7 +78,6 @@ impl ScreenSession {
                 UnsegmentableAt::from_sent_and_nfd_char_index(wordform, err.position),
             ));
         }
-        let ids = &analyzer.char_ids;
         let tokens: Option<Vec<u32>> = nfd.chars().map(|c| ids.get(&c).copied()).collect();
         Some(tokens.map_or(Tokenized::UnknownCharacter, Tokenized::Tokens))
     }

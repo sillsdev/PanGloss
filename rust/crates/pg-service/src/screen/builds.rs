@@ -210,11 +210,11 @@ impl ScreenBuilds {
         interrupt: &Interrupt,
     ) -> Result<(&'a ScreenSession, StageStatus), ScreenWaitError> {
         let plain = self.get(interrupt)?;
-        let (StageStatus::Off, None, false, Some(analyzer)) = (
+        let (StageStatus::Off, None, false, Some(_)) = (
             plain.template_stage(),
             plain.refusal(),
             self.has_preloaded.load(Ordering::Relaxed),
-            plain.analyzer.as_ref(),
+            plain.char_ids.as_ref(),
         ) else {
             return Ok((plain, plain.template_stage().clone()));
         };
@@ -222,7 +222,7 @@ impl ScreenBuilds {
             return Ok((plain, StageStatus::FewWords));
         }
         if !self.stage_begun.swap(true, Ordering::SeqCst) {
-            self.start_stage(Arc::clone(analyzer));
+            self.start_stage(plain.analyzer.get().cloned(), plain.cache_config.clone());
         }
         Ok(match self.staged.get() {
             None => (plain, StageStatus::Building),
@@ -231,18 +231,26 @@ impl ScreenBuilds {
         })
     }
 
-    /// Starts the one build of the stage over `analyzer`; a failure to start is kept like any other.
+    /// Starts the one build of the stage, reusing `analyzer` if already loaded; a failure to start is kept like any other.
     #[cfg(not(target_arch = "wasm32"))]
-    fn start_stage(self: &Arc<Self>, analyzer: Arc<CascadeLayers>) {
+    fn start_stage(
+        self: &Arc<Self>,
+        analyzer: Option<Arc<CascadeLayers>>,
+        cache_config: Option<super::CascadeCacheConfig>,
+    ) {
         let builds = Arc::clone(self);
-        if let Err(why) = self.spawn(move || builds.build_stage_slot(analyzer)) {
+        if let Err(why) = self.spawn(move || builds.build_stage_slot(analyzer, cache_config)) {
             let _ = self.staged.set(Err(StageStatus::Failed(why)));
         }
     }
 
     /// Builds the second screen, or keeps why there is none.
     #[cfg(not(target_arch = "wasm32"))]
-    fn build_stage_slot(self: &Arc<Self>, analyzer: Arc<CascadeLayers>) {
+    fn build_stage_slot(
+        self: &Arc<Self>,
+        analyzer: Option<Arc<CascadeLayers>>,
+        cache_config: Option<super::CascadeCacheConfig>,
+    ) {
         #[cfg(test)]
         self.probe.stage_started.fetch_add(1, Ordering::SeqCst);
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -252,7 +260,12 @@ impl ScreenBuilds {
                 template_stage: StageChoice::On,
                 cache: None,
             };
-            ScreenSession::build_stage_over(Arc::clone(&self.grammar), analyzer, limits)
+            ScreenSession::build_stage_over(
+                Arc::clone(&self.grammar),
+                analyzer,
+                cache_config,
+                limits,
+            )
         }));
         let built = match built {
             Ok(Ok(built)) => built,
