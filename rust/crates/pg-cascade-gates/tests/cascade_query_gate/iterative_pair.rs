@@ -90,9 +90,8 @@ fn an_iterative_class_rule_reference_query_matches_hermitcrab() {
                 let projected = referee
                     .ask(&tokens, &mut spent, true)
                     .expect("referee answers");
-                let may_say_more = !mark.changed_layers.is_empty() && said && !projected;
-                assert!(
-                    projected == said || may_say_more,
+                assert_eq!(
+                    projected, said,
                     "{word}: marked {said}, projection {projected}"
                 );
                 said_by_word.push((word, said));
