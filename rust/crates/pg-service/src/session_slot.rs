@@ -157,7 +157,7 @@ pub(crate) struct ReadyStampInputs {
     pub(crate) lists: crate::HeldWordLists,
     pub(crate) lexicon_hashes: Vec<String>,
     pub(crate) slot_stamps: Vec<(String, Vec<String>, String)>,
-    pub(crate) text_policy_sha256: Option<String>,
+    pub(crate) text_policy_sha256s: Vec<Option<String>>,
 }
 
 impl Ready {
@@ -172,15 +172,24 @@ impl Ready {
                 .iter()
                 .map(String::as_str)
                 .collect();
+            let policy_refs: Vec<Option<&str>> = self
+                .stamp_inputs
+                .text_policy_sha256s
+                .iter()
+                .map(Option::as_deref)
+                .collect();
             self.inputs_stamp = compute_multi_inputs_stamp(
                 &self.stamp_inputs.static_hash,
                 marks,
                 &self.stamp_inputs.lists,
                 &refs,
-                self.stamp_inputs.text_policy_sha256.as_deref(),
+                &policy_refs,
             );
-            for (entry, (static_hash, bound_languages, lexicon_hash)) in
-                self.grammars.iter_mut().zip(&self.stamp_inputs.slot_stamps)
+            for (i, (entry, (static_hash, bound_languages, lexicon_hash))) in self
+                .grammars
+                .iter_mut()
+                .zip(&self.stamp_inputs.slot_stamps)
+                .enumerate()
             {
                 entry.inputs_stamp = compute_slot_inputs_stamp(
                     static_hash,
@@ -188,7 +197,7 @@ impl Ready {
                     marks,
                     &self.stamp_inputs.lists,
                     lexicon_hash,
-                    self.stamp_inputs.text_policy_sha256.as_deref(),
+                    policy_refs.get(i).copied().flatten(),
                 );
             }
         }
@@ -540,6 +549,8 @@ struct MultiCheckInputsIdentity<'a> {
     lexicon_hashes: Vec<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text_policy_sha256: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    text_policy_sha256s: Vec<Option<&'a str>>,
 }
 
 pub(crate) fn compute_multi_inputs_stamp(
@@ -547,16 +558,11 @@ pub(crate) fn compute_multi_inputs_stamp(
     marks: &crate::SpellingMarks,
     lists: &crate::HeldWordLists,
     lexicon_hashes: &[&str],
-    text_policy_sha256: Option<&str>,
+    text_policy_sha256s: &[Option<&str>],
 ) -> String {
     if lexicon_hashes.len() == 1 {
-        return compute_inputs_stamp(
-            static_hash,
-            marks,
-            lists,
-            lexicon_hashes[0],
-            text_policy_sha256,
-        );
+        let single_policy = text_policy_sha256s.first().copied().flatten();
+        return compute_inputs_stamp(static_hash, marks, lists, lexicon_hashes[0], single_policy);
     }
     let mut spelling_marks: Vec<(String, String)> = marks
         .entries()
@@ -568,14 +574,89 @@ pub(crate) fn compute_multi_inputs_stamp(
             .cmp(&b.0.to_ascii_lowercase())
             .then_with(|| a.cmp(b))
     });
+    let any_policy = text_policy_sha256s.iter().any(Option::is_some);
     let identity = MultiCheckInputsIdentity {
         static_hash,
         spelling_marks,
         word_lists: lists.entries(),
         lexicon_hashes: lexicon_hashes.to_vec(),
-        text_policy_sha256,
+        text_policy_sha256: None,
+        text_policy_sha256s: if any_policy {
+            text_policy_sha256s.to_vec()
+        } else {
+            Vec::new()
+        },
     };
     sha256_hex(&serde_json::to_vec(&identity).expect("multi check inputs identity serializes"))
+}
+
+/// Validates that a policy document's optional `language` matches the target grammar slot's language(s).
+pub(crate) fn validate_slot_text_policy_language(
+    session: &crate::Session,
+    slot_idx: usize,
+    delta: &crate::text_policy::TextPolicyDelta,
+) -> Result<(), ErrorBody> {
+    let Some(lang) = delta.language.as_deref() else {
+        return Ok(());
+    };
+    if session.is_multi_grammar() {
+        let slot = &session.grammars[slot_idx];
+        if !slot.matches_language(lang) {
+            return Err(ErrorBody::new(
+                ErrorCode::BadRequest,
+                format!(
+                    "text policy language {lang:?} does not match grammar {} ({})",
+                    slot.grammar_id,
+                    slot.bound_languages.join(", ")
+                ),
+            )
+            .with_field("language", lang)
+            .with_field("reason", "language"));
+        }
+        return Ok(());
+    }
+    if session.spelling_source(lang).is_none() {
+        return Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!(
+                "text policy language {lang:?} does not match session ({})",
+                session.spelling_sources_description()
+            ),
+        )
+        .with_field("language", lang)
+        .with_field("reason", "language"));
+    }
+    Ok(())
+}
+
+/// Resolves the target grammar slot for a startup workspace policy document.
+pub(crate) fn resolve_workspace_policy_slots(
+    session: &crate::Session,
+    delta: &crate::text_policy::TextPolicyDelta,
+) -> Result<Vec<usize>, ErrorBody> {
+    if !session.is_multi_grammar() {
+        validate_slot_text_policy_language(session, 0, delta)?;
+        return Ok(vec![0]);
+    }
+    let Some(lang) = delta.language.as_deref() else {
+        return Ok((0..session.grammar_count()).collect());
+    };
+    if let Some(idx) = session
+        .grammars
+        .iter()
+        .position(|g| g.matches_language(lang))
+    {
+        return Ok(vec![idx]);
+    }
+    Err(ErrorBody::new(
+        ErrorCode::BadRequest,
+        format!(
+            "text policy language {lang:?} does not match session ({})",
+            session.spelling_sources_description()
+        ),
+    )
+    .with_field("language", lang)
+    .with_field("reason", "language"))
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

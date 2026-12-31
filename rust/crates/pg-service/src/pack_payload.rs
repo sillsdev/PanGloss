@@ -595,7 +595,7 @@ pub fn attach_pack_bundle_to_session(
     };
     if bundle.text_policy.is_some() {
         return session
-            .with_pgpack_text_policy(bundle.text_policy.as_deref())
+            .with_slot_pgpack_text_policy(slot_idx, bundle.text_policy.as_deref())
             .map_err(|e| PackPayloadError::Session(e.message));
     }
     Ok(session)

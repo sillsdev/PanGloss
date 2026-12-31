@@ -1182,11 +1182,15 @@ export type Request =
        */
       edits?: TextPolicyEdit[] | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar outside `mode: "patch"`.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
       /**
-       * Language tag used only in `mode: "patch"`: required when `document`/`path` is omitted or blank; must match document `language` when both are sent.
+       * Target grammar by language tag (ASCII case-insensitive), or document language in `mode: "patch"`. Exclusive with `grammarId`. Required when the session holds more than one grammar outside `mode: "patch"`.
        */
       language?: string | null;
       /**
@@ -6093,6 +6097,10 @@ export interface TextPolicyAnswer {
    * Present only for `mode: "validate"`: validation errors (empty when `ok` is `true`).
    */
   errors?: TextPolicyValidationError[] | null;
+  /**
+   * Per-grammar `inputsStamp` when the session holds multiple grammars (omitted in `mode: "patch"`).
+   */
+  grammarStamp?: string | null;
   hasPgpackBaseline: boolean;
   hasWorkspaceOverride: boolean;
   inputsStamp: string;

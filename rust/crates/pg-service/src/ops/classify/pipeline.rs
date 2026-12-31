@@ -155,7 +155,7 @@ pub(super) fn classify_one(
         return Err(reason);
     }
     let primary_lang = session.check_language_of(primary_slot);
-    let policy_snap = verdicts.bounds.text_policy();
+    let policy_snap = verdicts.bounds.text_policy_of(primary_slot);
     let primary_case_eval =
         effective_case_eval_for_override(session, policy_snap, request.case_policy, primary_lang);
 
@@ -311,6 +311,8 @@ pub(super) fn classify_one(
         contact_order,
         request.case_policy,
         policy_snap,
+        raw_word,
+        &raw_nfd,
         word_nfd,
         verdicts,
         normalized.clone(),
@@ -498,6 +500,8 @@ fn check_contact_languages(
     contact_order: &[String],
     request_case_policy: Option<super::CasePolicy>,
     policy_snap: &crate::text_policy::TextPolicySnapshot,
+    raw_word: &str,
+    raw_nfd: &str,
     word_nfd: &str,
     verdicts: &mut Verdicts<'_>,
     normalized: Option<ClassifyNormalized>,
@@ -510,36 +514,62 @@ fn check_contact_languages(
         let Some((own, spelling_source)) = session.spelling_source(tag) else {
             continue;
         };
-        let case_eval =
-            effective_case_eval_for_override(session, policy_snap, request_case_policy, Some(own));
         match spelling_source {
             // Primary grammar was already checked in Step 5.
             SpellingSource::Grammar(slot_idx) if slot_idx == primary_slot => continue,
             SpellingSource::Grammar(slot_idx) => {
+                let slot_policy = verdicts.bounds.text_policy_of(slot_idx);
+                let case_eval = effective_case_eval_for_override(
+                    session,
+                    slot_policy,
+                    request_case_policy,
+                    Some(own),
+                );
+                let slot_pw = (slot_policy.stamp_sha256 != policy_snap.stamp_sha256)
+                    .then(|| prepare_policy_word(slot_policy, raw_word, raw_nfd));
+                let slot_nfd = slot_pw.as_ref().map_or(word_nfd, |pw| pw.nfd.as_ref());
                 let call_bounds = call_bounds_for(verdicts.bounds, deadline)?;
                 let judged = judge_with_marks_bounded(
                     verdicts,
                     slot_idx,
                     Some(own),
                     None,
-                    word_nfd,
+                    slot_nfd,
                     case_eval,
                     &call_bounds,
                 );
                 check_stop_after_judged(verdicts.bounds, verdicts, &judged, deadline)?;
                 if judged.status == Status::Accepted {
                     let source = judged.by.map_or(ClassifySource::Grammar, source_from_check);
+                    let slot_normalized = match slot_pw.as_ref() {
+                        Some(pw) => {
+                            let applied_equivalences = pw.applied_equivalences();
+                            (pw.sent.as_ref() != raw_word || !applied_equivalences.is_empty()).then(
+                                || ClassifyNormalized {
+                                    text: pw.sent.to_string(),
+                                    applied_equivalences,
+                                },
+                            )
+                        }
+                        None => normalized,
+                    };
                     return Ok(Some(build_result(
                         ClassifyBucket::OtherLanguage,
                         Some(source),
                         None,
                         Some(own.to_string()),
-                        normalized,
+                        slot_normalized,
                         ClassifyEvidence::default(),
                     )));
                 }
             }
             SpellingSource::Dictionary(pack) => {
+                let case_eval = effective_case_eval_for_override(
+                    session,
+                    policy_snap,
+                    request_case_policy,
+                    Some(own),
+                );
                 let mut hit = HashSet::new();
                 let decided = judge_marked_with_case_eval(
                     verdicts.bounds.marks(),

@@ -830,7 +830,7 @@ fn run_slot_with_trace(
             trace_format,
         );
     };
-    let policy_snap = bounds.text_policy();
+    let policy_snap = bounds.text_policy_of(slot_idx);
     let language = held_language_of(session, slot_idx, request.language.as_deref());
     let case_eval = effective_case_eval(session, policy_snap, Some(policy), language.as_deref());
     let ran_lower = std::cell::Cell::new(false);

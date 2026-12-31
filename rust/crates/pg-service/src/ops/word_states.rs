@@ -1212,11 +1212,11 @@ pub(crate) fn run_slot(
 
     let view = session.parse_view_of(slot_idx);
     let locale = casing_locale(
-        bounds.text_policy(),
+        bounds.text_policy_of(slot_idx),
         request
             .language
             .as_deref()
-            .or_else(|| session.check_language()),
+            .or_else(|| session.check_language_of(slot_idx)),
     );
     let mut seen = BTreeSet::new();
     let mut rows = Vec::with_capacity(request.words.len());

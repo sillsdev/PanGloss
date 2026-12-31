@@ -305,7 +305,7 @@ fn bounded<T>(
     let bounds = Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?
         .with_marks(ctx.marks)
         .with_lists(session.word_lists())
-        .with_text_policy(session.text_policy())
+        .with_text_policies(session.text_policies())
         .with_partial(sink);
     match catch_unwind(AssertUnwindSafe(|| op(&bounds))) {
         Ok(result) => result,

@@ -248,7 +248,11 @@ pub(crate) fn run(
     request: &WordListsRequest,
     bounds: &Bounds,
 ) -> Result<WordListsAnswer, ErrorBody> {
-    let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
+    let policy_stamps = bounds.text_policy_stamps();
+    let lexicon_hashes: Vec<String> = (0..session.grammar_count())
+        .map(|i| session.lexicon_content_hash_of(i))
+        .collect();
+    let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
     if request.resolved_mode() == WordListsMode::Patch {
         let loaded = match (&request.document, &request.path) {
             (Some(text), _) => Some(text.clone()),
@@ -261,11 +265,11 @@ pub(crate) fn run(
             request.language.as_deref(),
             edits,
         )?;
-        let inputs_stamp = session.inputs_stamp(
+        let inputs_stamp = session.inputs_stamp_with_policies(
             bounds.marks(),
             bounds.lists(),
-            &session.lexicon_content_hash(),
-            policy_sha,
+            &hash_refs,
+            &policy_stamps,
         );
         return Ok(WordListsAnswer {
             language: patched.document.language.clone(),
@@ -305,20 +309,16 @@ pub(crate) fn run(
     };
     let (before, after, held_lists) =
         session.replace_word_lists(own, grammar_slot.is_some(), &document);
-    let inputs_stamp = session.inputs_stamp(
-        bounds.marks(),
-        &held_lists,
-        &session.lexicon_content_hash(),
-        policy_sha,
-    );
+    let inputs_stamp =
+        session.inputs_stamp_with_policies(bounds.marks(), &held_lists, &hash_refs, &policy_stamps);
     let grammar_stamp = if session.is_multi_grammar() {
         grammar_slot.map(|slot_idx| {
             session.grammar_stamp(
                 slot_idx,
                 bounds.marks(),
                 &held_lists,
-                &session.lexicon_content_hash_of(slot_idx),
-                policy_sha,
+                &lexicon_hashes[slot_idx],
+                bounds.text_policy_of(slot_idx).stamp_sha256.as_deref(),
             )
         })
     } else {

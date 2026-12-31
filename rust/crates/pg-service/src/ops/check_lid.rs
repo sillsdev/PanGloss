@@ -9,8 +9,8 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::check::{
-    check_non_word_policy, flag_script, remap_check_offsets, result, strip_nfc_decomposed_defects,
-    CheckItem, CheckRequest, CheckResult,
+    check_non_word_policy, flag_script, remap_check_offsets, result, slot_policy_of,
+    strip_nfc_decomposed_defects, CheckItem, CheckRequest, CheckResult,
 };
 use super::segment::HyphenMode;
 use crate::bounds::Bounds;
@@ -18,7 +18,7 @@ use crate::envelope::{ErrorBody, ErrorCode};
 use crate::non_word_rules::match_non_word;
 use crate::session::{Session, SpellingSource};
 use crate::text_policy::segment::segment_words_with_policy;
-use crate::text_policy::{EffectiveTextPolicy, TextPolicySnapshot};
+use crate::text_policy::TextPolicySnapshot;
 use crate::verdict::{
     effective_case_eval, judge_dictionary_with_case_eval, judge_marked_with_case_eval,
     judge_with_marks, prepare_policy_word, rejected, Judged, Status, Verdicts,
@@ -233,7 +233,7 @@ fn profile_for_languages<'a>(
 pub(super) fn prepare_text_words<'a>(
     session: &Session,
     request: &'a CheckRequest,
-    policy: &EffectiveTextPolicy,
+    bounds: &Bounds,
 ) -> Result<Vec<PreparedWord<'a>>, ErrorBody> {
     let text = request.text.as_deref().unwrap_or_default();
     let index = Utf16Index::new(text);
@@ -308,19 +308,33 @@ pub(super) fn prepare_text_words<'a>(
         let chunk = &validated[run_start..run_end];
         let u16_base = chunk[0].0;
         let byte_from = chunk[0].2;
-        let byte_to = chunk[run_end - 1].3;
+        let byte_to = validated[run_end - 1].3;
         let all_mixed = chunk
             .iter()
             .all(|(_, _, _, _, span)| span.is_some_and(|s| s.mixed));
-        let profile = if all_mixed {
-            session.baseline_segmentation_profile()
+        let (profile, policy) = if all_mixed {
+            (
+                session.baseline_segmentation_profile(),
+                &bounds.text_policy().effective,
+            )
         } else {
             let profile_langs = chunk
                 .iter()
                 .find_map(|(_, _, _, _, span)| span.filter(|s| !s.mixed))
                 .and_then(|s| s.languages.as_deref())
                 .or(request.languages.as_deref());
-            profile_for_languages(session, profile_langs)?
+            let slot_idx = profile_langs
+                .into_iter()
+                .flatten()
+                .find_map(|tag| match session.spelling_source(tag) {
+                    Some((_, SpellingSource::Grammar(idx))) => Some(idx),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            (
+                profile_for_languages(session, profile_langs)?,
+                &bounds.text_policy_of(slot_idx).effective,
+            )
         };
 
         for occ in segment_words_with_policy(&text[byte_from..byte_to], profile, joining, policy) {
@@ -523,18 +537,25 @@ fn resolve_held<'a>(
     Ok(held)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_source<'a>(
     verdicts: &mut Verdicts<'_>,
     policy_snap: &TextPolicySnapshot,
     request_policy: Option<pg_analyzer::CasePolicy>,
     marked: &mut HashSet<(Option<usize>, String)>,
-    nfd: &str,
+    raw_word: &str,
+    raw_nfd: &str,
+    default_pw: &PreparedToken<'_>,
     language: Option<String>,
     spelling_source: SpellingSource<'a>,
 ) -> EvalEntry {
+    let slot_policy = slot_policy_of(verdicts.bounds, spelling_source);
+    let slot_pw = (slot_policy.stamp_sha256 != policy_snap.stamp_sha256)
+        .then(|| prepare_policy_word(slot_policy, raw_word, raw_nfd));
+    let nfd = slot_pw.as_ref().unwrap_or(default_pw).nfd.as_ref();
     let case_eval = effective_case_eval(
         verdicts.session,
-        policy_snap,
+        slot_policy,
         request_policy,
         language.as_deref(),
     );
@@ -659,7 +680,14 @@ fn finalize_evals(
     if let (true, Some((slot_idx, language))) =
         (rejected(answer.status, &answer.limits), grammar_rejected)
     {
-        let pre = pw.nfc_rewrite.as_ref().map(|_| {
+        let flag_policy = verdicts.bounds.text_policy_of(slot_idx);
+        let flag_nfd = (flag_policy.stamp_sha256 != policy_snap.stamp_sha256)
+            .then(|| raw_word.nfd().collect::<String>());
+        let flag_pw = flag_nfd
+            .as_deref()
+            .map(|nfd| prepare_policy_word(flag_policy, raw_word, nfd));
+        let active_pw = flag_pw.as_ref().unwrap_or(pw);
+        let pre = active_pw.nfc_rewrite.as_ref().map(|_| {
             (
                 answer.status,
                 answer.form,
@@ -669,28 +697,32 @@ fn finalize_evals(
         });
         let flag_lang = language.clone();
         let flag_case_eval =
-            effective_case_eval(session, policy_snap, request_policy, flag_lang.as_deref());
+            effective_case_eval(session, flag_policy, request_policy, flag_lang.as_deref());
         flag_script(
             session,
             slot_idx,
             flag_case_eval,
             verdicts,
             marked,
-            &pw.sent,
+            &active_pw.sent,
             language,
             &mut answer,
         );
         if answer.status != Status::WrongScript
-            && (pw.nfc_rewrite.is_some() || pw.eq_rewrite.is_some())
+            && (active_pw.nfc_rewrite.is_some() || active_pw.eq_rewrite.is_some())
         {
             let raw_defects = crate::script::scan_encoding_defects(raw_word);
             if !raw_defects.is_empty() {
                 if let Some(pre_saved) = pre {
-                    strip_nfc_decomposed_defects(&mut answer, &raw_defects, pw, pre_saved);
+                    strip_nfc_decomposed_defects(&mut answer, &raw_defects, active_pw, pre_saved);
                 }
                 answer.encoding_defects = raw_defects;
             }
         }
+        if active_pw.changed() {
+            remap_check_offsets(&mut answer, active_pw);
+        }
+        return answer;
     } else if !saw_grammar
         && answer.status == Status::Misspelled
         && answer.source == Some(Source::Dictionary)
@@ -722,7 +754,7 @@ fn eval_short_circuit_word(
     if held.is_empty() {
         return Ok(result(Status::UnknownLanguage));
     }
-    let policy_snap = verdicts.bounds.text_policy();
+    let policy_snap = slot_policy_of(verdicts.bounds, held[0].1);
     let pw = prepare_policy_word(policy_snap, &w.sent, &w.nfd);
     if policy_snap.effective.non_word_rules.any_enabled() {
         if let Some(early) = check_non_word_policy(
@@ -730,14 +762,24 @@ fn eval_short_circuit_word(
             verdicts,
             marked,
             &held,
-            &pw.sent,
-            &pw.nfd,
+            policy_snap,
+            &w.sent,
+            &w.nfd,
+            &pw,
         ) {
             return Ok(early);
         }
     }
-    let (evals, saw_grammar, scripts) =
-        eval_held_short_circuit(verdicts, marked, &pw.nfd, request.case_policy, held);
+    let (evals, saw_grammar, scripts) = eval_held_short_circuit(
+        verdicts,
+        marked,
+        policy_snap,
+        &w.sent,
+        &w.nfd,
+        &pw,
+        request.case_policy,
+        held,
+    );
     let refs: Vec<&EvalEntry> = evals.iter().collect();
     Ok(finalize_evals(
         session,
@@ -807,10 +849,14 @@ pub(super) fn run_text_plain(
     Ok((results, stop_reason))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_held_short_circuit(
     verdicts: &mut Verdicts<'_>,
     marked: &mut HashSet<(Option<usize>, String)>,
-    word_nfd: &str,
+    policy_snap: &TextPolicySnapshot,
+    raw_word: &str,
+    raw_nfd: &str,
+    default_pw: &PreparedToken<'_>,
     request_policy: Option<pg_analyzer::CasePolicy>,
     held: Vec<(Option<String>, SpellingSource<'_>)>,
 ) -> (
@@ -818,7 +864,6 @@ fn eval_held_short_circuit(
     bool,
     Option<HashSet<unicode_script::Script>>,
 ) {
-    let policy_snap = verdicts.bounds.text_policy();
     let mut evals = Vec::with_capacity(held.len());
     let mut saw_grammar = false;
     let mut scripts: Option<HashSet<unicode_script::Script>> = Some(HashSet::new());
@@ -831,7 +876,9 @@ fn eval_held_short_circuit(
             policy_snap,
             request_policy,
             marked,
-            word_nfd,
+            raw_word,
+            raw_nfd,
+            default_pw,
             language,
             source,
         );
@@ -1059,7 +1106,6 @@ pub(super) fn run_with_lid(
     let mut stop_reason = None;
 
     let policy_snap = verdicts.bounds.text_policy();
-    let non_word_active = policy_snap.effective.non_word_rules.any_enabled();
 
     // Pass 1: evaluate all held candidate languages once through Verdicts and collect sentence votes.
     for (wi, w) in words.iter().enumerate() {
@@ -1137,17 +1183,20 @@ pub(super) fn run_with_lid(
                         }
                     }
                 }
-                let pw = prepare_policy_word(policy_snap, &w.sent, &w.nfd);
-                if non_word_active
-                    && match_non_word(&pw.sent, &policy_snap.effective.non_word_rules).is_some()
+                let primary_policy = slot_policy_of(verdicts.bounds, held[0].1);
+                let pw = prepare_policy_word(primary_policy, &w.sent, &w.nfd);
+                if primary_policy.effective.non_word_rules.any_enabled()
+                    && match_non_word(&pw.sent, &primary_policy.effective.non_word_rules).is_some()
                 {
                     if let Some(early) = check_non_word_policy(
                         request.case_policy,
                         verdicts,
                         marked,
                         &held,
-                        &pw.sent,
-                        &pw.nfd,
+                        primary_policy,
+                        &w.sent,
+                        &w.nfd,
+                        &pw,
                     ) {
                         if early.status == Status::Accepted {
                             if let Some(lang) = &early.language {
@@ -1172,10 +1221,12 @@ pub(super) fn run_with_lid(
                     }
                     let entry = evaluate_source(
                         verdicts,
-                        policy_snap,
+                        primary_policy,
                         request.case_policy,
                         marked,
-                        &pw.nfd,
+                        &w.sent,
+                        &w.nfd,
+                        &pw,
                         language,
                         source,
                     );
@@ -1293,10 +1344,14 @@ pub(super) fn run_with_lid(
         };
         let preferred = explicit_detected.or(g.winner.as_deref());
         let ordered = order_evals(&item.evals, preferred);
-        let pw = prepare_policy_word(policy_snap, &words[wi].sent, &words[wi].nfd);
+        let eval_policy = ordered
+            .first()
+            .and_then(|e| e.grammar_slot)
+            .map_or(policy_snap, |s| verdicts.bounds.text_policy_of(s));
+        let pw = prepare_policy_word(eval_policy, &words[wi].sent, &words[wi].nfd);
         let res = finalize_evals(
             session,
-            policy_snap,
+            eval_policy,
             request.case_policy,
             verdicts,
             marked,
@@ -1355,10 +1410,14 @@ pub(super) fn run_with_lid(
         let si = word_to_sent[wi];
         let g = &groups[si];
         let ordered = order_evals(&item.evals, g.winner.as_deref());
-        let pw = prepare_policy_word(policy_snap, &words[wi].sent, &words[wi].nfd);
+        let eval_policy = ordered
+            .first()
+            .and_then(|e| e.grammar_slot)
+            .map_or(policy_snap, |s| verdicts.bounds.text_policy_of(s));
+        let pw = prepare_policy_word(eval_policy, &words[wi].sent, &words[wi].nfd);
         let res = finalize_evals(
             session,
-            policy_snap,
+            eval_policy,
             request.case_policy,
             verdicts,
             marked,

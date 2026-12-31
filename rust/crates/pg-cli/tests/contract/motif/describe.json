@@ -3730,6 +3730,7 @@
                   "hasWorkspaceOverride",
                   "changed",
                   "inputsStamp",
+                  "grammarStamp",
                   "ok",
                   "errors",
                   "effectivePolicy",
@@ -3758,6 +3759,7 @@
                   "document",
                   "path",
                   "language",
+                  "grammarId",
                   "edits"
                 ],
                 "serveOnly": false,

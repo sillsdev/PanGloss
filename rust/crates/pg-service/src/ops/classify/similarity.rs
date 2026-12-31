@@ -275,7 +275,7 @@ pub(super) fn find_near_misses(
     let alphabet = session
         .alphabet_of(primary_slot)
         .read_with(crate::verdict::casing_locale(
-            ctx.verdicts.bounds.text_policy(),
+            ctx.verdicts.bounds.text_policy_of(primary_slot),
             primary_lang,
         ));
     let alphabet = alphabet.as_ref();

@@ -184,7 +184,7 @@ all_caps = true
         None,
         &CancelToken::new(),
         "textPolicy",
-        json!({"document": policy}),
+        json!({"language": "qaa", "document": policy}),
     );
     assert_eq!(tp["type"], "result", "{tp}");
 
@@ -434,7 +434,7 @@ fn classify_other_language_precedence_and_languages_override() {
         None,
         &CancelToken::new(),
         "textPolicy",
-        json!({"document": "format = \"pangloss-text-policy/v1\"\n[contact_languages]\nordered = [\"d1\", \"d2\"]\n"}),
+        json!({"language": "qaa", "document": "format = \"pangloss-text-policy/v1\"\n[contact_languages]\nordered = [\"d1\", \"d2\"]\n"}),
     );
     assert_eq!(tp["type"], "result");
 
@@ -807,7 +807,7 @@ to = "t"
         None,
         &CancelToken::new(),
         "textPolicy",
-        json!({"document": policy}),
+        json!({"language": "qaa", "document": policy}),
     );
     assert_eq!(tp["type"], "result", "{tp}");
 
@@ -876,7 +876,7 @@ no_letter = true
         None,
         &CancelToken::new(),
         "textPolicy",
-        json!({"document": policy}),
+        json!({"language": "qaa", "document": policy}),
     );
     assert_eq!(tp["type"], "result", "{tp}");
 
@@ -1011,7 +1011,7 @@ digit_mixed = true
         None,
         &CancelToken::new(),
         "textPolicy",
-        json!({"document": policy}),
+        json!({"language": "qaa", "document": policy}),
     );
     assert_eq!(tp["type"], "result", "{tp}");
 

@@ -178,9 +178,11 @@ pub struct Bounds {
     marks: crate::SpellingMarks,
     /// The word lists as they were when the request began: the one snapshot a cache key and the search both read.
     lists: crate::HeldWordLists,
-    /// The effective text policy snapshot as it was when the request began.
+    /// The effective text policy snapshot for slot 0 (or default) as it was when the request began.
     text_policy: Arc<crate::text_policy::TextPolicySnapshot>,
-    /// True once a caller explicitly attached a text policy snapshot via [`Self::with_text_policy`].
+    /// Per-grammar effective text policy snapshots captured when the request began.
+    text_policies: Vec<Arc<crate::text_policy::TextPolicySnapshot>>,
+    /// True once a caller explicitly attached a text policy snapshot via `with_text_policy` or `with_text_policies`.
     text_policy_attached: bool,
     /// Where an op sends a `partial` frame, when the call has a sink; `None` means the op sends none.
     partial: Option<PartialSink>,
@@ -253,6 +255,7 @@ impl Bounds {
             marks: crate::SpellingMarks::default(),
             lists: crate::HeldWordLists::default(),
             text_policy: Arc::new(crate::text_policy::TextPolicySnapshot::default()),
+            text_policies: Vec::new(),
             text_policy_attached: false,
             partial: None,
         })
@@ -283,12 +286,26 @@ impl Bounds {
         self
     }
 
-    /// These bounds, carrying the one text-policy snapshot the request reads.
+    /// These bounds, carrying the one text-policy snapshot the request reads (slot 0).
     pub(crate) fn with_text_policy(
         mut self,
         text_policy: Arc<crate::text_policy::TextPolicySnapshot>,
     ) -> Self {
-        self.text_policy = text_policy;
+        self.text_policy = Arc::clone(&text_policy);
+        self.text_policies = vec![text_policy];
+        self.text_policy_attached = true;
+        self
+    }
+
+    /// These bounds, carrying one text-policy snapshot per grammar slot.
+    pub(crate) fn with_text_policies(
+        mut self,
+        text_policies: Vec<Arc<crate::text_policy::TextPolicySnapshot>>,
+    ) -> Self {
+        if let Some(first) = text_policies.first() {
+            self.text_policy = Arc::clone(first);
+        }
+        self.text_policies = text_policies;
         self.text_policy_attached = true;
         self
     }
@@ -298,20 +315,67 @@ impl Bounds {
         &self.lists
     }
 
-    /// The effective text policy snapshot as it was when the request began.
+    /// The effective text policy snapshot for slot 0 as it was when the request began.
     pub(crate) fn text_policy(&self) -> &crate::text_policy::TextPolicySnapshot {
         &self.text_policy
     }
 
-    /// The attached text policy snapshot, or `session`'s current policy when none was attached.
-    pub(crate) fn text_policy_or_session(
+    /// The effective text policy snapshot for grammar slot `slot_idx`.
+    pub(crate) fn text_policy_of(
+        &self,
+        slot_idx: usize,
+    ) -> &crate::text_policy::TextPolicySnapshot {
+        if self.text_policies.is_empty() {
+            assert_eq!(
+                slot_idx, 0,
+                "no per-slot text policies attached for slot {slot_idx}"
+            );
+            return &self.text_policy;
+        }
+        self.text_policies
+            .get(slot_idx)
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing text policy snapshot for grammar slot {slot_idx} (have {})",
+                    self.text_policies.len()
+                )
+            })
+            .as_ref()
+    }
+
+    /// Per-slot policy stamp hashes (`stamp_sha256`) matching the attached snapshots.
+    pub(crate) fn text_policy_stamps(&self) -> Vec<Option<&str>> {
+        if self.text_policies.is_empty() {
+            return vec![self.text_policy.stamp_sha256.as_deref()];
+        }
+        self.text_policies
+            .iter()
+            .map(|p| p.stamp_sha256.as_deref())
+            .collect()
+    }
+
+    /// The attached text policy snapshot for `slot_idx`, or `session`'s current policy for that slot when none was attached.
+    pub(crate) fn text_policy_or_session_of(
         &self,
         session: &Session,
+        slot_idx: usize,
     ) -> Arc<crate::text_policy::TextPolicySnapshot> {
         if self.text_policy_attached {
-            Arc::clone(&self.text_policy)
+            if self.text_policies.is_empty() {
+                assert_eq!(
+                    slot_idx, 0,
+                    "no per-slot text policies attached for slot {slot_idx}"
+                );
+                return Arc::clone(&self.text_policy);
+            }
+            Arc::clone(self.text_policies.get(slot_idx).unwrap_or_else(|| {
+                panic!(
+                    "missing text policy snapshot for grammar slot {slot_idx} (have {})",
+                    self.text_policies.len()
+                )
+            }))
         } else {
-            session.text_policy()
+            session.text_policy_of(slot_idx)
         }
     }
 

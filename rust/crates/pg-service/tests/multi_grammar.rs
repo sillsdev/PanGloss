@@ -1046,3 +1046,498 @@ fn multi_grammar_ready_language_name_matches_each_slot() {
         assert_eq!(err["grammarName"], own, "{err}");
     }
 }
+
+#[test]
+fn multi_grammar_text_policy_selectors_isolation_and_stamps() {
+    let session = two_grammar_session();
+    let ready = serde_json::to_value(session.ready()).unwrap();
+    let ga_id = ready["grammars"][0]["grammarId"].as_str().unwrap();
+    let gb_id = ready["grammars"][1]["grammarId"].as_str().unwrap();
+    let initial_session_stamp = ready["inputsStamp"].as_str().unwrap().to_string();
+    let initial_ga_stamp = ready["grammars"][0]["inputsStamp"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let initial_gb_stamp = ready["grammars"][1]["inputsStamp"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Multi-grammar selector refusals.
+    for (fields, expected_reason) in [
+        (json!({"mode": "get"}), Some("grammar_required")),
+        (json!({"mode": "clear"}), Some("grammar_required")),
+        (
+            json!({"mode": "get", "language": "ga", "grammarId": ga_id}),
+            Some("bad_combination"),
+        ),
+        (
+            json!({"mode": "get", "language": "xx"}),
+            Some("not_grammar_language"),
+        ),
+        (
+            json!({"mode": "get", "language": "zz"}),
+            Some("language_unknown"),
+        ),
+        (
+            json!({"mode": "get", "grammarId": "pg1:missing"}),
+            Some("grammar_unknown"),
+        ),
+        (json!({"mode": "get", "language": "  "}), None),
+        (json!({"mode": "get", "grammarId": ""}), None),
+        (
+            json!({"mode": "patch", "language": "ga", "grammarId": ga_id, "edits": [{"op": "setNonWordRule", "key": "urls", "value": true}]}),
+            Some("bad_combination"),
+        ),
+    ] {
+        let err = ask(&session, "textPolicy", fields);
+        assert_eq!(err["type"], "error", "{err}");
+        assert_eq!(err["code"], "bad_request", "{err}");
+        if let Some(reason) = expected_reason {
+            assert_eq!(err["reason"], reason, "{err}");
+        }
+    }
+
+    // Policy document language must match the targeted slot, not another slot.
+    let mismatch_set = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "set",
+            "language": "ga",
+            "document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"gb\"\n"
+        }),
+    );
+    assert_eq!(mismatch_set["code"], "bad_request", "{mismatch_set}");
+    assert_eq!(mismatch_set["reason"], "language", "{mismatch_set}");
+
+    let mismatch_validate = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "validate",
+            "grammarId": gb_id,
+            "document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"ga\"\n"
+        }),
+    );
+    assert_eq!(mismatch_validate["type"], "result", "{mismatch_validate}");
+    assert_eq!(mismatch_validate["ok"], false, "{mismatch_validate}");
+    assert_eq!(
+        mismatch_validate["errors"][0]["key"], "language",
+        "{mismatch_validate}"
+    );
+
+    // Setting slot 0 via ASCII case-insensitive `language` updates only slot 0 and session stamps.
+    let set_ga = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "set",
+            "language": "GA",
+            "document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"ga\"\n[non_word_rules]\nurls = true\n"
+        }),
+    );
+    assert_eq!(set_ga["type"], "result", "{set_ga}");
+    assert_eq!(set_ga["grammarId"], ga_id, "{set_ga}");
+    assert_eq!(set_ga["changed"], true, "{set_ga}");
+    assert_eq!(set_ga["hasWorkspaceOverride"], true, "{set_ga}");
+    let ga_stamp_after = set_ga["grammarStamp"].as_str().unwrap().to_string();
+    assert_ne!(ga_stamp_after, initial_ga_stamp);
+    assert_ne!(
+        set_ga["inputsStamp"].as_str().unwrap(),
+        initial_session_stamp
+    );
+
+    let get_gb = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "get", "language": "gb"}),
+    );
+    assert_eq!(get_gb["grammarId"], gb_id, "{get_gb}");
+    assert_eq!(get_gb["hasWorkspaceOverride"], false, "{get_gb}");
+    assert_eq!(get_gb["policy"]["nonWordRules"]["urls"], false, "{get_gb}");
+    assert_eq!(get_gb["grammarStamp"], initial_gb_stamp, "{get_gb}");
+
+    // Setting slot 1 via `grammarId` updates only slot 1 and session stamps.
+    let set_gb = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "set",
+            "grammarId": gb_id,
+            "document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"gb\"\n[non_word_rules]\nemails = true\n"
+        }),
+    );
+    assert_eq!(set_gb["type"], "result", "{set_gb}");
+    assert_eq!(set_gb["grammarId"], gb_id, "{set_gb}");
+    assert_eq!(set_gb["changed"], true, "{set_gb}");
+    let gb_stamp_after = set_gb["grammarStamp"].as_str().unwrap().to_string();
+    assert_ne!(gb_stamp_after, initial_gb_stamp);
+    assert_ne!(set_gb["inputsStamp"], set_ga["inputsStamp"]);
+
+    // Slot 0 remains untouched with its own policy and grammarStamp.
+    let get_ga = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "get", "grammarId": ga_id}),
+    );
+    assert_eq!(get_ga["policy"]["nonWordRules"]["urls"], true, "{get_ga}");
+    assert_eq!(
+        get_ga["policy"]["nonWordRules"]["emails"], false,
+        "{get_ga}"
+    );
+    assert_eq!(get_ga["grammarStamp"], ga_stamp_after, "{get_ga}");
+
+    // Patch stays read-only, works for non-session languages, and validates `[language]` under `grammarId`.
+    let patched = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "patch",
+            "language": "zz",
+            "edits": [{"op": "setNonWordRule", "key": "urls", "value": true}]
+        }),
+    );
+    assert_eq!(patched["type"], "result", "{patched}");
+    assert_eq!(patched["changed"], false, "{patched}");
+    assert_eq!(patched["documentChanged"], true, "{patched}");
+    assert!(patched.get("grammarStamp").is_none(), "{patched}");
+    assert_eq!(patched["inputsStamp"], set_gb["inputsStamp"], "{patched}");
+
+    let patch_mismatch = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "patch",
+            "grammarId": ga_id,
+            "document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"gb\"\n",
+            "edits": [{"op": "setNonWordRule", "key": "urls", "value": true}]
+        }),
+    );
+    assert_eq!(patch_mismatch["code"], "bad_request", "{patch_mismatch}");
+    assert_eq!(patch_mismatch["reason"], "language", "{patch_mismatch}");
+
+    // `check` and `classify` `grammarInputsStamps` reflect each slot's own policy independently.
+    let chk_both = ask(
+        &session,
+        "check",
+        json!({"languages": ["ga", "gb"], "checks": [{"word": "milu"}]}),
+    );
+    assert_eq!(chk_both["grammarInputsStamps"][ga_id], ga_stamp_after);
+    assert_eq!(chk_both["grammarInputsStamps"][gb_id], gb_stamp_after);
+    let cls_both = ask(
+        &session,
+        "classify",
+        json!({"language": "ga", "languages": ["ga", "gb"], "words": ["milu"]}),
+    );
+    assert_eq!(cls_both["grammarInputsStamps"][ga_id], ga_stamp_after);
+    assert_eq!(cls_both["grammarInputsStamps"][gb_id], gb_stamp_after);
+
+    // Clearing slot 0 leaves slot 1 intact; clearing slot 1 restores initial stamps.
+    let clear_ga = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "clear", "language": "ga"}),
+    );
+    assert_eq!(clear_ga["changed"], true, "{clear_ga}");
+    assert_eq!(clear_ga["grammarStamp"], initial_ga_stamp, "{clear_ga}");
+    let get_gb_still = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "get", "language": "gb"}),
+    );
+    assert_eq!(get_gb_still["hasWorkspaceOverride"], true, "{get_gb_still}");
+    assert_eq!(
+        get_gb_still["grammarStamp"], gb_stamp_after,
+        "{get_gb_still}"
+    );
+
+    let clear_gb = ask(
+        &session,
+        "textPolicy",
+        json!({"mode": "clear", "grammarId": gb_id}),
+    );
+    assert_eq!(clear_gb["changed"], true, "{clear_gb}");
+    assert_eq!(clear_gb["grammarStamp"], initial_gb_stamp, "{clear_gb}");
+    assert_eq!(clear_gb["inputsStamp"], initial_session_stamp, "{clear_gb}");
+}
+
+#[test]
+fn multi_grammar_check_and_classify_apply_each_slots_text_policy() {
+    let session = two_grammar_session();
+    let set_ga = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "set",
+            "language": "ga",
+            "document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"ga\"\n[non_word_rules]\nurls = true\n"
+        }),
+    );
+    assert_eq!(set_ga["type"], "result", "{set_ga}");
+    let set_gb = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "set",
+            "language": "gb",
+            "document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"gb\"\n[non_word_rules]\nemails = true\n[segmentation]\njoiners = [\"+\"]\n"
+        }),
+    );
+    assert_eq!(set_gb["type"], "result", "{set_gb}");
+
+    // `check` applies each grammar's own [non_word_rules].
+    let check_ga = ask(
+        &session,
+        "check",
+        json!({
+            "languages": ["ga"],
+            "checks": [
+                {"word": "https://example.org/a"},
+                {"word": "a@example.org"}
+            ]
+        }),
+    );
+    assert_eq!(check_ga["results"][0]["status"], "ignored", "{check_ga}");
+    assert_eq!(check_ga["results"][0]["source"], "policy", "{check_ga}");
+    assert_ne!(check_ga["results"][1]["status"], "ignored", "{check_ga}");
+    assert_ne!(check_ga["results"][1]["source"], "policy", "{check_ga}");
+
+    let check_gb = ask(
+        &session,
+        "check",
+        json!({
+            "languages": ["gb"],
+            "checks": [
+                {"word": "https://example.org/a"},
+                {"word": "a@example.org"}
+            ]
+        }),
+    );
+    assert_ne!(check_gb["results"][0]["status"], "ignored", "{check_gb}");
+    assert_ne!(check_gb["results"][0]["source"], "policy", "{check_gb}");
+    assert_eq!(check_gb["results"][1]["status"], "ignored", "{check_gb}");
+    assert_eq!(check_gb["results"][1]["source"], "policy", "{check_gb}");
+
+    // `check` in text mode segments each span using that span's grammar slot policy.
+    let text_spans = ask(
+        &session,
+        "check",
+        json!({
+            "text": "a+b c+d",
+            "spans": [
+                {"start": 0, "end": 3, "languages": ["ga"]},
+                {"start": 4, "end": 7, "languages": ["gb"]}
+            ]
+        }),
+    );
+    let span_results = text_spans["results"].as_array().unwrap();
+    assert_eq!(
+        span_results.len(),
+        3,
+        "ga splits a+b, gb joins c+d: {text_spans}"
+    );
+    assert_eq!(
+        (
+            span_results[0]["start"].as_u64(),
+            span_results[0]["end"].as_u64()
+        ),
+        (Some(0), Some(1))
+    );
+    assert_eq!(
+        (
+            span_results[1]["start"].as_u64(),
+            span_results[1]["end"].as_u64()
+        ),
+        (Some(2), Some(3))
+    );
+    assert_eq!(
+        (
+            span_results[2]["start"].as_u64(),
+            span_results[2]["end"].as_u64()
+        ),
+        (Some(4), Some(7))
+    );
+
+    // `segment` applies each grammar slot's own `[segmentation].joiners`.
+    let seg_ga = ask(
+        &session,
+        "segment",
+        json!({"mode": "joinsWords", "lang": "ga", "chars": ["+"]}),
+    );
+    assert_eq!(seg_ga["results"], json!([false]), "{seg_ga}");
+    let seg_gb = ask(
+        &session,
+        "segment",
+        json!({"mode": "joinsWords", "lang": "gb", "chars": ["+"]}),
+    );
+    assert_eq!(seg_gb["results"], json!([true]), "{seg_gb}");
+    let seg_words = ask(
+        &session,
+        "segment",
+        json!({
+            "mode": "words",
+            "text": "a+b c+d",
+            "spans": [
+                {"start": 0, "end": 3, "lang": "ga"},
+                {"start": 4, "end": 7, "lang": "gb"}
+            ]
+        }),
+    );
+    assert_eq!(
+        seg_words["words"].as_array().unwrap().len(),
+        3,
+        "{seg_words}"
+    );
+    assert_eq!(seg_words["words"][2]["text"], "c+d", "{seg_words}");
+
+    // `classify` applies the selected primary grammar's non-word rules independently.
+    let classified = ask(
+        &session,
+        "classify",
+        json!({
+            "language": "ga",
+            "words": ["https://example.org/a", "a@example.org"],
+            "languages": ["gb"]
+        }),
+    );
+    assert_eq!(
+        classified["results"][0]["bucket"], "non-word",
+        "{classified}"
+    );
+    assert_eq!(
+        classified["results"][0]["ruleId"], "policy.urls",
+        "{classified}"
+    );
+    assert_ne!(
+        classified["results"][1]["bucket"], "non-word",
+        "{classified}"
+    );
+    let classified_gb = ask(
+        &session,
+        "classify",
+        json!({
+            "language": "gb",
+            "words": ["https://example.org/a", "a@example.org"],
+            "languages": ["ga"]
+        }),
+    );
+    assert_ne!(
+        classified_gb["results"][0]["bucket"], "non-word",
+        "{classified_gb}"
+    );
+    assert_eq!(
+        classified_gb["results"][1]["bucket"], "non-word",
+        "{classified_gb}"
+    );
+    assert_eq!(
+        classified_gb["results"][1]["ruleId"], "policy.emails",
+        "{classified_gb}"
+    );
+
+    // Supply `kati` and a `p -> k` equivalence only on `gb` so `check`/`classify` isolate slots.
+    let gb_stem = ask(
+        &session,
+        "lexicon",
+        json!({"language": "gb", "document": lexicon_doc_with_stem("kati")}),
+    );
+    assert_eq!(gb_stem["type"], "result", "{gb_stem}");
+    let eq_gb = ask(
+        &session,
+        "textPolicy",
+        json!({
+            "mode": "set",
+            "language": "gb",
+            "document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"gb\"\n[[normalization.equivalences]]\nid = \"p-to-k\"\nfrom = \"p\"\nto = \"k\"\n"
+        }),
+    );
+    assert_eq!(eq_gb["type"], "result", "{eq_gb}");
+
+    // `pati` matches `gb`'s equivalence rule and fails `ga`.
+    let eq_check_ga = ask(
+        &session,
+        "check",
+        json!({"languages": ["ga"], "checks": [{"word": "pati"}]}),
+    );
+    assert_eq!(
+        eq_check_ga["results"][0]["status"], "misspelled",
+        "{eq_check_ga}"
+    );
+    let eq_check_gb = ask(
+        &session,
+        "check",
+        json!({"languages": ["gb"], "checks": [{"word": "pati"}]}),
+    );
+    assert_eq!(
+        eq_check_gb["results"][0]["status"], "accepted",
+        "{eq_check_gb}"
+    );
+    assert_eq!(eq_check_gb["results"][0]["language"], "gb", "{eq_check_gb}");
+
+    // `check` with both languages accepts `pati` via gb's equivalence even when ga is listed first.
+    let eq_check_both = ask(
+        &session,
+        "check",
+        json!({"languages": ["ga", "gb"], "checks": [{"word": "pati"}]}),
+    );
+    assert_eq!(
+        eq_check_both["results"][0]["status"], "accepted",
+        "{eq_check_both}"
+    );
+    assert_eq!(
+        eq_check_both["results"][0]["language"], "gb",
+        "{eq_check_both}"
+    );
+
+    // `classify` rewrites `pati` with gb's own policy when checking gb as a contact language.
+    let cls_contact = ask(
+        &session,
+        "classify",
+        json!({"language": "ga", "words": ["pati"], "languages": ["gb"]}),
+    );
+    assert_eq!(
+        cls_contact["results"][0]["bucket"], "other-language",
+        "{cls_contact}"
+    );
+    assert_eq!(cls_contact["results"][0]["language"], "gb", "{cls_contact}");
+    assert_eq!(
+        cls_contact["results"][0]["normalized"]["text"], "kati",
+        "{cls_contact}"
+    );
+    assert_eq!(
+        cls_contact["results"][0]["normalized"]["appliedEquivalences"],
+        json!(["p-to-k"]),
+        "{cls_contact}"
+    );
+
+    // Slot 1's word list is checked against slot 1's own normalized form even when slot 0 lacks the equivalence.
+    let wl_gb = ask(
+        &session,
+        "wordLists",
+        json!({
+            "document": "format = \"pangloss-word-lists/v2\"\nlanguage = \"gb\"\naccepted = [\"maka\"]\nignored = []\n"
+        }),
+    );
+    assert_eq!(wl_gb["type"], "result", "{wl_gb}");
+    let wl_check = ask(
+        &session,
+        "check",
+        json!({"languages": ["ga", "gb"], "checks": [{"word": "mapa"}]}),
+    );
+    assert_eq!(wl_check["results"][0]["status"], "accepted", "{wl_check}");
+    assert_eq!(wl_check["results"][0]["language"], "gb", "{wl_check}");
+    assert_eq!(wl_check["results"][0]["source"], "wordlist", "{wl_check}");
+
+    // Single-grammar backward compatibility: omitting selectors works and omits grammarStamp.
+    let single = Session::open_multi(vec![grammar_input("aa", &["ga"], None)]).unwrap();
+    let get_single = ask(&single, "textPolicy", json!({"mode": "get"}));
+    assert_eq!(get_single["type"], "result", "{get_single}");
+    assert!(get_single.get("grammarStamp").is_none(), "{get_single}");
+    let set_single = ask(
+        &single,
+        "textPolicy",
+        json!({"document": "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nurls = true\n"}),
+    );
+    assert_eq!(set_single["type"], "result", "{set_single}");
+    assert!(set_single.get("grammarStamp").is_none(), "{set_single}");
+}
