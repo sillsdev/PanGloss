@@ -759,6 +759,7 @@ fn analyses_sidecar_preserves_cap_and_timeout_flags() {
     assert!(row.get("completion").is_none());
     assert_eq!(row["capped"], true);
     assert_eq!(row["timedOut"], true);
+    assert!(row.get("depthCapped").is_none());
 }
 
 #[test]
@@ -785,6 +786,14 @@ fn depth_capped_outcome_names_depth_limit_in_completion_and_failure_status() {
         crate::batch_query::status_of(&outcome),
         crate::batch_query::FailureStatus::DepthCap
     );
+
+    let grammar = pg_grammar::load(MINI_GRAMMAR_XML).expect("load mini grammar");
+    let mut encoded = Vec::new();
+    write_parse_analysis_row(&mut encoded, 0, "kat", 0, &outcome, &grammar, None)
+        .expect("serialize depth-capped row");
+    let row: serde_json::Value = serde_json::from_slice(&encoded).expect("valid row");
+    assert_eq!(row["capped"], true);
+    assert_eq!(row["depthCapped"], true);
 }
 
 #[test]

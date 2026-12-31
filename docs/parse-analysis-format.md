@@ -16,7 +16,7 @@ Every nonblank input case receives one row, in input order, including repeated s
 {"schema":"pangloss.parse-analysis","schemaVersion":1,"index":0,"word":"example","elapsedMs":12,"capped":false,"timedOut":false,"invalidShape":false,"analyses":[{"morphs":[{"form":"11111111-1111-1111-1111-111111111111","msa":"22222222-2222-2222-2222-222222222222","inflType":null,"guessedString":null}]}],"unavailable":[]}
 ```
 
-All fields are required (serve `parse` adds two optional morph members, described under "Supplied roots"; a batch row never has them). Consumers reject unknown members, duplicate JSON properties, unknown schemas, invalid GUIDs, missing cases, and mismatched indices or words.
+All fields in this example are required (serve `parse` adds two optional morph members, described under "Supplied roots"; a batch row never has them). Consumers reject unknown members, duplicate JSON properties, unknown schemas, invalid GUIDs, missing cases, and mismatched indices or words.
 
 The row schema is [pangloss-parse-analysis.schema.json](pangloss-parse-analysis.schema.json). It describes batch rows only, which never hold a supplied root, so it keeps `form` and `msa` required GUIDs; serve answers are described by [pangloss-service.schema.json](formats/pangloss-service.schema.json). Duplicate properties and cross-row case alignment require validation beyond JSON Schema.
 
@@ -25,6 +25,7 @@ The row schema is [pangloss-parse-analysis.schema.json](pangloss-parse-analysis.
 | `index`, `word` | Zero-based batch case and exact input text. An index identifies a request occurrence, not a FieldWorks wordform. |
 | `elapsedMs` | Nonnegative elapsed parsing time for the case, identical to its TSV timing. |
 | `capped` | The per-word work cap interrupted the search. |
+| `depthCapped` | Optional, only ever `true`, and then `capped` is `true` too: a bounded affixed non-head search of a compound reached its fixed depth. Raising `--work-cap` does not help. Absent otherwise. |
 | `timedOut` | The per-word time budget interrupted the search. |
 | `invalidShape` | Input could not be segmented. Both limit flags are false and both result arrays are empty. |
 | `unsegmentableAt` | Optional `{charIndex, offset}` in `word` as sent, present only when `invalidShape` is `true` and the failing position is known; absent otherwise. |
