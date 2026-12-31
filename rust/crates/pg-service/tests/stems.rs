@@ -2557,3 +2557,137 @@ fn group_by_stem_returns_empty_array_when_no_stems_proposed() {
     assert_eq!(reply["complete"], true, "{reply}");
     assert_eq!(reply["candidates"], json!([]), "{reply}");
 }
+
+#[test]
+fn preview_stops_when_cancelled_or_deadline_passed() {
+    let sess = session(GUESSING);
+    let class = sess.lexicon().unwrap().catalog().signatures()[0]
+        .id
+        .as_str()
+        .to_string();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let cancelled = ask_with(
+        &sess,
+        "stems",
+        json!({"word": "dad", "stem": "da", "class": class}),
+        &cancel,
+    );
+    assert_eq!(cancelled["complete"], false, "{cancelled}");
+    assert_eq!(cancelled["stopReason"], "cancelled", "{cancelled}");
+    assert_eq!(cancelled["status"], "none", "{cancelled}");
+
+    let mut request = Request::from_value(json!({
+        "id": "s",
+        "op": "stems",
+        "word": "dad",
+        "stem": "da",
+        "class": class,
+    }))
+    .expect("a valid request");
+    // Set after parsing, which requires 1..=10000 ms, so the deadline is already passed.
+    if let Op::Stems(stems) = &mut request.op {
+        stems.timeout_ms = Some(0);
+    }
+    let cancel = CancelToken::new();
+    let timed_out = serde_json::to_value(pg_service::handle(
+        &sess,
+        request,
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    ))
+    .unwrap();
+    assert_eq!(timed_out["complete"], false, "{timed_out}");
+    assert_eq!(timed_out["stopReason"], "deadline", "{timed_out}");
+    assert_eq!(timed_out["status"], "none", "{timed_out}");
+}
+
+#[test]
+fn preview_respects_session_overrides_and_added_roots() {
+    let override_id = pg_lexicon::EntryId::from_bytes([2; 16]);
+    let official_guid = override_id.to_dotnet_guid_string().unwrap();
+    let xml = GUESSING.replace(r#"id="eGa""#, &format!(r#"id="{official_guid}""#));
+    assert_ne!(xml, GUESSING);
+    let sess = session(&xml);
+    let lexicon = sess.lexicon().unwrap();
+    let noun = lexicon
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| s.pos.as_ref().is_some_and(|p| p.label == "N"))
+        .unwrap()
+        .clone();
+    let date = pg_lexicon::LexicalDate::parse("2026-07-22 12:00:00.000").unwrap();
+    let doc = pg_lexicon::LexiconDocument {
+        schema_version: pg_lexicon::LEXICON_SCHEMA_VERSION,
+        grammar_name: "StemsGuess".into(),
+        source_grammar_fingerprint: lexicon.source_fingerprint().into(),
+        gloss_language: None,
+        signatures: vec![noun.clone()],
+        entries: vec![
+            pg_lexicon::SuppliedEntry {
+                id: pg_lexicon::EntryId::from_bytes([1; 16]),
+                stem: "aa".into(),
+                gloss: String::new(),
+                signatures: vec![noun.id.clone()],
+                date_created: date.clone(),
+                date_modified: date.clone(),
+                authority: pg_lexicon::EntryAuthority::Supplied,
+                state: pg_lexicon::ValidationState::Active,
+            },
+            pg_lexicon::SuppliedEntry {
+                id: override_id,
+                stem: "ga".into(),
+                gloss: String::new(),
+                signatures: vec![noun.id.clone()],
+                date_created: date.clone(),
+                date_modified: date,
+                authority: pg_lexicon::EntryAuthority::SuppliedOverride {
+                    official_entry_id: official_guid.clone(),
+                    note: None,
+                },
+                state: pg_lexicon::ValidationState::Active,
+            },
+        ],
+    };
+    lexicon.import_document(doc).unwrap();
+    let candidate = pg_lexicon::PreviewCandidate {
+        stem: "da",
+        signatures: std::slice::from_ref(&noun.id),
+    };
+    let preview = lexicon.preview_morpher(&[candidate]).unwrap();
+    let added = preview.parse_word("aa");
+    assert!(
+        !added.structured.is_empty(),
+        "added root must remain visible"
+    );
+    let overridden = preview.parse_word("ga");
+    assert!(
+        overridden
+            .structured
+            .iter()
+            .all(|a| a.provenance != pg_parse::AnalysisProvenance::Grammar),
+        "override must keep official entry suppressed: {:?}",
+        overridden.structured
+    );
+    assert!(
+        overridden.structured.iter().any(|a| matches!(
+            &a.provenance,
+            pg_parse::AnalysisProvenance::SuppliedOverride {
+                overridden_grammar_entry_id,
+                ..
+            } if overridden_grammar_entry_id == &official_guid
+        )),
+        "override root must remain visible: {:?}",
+        overridden.structured
+    );
+    let reply = ask(
+        &sess,
+        "stems",
+        json!({"word": "dad", "stem": "da", "class": noun.id.as_str()}),
+    );
+    assert_eq!(reply["status"], "choices", "{reply}");
+    assert_eq!(choices(&reply)[0]["stem"], "da", "{reply}");
+}

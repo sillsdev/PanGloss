@@ -398,9 +398,25 @@ impl SuppliedLexiconRuntime {
         &self,
         candidates: &[PreviewCandidate<'_>],
     ) -> Result<Morpher, StructuredError> {
+        Ok(self
+            .preview_morpher_bounded(candidates, |_| None::<std::convert::Infallible>)?
+            .expect("infallible stop callback never fires"))
+    }
+
+    /// Bounded variant of `Self::preview_morpher` that layers only `candidates` over the snapshot's overlay.
+    pub fn preview_morpher_bounded<S>(
+        &self,
+        candidates: &[PreviewCandidate<'_>],
+        mut check_stop: impl FnMut(usize) -> Option<S>,
+    ) -> Result<Result<Morpher, S>, StructuredError> {
         let snapshot = self.snapshot();
-        let mut roots: Vec<SuppliedRoot> = snapshot.roots.values().cloned().collect();
+        let mut extra = Vec::new();
+        let mut steps: usize = 0;
         for (index, candidate) in candidates.iter().enumerate() {
+            steps = steps.saturating_add(1);
+            if let Some(stopped) = check_stop(steps) {
+                return Ok(Err(stopped));
+            }
             check_stem(candidate.stem)?;
             crate::validate_shape(&self.grammar, candidate.stem)
                 .map_err(|message| error("invalid_shape", message))?;
@@ -411,11 +427,15 @@ impl SuppliedLexiconRuntime {
                 ));
             }
             for signature in candidate.signatures {
+                steps = steps.saturating_add(1);
+                if let Some(stopped) = check_stop(steps) {
+                    return Ok(Err(stopped));
+                }
                 let resolved = self
                     .catalog
                     .resolved(signature)
                     .ok_or_else(|| error("unknown_signature", "unknown signature ID"))?;
-                roots.push(SuppliedRoot {
+                extra.push(SuppliedRoot {
                     entry_id: PREVIEW_ENTRY_ID.to_string(),
                     realization_id: format!("{PREVIEW_ENTRY_ID}:{index}:{}", signature.as_str()),
                     lexical_spelling: candidate.stem.to_string(),
@@ -427,15 +447,30 @@ impl SuppliedLexiconRuntime {
                 });
             }
         }
-        let overlay = SuppliedRootOverlay::build(&self.grammar, roots)
-            .map_err(|message| error("invalid_overlay", message))?;
+        let overlay = match SuppliedRootOverlay::with_extra_roots_bounded(
+            Arc::clone(snapshot.overlay()),
+            &self.grammar,
+            extra,
+            |_| {
+                steps = steps.saturating_add(1);
+                check_stop(steps)
+            },
+        )
+        .map_err(|message| error("invalid_overlay", message))?
+        {
+            Ok(overlay) => overlay,
+            Err(stopped) => return Ok(Err(stopped)),
+        };
+        if let Some(stopped) = check_stop(steps) {
+            return Ok(Err(stopped));
+        }
         let base = match &self.shared_base {
             Some(base) => Arc::clone(base),
             None => self.morpher(&snapshot),
         };
-        Ok(self
+        Ok(Ok(self
             .engine_config
-            .build_with_overlay_sharing(&base, Arc::new(overlay)))
+            .build_with_overlay_sharing(&base, Arc::new(overlay))))
     }
 
     /// A parser that sees the lexicon as it is now plus one wildcard root per class of the catalog, for "what stems could

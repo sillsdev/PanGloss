@@ -1,6 +1,5 @@
 //! The values a LexiconDocument is made of, and the sources of new ids and dates.
 use crate::SignatureId;
-use chrono::NaiveDateTime;
 #[cfg(not(target_arch = "wasm32"))]
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -130,13 +129,60 @@ fn decode_id(s: &str) -> Result<[u8; 16], StructuredError> {
     }
 }
 
+fn parse_ascii_digits(bytes: &[u8]) -> Option<u32> {
+    let mut value = 0u32;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        value = value * 10 + u32::from(b - b'0');
+    }
+    Some(value)
+}
+
+fn is_valid_lexical_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 23 {
+        return false;
+    }
+    if b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b' '
+        || b[13] != b':'
+        || b[16] != b':'
+        || b[19] != b'.'
+    {
+        return false;
+    }
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second), Some(_millis)) = (
+        parse_ascii_digits(&b[0..4]),
+        parse_ascii_digits(&b[5..7]),
+        parse_ascii_digits(&b[8..10]),
+        parse_ascii_digits(&b[11..13]),
+        parse_ascii_digits(&b[14..16]),
+        parse_ascii_digits(&b[17..19]),
+        parse_ascii_digits(&b[20..23]),
+    ) else {
+        return false;
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=max_day).contains(&day) && hour < 24 && minute < 60 && second < 60
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct LexicalDate(String);
 impl LexicalDate {
     pub fn parse(s: &str) -> Result<Self, StructuredError> {
-        if NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.3f").is_err() || s.len() != 23 {
+        if !is_valid_lexical_date(s) {
             return Err(err("invalid_date", "expected UTC yyyy-MM-dd HH:mm:ss.fff"));
         }
         Ok(Self(s.into()))

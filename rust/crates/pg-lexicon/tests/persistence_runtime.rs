@@ -1100,3 +1100,48 @@ fn inactive_and_superseded_entries_do_not_rebind_or_drop_signature_mappings() {
     assert_eq!(reimport.inactive_entries, report.inactive_entries);
     assert_eq!(reimport.superseded_entries, report.superseded_entries);
 }
+
+#[test]
+fn preview_morpher_bounded_respects_stop_and_matches_flat_lexicon() {
+    let rt = runtime(XML);
+    let sig = rt.catalog().signatures()[0].id.clone();
+    rt.import_document(document(&rt, "b")).unwrap();
+    let candidate = PreviewCandidate {
+        stem: "ab",
+        signatures: std::slice::from_ref(&sig),
+    };
+    let stopped = rt
+        .preview_morpher_bounded(&[candidate], |steps| (steps > 0).then_some("stop"))
+        .unwrap();
+    assert!(matches!(stopped, Err("stop")));
+
+    // Stop callback receives strictly monotonic cumulative steps across candidate, signature, and insert loops.
+    let mut seen = Vec::new();
+    let one = rt
+        .preview_morpher_bounded(&[candidate], |steps| {
+            seen.push(steps);
+            None::<&str>
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen, vec![1, 2, 3, 3]);
+    let flat = rt.preview_morpher(&[candidate]).unwrap();
+    for word in ["a", "b", "ab"] {
+        assert_eq!(
+            one.parse_word(word).analyses,
+            flat.parse_word(word).analyses
+        );
+        assert_eq!(
+            one.parse_word(word).structured,
+            flat.parse_word(word).structured
+        );
+    }
+    assert!(
+        !one.parse_word("b").structured.is_empty(),
+        "preview must retain existing supplied roots"
+    );
+    assert!(
+        !one.parse_word("ab").structured.is_empty(),
+        "preview must include candidate stem"
+    );
+}

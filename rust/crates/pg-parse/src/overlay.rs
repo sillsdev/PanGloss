@@ -7,6 +7,7 @@ use pg_rules::shape_feat::segment_with_features;
 use pg_rules::word::{SuppliedAuthorityData, SuppliedRootData};
 use pg_shape::{NodeKind, Shape, NO_CHAR_DEF};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
@@ -55,11 +56,13 @@ struct OverlayTrie {
 /// Immutable supplied-root index, built independently of `pg-lexicon`.
 #[derive(Clone, Debug)]
 pub struct SuppliedRootOverlay {
+    parent: Option<Arc<SuppliedRootOverlay>>,
     tries: Vec<OverlayTrie>,
     has_roots: Vec<bool>,
     /// Per stratum, every exception feature any of its supplied roots has.
     mprs: Vec<MprSet>,
     suppressed_official: BTreeSet<String>,
+    segments: Option<pg_shape::CdBits>,
     wildcards: Wildcards,
 }
 
@@ -100,6 +103,7 @@ impl std::fmt::Debug for StemFilter {
 impl SuppliedRootOverlay {
     pub fn empty(grammar: &Grammar) -> Self {
         Self {
+            parent: None,
             tries: grammar
                 .strata
                 .iter()
@@ -112,20 +116,17 @@ impl SuppliedRootOverlay {
             has_roots: vec![false; grammar.strata.len()],
             mprs: vec![MprSet::EMPTY; grammar.strata.len()],
             suppressed_official: BTreeSet::new(),
+            segments: Some(pg_shape::CdBits::empty()),
             wildcards: Wildcards::default(),
         }
     }
 
     /// The segments the supplied roots hold; `None` when one is not a plain segment or a wildcard stands for any stem.
     pub(crate) fn segments(&self) -> Option<pg_shape::CdBits> {
-        let edges = || {
-            self.tries
-                .iter()
-                .flat_map(|t| &t.nodes)
-                .flat_map(|n| &n.edges)
-        };
-        (self.wildcards.roots.is_empty() && edges().all(|e| e.char_def != NO_CHAR_DEF))
-            .then(|| pg_shape::CdBits::from_ids(edges().map(|e| e.char_def)))
+        if self.has_wildcards() {
+            return None;
+        }
+        self.segments.clone()
     }
 
     /// Adds wildcard roots: each `roots` entry gives a class (syntactic features, MPRs, stratum, realization id) and its
@@ -170,16 +171,36 @@ impl SuppliedRootOverlay {
 
     /// Whether the overlay carries wildcard roots.
     pub fn has_wildcards(&self) -> bool {
-        !self.wildcards.roots.is_empty()
+        !self.wildcards.roots.is_empty() || self.parent.as_deref().is_some_and(Self::has_wildcards)
     }
 
     pub(crate) fn wildcards(&self) -> &Wildcards {
         &self.wildcards
     }
 
-    pub fn build(grammar: &Grammar, roots: Vec<SuppliedRoot>) -> Result<Self, String> {
-        let mut overlay = Self::empty(grammar);
-        for root in roots {
+    fn record_shape_segments(&mut self, shape: &Shape) {
+        if let Some(segments) = self.segments.as_mut() {
+            for i in (0..shape.len()).filter(|&i| shape.kind(i) == NodeKind::Segment) {
+                let cd = shape.char_def(i);
+                if cd == NO_CHAR_DEF {
+                    self.segments = None;
+                    break;
+                }
+                segments.insert(cd);
+            }
+        }
+    }
+
+    fn insert_roots<S>(
+        &mut self,
+        grammar: &Grammar,
+        roots: Vec<SuppliedRoot>,
+        mut check_stop: impl FnMut(usize) -> Option<S>,
+    ) -> Result<Result<(), S>, String> {
+        for (index, root) in roots.into_iter().enumerate() {
+            if let Some(stopped) = check_stop(index + 1) {
+                return Ok(Err(stopped));
+            }
             let stratum = root.stratum.0 as usize;
             let Some(sd) = grammar.strata.get(stratum) else {
                 return Err(format!("invalid supplied root stratum {stratum}"));
@@ -187,16 +208,42 @@ impl SuppliedRootOverlay {
             let table = &grammar.char_tables[sd.table.0 as usize];
             let shape = segment_with_features(grammar, table, &root.lexical_spelling)
                 .map_err(|e| e.to_string())?;
+            self.record_shape_segments(&shape);
             if let RootAuthority::SuppliedOverride { official_entry_id } = &root.authority {
-                overlay
-                    .suppressed_official
-                    .insert(official_entry_id.clone());
+                self.suppressed_official.insert(official_entry_id.clone());
             }
-            overlay.mprs[stratum] = overlay.mprs[stratum].union(&root.mpr);
-            overlay.tries[stratum].insert(grammar, &shape, root.to_data());
-            overlay.has_roots[stratum] = true;
+            self.mprs[stratum] = self.mprs[stratum].union(&root.mpr);
+            self.tries[stratum].insert(grammar, &shape, root.to_data());
+            self.has_roots[stratum] = true;
         }
+        Ok(Ok(()))
+    }
+
+    pub fn build(grammar: &Grammar, roots: Vec<SuppliedRoot>) -> Result<Self, String> {
+        let mut overlay = Self::empty(grammar);
+        overlay
+            .insert_roots(grammar, roots, |_| None::<std::convert::Infallible>)?
+            .expect("infallible stop callback never fires");
         Ok(overlay)
+    }
+
+    /// Builds an overlay containing `roots` layered over `base` without copying `base`'s tries.
+    pub fn with_extra_roots_bounded<S>(
+        base: Arc<Self>,
+        grammar: &Grammar,
+        roots: Vec<SuppliedRoot>,
+        check_stop: impl FnMut(usize) -> Option<S>,
+    ) -> Result<Result<Self, S>, String> {
+        if base.has_wildcards() {
+            return Err("cannot extend a wildcard supplied-root overlay".to_string());
+        }
+        let mut overlay = Self::empty(grammar);
+        overlay.segments = base.segments();
+        overlay.parent = Some(base);
+        match overlay.insert_roots(grammar, roots, check_stop)? {
+            Ok(()) => Ok(Ok(overlay)),
+            Err(stopped) => Ok(Err(stopped)),
+        }
     }
 
     /// Whether the overlay supplies no root, hides no official one and carries no wildcard.
@@ -204,10 +251,15 @@ impl SuppliedRootOverlay {
         self.suppressed_official.is_empty()
             && self.wildcards.roots.is_empty()
             && self.has_roots.iter().all(|&has| !has)
+            && self.parent.as_deref().is_none_or(Self::is_empty)
     }
 
     pub fn suppresses(&self, authored_id: &str) -> bool {
         self.suppressed_official.contains(authored_id)
+            || self
+                .parent
+                .as_deref()
+                .is_some_and(|parent| parent.suppresses(authored_id))
     }
 
     pub fn has_roots_in(&self, stratum: StratumId) -> bool {
@@ -215,6 +267,10 @@ impl SuppliedRootOverlay {
             .get(stratum.0 as usize)
             .copied()
             .unwrap_or(false)
+            || self
+                .parent
+                .as_deref()
+                .is_some_and(|parent| parent.has_roots_in(stratum))
     }
 
     /// Walks `prefix` forward from `stratum`'s supplied-root trie root and collects up to `limit`
@@ -225,13 +281,47 @@ impl SuppliedRootOverlay {
         grammar: &Grammar,
         stratum: StratumId,
         prefix: &Shape,
-        accept: impl FnMut(&SuppliedRootData) -> bool,
+        mut accept: impl FnMut(&SuppliedRootData) -> bool,
         limit: usize,
     ) -> (Vec<SuppliedRootData>, bool) {
-        if limit == 0 || !self.has_roots_in(stratum) {
+        self.subtree_at_prefix_dyn(grammar, stratum, prefix, &mut accept, limit)
+    }
+
+    fn subtree_at_prefix_dyn(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        prefix: &Shape,
+        accept: &mut dyn FnMut(&SuppliedRootData) -> bool,
+        limit: usize,
+    ) -> (Vec<SuppliedRootData>, bool) {
+        if limit == 0 {
             return (Vec::new(), true);
         }
-        self.tries[stratum.0 as usize].subtree_at_prefix(grammar, prefix, accept, limit)
+        let (mut out, ok) = match &self.parent {
+            Some(parent) => parent.subtree_at_prefix_dyn(grammar, stratum, prefix, accept, limit),
+            None => (Vec::new(), true),
+        };
+        if !ok {
+            return (out, false);
+        }
+        let at = stratum.0 as usize;
+        if !self.has_roots.get(at).copied().unwrap_or(false) {
+            return (out, true);
+        }
+        if out.len() < limit {
+            let (extra, extra_ok) = self.tries[at].subtree_at_prefix(
+                grammar,
+                prefix,
+                |root| accept(root),
+                limit - out.len(),
+            );
+            out.extend(extra);
+            return (out, extra_ok);
+        }
+        let (extra, probe_ok) =
+            self.tries[at].subtree_at_prefix(grammar, prefix, |root| accept(root), 1);
+        (out, probe_ok && extra.is_empty())
     }
 
     /// Walks `prefix` forward allowing up to 1 Damerau-Levenshtein edit; exact matches come first.
@@ -240,13 +330,62 @@ impl SuppliedRootOverlay {
         grammar: &Grammar,
         stratum: StratumId,
         prefix: &Shape,
-        accept: impl FnMut(&SuppliedRootData) -> bool,
+        mut accept: impl FnMut(&SuppliedRootData) -> bool,
         limit: usize,
     ) -> (Vec<(SuppliedRootData, u8, TrieEdit)>, bool) {
-        if limit == 0 || !self.has_roots_in(stratum) {
+        self.subtree_at_prefix_fuzzy_dyn(grammar, stratum, prefix, &mut accept, limit)
+    }
+
+    fn subtree_at_prefix_fuzzy_dyn(
+        &self,
+        grammar: &Grammar,
+        stratum: StratumId,
+        prefix: &Shape,
+        accept: &mut dyn FnMut(&SuppliedRootData) -> bool,
+        limit: usize,
+    ) -> (Vec<(SuppliedRootData, u8, TrieEdit)>, bool) {
+        if limit == 0 {
             return (Vec::new(), true);
         }
-        self.tries[stratum.0 as usize].subtree_at_prefix_fuzzy(grammar, prefix, accept, limit)
+        let at = stratum.0 as usize;
+        let Some(parent) = &self.parent else {
+            if !self.has_roots.get(at).copied().unwrap_or(false) {
+                return (Vec::new(), true);
+            }
+            return self.tries[at].subtree_at_prefix_fuzzy(
+                grammar,
+                prefix,
+                |root| accept(root),
+                limit,
+            );
+        };
+        let (parent_hits, p_ok) =
+            parent.subtree_at_prefix_fuzzy_dyn(grammar, stratum, prefix, accept, limit);
+        if !self.has_roots.get(at).copied().unwrap_or(false) {
+            return (parent_hits, p_ok);
+        }
+        let (self_hits, s_ok) =
+            self.tries[at].subtree_at_prefix_fuzzy(grammar, prefix, |root| accept(root), limit);
+        let mut merged: Vec<(SuppliedRootData, u8, TrieEdit)> = Vec::new();
+        let mut positions: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for hit in parent_hits.into_iter().chain(self_hits) {
+            match positions.get(&hit.0.entry_id).copied() {
+                Some(pos) => {
+                    if hit.1 < merged[pos].1 {
+                        merged[pos] = hit;
+                    }
+                }
+                None => {
+                    positions.insert(hit.0.entry_id.clone(), merged.len());
+                    merged.push(hit);
+                }
+            }
+        }
+        merged.sort_by_key(|hit| hit.1);
+        let complete = p_ok && s_ok && merged.len() <= limit;
+        merged.truncate(limit);
+        (merged, complete)
     }
 
     pub(crate) fn search(
@@ -255,7 +394,15 @@ impl SuppliedRootOverlay {
         stratum: StratumId,
         query: &Shape,
     ) -> Vec<SuppliedRootData> {
-        self.tries[stratum.0 as usize].search(grammar, query)
+        let mut out = match &self.parent {
+            Some(parent) => parent.search(grammar, stratum, query),
+            None => Vec::new(),
+        };
+        let at = stratum.0 as usize;
+        if self.has_roots.get(at).copied().unwrap_or(false) {
+            out.extend(self.tries[at].search(grammar, query));
+        }
+        out
     }
 
     /// Whether some supplied root of `stratum` has one of `features`.
@@ -263,6 +410,10 @@ impl SuppliedRootOverlay {
         self.mprs
             .get(stratum.0 as usize)
             .is_some_and(|mpr| mpr.overlaps(features))
+            || self
+                .parent
+                .as_deref()
+                .is_some_and(|parent| parent.may_carry(stratum, features))
     }
 
     /// Whether a supplied root that `edge` admits is found by the lookup of some left edge of `query` in `stratum`, or `None`
@@ -274,6 +425,11 @@ impl SuppliedRootOverlay {
         query: &Shape,
         edge: &EdgeRoots,
     ) -> Option<bool> {
+        if let Some(parent) = &self.parent {
+            if parent.has_root_at_edge(grammar, stratum, query, edge)? {
+                return Some(true);
+            }
+        }
         let at = stratum.0 as usize;
         if !self.mprs.get(at).is_some_and(|mpr| edge.may_admit_of(mpr)) {
             return Some(false);
@@ -285,6 +441,10 @@ impl SuppliedRootOverlay {
 
     pub fn node_count(&self, stratum: StratumId) -> usize {
         self.tries[stratum.0 as usize].nodes.len()
+            + self
+                .parent
+                .as_deref()
+                .map_or(0, |parent| parent.node_count(stratum))
     }
 }
 
@@ -910,5 +1070,258 @@ mod head_edge_tests {
         assert_eq!(asked(MprSet::EMPTY), (Some(false), 0));
         let (found, used) = asked(head.clone());
         assert!(found == Some(true) && used > 0, "{found:?} {used}");
+    }
+
+    #[test]
+    fn extra_roots_overlay_matches_flat_build_for_search_suppress_segments_and_edge_gate() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>OverlayLayered</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cC"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered"><Name>S</Name></Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        let grammar = pg_grammar::load(xml).unwrap();
+        let mut head = MprSet::EMPTY;
+        head.insert(MprId(1));
+        let make = |id: &str, sp: &str, mpr: MprSet, authority: RootAuthority| SuppliedRoot {
+            entry_id: id.to_string(),
+            realization_id: format!("{id}:r"),
+            lexical_spelling: sp.to_string(),
+            gloss: "g".to_string(),
+            syn_fs: FeatureStruct::EMPTY,
+            mpr,
+            stratum: StratumId(0),
+            authority,
+        };
+        let base_roots = vec![
+            make(
+                "pgl_base_1",
+                "ba",
+                head.clone(),
+                RootAuthority::SuppliedOverride {
+                    official_entry_id: "off_1".into(),
+                },
+            ),
+            make("pgl_base_2", "ka", MprSet::EMPTY, RootAuthority::Supplied),
+            make("pgl_dup", "kola", MprSet::EMPTY, RootAuthority::Supplied),
+        ];
+        let extra_roots = vec![
+            make("pgl_extra_1", "ca", MprSet::EMPTY, RootAuthority::Supplied),
+            make("pgl_dup", "kala", MprSet::EMPTY, RootAuthority::Supplied),
+        ];
+        let mut all_roots = base_roots.clone();
+        all_roots.extend(extra_roots.clone());
+
+        let flat = SuppliedRootOverlay::build(&grammar, all_roots).unwrap();
+        let base = Arc::new(SuppliedRootOverlay::build(&grammar, base_roots).unwrap());
+        let layered = SuppliedRootOverlay::with_extra_roots_bounded(
+            Arc::clone(&base),
+            &grammar,
+            extra_roots,
+            |_| None::<()>,
+        )
+        .unwrap()
+        .unwrap();
+
+        let table = &grammar.char_tables[0];
+        assert!(layered.suppresses("off_1"));
+        assert!(!layered.suppresses("off_2"));
+        assert_eq!(layered.segments(), flat.segments());
+        assert_eq!(layered.is_empty(), flat.is_empty());
+        assert_eq!(
+            layered.has_roots_in(StratumId(0)),
+            flat.has_roots_in(StratumId(0))
+        );
+        assert_eq!(
+            layered.may_carry(StratumId(0), &head),
+            flat.may_carry(StratumId(0), &head)
+        );
+
+        for spelling in ["ba", "ka", "ca", "kala", "kola", "ab"] {
+            let shape = segment_with_features(&grammar, table, spelling).unwrap();
+            let mut l_ids: Vec<_> = layered
+                .search(&grammar, StratumId(0), &shape)
+                .into_iter()
+                .map(|r| r.entry_id)
+                .collect();
+            let mut f_ids: Vec<_> = flat
+                .search(&grammar, StratumId(0), &shape)
+                .into_iter()
+                .map(|r| r.entry_id)
+                .collect();
+            l_ids.sort();
+            f_ids.sort();
+            assert_eq!(l_ids, f_ids, "search mismatch for {spelling}");
+        }
+
+        // Parent root must pass edge gate even when child has empty MPRs.
+        let edge = EdgeRoots::of_head(head.clone());
+        let ba = segment_with_features(&grammar, table, "ba").unwrap();
+        let budget = pg_fst::work::WorkBudget::new(1000);
+        let _scope = budget.enter();
+        assert_eq!(
+            layered.has_root_at_edge(&grammar, StratumId(0), &ba, &edge),
+            Some(true)
+        );
+        assert_eq!(
+            flat.has_root_at_edge(&grammar, StratumId(0), &ba, &edge),
+            Some(true)
+        );
+        drop(_scope);
+
+        // Exact-limit completeness probe sees matching roots in child overlay.
+        let empty_prefix = segment_with_features(&grammar, table, "").unwrap();
+        let (exact, complete) =
+            layered.subtree_at_prefix(&grammar, StratumId(0), &empty_prefix, |_| true, 3);
+        assert_eq!(exact.len(), 3);
+        assert!(!complete);
+
+        let (exact_all, complete_all) =
+            layered.subtree_at_prefix(&grammar, StratumId(0), &empty_prefix, |_| true, 5);
+        assert_eq!(exact_all.len(), 5);
+        assert!(complete_all);
+
+        // Fuzzy merge deduplicates by entry_id keeping lowest edit distance and sorts stably.
+        let kala = segment_with_features(&grammar, table, "kala").unwrap();
+        let (fuzzy, fuzzy_complete) =
+            layered.subtree_at_prefix_fuzzy(&grammar, StratumId(0), &kala, |_| true, 5);
+        assert!(fuzzy_complete);
+        let dup_hits: Vec<_> = fuzzy
+            .iter()
+            .filter(|(r, _, _)| r.entry_id == "pgl_dup")
+            .collect();
+        assert_eq!(dup_hits.len(), 1, "{fuzzy:?}");
+        assert_eq!(dup_hits[0].1, 0, "{fuzzy:?}");
+
+        // A NO_CHAR_DEF segment clears cached segments and stays None under child overlays.
+        let mut any_shape = pg_shape::ShapeBuilder::new();
+        any_shape.push_segment(NO_CHAR_DEF);
+        let any_shape = any_shape.finish();
+        let mut any_base = SuppliedRootOverlay::build(&grammar, vec![]).unwrap();
+        any_base.record_shape_segments(&any_shape);
+        assert!(any_base.segments().is_none());
+        let under_any = SuppliedRootOverlay::with_extra_roots_bounded(
+            Arc::new(any_base),
+            &grammar,
+            vec![make(
+                "pgl_plain",
+                "ab",
+                MprSet::EMPTY,
+                RootAuthority::Supplied,
+            )],
+            |_| None::<()>,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(under_any.segments().is_none());
+        let mut child_any = SuppliedRootOverlay::with_extra_roots_bounded(
+            Arc::clone(&base),
+            &grammar,
+            vec![],
+            |_| None::<()>,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(child_any.segments().is_some());
+        child_any.record_shape_segments(&any_shape);
+        assert!(child_any.segments().is_none());
+    }
+
+    #[test]
+    fn extra_roots_rejects_wildcard_base() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>OverlayWild</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered"><Name>S</Name></Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        let grammar = pg_grammar::load(xml).unwrap();
+        let wc = SuppliedRoot {
+            entry_id: "wc".into(),
+            realization_id: "wc:r".into(),
+            lexical_spelling: String::new(),
+            gloss: String::new(),
+            syn_fs: FeatureStruct::EMPTY,
+            mpr: MprSet::EMPTY,
+            stratum: StratumId(0),
+            authority: RootAuthority::Supplied,
+        };
+        let base = Arc::new(
+            SuppliedRootOverlay::empty(&grammar)
+                .with_wildcards(&grammar, vec![wc], 4)
+                .unwrap(),
+        );
+        let err =
+            SuppliedRootOverlay::with_extra_roots_bounded(base, &grammar, vec![], |_| None::<()>)
+                .unwrap_err();
+        assert!(err.contains("wildcard"), "{err}");
+    }
+
+    #[test]
+    fn extra_roots_stops_when_callback_fires() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>OverlayStop</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered"><Name>S</Name></Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        let grammar = pg_grammar::load(xml).unwrap();
+        let make = |id: &str| SuppliedRoot {
+            entry_id: id.into(),
+            realization_id: format!("{id}:r"),
+            lexical_spelling: "a".into(),
+            gloss: String::new(),
+            syn_fs: FeatureStruct::EMPTY,
+            mpr: MprSet::EMPTY,
+            stratum: StratumId(0),
+            authority: RootAuthority::Supplied,
+        };
+        let base = Arc::new(SuppliedRootOverlay::empty(&grammar));
+        let stopped = SuppliedRootOverlay::with_extra_roots_bounded(
+            base,
+            &grammar,
+            vec![make("e1"), make("e2")],
+            |steps| (steps > 1).then_some("limit"),
+        )
+        .unwrap();
+        assert!(matches!(stopped, Err("limit")));
     }
 }

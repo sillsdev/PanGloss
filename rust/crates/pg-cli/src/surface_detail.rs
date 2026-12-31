@@ -130,7 +130,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("parse" | "batch" | "pack" | "serve" | "translate-diff", "--include-wfi-glosses") => {
             at(NONE, Level::Experimental)
         }
-        ("batch", "--max-words") => at(with_default(TEXT, "all"), Level::Experimental),
+        ("batch", "--max-words") => at(with_default(TEXT, "1000"), Level::Experimental),
         ("batch", "--screen-first") => at(choice(&["skip", "check"]), Level::Experimental),
         ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),
         ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),

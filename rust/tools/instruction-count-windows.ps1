@@ -200,7 +200,7 @@ try {
                 foreach ($kind in 'none', 'full') {
                     $stem = Join-Path $work "r$round-$side-$kind"
                     $list = if ($kind -eq 'full') { $Words } else { $empty }
-                    $id = Start-Pinned $sides[$side] (@('batch', $Grammar, $list, '--out', "$stem.tsv", '--threads', '1', '--no-flush') + $caps) $stem
+                    $id = Start-Pinned $sides[$side] (@('batch', $Grammar, $list, '--out', "$stem.tsv", '--max-words', 'all', '--threads', '1', '--no-flush') + $caps) $stem
                     $runs.Add([PSCustomObject]@{ Round = $round; Side = $side; Kind = $kind; Stem = $stem; Id = $id })
                 }
             }

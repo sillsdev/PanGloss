@@ -30,6 +30,10 @@ ed25519-dalek.workspace = true
 # Cargo.toml comment and `pg-wasm/tests/wasm_excludes_compiler.rs`).
 pg-health.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Keep precomputed basepoint tables on native targets; omit them on wasm32 for binary size.
+ed25519-dalek = { workspace = true, features = ["fast"] }
+
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
 workspace = true

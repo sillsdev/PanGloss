@@ -369,7 +369,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--max-words",
         takes_value: true,
-        summary: "N|all (default all): parse at most N words, in file order; a word --screen-first skip rejects does not count. Every later word gets status NOTPARSED, and stderr ends with a MAXWORDS line. N is refused with --screen-first check, --trace-*, --stats, --cache, --stats-manifest, --retire, --result-cache, --cost-column and --work-columns",
+        summary: "N|all (default 1000, or all with --screen-first check, --trace-*, --stats, --cache, --stats-manifest, --retire, --result-cache, --cost-column or --work-columns): parse at most N words, in file order; a word --screen-first skip rejects does not count. Every later word gets status NOTPARSED, and stderr ends with a MAXWORDS line. N is refused with --screen-first check, --trace-*, --stats, --cache, --stats-manifest, --retire, --result-cache, --cost-column and --work-columns",
     },
     FlagSpec {
         name: "--screen-first",

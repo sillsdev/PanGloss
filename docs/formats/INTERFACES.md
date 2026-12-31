@@ -56,7 +56,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | batch stats | `--stats`, `--cache`, `--stats-manifest`, `--stats-profile`, `--stats-compact`, `--cache-pack` | 0.14.0+ | M (first three) | stable |
 | batch retire | `--retire`, `--retire-out` (`pangloss.retire` 2), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |
-| batch word limit | `--max-words N\|all` (status `NOTPARSED` in the TSV, `notParsed` in `--analyses`, [batch-tsv.md](batch-tsv.md#word-limit)) | 0.50.0 | none yet; Motif and the rig planned | experimental |
+| batch word limit | `--max-words N\|all` (default `1000`, or `all` with full-list flags; status `NOTPARSED` in the TSV, `notParsed` in `--analyses`, [batch-tsv.md](batch-tsv.md#word-limit)) | 0.50.0 | none yet; Motif and the rig planned | experimental |
 | batch screen first (native builds) | `--screen-first skip\|check` (status `SCREENED` in the TSV, [batch-tsv.md](batch-tsv.md#screen-first)), `--cache-dir` (#1553) | 0.50.0 | none yet | experimental |
 | batch parser setting | `--always-enforce-final-templates`, `--morpher-settings` (unreleased, #1961) | | none; `--morpher-settings`: conformance adapter | stable; `--morpher-settings` experimental |
 | parser setting (`batch`, `parse`, `serve`) | `--refuse-listed-stem-guesses` (off by default; refuses guesses matching a listed stem case-sensitively in NFD; exit 2 when guessing is off) | unreleased | Motif / rig (#2043) | experimental |

@@ -358,7 +358,9 @@ function Invoke-PanGloss($g, [string]$grammarFile, [string]$wordsFile, [string]$
     Wait-Unloaded "$($g.Name) PanGloss $tag" | Out-Null
     $script:first = $false
     $perWord = $limitMs + 60000
-    $m = Invoke-Measured -Exe $pgExe -Arguments (@('batch', $grammarFile, $wordsFile, '--out', $tsv, '--threads', "$threads", '--word-timeout-ms', "$perWord") + $extraArgs) `
+    $hasMaxWords = @($extraArgs | Where-Object { $_ -eq '--max-words' -or $_ -like '--max-words=*' }).Count -gt 0
+    $maxWordsArgs = if ($hasMaxWords) { @() } else { @('--max-words', 'all') }
+    $m = Invoke-Measured -Exe $pgExe -Arguments (@('batch', $grammarFile, $wordsFile, '--out', $tsv) + $maxWordsArgs + @('--threads', "$threads", '--word-timeout-ms', "$perWord") + $extraArgs) `
         -StdoutFile (Join-Path $dir "pangloss-$tag.stdout") -StderrFile (Join-Path $dir "pangloss-$tag.stderr") -KillAfterMs $limitMs `
         -Cpus $threads -MemoryCapGB $MemoryCapGB -CapMethod $script:CapMethod -OuterCgroupEvents $script:OuterCgroupEvents -ContestedCores $ContestedCores
     Set-Measured $row $m

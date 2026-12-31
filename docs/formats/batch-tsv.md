@@ -112,7 +112,8 @@ The screen build costs CPU once per run, so a short list is faster without the f
 ## Word limit
 
 `--max-words N|all` sets how many words a run may parse, so a normal run does not parse a whole corpus
-by accident. `N` is 1 or more. Leaving the flag out means `all`, and `all` changes nothing. A host
+by accident. `N` is 1 or more. Leaving the flag out means `1000`, except when combined with a flag that
+refuses a limit `N` (listed below), where it means `all`; explicit `all` changes nothing. A host
 checks `--describe` for the flag under `batch`.
 
 - The first `N` words of `words.txt` are parsed, in file order; the caller chooses the order. Every word

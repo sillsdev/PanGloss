@@ -46,10 +46,26 @@ const REFUSED: &[(&str, &str)] = &[
     ),
 ];
 
+/// Default parse limit when `--max-words` is omitted and no full-list flag is set.
+const DEFAULT_MAX_WORDS: usize = 1000;
+
+fn refused_reason(parsed: &Parsed) -> Option<(&'static str, &'static str)> {
+    let check = (parsed.value("--screen-first") == Some("check")).then_some((
+        "--screen-first check",
+        "check mode verifies the screen by parsing every word",
+    ));
+    let refused = REFUSED.iter().find(|(flag, _)| parsed.has(flag)).copied();
+    check.or(refused)
+}
+
 /// The most words the run may parse, `None` for all; checked before anything is read or written.
 pub(crate) fn max_words(parsed: &Parsed) -> Result<Option<usize>, String> {
     let Some(value) = parsed.value("--max-words") else {
-        return Ok(None);
+        return Ok(if refused_reason(parsed).is_some() {
+            None
+        } else {
+            Some(DEFAULT_MAX_WORDS)
+        });
     };
     if value == "all" {
         return Ok(None);
@@ -63,12 +79,7 @@ pub(crate) fn max_words(parsed: &Parsed) -> Result<Option<usize>, String> {
                 "invalid --max-words {value:?} (expected a number of words from 1, or all)"
             ))
         })?;
-    let check = (parsed.value("--screen-first") == Some("check")).then_some((
-        "--screen-first check",
-        "check mode verifies the screen by parsing every word",
-    ));
-    let refused = REFUSED.iter().find(|(flag, _)| parsed.has(flag)).copied();
-    match check.or(refused) {
+    match refused_reason(parsed) {
         Some((flag, why)) => Err(cli_error::usage(format!(
             "--max-words {limit} cannot be combined with {flag}: {why}"
         ))),
