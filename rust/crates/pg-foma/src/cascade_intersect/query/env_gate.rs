@@ -8,9 +8,10 @@
 //! 1. each Q-derived pass has a compiled surface environment of a gated shape (`classify_pass`), and a
 //!    root allomorph's every Q environment does;
 //! 2. the FieldWorks allomorph keeps an environment outside Q (`U` non-empty);
-//! 3. no free-fluctuation pair is created or broken by Q: for affix passes the non-Q neighbours of each
-//!    block of Q passes are not constraints-equal; for roots every allomorph carrying Q differs from every
-//!    sibling, also with Q removed from both;
+//! 3. no free-fluctuation or overlap pair is created or broken by Q: for affix passes, removing Q from
+//!    merged or separate passes must not equalize or overlap any pair separated only by constrained
+//!    siblings of either end; for roots every allomorph carrying Q differs from every sibling, also
+//!    with Q removed from both;
 //! 4. (followed members only: the caller refuses a query whose member this run did not follow);
 //! 5. (budget-exhausted words stay undecided: the screen has no per-word parse budget, see the doc).
 //!
@@ -211,16 +212,14 @@ pub fn affix_rule(
             }
             let between_ok = (i + 1..j).all(|k| {
                 let mid = &passes[after_q[k].0];
-                has_env_or_near_side_context(mid)
+                has_env_or_near_side_context(g, mid)
                     && (same_affix_form(g, mid, &passes[i_orig])
                         || same_affix_form(g, mid, &passes[j_orig]))
             });
             if !between_ok {
                 continue;
             }
-            if env_set_equal(i_envs, j_envs)
-                || (!i_envs.is_empty() && !j_envs.is_empty() && env_sets_overlap(i_envs, j_envs))
-            {
+            if env_set_equal(i_envs, j_envs) || env_sets_overlap(i_envs, j_envs) {
                 return Err("wide.free-fluctuation-across-the-query");
             }
         }

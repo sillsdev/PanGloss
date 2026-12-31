@@ -203,7 +203,7 @@ fn root_pair(g: &Grammar, allos: &[RootAllomorphDef], i: usize, j: usize) -> Jud
 }
 
 /// A single-part pattern that matches any nonempty segment run: one unbounded quantifier over a class constrained only by the synthetic segment type.
-fn universal(g: &Grammar, lhs: &[Pattern]) -> bool {
+pub(crate) fn universal(g: &Grammar, lhs: &[Pattern]) -> bool {
     let [part] = lhs else { return false };
     let [PatternNode::Quantifier {
         max: None,
@@ -218,7 +218,9 @@ fn universal(g: &Grammar, lhs: &[Pattern]) -> bool {
     };
     *min <= 1
         && ctx.vars.is_empty()
-        && matches!(&g.natural_classes[ctx.nat_class.0 as usize].kind, NaturalClassKind::Feature(f) if f.iter().all(|(lane, _)| lane.0 as usize + 1 == g.phon_features.len()))
+        && g.natural_classes.get(ctx.nat_class.0 as usize).is_some_and(|nc| {
+            matches!(&nc.kind, NaturalClassKind::Feature(f) if f.iter().all(|(lane, _)| lane.0 as usize + 1 == g.phon_features.len()))
+        })
 }
 
 /// Parts built only of class contexts, so a match needs at least one segment and names no boundary.

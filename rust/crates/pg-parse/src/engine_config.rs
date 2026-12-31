@@ -103,7 +103,7 @@ impl Default for SearchSwitches {
 /// so a gate test can prove a finished search has the same analyses either way, but the filter's work is counted, so a word near the work cap can differ. `Default` is production.
 ///
 /// These are for gate tests and measurements. No host request carries them: `serve`, the C ABI and WebAssembly take
-/// their configuration from a named [`EngineConfig`] constructor, which holds the defaults. A configuration that
+/// their configuration from a named `EngineConfig` constructor, which holds the defaults. A configuration that
 /// differs from the defaults changes `configHash`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EngineSwitches {

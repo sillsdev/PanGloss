@@ -22,7 +22,7 @@ The owner's ruling on sillsdev/machine#679 (2026-12-08) covers this: for deletio
 
 ## Rust site
 
-`pg-rules/src/rewrite/deletion_tail.rs`, `deletion_condition.rs`, `deletion_shapes.rs`, `StarSets`; the switch is `EngineSwitches::deletion_tails`.
+`pg-rules/src/rewrite/deletion_tail.rs`, `deletion_condition.rs`, `deletion_shapes.rs`, `StarSets`; the switch is `EngineSwitches.search.deletion_tails`.
 
 ## Regression coverage
 

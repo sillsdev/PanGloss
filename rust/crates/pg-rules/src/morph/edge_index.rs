@@ -54,13 +54,17 @@ impl EdgeIndex {
         let Some(words) = rows.checked_mul(row_words) else {
             return Self::default();
         };
-        let Some(bytes) = words
-            .checked_mul(8)
-            .and_then(|n| n.checked_add((offsets.len() + g.mrules.len()).checked_mul(4)?))
-        else {
+        let Some(bytes) = words.checked_mul(8).and_then(|n| {
+            n.checked_add(
+                offsets
+                    .len()
+                    .saturating_add(g.mrules.len())
+                    .checked_mul(4)?,
+            )
+        }) else {
             return Self::default();
         };
-        if bytes > MAX_BYTES - std::mem::size_of::<Self>() {
+        if bytes > MAX_BYTES.saturating_sub(std::mem::size_of::<Self>()) {
             return Self::default();
         }
         let mut tables = vec![FALLBACK; g.mrules.len()];
