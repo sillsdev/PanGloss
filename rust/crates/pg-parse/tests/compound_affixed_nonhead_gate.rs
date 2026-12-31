@@ -1214,8 +1214,7 @@ fn malformed_compound_plan_fails_safely_without_panicking() {
 
 #[test]
 fn a_depth_three_candidate_that_cannot_finish_does_not_report_capped() {
-    // d1 requires mB while tum only carries mA: backward analysis and readings_of accept tum,
-    // but forward replay in member_can_finish rejects it.
+    // d1 requires mB while tum has mA, so backward analysis accepts tum and member_can_finish rejects it.
     let xml = grammar_with_a_long_prefix()
         .replace(
             r#"<MorphologicalInput><PhoneticSequence id="st_d1">"#,

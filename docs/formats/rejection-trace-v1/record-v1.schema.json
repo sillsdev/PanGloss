@@ -1953,6 +1953,7 @@
               "time_limit",
               "search_capture_limit",
               "word_memory_limit",
+              "depth_limit",
               "seed_product_limit",
               "cancelled"
             ]
