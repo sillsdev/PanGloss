@@ -11,8 +11,8 @@
 # stale entries (count < expected, or passing) fail run-conformance.sh. A bare `<fixture-id>`
 # excuses only `expect_crash` ("expected crash, engine produced output").
 
-# PanGloss#1703 (`U`) and PanGloss#1556 (`k`): both are open bugs on
-# edge-cases/deletion-cells-required-slots; conformance/status.yaml has reference-defect rows for
-# the default run (9 rows, graded via conformance_fixtures_gate + PENDING_REFERENCE_DEFECT_ROWS)
-# but no rows for `[variant del-reapps-one]`. Delete this line when both issues close.
-edge-cases/deletion-cells-required-slots [variant del-reapps-one] 2
+# PanGloss#1556 (`k`): open bug on edge-cases/deletion-cells-required-slots;
+# conformance/status.yaml has reference-defect rows for the default run (graded via
+# conformance_fixtures_gate + PENDING_REFERENCE_DEFECT_ROWS) but no rows for
+# `[variant del-reapps-one]`. Delete this line when #1556 closes.
+edge-cases/deletion-cells-required-slots [variant del-reapps-one] 1
