@@ -96,6 +96,7 @@ fn compound_rule_before_compounding_is_omitted_when_empty_and_round_trips() {
             compound_rule: "rule-1".to_string(),
             inflect_before_compounding: true,
             derive_before_compounding: false,
+            require_affixed_non_head: false,
         }],
         ..Default::default()
     };

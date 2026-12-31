@@ -3753,7 +3753,8 @@
                   "nonHead",
                   "output",
                   "inflectBeforeCompounding",
-                  "deriveBeforeCompounding"
+                  "deriveBeforeCompounding",
+                  "requireAffixedNonHead"
                 ],
                 "constraintFields": [
                   "pos",

@@ -229,6 +229,7 @@ impl BarePrefixBatch {
             };
             if r.subrules.is_empty()
                 || rule_takes_affixed_non_head(r)
+                || r.require_affixed_non_head
                 || !rule_has_left_edge_non_head(r)
                 || word.trail.count_of(mrid) >= u32::from(r.max_apps)
                 || crate::cache::owning_table_for_mrule(g, mrid) != Some(table)
@@ -432,6 +433,13 @@ pub(super) fn non_head_prefix_walk<'f>(
                     budget.suspend()
                 }
             });
+            if rule.require_affixed_non_head {
+                return affixed.map(|affixed| {
+                    let mut ends = with_affixed(None, &affixed.outermost);
+                    reach_over_stars(&mut ends, &word.shape, node_of);
+                    ends
+                });
+            }
             eligible_prefix_ends_in(
                 filter,
                 active_slice,
@@ -448,6 +456,17 @@ pub(super) fn non_head_prefix_walk<'f>(
                 ends
             })
         };
+    if rule.require_affixed_non_head && !rule_takes_affixed_non_head(rule) {
+        return Some(NonHeadPrefix {
+            ends: PrefixEnds::SkipAll(node_of.len() + 1),
+            report_ends: None,
+            first_members: std::cell::RefCell::new(FirstMembers::new(&[])),
+            active_strata: ActiveStrata::Many(Vec::new()),
+            filter,
+            probe: None,
+            affixed: None,
+        });
+    }
     if !rule_takes_affixed_non_head(rule) {
         if let Some(dispatch) = dispatch {
             if let Some(answer) = dispatch.bare_prefix_ends(

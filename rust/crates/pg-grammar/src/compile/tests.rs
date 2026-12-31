@@ -8370,36 +8370,6 @@ fn class_index_must_be_digits() {
     );
 }
 
-fn before_compounding_entry(
-    guid: &str,
-    inflect: bool,
-    derive: bool,
-) -> pg_snapshot::CompoundRuleBeforeCompounding {
-    pg_snapshot::CompoundRuleBeforeCompounding {
-        compound_rule: guid.to_string(),
-        inflect_before_compounding: inflect,
-        derive_before_compounding: derive,
-    }
-}
-
-#[test]
-fn a_snapshot_that_sets_an_option_exports_without_it_as_hc_xml() {
-    let (mut snapshot, _f) = fixture();
-    snapshot
-        .morphology
-        .compound_rules
-        .push(endocentric_rule("cr-exp", "Exp"));
-    snapshot
-        .morphology
-        .parser_parameters
-        .compound_rule_before_compounding
-        .push(before_compounding_entry("cr-exp", true, false));
-    let text = super::export_hc_xml(&snapshot)
-        .expect_err("compound rules are refused for their own reason")
-        .to_string();
-    assert!(!text.contains("compoundRuleBeforeCompounding"), "{text}");
-}
-
 // --- variant of a main entry whose stem allomorphs are all abstract (#926) --------------------
 
 /// `f.stem_entry` with its only stem allomorph made abstract, plus a variant of it with its own concrete allomorph, mirroring FieldWorks' `LoadLexEntryOfVariant`, which builds the variant on the main MSA regardless.

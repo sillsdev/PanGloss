@@ -678,6 +678,9 @@ fn ana_compound_subrule_pass(
         let nh_shape = freeze_out(g, &nh_out);
         match root_filter {
             None => {
+                if rule.require_affixed_non_head {
+                    continue;
+                }
                 let mut w = word.clone();
                 w.shape = freeze_out(g, &head_out);
                 w.syn_fs = new_syn.clone();
@@ -690,29 +693,32 @@ fn ana_compound_subrule_pass(
                 let multi = active_strata.len() > 1;
                 let mut seen_grammar = Vec::new();
                 let mut found_by_stratum = Vec::new();
-                for &s in active_strata {
-                    // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
-                    let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
-                        p.roots_of_split_in(start, end, s, &nh_shape)
-                    });
-                    let mut found = walked
-                        .unwrap_or_else(|| filter.search(s, &nh_shape, mstats.map(|m| m.stats)));
-                    if multi && !found.is_empty() {
-                        found.retain(|root| match root {
-                            crate::word::ResolvedRoot::Grammar(allo, entry) => {
-                                let pair = (*allo, *entry);
-                                if seen_grammar.contains(&pair) {
-                                    false
-                                } else {
-                                    seen_grammar.push(pair);
-                                    true
-                                }
-                            }
-                            crate::word::ResolvedRoot::Supplied(_) => true,
+                if !rule.require_affixed_non_head {
+                    for &s in active_strata {
+                        // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
+                        let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
+                            p.roots_of_split_in(start, end, s, &nh_shape)
                         });
-                    }
-                    if !found.is_empty() {
-                        found_by_stratum.push((s, found));
+                        let mut found = walked.unwrap_or_else(|| {
+                            filter.search(s, &nh_shape, mstats.map(|m| m.stats))
+                        });
+                        if multi && !found.is_empty() {
+                            found.retain(|root| match root {
+                                crate::word::ResolvedRoot::Grammar(allo, entry) => {
+                                    let pair = (*allo, *entry);
+                                    if seen_grammar.contains(&pair) {
+                                        false
+                                    } else {
+                                        seen_grammar.push(pair);
+                                        true
+                                    }
+                                }
+                                crate::word::ResolvedRoot::Supplied(_) => true,
+                            });
+                        }
+                        if !found.is_empty() {
+                            found_by_stratum.push((s, found));
+                        }
                     }
                 }
                 // A rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` also gives the split one bounded pass for an affixed non-head (#905, divergence 143), whether or not a bare root has the same shape: the two readings are different analyses.

@@ -278,11 +278,29 @@ fn compound_rule_before_compounding(
         };
         let inflect_before_compounding = read("inflectBeforeCompounding");
         let derive_before_compounding = read("deriveBeforeCompounding");
+        let mut require_affixed_non_head = read("requireAffixedNonHead");
+        if require_affixed_non_head && !inflect_before_compounding && !derive_before_compounding {
+            issues.push(
+                Warning::new(
+                    codes::INVALID_PARSER_PARAMETER,
+                    format!(
+                        "Parser parameter 'CompoundRules' entry {guid:?} sets requireAffixedNonHead without inflectBeforeCompounding or deriveBeforeCompounding; it is treated as false."
+                    ),
+                )
+                .with_subject(
+                    FwObjectRef::new(FwClass::Project)
+                        .project_settings()
+                        .field("CompoundRules"),
+                ),
+            );
+            require_affixed_non_head = false;
+        }
         if inflect_before_compounding || derive_before_compounding {
             out.push(CompoundRuleBeforeCompounding {
                 compound_rule: guid.to_string(),
                 inflect_before_compounding,
                 derive_before_compounding,
+                require_affixed_non_head,
             });
         }
     }

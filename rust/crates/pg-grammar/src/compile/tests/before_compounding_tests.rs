@@ -90,3 +90,34 @@ fn both_before_compounding_options_off_leave_every_output_unchanged() {
     assert_eq!(refusal.refusals.len(), 1, "{refusal}");
     assert_eq!(refusal.refusals[0].code, "compound_rules_unsupported");
 }
+
+fn before_compounding_entry(
+    guid: &str,
+    inflect: bool,
+    derive: bool,
+) -> pg_snapshot::CompoundRuleBeforeCompounding {
+    pg_snapshot::CompoundRuleBeforeCompounding {
+        compound_rule: guid.to_string(),
+        inflect_before_compounding: inflect,
+        derive_before_compounding: derive,
+        require_affixed_non_head: false,
+    }
+}
+
+#[test]
+fn a_snapshot_that_sets_an_option_exports_without_it_as_hc_xml() {
+    let (mut snapshot, _f) = fixture();
+    snapshot
+        .morphology
+        .compound_rules
+        .push(endocentric_rule("cr-exp", "Exp"));
+    snapshot
+        .morphology
+        .parser_parameters
+        .compound_rule_before_compounding
+        .push(before_compounding_entry("cr-exp", true, false));
+    let text = super::super::export_hc_xml(&snapshot)
+        .expect_err("compound rules are refused for their own reason")
+        .to_string();
+    assert!(!text.contains("compoundRuleBeforeCompounding"), "{text}");
+}

@@ -19,6 +19,7 @@ pub(super) struct NonHeadSpec {
     non_head_prod_restrictions_mpr: MprSet,
     inflect_before_compounding: bool,
     derive_before_compounding: bool,
+    require_affixed_non_head: bool,
 }
 
 impl NonHeadSpec {
@@ -28,6 +29,7 @@ impl NonHeadSpec {
             non_head_prod_restrictions_mpr: rule.non_head_prod_restrictions_mpr.clone(),
             inflect_before_compounding: rule.inflect_before_compounding,
             derive_before_compounding: rule.derive_before_compounding,
+            require_affixed_non_head: rule.require_affixed_non_head,
         }
     }
 }
@@ -167,6 +169,7 @@ mod tests {
                 non_head_prod_restrictions_mpr: MprSet::EMPTY,
                 inflect_before_compounding: true,
                 derive_before_compounding: false,
+                require_affixed_non_head: false,
             },
             StratumId(0),
             shape(n),
@@ -281,6 +284,7 @@ mod tests {
             non_head_prod_restrictions_mpr: MprSet::from_bits(1),
             inflect_before_compounding: true,
             derive_before_compounding: false,
+            require_affixed_non_head: false,
         };
         let key_a = (base.clone(), StratumId(0), shape(7));
         memo.keep_ends(key_a.clone(), &sample_ends());
@@ -303,9 +307,13 @@ mod tests {
         };
         let diff_derive = NonHeadSpec {
             derive_before_compounding: true,
+            ..base.clone()
+        };
+        let diff_require = NonHeadSpec {
+            require_affixed_non_head: true,
             ..base
         };
-        for other in [diff_fs, diff_mpr, diff_inflect, diff_derive] {
+        for other in [diff_fs, diff_mpr, diff_inflect, diff_derive, diff_require] {
             assert!(memo.ends(&(other, StratumId(0), shape(7))).is_none());
         }
     }

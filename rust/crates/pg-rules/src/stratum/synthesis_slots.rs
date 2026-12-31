@@ -444,7 +444,12 @@ fn affixed_non_head_variants(
     if !rule_takes_affixed_non_head(rule) {
         return None;
     }
-    let nh = w.current_non_head().filter(|nh| nh.mrule_app_index >= 0)?;
+    let Some(nh) = w.current_non_head() else {
+        return rule.require_affixed_non_head.then(Vec::new);
+    };
+    if nh.mrule_app_index < 0 {
+        return rule.require_affixed_non_head.then(Vec::new);
+    }
     let at = w.non_head_app_index as usize;
     let mut member = nh.clone();
     member.set_track_rules(w.track_rules());

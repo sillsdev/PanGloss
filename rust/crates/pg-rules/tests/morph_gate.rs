@@ -368,6 +368,7 @@ fn compound_rule() -> MorphRuleDef {
         max_apps: 1,
         inflect_before_compounding: false,
         derive_before_compounding: false,
+        require_affixed_non_head: false,
         head_required_syn_fs: pg_featstruct::FsId(0),
         non_head_required_syn_fs: pg_featstruct::FsId(0),
         out_syn_fs: pg_featstruct::FsId(0),

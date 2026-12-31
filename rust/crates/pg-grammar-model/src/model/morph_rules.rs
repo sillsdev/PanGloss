@@ -309,6 +309,8 @@ pub struct CompoundingRuleDef {
     pub inflect_before_compounding: bool,
     /// "Derive before compounding", our proposal (sillsdev/machine#676; docs/divergences/143): the non-head may carry derivational affixes. Default `false`.
     pub derive_before_compounding: bool,
+    /// When `true`, bare roots are rejected as non-heads so every non-head must carry at least one affix. Default `false`.
+    pub require_affixed_non_head: bool,
     pub head_required_syn_fs: FsId,
     pub non_head_required_syn_fs: FsId,
     pub out_syn_fs: FsId,

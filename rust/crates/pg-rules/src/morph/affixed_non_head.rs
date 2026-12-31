@@ -463,9 +463,13 @@ pub(super) fn first_member_ends(
     let bare = |mask: &u64| mask >> BARE & 1 != 0;
     let ends = Rc::new(FirstMemberEnds {
         outermost,
-        bare: found
-            .all_roots
-            .then(|| found.ends.iter().map(bare).collect()),
+        bare: if rule.require_affixed_non_head {
+            Some(vec![false; found.ends.len()])
+        } else {
+            found
+                .all_roots
+                .then(|| found.ends.iter().map(bare).collect())
+        },
     });
     if let Some(memo) = memo {
         memo.keep_ends(key, &ends);
@@ -487,10 +491,14 @@ impl RootKinds<'_> {
             self.g.fs_interner.get(self.rule.non_head_required_syn_fs),
             false,
         );
-        (0..self.chains.len())
+        let mask = (0..self.chains.len())
             .filter(|&state| self.chains.takes(self.g, self.rule, state, entry))
-            .fold(0, |mask, state| mask | 1 << state)
-            | u64::from(stem_takes_root(self.g, self.rule, bare, entry)) << BARE
+            .fold(0, |mask, state| mask | 1 << state);
+        if self.rule.require_affixed_non_head {
+            mask
+        } else {
+            mask | u64::from(stem_takes_root(self.g, self.rule, bare, entry)) << BARE
+        }
     }
 }
 

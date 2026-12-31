@@ -1256,3 +1256,77 @@ fn a_depth_three_candidate_that_cannot_finish_does_not_report_capped() {
         );
     }
 }
+
+#[test]
+fn require_affixed_non_head_rejects_bare_and_overlay_roots_but_keeps_affixed_and_null_affix() {
+    let both = r#"inflectBeforeCompounding="true" deriveBeforeCompounding="true""#;
+    let both_req = r#"inflectBeforeCompounding="true" deriveBeforeCompounding="true" requireAffixedNonHead="true""#;
+
+    // Inflected non-head parses; bare non-head (mkal-tum) is rejected when required.
+    let g_opt = Arc::new(load(&grammar_xml("grammar.xml", INFLECT)).expect("load"));
+    let g_req = Arc::new(
+        load(&grammar_xml(
+            "grammar.xml",
+            r#"inflectBeforeCompounding="true" requireAffixedNonHead="true""#,
+        ))
+        .expect("load"),
+    );
+    let m_opt = Morpher::new(Arc::clone(&g_opt), usize::MAX);
+    let m_req = Morpher::new(Arc::clone(&g_req), usize::MAX);
+    assert_ne!(parse(&m_opt, "mkal-tum"), "-");
+    assert_eq!(parse(&m_req, "mkal-tum"), "-");
+    assert_eq!(parse(&m_req, "mkal-mtum"), "NCA+KAL+CMPA+TUM|mkal-mtum");
+
+    // Derived non-head parses while bare stem is rejected.
+    let d_req = load(&grammar_xml(
+        "grammar-derive.xml",
+        r#"deriveBeforeCompounding="true" requireAffixedNonHead="true""#,
+    ))
+    .expect("load");
+    let md_req = morpher(d_req);
+    assert_eq!(parse(&md_req, "mkal-tum"), "-");
+    assert_ne!(parse(&md_req, "mkal-ptum"), "-");
+
+    // Null-affix non-head (trail length 1) still parses while bare stem is rejected.
+    let tmpl = r#"<AffixTemplate requiredPartsOfSpeech="posN" final="false"><Name>Cmp</Name><Slot morphologicalRules="rAff0" optional="true"><Name>Z</Name></Slot></AffixTemplate>"#;
+    let null_opt_xml =
+        non_head_null_affix_xml(both, true, "", "rDaff0 ", tmpl, false, None, None, None);
+    let null_req_xml =
+        non_head_null_affix_xml(both_req, true, "", "rDaff0 ", tmpl, false, None, None, None);
+    let mn_opt = morpher(load(&null_opt_xml).expect("load"));
+    let mn_req = morpher(load(&null_req_xml).expect("load"));
+    let opt_res = parse(&mn_opt, "tap-a");
+    let req_res = parse(&mn_req, "tap-a");
+    assert!(opt_res.contains("TAP+A|"), "{opt_res}");
+    assert!(
+        !req_res.contains("TAP+A|"),
+        "bare TAP+A must be rejected: {req_res}"
+    );
+    assert!(
+        req_res.contains("AFF0") || req_res.contains("DAFF0"),
+        "null-affix non-head must still parse: {req_res}"
+    );
+
+    // An overlay supplied root must NOT be admitted bare when requireAffixedNonHead="true".
+    let like = &g_req.entries[2];
+    let make_root = || pg_parse::SuppliedRoot {
+        entry_id: "ov_sop".into(),
+        realization_id: "ov_sop_r".into(),
+        lexical_spelling: "sop".into(),
+        gloss: "OVSOP".into(),
+        syn_fs: g_req.fs_interner.get(like.syn_fs).clone(),
+        mpr: like.mpr.clone(),
+        stratum: pg_grammar::model::StratumId(0),
+        authority: pg_parse::RootAuthority::Supplied,
+    };
+    let overlay_opt =
+        Arc::new(pg_parse::SuppliedRootOverlay::build(&g_opt, vec![make_root()]).unwrap());
+    let overlay_req =
+        Arc::new(pg_parse::SuppliedRootOverlay::build(&g_req, vec![make_root()]).unwrap());
+    let m_ov_opt = Morpher::new_with_overlay(Arc::clone(&g_opt), usize::MAX, overlay_opt);
+    let m_ov_req = Morpher::new_with_overlay(Arc::clone(&g_req), usize::MAX, overlay_req);
+    let ov_opt = parse(&m_ov_opt, "mkal-sop");
+    let ov_req = parse(&m_ov_req, "mkal-sop");
+    assert!(ov_opt.contains("NCA+KAL+sop|"), "{ov_opt}");
+    assert_eq!(ov_req, "-", "{ov_req}");
+}

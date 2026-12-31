@@ -1054,6 +1054,7 @@ fn validate_reports_dangling_before_compounding_rule() {
             compound_rule: "no-such-compound-rule".to_string(),
             inflect_before_compounding: true,
             derive_before_compounding: false,
+            require_affixed_non_head: false,
         });
     let warnings = snap.validate();
     let hit = warnings

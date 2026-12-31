@@ -299,6 +299,7 @@ fn compound_walk_matches_the_flat_loop_for_every_gate_and_pattern_mask() {
                     max_apps: 1,
                     inflect_before_compounding: false,
                     derive_before_compounding: false,
+                    require_affixed_non_head: false,
                     head_required_syn_fs: pg_featstruct::FsId(0),
                     non_head_required_syn_fs: pg_featstruct::FsId(0),
                     out_syn_fs: pg_featstruct::FsId(0),
