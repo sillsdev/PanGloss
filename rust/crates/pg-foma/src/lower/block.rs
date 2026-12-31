@@ -266,7 +266,7 @@ pub(crate) fn is_pair_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
         })
 }
 
-/// Identity on every token plus each focus row to the rows synthesis makes of it; `None` unless the rule is a pair rule whose pairs are known.
+/// Identity on every token plus each focus row to its own images; `None` unless the rule is a pair rule whose pairs are known.
 pub(crate) fn pair_filter(
     meter: &Meter,
     opts: &FomaOptions,
@@ -307,6 +307,12 @@ pub(crate) fn pair_filter(
                 pairs.push((*from, block.output.first().copied()));
             }
         }
+    } else if let Some(BlockPlan::Widened) = bundles.blocks.get(&rule.xml_id) {
+        // No focus tuple was synthesised, so each row's images come from the feature updates that closed the rows.
+        let Some(images) = bundles.focus_images(g, rule)? else {
+            return Ok(None);
+        };
+        pairs = images;
     } else {
         return Ok(None);
     }
@@ -952,5 +958,9 @@ pub(crate) fn compile_context_free_optional(
             rhs_alts.join(" | ")
         )
     };
-    meter.regex(opts, &source)?.ok_or_else(unsupported)
+    let net = meter.regex(opts, &source)?.ok_or_else(unsupported)?;
+    match pair_filter(meter, opts, g, bundles, rule)? {
+        Some(filter) => Ok(meter.intersect(opts, net, filter)?),
+        None => Ok(net),
+    }
 }
