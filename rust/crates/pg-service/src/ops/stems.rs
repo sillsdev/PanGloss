@@ -51,6 +51,7 @@ impl ServiceOp for StemsRequest {
         "detailLimit",
         "groupByStem",
         "wordCounts",
+        "context",
         "language",
         "grammarId",
     ];
@@ -75,6 +76,10 @@ impl ServiceOp for StemsRequest {
 pub const MAX_WORDS: usize = 500;
 /// Most (analysis word, class) syntheses one word's proposal tries; the rest are counted in `classesNotTried`.
 const MAX_WILDCARD_SYNTH: usize = 512;
+/// Most context tokens accepted by a `stems` request.
+const MAX_CONTEXT_TOKENS: usize = 256;
+/// Most characters accepted in one `stems` context token.
+const MAX_CONTEXT_TOKEN_CHARS: usize = 256;
 
 /// A `stems` request: `words` proposes choices for each word, `word` with `stem` and `class` previews one.
 #[derive(Debug, Clone, Deserialize)]
@@ -117,6 +122,9 @@ pub struct StemsRequest {
     /// Proposals with `groupByStem: true`: optional map of input word to non-negative corpus/workspace token count (default 1 for any word not listed).
     #[serde(default)]
     pub word_counts: Option<BTreeMap<String, u64>>,
+    /// Optional surrounding surface tokens for context-aware stem ranking, gloss suggestions, and proper-noun hints (ADR 0038).
+    #[serde(default)]
+    pub context: Option<Vec<String>>,
     /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub language: Option<String>,
@@ -230,6 +238,22 @@ impl OpRequest for StemsRequest {
         if !self.group_by_stem && self.word_counts.is_some() {
             return Err("\"wordCounts\" requires \"groupByStem\": true".to_string());
         }
+        if let Some(tokens) = &self.context {
+            if tokens.len() > MAX_CONTEXT_TOKENS {
+                return Err(format!(
+                    "\"context\" must hold at most {MAX_CONTEXT_TOKENS} tokens; it has {}",
+                    tokens.len()
+                ));
+            }
+            for (at, tok) in tokens.iter().enumerate() {
+                let chars = tok.chars().count();
+                if chars > MAX_CONTEXT_TOKEN_CHARS {
+                    return Err(format!(
+                        "\"context[{at}]\" must be at most {MAX_CONTEXT_TOKEN_CHARS} characters; it has {chars}"
+                    ));
+                }
+            }
+        }
         match self.timeout_ms {
             Some(n) if !(1..=MAX_TIMEOUT_MS).contains(&n) => Err(format!(
                 "\"timeoutMs\" must be an integer from 1 to {MAX_TIMEOUT_MS}"
@@ -288,9 +312,35 @@ pub struct StemParse {
     pub root_index: Option<u32>,
 }
 
+/// A model-suggested gloss for a proposed stem (ADR 0038).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedGloss {
+    /// Proposed gloss text in the grammar's analysis language.
+    pub gloss: String,
+    /// Confidence score in `[0.0, 1.0]`.
+    pub confidence: f64,
+    /// Optional FieldWorks semantic domain identifier (for example `"6.5.2"` or domain GUID).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_domain: Option<String>,
+}
+
+/// Proper-noun entity hint for a proposed stem (ADR 0038).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LikelyProperNoun {
+    /// Predicted entity type (for example `"person"`, `"place"`, `"organization"`).
+    pub entity_type: String,
+    /// Confidence score in `[0.0, 1.0]`.
+    pub confidence: f64,
+}
+
 /// One way to store the word: a stem, the classes that fit it, best first, and the parse the word gets with the best of them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct StemChoice {
     /// The stem, in NFC.
     pub stem: String,
@@ -301,6 +351,12 @@ pub struct StemChoice {
     /// Opt-in per-class distinguishing "looks like" derivations, present only on targeted choices when `detail: true` was requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<StemChoiceDetail>,
+    /// Optional model-suggested glosses (ADR 0038); omitted when absent so existing JSON stays identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_glosses: Option<Vec<SuggestedGloss>>,
+    /// Optional proper-noun entity hint (ADR 0038); omitted when absent so existing JSON stays identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub likely_proper_noun: Option<LikelyProperNoun>,
 }
 
 /// A class as the roots file holds it, plus what the grammar knows about its part of speech.
@@ -412,7 +468,16 @@ pub struct StemsAnswer {
 
 const CANDIDATE_FIELDS: [&str; 5] = ["stem", "classes", "words", "wordCount", "tokens"];
 const CANDIDATE_WORD_FIELDS: [&str; 4] = ["word", "count", "parse", "morphemeInfo"];
-const CHOICE_FIELDS: [&str; 4] = ["stem", "classes", "parse", "detail"];
+const CHOICE_FIELDS: [&str; 6] = [
+    "stem",
+    "classes",
+    "parse",
+    "detail",
+    "suggestedGlosses",
+    "likelyProperNoun",
+];
+const SUGGESTED_GLOSS_FIELDS: [&str; 3] = ["gloss", "confidence", "semanticDomain"];
+const LIKELY_PROPER_NOUN_FIELDS: [&str; 2] = ["entityType", "confidence"];
 const CLASS_FIELDS: [&str; 7] = [
     "id",
     "pos",
@@ -440,6 +505,7 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": true,
         "serveOnly": true,
+        "morphlm": cfg!(feature = "morphlm"),
         "request": StemsRequest::REQUEST_FIELDS,
         "batch": "results",
         "statuses": ["choices", "none", "accepted"],
@@ -449,6 +515,8 @@ pub fn describe() -> Value {
             "class": CLASS_FIELDS,
             "parse": PARSE_FIELDS,
             "detail": {"fields": DETAIL_FIELDS, "form": DETAIL_FORM_FIELDS},
+            "suggestedGloss": SUGGESTED_GLOSS_FIELDS,
+            "likelyProperNoun": LIKELY_PROPER_NOUN_FIELDS,
         },
         "classInfo": {"keyedBy": "classes[].id, byte for byte", "fields": CLASS_INFO_FIELDS},
         "morphemeInfo": {"keyedBy": "parse.morphemes[] (non-root), byte for byte", "fields": MORPHEME_INFO_FIELDS},
@@ -811,6 +879,8 @@ fn propose(
                     classes: vec![pair.class],
                     parse: pair.parse,
                     detail: None,
+                    suggested_glosses: None,
+                    likely_proper_noun: None,
                 });
                 choice_non_root.push(pair.non_root);
             }
@@ -895,6 +965,8 @@ fn preview(
                 classes: vec![StemClass::new(grammar, resolved.signature.clone())],
                 parse,
                 detail: None,
+                suggested_glosses: None,
+                likely_proper_noun: None,
             })
             .collect(),
         complete: run.stop.is_none(),
@@ -948,7 +1020,9 @@ pub(crate) fn run_slot(
         .for_language(session.check_language_of(slot_idx))
         .clone();
     let scorer = WeightedLinearScorer::new(weights);
-    run_slot_with_scorer(session, slot_idx, request, bounds, &scorer)
+    ranking::with_slot_scorer(session, slot_idx, scorer, |active| {
+        run_slot_with_scorer(session, slot_idx, request, bounds, active)
+    })
 }
 
 #[cfg_attr(not(test), allow(dead_code))]

@@ -184,6 +184,9 @@ pub struct LoadedPackBundle {
     pub tier0: Option<Tier0AcceptedList>,
     pub training_payload: Option<Vec<u8>>,
     pub max_training_bytes: usize,
+    /// Optional unsigned `MLM1` Enhancer Morph-LM payload from container v2 (ADR 0038).
+    pub morphlm_payload: Option<Vec<u8>>,
+    pub max_morphlm_bytes: usize,
     pub screen_layers: Option<pg_cascade::CascadeLayers>,
 }
 
@@ -558,6 +561,7 @@ pub fn decode_pack_bundle(
 
     let max_training_bytes =
         usize::try_from(limits.version.max_training_bytes).unwrap_or(usize::MAX);
+    let max_morphlm_bytes = usize::try_from(limits.version.max_morphlm_bytes).unwrap_or(usize::MAX);
     Ok(LoadedPackBundle {
         grammar: Arc::new(runtime.grammar),
         source,
@@ -567,11 +571,13 @@ pub fn decode_pack_bundle(
         tier0,
         training_payload: read.training_payload.clone(),
         max_training_bytes,
+        morphlm_payload: read.morphlm_payload.clone(),
+        max_morphlm_bytes,
         screen_layers,
     })
 }
 
-/// Applies decoded pack extras (`text_policy`, `T0AC`, `TRNG`, and pre-built `SCRN`) onto `slot_idx`.
+/// Applies decoded pack extras (`text_policy`, `T0AC`, `TRNG`, `MLM1`, and pre-built `SCRN`) onto `slot_idx`.
 pub fn attach_pack_bundle_to_session(
     session: Session,
     slot_idx: usize,
@@ -588,6 +594,38 @@ pub fn attach_pack_bundle_to_session(
             bundle.max_training_bytes,
         );
         session.set_training_report_of(slot_idx, Some(report));
+    }
+    if let Some(morphlm_bytes) = bundle.morphlm_payload.as_deref() {
+        #[cfg(feature = "morphlm")]
+        {
+            let (runtime, report) = crate::ranking::load_verified_morphlm(
+                morphlm_bytes,
+                bundle.max_morphlm_bytes,
+                &bundle.source.semantic_hash,
+                session.grammar_of(slot_idx),
+            );
+            if let Some(runtime) = runtime {
+                session.set_morphlm_of(slot_idx, runtime);
+            }
+            session.set_morphlm_report_of(slot_idx, report);
+        }
+        #[cfg(not(feature = "morphlm"))]
+        {
+            let _ = (morphlm_bytes, bundle.max_morphlm_bytes);
+            session.set_morphlm_report_of(
+                slot_idx,
+                crate::ranking::MorphLmReport {
+                    status: crate::ranking::MorphLmStatus::Ignored,
+                    grammar_hash: None,
+                    vocab_hash: None,
+                    reason: Some("feature_disabled".to_string()),
+                    message: Some(
+                        "MLM1 weights present in pack, but pg-service was built without the `morphlm` feature"
+                            .to_string(),
+                    ),
+                },
+            );
+        }
     }
     let session = match &bundle.screen_layers {
         Some(layers) => session.with_slot_screen_layers(slot_idx, layers.clone()),

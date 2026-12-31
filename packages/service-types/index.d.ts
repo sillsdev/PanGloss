@@ -843,6 +843,10 @@ export type Request =
        */
       class?: string | null;
       /**
+       * Optional surrounding surface tokens for context-aware stem ranking, gloss suggestions, and proper-noun hints (ADR 0038).
+       */
+      context?: string[] | null;
+      /**
        * Proposals or preview: compute opt-in per-class distinguishing "looks like" derivations for targeted choices. Default false.
        */
       detail?: boolean;
@@ -5669,6 +5673,10 @@ export interface StemChoice {
    */
   detail?: StemChoiceDetail | null;
   /**
+   * Optional proper-noun entity hint (ADR 0038); omitted when absent so existing JSON stays identical.
+   */
+  likelyProperNoun?: LikelyProperNoun | null;
+  /**
    * The parse with the first class.
    */
   parse: StemParse;
@@ -5676,6 +5684,10 @@ export interface StemChoice {
    * The stem, in NFC.
    */
   stem: string;
+  /**
+   * Optional model-suggested glosses (ADR 0038); omitted when absent so existing JSON stays identical.
+   */
+  suggestedGlosses?: SuggestedGloss[] | null;
 }
 /**
  * Opt-in per-class "looks like" derivations for one [`StemChoice`].
@@ -5708,6 +5720,36 @@ export interface StemDetailForm {
    * Generated surface form in NFC.
    */
   surface: string;
+}
+/**
+ * Proper-noun entity hint for a proposed stem (ADR 0038).
+ */
+export interface LikelyProperNoun {
+  /**
+   * Confidence score in `[0.0, 1.0]`.
+   */
+  confidence: number;
+  /**
+   * Predicted entity type (for example `"person"`, `"place"`, `"organization"`).
+   */
+  entityType: string;
+}
+/**
+ * A model-suggested gloss for a proposed stem (ADR 0038).
+ */
+export interface SuggestedGloss {
+  /**
+   * Confidence score in `[0.0, 1.0]`.
+   */
+  confidence: number;
+  /**
+   * Proposed gloss text in the grammar's analysis language.
+   */
+  gloss: string;
+  /**
+   * Optional FieldWorks semantic domain identifier (for example `"6.5.2"` or domain GUID).
+   */
+  semanticDomain?: string | null;
 }
 /**
  * The answer to a preview: the word's answer and the info of its class.

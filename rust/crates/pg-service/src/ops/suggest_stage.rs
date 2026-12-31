@@ -310,6 +310,7 @@ pub(super) fn key_of(
         max_candidates: request.max_candidates,
         training: training_key,
         weights: weights.identity(),
+        morphlm: crate::ranking::morphlm_cache_key(session),
         marks: bounds
             .marks()
             .entries()
