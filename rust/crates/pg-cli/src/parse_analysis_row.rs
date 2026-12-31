@@ -20,6 +20,8 @@ struct ParseAnalysisBatchRow {
     #[serde(rename = "elapsedMs")]
     elapsed_ms: u128,
     capped: bool,
+    #[serde(rename = "depthCapped", skip_serializing_if = "std::ops::Not::not")]
+    depth_capped: bool,
     #[serde(rename = "timedOut")]
     timed_out: bool,
     #[serde(rename = "invalidShape")]
@@ -260,6 +262,7 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
         word: word.to_string(),
         elapsed_ms,
         capped: outcome.capped,
+        depth_capped: outcome.depth_capped,
         timed_out: outcome.timed_out,
         invalid_shape: outcome.invalid_shape,
         unsegmentable_at: outcome
@@ -294,6 +297,7 @@ pub(crate) fn write_not_parsed_row<W: Write>(
         word: word.to_string(),
         elapsed_ms: 0,
         capped: false,
+        depth_capped: false,
         timed_out: false,
         invalid_shape: false,
         unsegmentable_at: None,

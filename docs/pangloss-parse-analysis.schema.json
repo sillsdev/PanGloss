@@ -36,6 +36,10 @@
     "capped": {
       "type": "boolean"
     },
+    "depthCapped": {
+      "description": "Present only, and true, when a bounded affixed non-head search reached its fixed depth; capped is then true.",
+      "const": true
+    },
     "timedOut": {
       "type": "boolean"
     },

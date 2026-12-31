@@ -31,3 +31,17 @@ name = "bwrap"
 why = "pg.ps1 builds under a bwrap stable path, so compiler output does not name the worktree"
 fix = "apt install bubblewrap"
 placements = ["wsl"]
+
+[[guard.rules]]
+id = "G-CARGO"
+match = { argv_any = [["cargo", "build"], ["cargo", "test"], ["cargo", "check"], ["cargo", "clippy"], ["cargo", "run"], ["cargo", "nextest", "run"]] }
+allow_env = "PANGLOSS_ALLOW_BARE_CARGO"
+use = "pwsh -NoProfile -File rust/tools/pg.ps1 -Mode check|test|build|run -Package <crate>"
+why = "Plain cargo skips the build slots, the disk check, the run log and the reuse of passed checks."
+
+[[guard.rules]]
+id = "G-ROOT-FIND"
+match = { argv_any = [["find", "/"], ["find", "C:"], ["find", "C:/"], ["find", 'C:\'], ["find", "c:/"], ["find", "/mnt/c"], ["find", "/mnt/h"]] }
+allow_env = "PANGLOSS_ALLOW_ROOT_FIND"
+use = "find <folder>, or git ls-files"
+why = "A search from the root of the disk reads every build folder and runs for many minutes."

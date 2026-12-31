@@ -121,3 +121,33 @@ fn result_cache_is_refused_when_a_parse_affecting_variable_is_set() {
     }
     assert!(!root.exists() && !s.out.exists());
 }
+
+#[test]
+fn a_depth_capped_row_says_so_without_engine_and_on_replay() {
+    let s = scratch();
+    let xml = include_str!("../../pg-parse/tests/data/compound-affixed-nonhead/grammar-derive.xml")
+        .replace(
+            r#"<CompoundingRule id="cr1""#,
+            r#"<CompoundingRule id="cr1" deriveBeforeCompounding="true""#,
+        );
+    std::fs::write(&s.grammar, xml).unwrap();
+    std::fs::write(&s.words, "mkal-soptum\nmkal-ptum\n").unwrap();
+    let root = s.out.with_file_name("cache");
+    let mut runs = Vec::new();
+    for expected in ["parsed_rows=2", "parsed_rows=0"] {
+        let run = batch(&s, &eq_forms(&s, &root, "1"), &[]);
+        assert!(run.status.success(), "{}", stderr(&run));
+        assert!(stderr(&run).contains(expected), "{}", stderr(&run));
+        runs.push(std::fs::read_to_string(&s.analyses).unwrap());
+    }
+    assert_eq!(runs[0], runs[1], "replay keeps the row bytes");
+    let rows: Vec<serde_json::Value> = runs[1]
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows[0]["capped"], true);
+    assert_eq!(rows[0]["depthCapped"], true);
+    assert!(rows[0].get("completion").is_none());
+    assert_eq!(rows[1]["capped"], false);
+    assert!(rows[1].get("depthCapped").is_none());
+}
