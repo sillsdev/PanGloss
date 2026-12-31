@@ -53,8 +53,14 @@ impl SuppliedTop {
     }
 }
 
+impl std::fmt::Debug for SuppliedTop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SuppliedTop").finish_non_exhaustive()
+    }
+}
+
 /// How `screen` should handle supplied roots for one request.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) enum SuppliedOverlay {
     /// No active supplied roots (official entries only, or suppressions only in `Lex`).
     #[default]
@@ -66,6 +72,15 @@ pub(crate) enum SuppliedOverlay {
 }
 
 impl SuppliedOverlay {
+    /// Whether a screen with either overlay attached writes the same top layer.
+    pub(crate) fn same_top(&self, other: &SuppliedOverlay) -> bool {
+        match (self, other) {
+            (SuppliedOverlay::None, SuppliedOverlay::None) => true,
+            (SuppliedOverlay::Ready(a), SuppliedOverlay::Ready(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn extra_raw(&self) -> Option<&NfaLayer> {
         match self {

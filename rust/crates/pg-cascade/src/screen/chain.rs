@@ -383,17 +383,32 @@ impl Screen {
         let fault = None;
         let tables = std::sync::Arc::clone(&self.tables);
         let held = self.stats.table_bytes;
-        let found = super::fused::search::<false>(
-            &tables[self.ids[0]],
-            &tables[self.ids[1]],
-            m,
-            self.caps,
-            held,
-            steps,
-            fault,
-            scratch,
-            None,
-        );
+        // the same guard as the plain screen's `fused_last`: the table, built for `Lex` and `Last`, only when attached
+        let coreach = std::sync::Arc::clone(&self.coreach);
+        let found = match (*coreach).as_ref() {
+            Some(live) => super::fused::search::<true>(
+                &tables[self.ids[0]],
+                &tables[self.ids[1]],
+                m,
+                self.caps,
+                held,
+                steps,
+                fault,
+                scratch,
+                Some(live),
+            ),
+            None => super::fused::search::<false>(
+                &tables[self.ids[0]],
+                &tables[self.ids[1]],
+                m,
+                self.caps,
+                held,
+                steps,
+                fault,
+                scratch,
+                None,
+            ),
+        };
         #[cfg(test)]
         match found {
             Ok(false) => count_fused_marked(1),

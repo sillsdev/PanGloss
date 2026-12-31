@@ -98,7 +98,7 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
     }
 }
 
-/// Runs the ball filter for `edits` around `word` against a ready screen; `None` if the screen cannot be read or supplied roots require the overlay path.
+/// Runs the ball filter for `edits` around `word` against a ready screen; `None` if the screen cannot be read or supplied roots are beyond `SuppliedTop`.
 pub(super) fn ball_filter_for_words(
     session: &Session,
     slot_idx: usize,
@@ -125,17 +125,14 @@ pub(super) fn ball_filter_with_detail_for_words(
     let screen = session
         .screen_of(slot_idx, &pg_cascade::Interrupt::never())
         .ok()?;
-    // Edit-ball screening operates on the base lexicon only, so active supplied roots use per-candidate overlay screening.
-    if !matches!(
-        supplied_overlay_for(session, slot_idx, screen),
-        crate::screen::SuppliedOverlay::None
-    ) {
+    let supplied = supplied_overlay_for(session, slot_idx, screen);
+    if matches!(supplied, crate::screen::SuppliedOverlay::Fallback) {
         return None;
     }
-    Some(screen.ball_filter_with_detail(word, edits, alphabet, bounds, budget))
+    Some(screen.ball_filter_with_detail(word, edits, alphabet, bounds, budget, &supplied))
 }
 
-/// Marks each NFD word in `words` that the ball filter proves unparsable; `None` if the screen cannot be read or supplied roots are active.
+/// Marks each NFD word in `words` that the ball filter proves unparsable; `None` if the screen cannot be read or the supplied roots changed since the ball run.
 pub(super) fn ball_excludes_words<'a>(
     session: &Session,
     slot_idx: usize,
@@ -145,10 +142,7 @@ pub(super) fn ball_excludes_words<'a>(
     let screen = session
         .screen_of(slot_idx, &pg_cascade::Interrupt::never())
         .ok()?;
-    if !matches!(
-        supplied_overlay_for(session, slot_idx, screen),
-        crate::screen::SuppliedOverlay::None
-    ) {
+    if !ball.screened_under(&supplied_overlay_for(session, slot_idx, screen)) {
         return None;
     }
     Some(words.map(|w| screen.ball_excludes(ball, w)).collect())
@@ -389,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn non_compounding_supplied_roots_use_supplied_top_and_skip_ball() {
+    fn non_compounding_supplied_roots_use_supplied_top_in_the_ball() {
         let session =
             Session::open_hc_xml(&xml_with_subrules(1), pg_parse::EngineConfig::cli()).unwrap();
         session
@@ -410,16 +404,6 @@ mod tests {
         assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
         let cancel = crate::CancelToken::new();
         let bounds = Bounds::unbounded(&cancel);
-        assert!(ball_filter_for_words(
-            &session,
-            0,
-            "b",
-            1,
-            session.alphabet_of(0),
-            &bounds,
-            Duration::from_secs(5),
-        )
-        .is_none());
         let candidates = ["b", "bb", "bbb"];
         let rejected = screen_rejects_words(
             &session,
@@ -430,6 +414,59 @@ mod tests {
             || false,
         );
         assert_eq!(rejected, vec![false, false, true]);
+
+        // The edit-2 ball screens under `Lex ∪ S` and excludes exactly what the candidate screen does.
+        for edits in [1, 2] {
+            let crate::screen::Ball::Filter(ball) = ball_filter_for_words(
+                &session,
+                0,
+                "b",
+                edits,
+                session.alphabet_of(0),
+                &bounds,
+                Duration::from_secs(5),
+            )
+            .expect("the ball runs under the supplied overlay") else {
+                panic!("a tiny grammar's ball is decided");
+            };
+            let in_reach = &candidates[..if edits == 1 { 2 } else { 3 }];
+            assert_eq!(
+                ball_excludes_words(&session, 0, &ball, in_reach.iter().copied()),
+                Some(rejected[..in_reach.len()].to_vec()),
+                "edits {edits}"
+            );
+            assert!(
+                ball.words().any(|w| w == "bb"),
+                "the supplied stem survives"
+            );
+        }
+
+        // A filter is not applied once the roots it screened under have changed.
+        let cancel = crate::CancelToken::new();
+        let crate::screen::Ball::Filter(stale) = ball_filter_for_words(
+            &session,
+            0,
+            "b",
+            2,
+            session.alphabet_of(0),
+            &Bounds::unbounded(&cancel),
+            Duration::from_secs(5),
+        )
+        .unwrap() else {
+            panic!("a tiny grammar's ball is decided");
+        };
+        lexicon
+            .add(pg_lexicon::AddRequest {
+                stem: "bbb".into(),
+                gloss: String::new(),
+                signatures: vec![lexicon.catalog().signatures()[0].id.clone()],
+                expected_revision: None,
+            })
+            .unwrap();
+        assert_eq!(
+            ball_excludes_words(&session, 0, &stale, candidates.iter().copied()),
+            None
+        );
     }
 
     #[test]

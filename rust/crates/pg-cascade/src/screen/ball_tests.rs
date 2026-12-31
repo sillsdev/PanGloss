@@ -63,7 +63,7 @@ fn ball_by_hand(w: &[Token], uni: u32, k: u8) -> BTreeSet<Vec<Token>> {
     all
 }
 
-fn strings_of(b: &Ball) -> BTreeSet<Vec<Token>> {
+pub(super) fn strings_of(b: &Ball) -> BTreeSet<Vec<Token>> {
     b.strings(1 << 20, 64)
         .expect("a finite ball")
         .into_iter()

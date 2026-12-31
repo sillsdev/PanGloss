@@ -7,7 +7,8 @@ use pg_cascade::screen::{ball_build, BallOutcome, BallPhase, ScreenReason, Strin
 use unicode_normalization::char::canonical_combining_class;
 
 use super::outcome::Tokenized;
-use super::{Answerer, ScreenSession};
+use super::supplied::TopGuard;
+use super::{Answerer, ScreenSession, SuppliedOverlay};
 use crate::bounds::Bounds;
 use crate::candidates::{readings, strip, units, Alphabet};
 
@@ -131,7 +132,8 @@ impl ScreenSession {
         bounds: &Bounds,
         timeout: Duration,
     ) -> Survivors {
-        self.survivors_with_detail(word, edits, alphabet, bounds, timeout)
+        let base = SuppliedOverlay::None;
+        self.survivors_with_detail(word, edits, alphabet, bounds, timeout, &base)
             .0
     }
 
@@ -143,12 +145,13 @@ impl ScreenSession {
         alphabet: &Alphabet,
         bounds: &Bounds,
         timeout: Duration,
+        supplied: &SuppliedOverlay,
     ) -> (Survivors, Option<BallDetail>) {
         let started = web_time::Instant::now();
         let mut all: Option<BallSurvivors> = None;
         for reading in readings(word, alphabet.casing()) {
             let left = timeout.saturating_sub(started.elapsed());
-            match self.survivors_around(&reading, edits, alphabet, bounds, left) {
+            match self.survivors_around(&reading, edits, alphabet, bounds, left, supplied) {
                 (Survivors::Words(found), _) => match &mut all {
                     Some(held) => held.words.extend(found.words),
                     None => all = Some(found),
@@ -167,6 +170,7 @@ impl ScreenSession {
         alphabet: &Alphabet,
         bounds: &Bounds,
         timeout: Duration,
+        supplied: &SuppliedOverlay,
     ) -> (Survivors, Option<BallDetail>) {
         let (Answerer::Screen(screen), Some(ids)) = (&self.answerer, &self.char_ids) else {
             return (
@@ -223,6 +227,11 @@ impl ScreenSession {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.begin_run(bounds.mem_bytes().map(|b| b as u64));
+            let (mut top, unattached) = TopGuard::attach(Some(&mut *guard), supplied);
+            let (false, Some(guard)) = (unattached, top.screen_mut()) else {
+                let code = ScreenReason::SuppliedRoots.code().to_string();
+                return (Survivors::Undecided(code), None);
+            };
             let ball = match ball_build::edit_ball_stoppable(
                 &word_tokens,
                 &letters,
@@ -313,12 +322,19 @@ impl ScreenSession {
 #[derive(Debug)]
 pub(crate) struct BallFilter {
     words: HashSet<String>,
+    /// The top layer the run screened under; the filter excludes nothing a later one adds.
+    supplied: SuppliedOverlay,
 }
 
 impl BallFilter {
     /// The NFD spellings the screen did not exclude, in arbitrary hash order.
     pub(crate) fn words(&self) -> impl Iterator<Item = &str> {
         self.words.iter().map(String::as_str)
+    }
+
+    /// Whether the run that built this filter screened under `supplied`'s top layer.
+    pub(crate) fn screened_under(&self, supplied: &SuppliedOverlay) -> bool {
+        self.supplied.same_top(supplied)
     }
 
     #[cfg(test)]
@@ -330,6 +346,7 @@ impl BallFilter {
     pub(crate) fn empty() -> Self {
         Self {
             words: HashSet::new(),
+            supplied: SuppliedOverlay::None,
         }
     }
 }
@@ -419,7 +436,8 @@ impl ScreenSession {
         bounds: &Bounds,
         timeout: Duration,
     ) -> Ball {
-        self.ball_filter_with_detail(word, edits, alphabet, bounds, timeout)
+        let base = SuppliedOverlay::None;
+        self.ball_filter_with_detail(word, edits, alphabet, bounds, timeout, &base)
             .0
     }
 
@@ -431,11 +449,12 @@ impl ScreenSession {
         alphabet: &Alphabet,
         bounds: &Bounds,
         timeout: Duration,
+        supplied: &SuppliedOverlay,
     ) -> (Ball, Option<BallDetail>) {
         if has_virama_and_higher_mark(word, edits, alphabet) {
             return (Ball::Undecided(Undecided::Other), None);
         }
-        match self.survivors_with_detail(word, edits, alphabet, bounds, timeout) {
+        match self.survivors_with_detail(word, edits, alphabet, bounds, timeout, supplied) {
             (Survivors::Stopped, detail) => (Ball::Stopped, detail),
             (Survivors::Undecided(code), _)
                 if code == ScreenReason::TokenOutsideAlphabet.code() =>
@@ -452,6 +471,7 @@ impl ScreenSession {
             (Survivors::Words(found), _) => (
                 Ball::Filter(BallFilter {
                     words: found.words.into_iter().collect(),
+                    supplied: supplied.clone(),
                 }),
                 None,
             ),
