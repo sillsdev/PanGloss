@@ -226,22 +226,21 @@ impl Snapshot {
     }
 
     /// A stable hex digest (SHA-256) of this snapshot's semantic fields: the stats cache's
-    /// grammar-change detector. Hashes every field except [`Snapshot::conversion_provenance`], so
-    /// an import that changes only its diagnostics (a re-import with the same source graph, a
-    /// new [`ConversionIssue`]) never invalidates the cache the way editing `project`,
-    /// `feature_systems`, `phonology`, `morphology`, or `lexicon` does.
+    /// grammar-change detector and `grammarId`'s semantic part. Hashes every field except
+    /// `project.name` (the `.fwdata` file stem), display-only metadata, and
+    /// `conversion_provenance`, so renaming a file or changing only import diagnostics never
+    /// invalidates the identity the way editing writing systems, exemplars, `feature_systems`,
+    /// `phonology`, `morphology`, or `lexicon` does.
     pub fn grammar_hash(&self) -> String {
         sha256_of_json(&GrammarHashInput::from(self))
     }
 
     /// The identity of the grammar this snapshot holds, as `sha256:<hex>` under `GRAMMAR_DIGEST_SEMANTICS`:
-    /// `Snapshot::grammar_hash` without `project.name`, and without `lexicon.entries[].citation_form`,
-    /// `lexicon.homograph_numbers`, or `lexicon.missing_lexeme_forms` when
-    /// `morphology.parser_parameters.strata` is unset or blank.
+    /// `Snapshot::grammar_hash` (which excludes `project.name`) without
+    /// `lexicon.entries[].citation_form`, `lexicon.homograph_numbers`, or
+    /// `lexicon.missing_lexeme_forms` when `morphology.parser_parameters.strata` is unset or blank.
     pub fn grammar_digest(&self) -> String {
-        let mut input = GrammarDigestInput::from(self);
-        input.project.name = None;
-        format!("sha256:{}", sha256_of_json(&input))
+        format!("sha256:{}", sha256_of_json(&GrammarDigestInput::from(self)))
     }
 
     /// A stable hex digest (SHA-256) of the writing-system inputs the import reads into this snapshot: the
@@ -548,12 +547,10 @@ impl<'a> From<&'a ComplexFeature> for ComplexFeatureHashInput<'a> {
     }
 }
 
-/// `Project` less its display-only `writing_systems`, serialized exactly as `Project` was before they existed so existing grammar hashes hold.
+/// `Project` less `name` (the `.fwdata` file stem) and display-only `writing_systems`, so file renames and display settings leave grammar hashes unchanged.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProjectHashInput<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<&'a str>,
     vernacular_writing_systems: &'a [String],
     analysis_writing_systems: &'a [String],
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
@@ -563,14 +560,13 @@ struct ProjectHashInput<'a> {
 impl<'a> From<&'a Project> for ProjectHashInput<'a> {
     fn from(project: &'a Project) -> Self {
         let Project {
-            name,
+            name: _,
             vernacular_writing_systems,
             analysis_writing_systems,
             exemplar_characters,
             writing_systems: _,
         } = project;
         ProjectHashInput {
-            name: Some(name),
             vernacular_writing_systems,
             analysis_writing_systems,
             exemplar_characters,

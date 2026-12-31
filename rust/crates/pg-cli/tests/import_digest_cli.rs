@@ -88,10 +88,10 @@ fn a_renamed_copy_shares_the_digest_and_a_changed_grammar_does_not() {
     let hash = snapshot.grammar_hash();
     snapshot.project.name.push('x');
     assert_eq!(snapshot.grammar_digest(), unchanged);
-    assert_ne!(
+    assert_eq!(
         snapshot.grammar_hash(),
         hash,
-        "grammar_hash still covers the name"
+        "grammar_hash ignores the project name"
     );
     assert!(snapshot.lexicon.entries.pop().is_some());
     std::fs::write(dir.join("changed.json"), snapshot.to_json()).unwrap();

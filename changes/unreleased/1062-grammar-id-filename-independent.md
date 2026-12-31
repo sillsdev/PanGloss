@@ -1,0 +1,1 @@
+- Exclude `project.name` (the `.fwdata` file stem) from `Snapshot::grammar_hash()` so renaming or copying a `.fwdata` file leaves `ready.grammarId`, `grammarIdParts.semantic`, and `grammar_hash`-keyed caches unchanged while keeping `provenance.grammar.name` and `provenance.project` intact and preserving `Snapshot::grammar_digest()` unchanged (#1062).

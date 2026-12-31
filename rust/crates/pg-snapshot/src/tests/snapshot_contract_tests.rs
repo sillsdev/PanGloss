@@ -46,11 +46,13 @@ fn grammar_hash_ignores_writing_systems_but_not_exemplars() {
     }];
     assert_eq!(snapshot.grammar_hash(), before);
     let mut hashed = serde_json::to_value(&snapshot.project).unwrap();
-    hashed.as_object_mut().unwrap().remove("writingSystems");
+    let obj = hashed.as_object_mut().unwrap();
+    obj.remove("name");
+    obj.remove("writingSystems");
     assert_eq!(
         serde_json::to_value(ProjectHashInput::from(&snapshot.project)).unwrap(),
         hashed,
-        "the hash input is the project as it serialized before writing systems existed"
+        "the hash input is the project less name and display-only writing systems"
     );
     snapshot.project.exemplar_characters.clear();
     assert_ne!(snapshot.grammar_hash(), before);
@@ -459,12 +461,11 @@ fn grammar_digest_includes_citation_form_with_strata() {
         "citation form must move grammar_digest when strata is set"
     );
 
-    let mut hash_input = GrammarHashInput::from(&snap_a);
-    hash_input.project.name = None;
+    let hash_input = GrammarHashInput::from(&snap_a);
     assert_eq!(
         snap_a.grammar_digest(),
         format!("sha256:{}", sha256_of_json(&hash_input)),
-        "with strata set, grammar_digest matches grammar_hash without project.name"
+        "with strata set and no homograph/missing metadata, grammar_digest matches grammar_hash"
     );
 }
 
@@ -608,10 +609,21 @@ fn grammar_hash_ignores_conversion_provenance_differences() {
 }
 
 #[test]
-fn grammar_hash_changes_when_project_changes() {
+fn grammar_hash_ignores_project_name() {
     let snap_a = sample_snapshot();
     let mut snap_b = sample_snapshot();
     snap_b.project.name = "Different Project".to_string();
+    assert_eq!(snap_a.grammar_hash(), snap_b.grammar_hash());
+}
+
+#[test]
+fn grammar_hash_changes_when_project_changes() {
+    let snap_a = sample_snapshot();
+    let mut snap_b = sample_snapshot();
+    snap_b
+        .project
+        .vernacular_writing_systems
+        .push("xyz".to_string());
     assert_ne!(snap_a.grammar_hash(), snap_b.grammar_hash());
 }
 
@@ -681,16 +693,22 @@ fn missing_conversion_provenance_deserializes_as_schema_version_zero_unknown() {
     );
 }
 
-/// Pins the one-time digest migration: an old-style document hashes as the SHA-256 of its own bytes.
+/// Old-style JSON without provenance still parses and hashes as the semantic projection (less `project.name`).
 #[test]
 fn old_style_json_without_provenance_hashes_as_the_semantic_projection() {
     use sha2::{Digest, Sha256};
     let snap = sample_snapshot();
+    let old_style_json = snap.to_json_without_provenance();
+    assert!(!old_style_json.contains("conversionProvenance"));
+    let reparsed = Snapshot::from_json(&old_style_json)
+        .expect("old-style JSON (no provenance) must still parse");
     let projection_json = serde_json::to_string_pretty(&GrammarHashInput::from(&snap))
         .expect("GrammarHashInput serialization is infallible");
     assert!(!projection_json.contains("conversionProvenance"));
-    let reparsed = Snapshot::from_json(&projection_json)
-        .expect("old-style JSON (no provenance) must still parse");
+    assert!(
+        !projection_json.contains(&snap.project.name),
+        "semantic projection must omit project.name"
+    );
     let mut hasher = Sha256::new();
     hasher.update(projection_json.as_bytes());
     let expected_hash: String = hasher
@@ -704,9 +722,8 @@ fn old_style_json_without_provenance_hashes_as_the_semantic_projection() {
 #[test]
 fn snapshot_loaded_from_provenance_lacking_json_hashes_stably_after_reserialization() {
     let snap = sample_snapshot();
-    let projection_json = serde_json::to_string_pretty(&GrammarHashInput::from(&snap))
-        .expect("GrammarHashInput serialization is infallible");
-    let reparsed = Snapshot::from_json(&projection_json)
+    let old_style_json = snap.to_json_without_provenance();
+    let reparsed = Snapshot::from_json(&old_style_json)
         .expect("old-style JSON (no provenance) must still parse");
     let hash_before = reparsed.grammar_hash();
     let reparsed_again = Snapshot::from_json(&reparsed.to_json())
