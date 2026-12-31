@@ -106,7 +106,7 @@ trap 'rm -f "$out"' EXIT
 set +e
 dotnet run --no-build --project "$conformance_project" -- \
   --fixtures "$fixtures_dir" \
-  --adapter "$pangloss_bin batch {grammar} {words} --out {output} --morpher-settings {morpher}" \
+  --adapter "$pangloss_bin batch {grammar} {words} --out {output} --max-words all --morpher-settings {morpher}" \
   --capabilities phonology,morpher-settings \
   $include_pathological | tee "$out"
 driver_exit="${PIPESTATUS[0]}"

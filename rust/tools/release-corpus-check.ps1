@@ -137,7 +137,7 @@ foreach ($n in $names) {
     $tsv = @{}
     foreach ($side in @(@('before', $Before), @('after', $After))) {
         $out = Join-Path $dir "$($side[0]).tsv"
-        $batchArgs = @('batch', '--threads=2', '--out', $out) + @("$($l.args)" -split '\s+' | Where-Object { $_ }) + @($l.grammar, $l.words)
+        $batchArgs = @('batch', '--threads=2', '--max-words', 'all', '--out', $out) + @("$($l.args)" -split '\s+' | Where-Object { $_ }) + @($l.grammar, $l.words)
         & $side[1] @batchArgs *> (Join-Path $dir "$($side[0]).log")
         if ($LASTEXITCODE -ne 0) { Write-Host "[release-corpus] ${n}: $($side[0]) batch failed (exit $LASTEXITCODE)" -ForegroundColor Red; if (-not $l.public) { Remove-Item -LiteralPath $dir -Recurse -Force }; exit 1 }
         $tsv[$side[0]] = $out

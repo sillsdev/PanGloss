@@ -389,6 +389,8 @@ pub(crate) fn run(
             tmp_out.to_string_lossy().into_owned(),
             "--analyses".to_string(),
             tmp_an.to_string_lossy().into_owned(),
+            "--max-words".to_string(),
+            "all".to_string(),
         ];
         inner.extend(plan.inner.iter().cloned());
         crate::run_batch_with_counter(&inner, &crate::BatchParseCounter::default())?;

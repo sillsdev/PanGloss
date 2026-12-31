@@ -71,7 +71,7 @@ foreach ($e in $selected) {
     $tsv = @{}
     foreach ($side in @(@('before', $Before), @('after', $After))) {
         $out = Join-Path $OutDir "$($e.name).$($side[0]).tsv"
-        $batchArgs = @('batch', '--threads=1', '--work-columns', '--out', $out) + @($e.args) + @($r.Grammar, $words)
+        $batchArgs = @('batch', '--threads=1', '--work-columns', '--max-words', 'all', '--out', $out) + @($e.args) + @($r.Grammar, $words)
         Write-Host "[sweep] $($e.name) $($side[0])"
         & $side[1] @batchArgs *> (Join-Path $OutDir "$($e.name).$($side[0]).log")
         if ($LASTEXITCODE -ne 0) { Write-Host "[sweep] $($side[0]) batch failed on $($e.name) (exit $LASTEXITCODE); see $OutDir/$($e.name).$($side[0]).log" -ForegroundColor Red; exit 1 }

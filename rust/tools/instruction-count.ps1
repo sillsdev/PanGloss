@@ -91,7 +91,7 @@ try {
         $round, $side = $run
         $stem = Join-Path $work "r$round-$side"
         & env "LD_PRELOAD=$shim" 'MIMALLOC_PURGE_DELAY=-1' valgrind --tool=callgrind --collect-atstart=no '--toggle-collect=*parse_word_run*' `
-            "--callgrind-out-file=$stem.cg" $sides[$side] batch $Grammar $Words --out "$stem.tsv" --threads 1 @caps > "$stem.out" 2> "$stem.err"
+            "--callgrind-out-file=$stem.cg" $sides[$side] batch $Grammar $Words --out "$stem.tsv" --max-words all --threads 1 @caps > "$stem.out" 2> "$stem.err"
         if ($LASTEXITCODE -ne 0) { throw "the run of $side in round $round exited with code $LASTEXITCODE" }
         $readings = @(Get-Readings -Lines ([IO.File]::ReadAllLines("$stem.tsv")))
         if ($null -eq $first) { $first = $readings }
