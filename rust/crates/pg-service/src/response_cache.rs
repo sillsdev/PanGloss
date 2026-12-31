@@ -7,7 +7,9 @@ use pg_lexicon::Revision;
 use pg_parse::{StopReasons, WordAnalysis};
 use serde_json::value::RawValue;
 
-use crate::ops::parse::{Document, ParseParts, ParseStatus, ParseTiming};
+use crate::ops::parse::{
+    Document, ParseParts, ParseStatus, ParseTiming, RefusedListedStemGuessWire,
+};
 use crate::resource_profile::ResourceProfile;
 #[cfg(test)]
 use crate::second_chance_cache::CacheStats;
@@ -117,6 +119,7 @@ pub(crate) struct CachedTraceDetails {
     pub(crate) status: ParseStatus,
     pub(crate) work_steps: usize,
     pub(crate) guessed: bool,
+    pub(crate) refused_listed_stem_guesses: Vec<RefusedListedStemGuessWire>,
     pub(crate) document: Arc<RawValue>,
     pub(crate) structured: Vec<WordAnalysis>,
     pub(crate) stops: StopReasons,
@@ -137,6 +140,7 @@ impl CachedTraceDetails {
             status: self.status,
             work_steps: self.work_steps,
             guessed: self.guessed,
+            refused_listed_stem_guesses: self.refused_listed_stem_guesses.clone(),
             head: String::new(),
             document: Document::DetailsRaw(Arc::clone(&self.document)),
             rule_costs: None,
@@ -427,6 +431,7 @@ mod tests {
             status: ParseStatus::Ok,
             work_steps: 1,
             guessed: false,
+            refused_listed_stem_guesses: Vec::new(),
             document: raw_json(doc),
             structured: Vec::new(),
             stops: StopReasons::default(),
@@ -701,6 +706,7 @@ mod tests {
                 status,
                 work_steps: 10,
                 guessed: false,
+                refused_listed_stem_guesses: Vec::new(),
                 document: raw_json("{}"),
                 structured: Vec::new(),
                 stops,

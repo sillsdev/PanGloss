@@ -209,6 +209,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--refuse-listed-stem-guesses",
+                  "takes_value": false
+                },
+                {
                   "name": "--remove-redundant-deletion-unapplications",
                   "takes_value": true
                 },
@@ -648,6 +652,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--refuse-listed-stem-guesses",
+                  "takes_value": false
+                },
+                {
                   "name": "--remove-redundant-deletion-unapplications",
                   "takes_value": true
                 },
@@ -742,6 +750,10 @@
                 {
                   "name": "--guess",
                   "takes_value": true
+                },
+                {
+                  "name": "--refuse-listed-stem-guesses",
+                  "takes_value": false
                 },
                 {
                   "name": "--include-wfi-glosses",

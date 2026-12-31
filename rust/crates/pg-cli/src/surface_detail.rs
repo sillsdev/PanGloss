@@ -315,7 +315,8 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--exclude-censored"
         | "--by-kind"
         | "--digest"
-        | "--no-provenance" => NONE,
+        | "--no-provenance"
+        | "--refuse-listed-stem-guesses" => NONE,
         "--trace-details" => with_schema(NONE, f::TRACE_DETAILS),
         "--guess"
         | "--always-enforce-final-templates"
@@ -331,6 +332,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--engine"
         | "--partials"
         | "--start"
+        | "--refuse-listed-stem-guesses"
         | "--remove-redundant-deletion-unapplications" => at(d, Experimental),
         "--no-flush" | "--cost-column" => at(d, Experimental),
         _ => d,

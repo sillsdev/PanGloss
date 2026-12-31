@@ -4418,6 +4418,13 @@
       ],
       "type": "object"
     },
+    "GuessRefusalReasonWire": {
+      "description": "Why a candidate guessed root was refused before synthesis.",
+      "enum": [
+        "matches_listed_stem"
+      ],
+      "type": "string"
+    },
     "GuideAnswer": {
       "additionalProperties": false,
       "description": "One judgment on one diagnostic form.",
@@ -5689,6 +5696,51 @@
       ],
       "type": "string"
     },
+    "MatchedListedStemWire": {
+      "description": "Which listed stem matched a refused guessed root.",
+      "oneOf": [
+        {
+          "properties": {
+            "allomorphId": {
+              "type": "string"
+            },
+            "entryId": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "grammar",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "entryId",
+            "allomorphId"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entryId": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "supplied",
+              "type": "string"
+            },
+            "realizationId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "entryId",
+            "realizationId"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "MatchedSpan": {
       "description": "Half-open UTF-8 byte range inside the matched field string (NFC).",
       "properties": {
@@ -6914,6 +6966,13 @@
         "guessed": {
           "description": "Whether the guesser found the analyses, whatever the `--guess` flag.",
           "type": "boolean"
+        },
+        "refusedListedStemGuesses": {
+          "description": "Guessed roots dropped because they matched a listed stem case-sensitively in NFD.",
+          "items": {
+            "$ref": "#/definitions/RefusedListedStemGuessWire"
+          },
+          "type": "array"
         },
         "result": {
           "anyOf": [
@@ -8335,6 +8394,32 @@
         "id",
         "oldSignature",
         "newSignature"
+      ],
+      "type": "object"
+    },
+    "RefusedListedStemGuessWire": {
+      "description": "One candidate guessed root refused before synthesis under `--refuse-listed-stem-guesses`.",
+      "properties": {
+        "guess": {
+          "type": "string"
+        },
+        "matched": {
+          "$ref": "#/definitions/MatchedListedStemWire"
+        },
+        "reason": {
+          "$ref": "#/definitions/GuessRefusalReasonWire"
+        },
+        "stratum": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "guess",
+        "matched",
+        "stratum",
+        "reason"
       ],
       "type": "object"
     },

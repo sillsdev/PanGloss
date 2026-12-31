@@ -37,6 +37,7 @@ pub(crate) struct ServeArgs {
     redundant_deletions_arg: Option<bool>,
     word_timeout: Option<Duration>,
     guess_arg: Option<bool>,
+    refuse_listed_stem_guesses: bool,
     include_wfi_glosses: bool,
     timing: bool,
     /// `(language, prefix)` of each `--dictionary`, in order given.
@@ -82,6 +83,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let mut word_mem_cap_override = None;
     let mut word_timeout = None;
     let mut guess_arg = None;
+    let mut refuse_listed_stem_guesses = false;
     let mut redundant_deletions_arg = None;
     let mut include_wfi_glosses = false;
     let mut timing = false;
@@ -101,6 +103,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
                     .map_err(crate::cli_error::usage)?;
             }
             "--guess" => guess_arg = cli.boolean("--guess"),
+            "--refuse-listed-stem-guesses" => refuse_listed_stem_guesses = true,
             "--remove-redundant-deletion-unapplications" => {
                 redundant_deletions_arg = cli.boolean("--remove-redundant-deletion-unapplications");
             }
@@ -152,6 +155,11 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
             "--project <path> or --grammar <path> is required",
         ));
     }
+    if refuse_listed_stem_guesses && guess_arg == Some(false) {
+        return Err(crate::cli_args::usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (remove --guess=false)",
+        ));
+    }
     Ok(ServeArgs {
         project,
         grammars,
@@ -161,6 +169,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         redundant_deletions_arg,
         word_timeout,
         guess_arg,
+        refuse_listed_stem_guesses,
         include_wfi_glosses,
         timing,
         dictionaries,
@@ -300,8 +309,13 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         .with_word_mem_cap(parsed.word_mem_cap)
         .with_word_timeout(parsed.word_timeout)
         .with_redundant_deletions(parsed.redundant_deletions_arg)
+<<<<<<< HEAD
         .with_guess(parsed.guess_arg);
     let engine = pg_service::Engine::current();
+=======
+        .with_guess(parsed.guess_arg)
+        .with_refuse_listed_stem_guesses(parsed.refuse_listed_stem_guesses);
+>>>>>>> 4cb50e40a (feat(pg-cli,pg-service): wire --refuse-listed-stem-guesses and emit refusedListedStemGuesses (#2043))
     let mut inputs: Vec<GrammarInput> = Vec::with_capacity(specs.len());
     let mut failed_grammars: Vec<pg_service::FailedGrammarEntry> = Vec::new();
     let mut pack_bundles: Vec<(usize, pg_service::LoadedPackBundle)> = Vec::new();
@@ -448,6 +462,17 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
                 .join("; "),
         };
         return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &message);
+    }
+    // Refuse --refuse-listed-stem-guesses when any loaded grammar runs with guessing off.
+    if parsed.refuse_listed_stem_guesses
+        && inputs
+            .iter()
+            .any(|input| !input.config.guess.unwrap_or(input.grammar.guess_roots))
+    {
+        let msg = "--refuse-listed-stem-guesses requires guessing to be enabled (pass --guess)";
+        let error = crate::cli_error::CliError::new(crate::cli_error::USAGE, msg);
+        eprintln!("{}", error.stderr_text("serve"));
+        return fatal(&error.code, &error.message);
     }
     // Refuse conflicting embedded text policies only when no --text-policy override is passed.
     if parsed.text_policy.is_none() {

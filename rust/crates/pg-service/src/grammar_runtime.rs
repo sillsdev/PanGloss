@@ -126,7 +126,9 @@ impl GrammarRuntime {
             crate::screen::BuildLimits::default().bytes,
         );
         Self {
-            opts: ParseOptions::default().with_guess_root(guess_roots),
+            opts: ParseOptions::default()
+                .with_guess_root(guess_roots)
+                .with_refuse_listed_stem_guesses(config.refuse_listed_stem_guesses),
             grammar,
             morpher: OnceLock::new(),
             cost_tables: Mutex::new(CostTables::new()),

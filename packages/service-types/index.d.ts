@@ -1892,6 +1892,24 @@ export type ParseReply = ParseAnswer | VerdictAnswer;
  */
 export type CaseForm = "written" | "lowercase";
 /**
+ * Which listed stem matched a refused guessed root.
+ */
+export type MatchedListedStemWire =
+  | {
+      allomorphId: string;
+      entryId: string;
+      kind: "grammar";
+    }
+  | {
+      entryId: string;
+      kind: "supplied";
+      realizationId: string;
+    };
+/**
+ * Why a candidate guessed root was refused before synthesis.
+ */
+export type GuessRefusalReasonWire = "matches_listed_stem";
+/**
  * The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.
  */
 export type ParseStatus = "ok" | "CAP" | "MEMCAP" | "TIMEOUT" | "SKIPPED" | "CANCELLED";
@@ -3722,6 +3740,10 @@ export interface ParseAnswer {
    */
   guessed: boolean;
   /**
+   * Guessed roots dropped because they matched a listed stem case-sensitively in NFD.
+   */
+  refusedListedStemGuesses?: RefusedListedStemGuessWire[];
+  /**
    * The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text
    * `<word>\t<signature>\n` (plus the rule-trace tree under `ruleTrace`).
    */
@@ -3765,6 +3787,15 @@ export interface ParseAnswer {
    * The word's parser work steps.
    */
   workSteps: number;
+}
+/**
+ * One candidate guessed root refused before synthesis under `--refuse-listed-stem-guesses`.
+ */
+export interface RefusedListedStemGuessWire {
+  guess: string;
+  matched: MatchedListedStemWire;
+  reason: GuessRefusalReasonWire;
+  stratum: number;
 }
 /**
  * Wall-clock milliseconds, so never compared across runs.

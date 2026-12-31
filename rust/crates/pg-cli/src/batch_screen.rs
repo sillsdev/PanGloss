@@ -83,6 +83,12 @@ pub(crate) fn mode(parsed: &Parsed) -> Result<Option<Mode>, String> {
     if parsed.boolean("--guess") == Some(true) {
         return Err(refuse("--guess", "guessed analyses come from the parse"));
     }
+    if parsed.has("--refuse-listed-stem-guesses") {
+        return Err(refuse(
+            "--refuse-listed-stem-guesses",
+            "guessed analyses come from the parse",
+        ));
+    }
     if parsed.boolean("--remove-redundant-deletion-unapplications") == Some(false) {
         return Err(refuse(
             "--remove-redundant-deletion-unapplications=false",

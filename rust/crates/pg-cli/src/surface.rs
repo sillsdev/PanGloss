@@ -22,6 +22,9 @@ pub(crate) struct FlagSpec {
     pub(crate) summary: &'static str,
 }
 
+/// Shared summary for `--refuse-listed-stem-guesses` on `parse`, `batch`, and `serve`.
+const REFUSE_LISTED_STEM_GUESSES_SUMMARY: &str = "refuse guessed roots matching a listed stem case-sensitively in NFD per the grammar's character table (e.g. \"Güneş\" is not refused when only \"güneş\" is listed); requires guessing on";
+
 /// The shared `--out <path>` row: a command's main output, stdout when absent.
 pub(crate) const fn out(summary: &'static str) -> FlagSpec {
     FlagSpec {
@@ -389,6 +392,11 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "retry an out-of-lexicon empty analysis via the lexical-pattern guesser; =false turns it off; overrides the project's <HC><GuessRoots> (default true), which applies when the flag is absent",
     },
     FlagSpec {
+        name: "--refuse-listed-stem-guesses",
+        takes_value: false,
+        summary: REFUSE_LISTED_STEM_GUESSES_SUMMARY,
+    },
+    FlagSpec {
         name: "--remove-redundant-deletion-unapplications",
         takes_value: true,
         summary: "Machine's RemoveRedundantDeletionUnapplications, on by default: a rule that deletes one segment, with one subrule, skips the analysis re-insertions another position already builds; =false restores the unpruned search, which also finds a deletion stacked twice only because an unrelated rule's optional node adds a position (docs/formats/hc-mechanics.md); =false is refused with --stats and the flag is refused with --engine=fst",
@@ -572,6 +580,11 @@ const SERVE_FLAGS: &[FlagSpec] = &[
         summary: "force the root guesser on, or off with =false, as `parse --guess`",
     },
     FlagSpec {
+        name: "--refuse-listed-stem-guesses",
+        takes_value: false,
+        summary: REFUSE_LISTED_STEM_GUESSES_SUMMARY,
+    },
+    FlagSpec {
         name: "--include-wfi-glosses",
         takes_value: false,
         summary: "include opted-in human-approved FieldWorks WfiGloss entries when loading non-pack grammars",
@@ -682,6 +695,11 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         name: "--guess",
         takes_value: true,
         summary: "retry an out-of-lexicon empty analysis via the lexical-pattern guesser; =false turns it off; overrides the project's <HC><GuessRoots> (default true), which applies when the flag is absent",
+    },
+    FlagSpec {
+        name: "--refuse-listed-stem-guesses",
+        takes_value: false,
+        summary: REFUSE_LISTED_STEM_GUESSES_SUMMARY,
     },
     FlagSpec {
         name: "--remove-redundant-deletion-unapplications",

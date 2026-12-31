@@ -1,11 +1,52 @@
 use pg_grammar::compile::test_support::compile_grammar;
 use std::time::Duration;
 
-use super::{render_envelope_v2, TraceMetadata};
+use super::{analysis_id, envelope_json, TraceMetadata};
 use pg_grammar::model::StratumId;
 use pg_parse::ParseOutcome;
 use pg_rules::stats::{Counters, Direction, ObjectKind, OverlayPhase, StatsRow};
-use serde_json::json;
+use serde_json::{json, Value};
+
+fn render_envelope_v2(
+    trace: Value,
+    word: &str,
+    outcome: &ParseOutcome,
+    rows: &[StatsRow],
+    elapsed: Duration,
+    metadata: &TraceMetadata,
+) -> Result<String, String> {
+    let analyses: Vec<Value> = outcome
+        .analyses
+        .iter()
+        .enumerate()
+        .map(|(index, (morphemes, surface))| {
+            json!({
+                "analysisId": analysis_id(index),
+                "index": index,
+                "morphemes": morphemes,
+                "surface": surface,
+                "projection": {
+                    "profile": pg_parse::PARSE_ANALYSIS_PROFILE,
+                    "status": "unavailable",
+                    "error": "analysis projection requires the loaded grammar",
+                    "errorCode": "GrammarUnavailable"
+                },
+                "morphs": []
+            })
+        })
+        .collect();
+    envelope_json(
+        trace,
+        word,
+        outcome,
+        rows,
+        elapsed,
+        metadata,
+        analyses,
+        None,
+        &[],
+    )
+}
 
 #[test]
 fn envelope_keeps_tree_result_and_unmeasured_timing_explicit() {

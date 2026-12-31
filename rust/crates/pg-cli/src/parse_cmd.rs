@@ -36,6 +36,7 @@ fn run_parse_impl(
     let mut name = false;
     let mut include_wfi_glosses = false;
     let mut guess_arg: Option<bool> = None;
+    let mut refuse_listed_stem_guesses = false;
     let mut redundant_deletions_arg: Option<bool> = None;
     let mut work_cap = DEFAULT_WORK_CAP;
     let mut word_mem_cap = Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES);
@@ -79,6 +80,7 @@ fn run_parse_impl(
             }
             "--include-wfi-glosses" => include_wfi_glosses = true,
             "--guess" => guess_arg = parsed.boolean("--guess"),
+            "--refuse-listed-stem-guesses" => refuse_listed_stem_guesses = true,
             "--remove-redundant-deletion-unapplications" => {
                 redundant_deletions_arg =
                     parsed.boolean("--remove-redundant-deletion-unapplications");
@@ -137,6 +139,11 @@ fn run_parse_impl(
             "--morph-occurrences requires --trace-details",
         ));
     }
+    if refuse_listed_stem_guesses && guess_arg == Some(false) {
+        return Err(crate::cli_error::usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (remove --guess=false)",
+        ));
+    }
     let [grammar_path, word] = parsed.positionals() else {
         unreachable!("the parser enforces parse's two positionals");
     };
@@ -163,9 +170,15 @@ fn run_parse_impl(
         (grammar, warnings, rich_trace::TraceMetadata::default())
     };
     grammar_health::echo_load_warnings(&warnings);
+    if refuse_listed_stem_guesses && !guess_arg.unwrap_or(grammar.guess_roots) {
+        return Err(crate::cli_error::usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (pass --guess)",
+        ));
+    }
     let config = crate::engine_config(work_cap, word_mem_cap, word_timeout)
         .with_redundant_deletions(redundant_deletions_arg)
-        .with_guess(guess_arg);
+        .with_guess(guess_arg)
+        .with_refuse_listed_stem_guesses(refuse_listed_stem_guesses);
     let session = open_session(Arc::clone(&grammar), trace_metadata.clone(), config);
     let guess = guess_arg == Some(true);
 
