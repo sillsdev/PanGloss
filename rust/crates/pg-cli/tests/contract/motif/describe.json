@@ -1904,6 +1904,57 @@
                 ],
                 "version": 1
               },
+              "classifyDelta": {
+                "buckets": [
+                  "accepted",
+                  "ignored",
+                  "non-word",
+                  "encoding-defect",
+                  "other-script",
+                  "wrong-script",
+                  "mixed-script",
+                  "out-of-inventory",
+                  "other-language",
+                  "likely-typo",
+                  "incomplete",
+                  "unknown"
+                ],
+                "casePolicies": [
+                  "written-then-lower",
+                  "exact"
+                ],
+                "defaults": {
+                  "sampleLimit": 10
+                },
+                "documentFormat": "pangloss-text-policy/v1",
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "candidatePolicyBytes": 262144,
+                  "sampleLimit": 100,
+                  "timeoutMs": 600000,
+                  "words": 65536
+                },
+                "readOnly": true,
+                "request": [
+                  "words",
+                  "candidatePolicy",
+                  "language",
+                  "grammarId",
+                  "languages",
+                  "casePolicy",
+                  "sampleLimit",
+                  "timeoutMs"
+                ],
+                "serveOnly": true,
+                "stopReasons": [
+                  "timed_out",
+                  "cancelled"
+                ],
+                "version": 1
+              },
               "constrain": {
                 "answer": [
                   "phonologyChecked",
