@@ -4,7 +4,9 @@
   placement, sccache, disk and slot gates, and the corpus and conformance contracts. Worktrees are `stile worktree`'s job.
 
   Every compile mode first applies rustfmt (commit the reflow), then refuses on comment hygiene (exit 41) and on
-  clippy `-D warnings` with CI's flags (exit 40).
+  clippy `-D warnings` with CI's flags (exit 40). check also lints the optimization ledger (exit 42).
+
+  -Package takes one crate or a comma-separated list; -TestTarget and -Mode run take one.
 
   Modes:
     lock-refresh      `cargo update --workspace --offline`, for the release script. Takes no passthrough arguments.
@@ -58,7 +60,8 @@ param(
     [string]$Mode,
     # conformance-test only and MANDATORY there; no default by design (see CLAUDE.md).
     [ValidateSet('local', 'all')][string]$Scope = '',
-    [string]$Package = '',
+    # One or more crate names; `-Package a,b` works under `pwsh -File` too, where it arrives as one string.
+    [string[]]$Package = @(),
     # Narrows EXECUTION only, by test NAME substring -- never file/target names. See this script's own header.
     [string]$Filter = '',
     # Narrows COMPILATION: maps to cargo's `--test <name>`. See this script's own header.
@@ -104,6 +107,8 @@ param(
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_timings.ps1"
 
+$Package = @(Split-PackageList -Package $Package)
+
 # Run receipt (rust/tools/_timings.ps1): one JSON line per run; never changes the run's result.
 $script:PgRunClock = [Diagnostics.Stopwatch]::StartNew()
 $script:PgTryClock = $null
@@ -142,6 +147,10 @@ if ($DebugProfile -and $Mode -notin @('build', 'run')) {
     Write-Host '[pg] -DebugProfile applies to -Mode build and run only; every other mode already uses the dev profile.' -ForegroundColor Red
     exit 2
 }
+if ($Package.Count -gt 1 -and ($Mode -eq 'run' -or $TestTarget)) {
+    Write-Host "[pg] -Mode run and -TestTarget take one -Package; got $($Package -join ', ')." -ForegroundColor Red
+    exit 2
+}
 if ($Affected -and ($Mode -ne 'test' -or $Package -or $TestTarget -or $Filter)) {
     Write-Host '[pg] -Affected applies to plain -Mode test only (not with -Package, -TestTarget or -Filter).' -ForegroundColor Red
     exit 2
@@ -169,7 +178,7 @@ if ($Mode -eq 'wasm-check' -and -not (Get-Command bash -ErrorAction SilentlyCont
     Write-Host '[pg] -Mode wasm-check requires bash on PATH to run rust/tools/wasm-size-budget.sh.' -ForegroundColor Red
     exit 2
 }
-if ($HygieneBootstrap -and ($Mode -ne 'build' -or $Package -ne 'pg-comment-hygiene' -or -not $DebugProfile -or $ExtraArgs.Count -gt 0 -or $TestTarget -or $Filter -or $Bin -or $Example -or $Exe -or $Scope)) {
+if ($HygieneBootstrap -and ($Mode -ne 'build' -or ($Package -join ',') -ne 'pg-comment-hygiene' -or -not $DebugProfile -or $ExtraArgs.Count -gt 0 -or $TestTarget -or $Filter -or $Bin -or $Example -or $Exe -or $Scope)) {
     Write-Host '[pg] -HygieneBootstrap requires exactly -Mode build -Package pg-comment-hygiene -DebugProfile, without Cargo passthrough arguments.' -ForegroundColor Red
     exit 2
 }
@@ -191,7 +200,7 @@ if ($Scope -and $Mode -ne 'conformance-test') {
 
 # Conformance is one program, so the mode selects it and takes no other selection.
 if ($Mode -eq 'conformance-test') {
-    if ($Package -and $Package -ne 'pg-conformance-fixtures') {
+    if ($Package -and ($Package -join ',') -ne 'pg-conformance-fixtures') {
         Write-Host "[pg] conformance-test runs pg-conformance-fixtures; drop -Package $Package." -ForegroundColor Red
         exit 2
     }
@@ -512,7 +521,7 @@ if (-not $memCheck.Ok -and $Mode -notin @('gc', 'doctor')) {
     exit $script:ExitCodeLowMemory
 }
 
-$needsDotnet = ($Mode -eq 'conformance-test') -or (($Mode -in @('test', 'corpus-test')) -and (-not $Package -or $Package -eq 'pg-conformance-fixtures'))
+$needsDotnet = ($Mode -eq 'conformance-test') -or (($Mode -in @('test', 'corpus-test')) -and (-not $Package -or $Package -contains 'pg-conformance-fixtures'))
 if ($needsDotnet) {
     $dotnetInit = Initialize-DotnetRoot
     if (-not $dotnetInit.Ok) {
@@ -537,6 +546,15 @@ if ($preflightDone) {
         if (-not (Invoke-CommentHygieneReport -ToolRoot $PSScriptRoot)) {
             Write-Host '[pg] refused BEFORE starting cargo: fix the comment-hygiene violations above (rules: .claude/skills/code-comments/SKILL.md; offenders: rust/tools/comment-hygiene.ps1 -List).' -ForegroundColor Red
             exit $script:ExitCodeCommentHygiene
+        }
+    }
+
+    # CI's script tests lint the optimization ledger, so check refuses a bad row before the push.
+    if ($Mode -eq 'check') {
+        & (Join-Path $PSScriptRoot 'ledger-check.ps1') -Mode Lint
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host '[pg] refused BEFORE starting cargo: fix the ledger rows above (rerun alone with pwsh -NoProfile -File rust/tools/ledger-check.ps1).' -ForegroundColor Red
+            exit $script:ExitCodeLedger
         }
     }
 
@@ -629,7 +647,7 @@ $cargoArgs = @()
 # A test file absorbed into a consolidated harness is still addressable by its own stem, in every mode.
 $harnessModule = $null
 if ($TestTarget -and $Package) {
-    $absorbed = Resolve-HarnessTestTarget -TestsDir (Join-Path $rustRoot "crates\$Package\tests") -TestTarget $TestTarget
+    $absorbed = Resolve-HarnessTestTarget -TestsDir (Join-Path $rustRoot "crates\$($Package[0])\tests") -TestTarget $TestTarget
     if ($absorbed) {
         Write-Host "[pg] -TestTarget $TestTarget lives in harness '$($absorbed.Target)'; running only its '$($absorbed.Module)::' tests." -ForegroundColor DarkGray
         $TestTarget = $absorbed.Target
@@ -692,7 +710,7 @@ if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {
         }
     }
     if ($Mode -ne 'check') {
-        if ($Package) { $cargoArgs += @('-p', $Package) }
+        foreach ($name in $Package) { $cargoArgs += @('-p', $name) }
         if ($TestTarget -eq 'lib') { $cargoArgs += '--lib' } elseif ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
         if ($ExtraArgs) { $cargoArgs += $ExtraArgs }
     }
@@ -964,9 +982,9 @@ try {
         if ($code -eq 0 -and $useNextest -and $Mode -eq 'test' -and -not $TestTarget -and -not $CompileOnly) {
             $skipDoc = $false
             $docArgs = $null
-            if (-not $skipDoc -and $Package -and $Filter -and (Test-DoctestsCannotMatch -Filter $Filter -CrateDir (Join-Path $rustRoot "crates/$Package"))) {
+            if (-not $skipDoc -and $Package -and $Filter -and -not @($Package | Where-Object { -not (Test-DoctestsCannotMatch -Filter $Filter -CrateDir (Join-Path $rustRoot "crates/$_")) })) {
                 $skipDoc = $true
-                Write-Host "[pg] doctests skipped: '$Filter' appears in no file of $Package, so no doctest name can match (PANGLOSS_DOCTEST_SKIP=off runs them)." -ForegroundColor DarkGray
+                Write-Host "[pg] doctests skipped: '$Filter' appears in no file of $($Package -join ', '), so no doctest name can match (PANGLOSS_DOCTEST_SKIP=off runs them)." -ForegroundColor DarkGray
             }
             if (-not $skipDoc) {
                 $docWs = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
@@ -1077,9 +1095,9 @@ if ($usedSccache -and $sccacheErrorBaseline -and $code -ne $script:ExitCodeCache
 if ($code -eq 4 -and $Filter -and -not $TestTarget) {
     $targets = @()
     try {
-        $pkgGlob = if ($Package) { $Package } else { '*' }
-        $testsDir = Join-Path $rustRoot (Join-Path 'crates' (Join-Path $pkgGlob 'tests'))
-        $targets = @(Get-ChildItem -Path $testsDir -Filter '*.rs' -File -ErrorAction SilentlyContinue |
+        $pkgGlobs = if ($Package) { $Package } else { '*' }
+        $testsDirs = @($pkgGlobs | ForEach-Object { Join-Path $rustRoot (Join-Path 'crates' (Join-Path $_ 'tests')) })
+        $targets = @(Get-ChildItem -Path $testsDirs -Filter '*.rs' -File -ErrorAction SilentlyContinue |
             ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
     } catch { $targets = @() }
 

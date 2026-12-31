@@ -16,7 +16,7 @@ function New-FakeStile {
 
 Test-Case 'the bound parameters become the same command line, switches by name and remaining arguments last' {
     $bound = @{ Mode = 'test'; Package = @('pg-cli', 'pg-parse'); Heavy = [switch]::new($true); NoSccache = [switch]::new($false); Jobs = 4; ExtraArgs = @('--', 'foo') }
-    Assert-Equal '-Heavy -Jobs 4 -Mode test -Package pg-cli pg-parse -- foo' ((ConvertTo-PgArgumentList -Bound $bound) -join ' ')
+    Assert-Equal '-Heavy -Jobs 4 -Mode test -Package pg-cli,pg-parse -- foo' ((ConvertTo-PgArgumentList -Bound $bound) -join ' ')
 }
 
 Test-Case 'a heavy run is wrapped in stile run with the class and returns stile exit code' {

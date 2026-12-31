@@ -10,13 +10,16 @@ from issue titles and first paragraphs and have not been re-measured here; check
 Incoming work from other agents goes in `drafts/` (one file per idea, in the entry format). The research lead folds each into this file and deletes the draft.
 Folded 2026-11-27: the smoking-guns list, the exponent-clamping research and the graph-sharing research (sections below). Long entries live in their own files in this directory.
 
-Sections: [next to optimize](#next-to-optimize-2026-12-21), [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-27 smoking guns](#2026-11-27-smoking-guns), [2026-11-27 prioritisation pass](#2026-11-27-prioritisation-pass), [2026-12-08 screen pass](#2026-12-08-screen-pass), [entries](#entries).
+Sections: [next to optimize](#next-to-optimize-2026-12-31), [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-27 smoking guns](#2026-11-27-smoking-guns), [2026-11-27 prioritisation pass](#2026-11-27-prioritisation-pass), [2026-12-08 screen pass](#2026-12-08-screen-pass), [entries](#entries).
 
-## Next to optimize (2026-12-21)
+## Next to optimize (2026-12-31)
 
-This list replaces the order in the [2026-12-08 screen pass](#2026-12-08-screen-pass) and the [2026-11-27 pass](#2026-11-27-prioritisation-pass). Those sections stay as the record of what was measured then.
+The order is set in two epics; this section only points at them. It replaces the 2026-12-21 table and the orders in the [2026-12-08 screen pass](#2026-12-08-screen-pass) and the [2026-11-27 pass](#2026-11-27-prioritisation-pass).
 
-**Where the time goes** (measured on 5,000 random words per grammar, one thread, user CPU, start-up subtracted; Linux on a loaded box, provisional; "query" is a run of single-object queries after #1547):
+- **Parser and speller, not the screen:** PanGloss #2110. Round 1 is core deepening and parity (#2105, #2106, #2109, #2107). Round 2 is MorphLM and ranking (#1785), core parser (#1878, #1953), synthesis census first (#2108 before #550, #573, #1271) and speller speed (#2073, #2000, #1849). Round 3 is packaging and size. Also open: the compound deletion-filter cost (#2102) and allocator share (#548).
+- **Screen, parked until the owner unparks it:** PanGloss #2118, the 10x redesign. In order: #2112, #2113, #2116, #2111, #2115, #2114, #2117, each behind its own measurement experiment.
+
+**Where the time went on 2026-12-21**, before the wins landed since (measured on 5,000 random words per grammar, one thread, user CPU, start-up subtracted; Linux on a loaded box, provisional; "query" is a run of single-object queries after #1547):
 
 | grammar | plain screen, ms per word | full parse, ms per word | parse / screen | query run, ms per word | parse / query |
 |---|---|---|---|---|---|
@@ -26,44 +29,15 @@ This list replaces the order in the [2026-12-08 screen pass](#2026-12-08-screen-
 
 The plain screen is far past the owner's target of ten times cheaper than a parse. The query screen misses it on tam, because each query runs its own chain of automata over the same word.
 
-| # | Idea | Helps | Expected gain | Size | Issue |
-|---|---|---|---|---|---|
-| 1 | [screen-first-batch](#screen-first-batch): skip the parse of a word the screen says `no` to | corpus runs of `batch` | measured share of parse time in such words: sme 42%, tam 22% (43% with `--template-stage on`), swh 9% | S | #1553 |
-| 2 | [query-one-pass-marks](#query-one-pass-marks): answer every query of a word in one backward and one forward pass | `screen --query`, tam first | guess: 3x at 20 queries, more with more queries | L | #1555 |
-| 3 | [screen-guided-parse](#screen-guided-parse): let HermitCrab try only the rules and roots the screen found possible | the main parse, sme first | measured by deleting rules, on 36 words per grammar with a third from the slowest 2%: the median word costs 1.8x less on sme (2.1x with compounding rules), 1.5x on tam and 1.4x on swh, before the cost of finding the rules | L | #1556 |
-| 4 | screen precision: turn on required slots in the template stage (#1487 cleared them as sound, still off), add prefix strata, and decide when the stage is on | plain screen, and row 1 on tam | measured: the stage moves 1,182 of 5,000 tam words from `yes` to `no`; no change on swh or sme | M | #1083 |
-| 5 | [required-slot-lookahead-costs](#required-slot-lookahead-costs): do not repeat the required-slot check per template on one form | main parse on grammars with many templates | measured ceiling: 17% of parse instructions on 80 random tam words | S | #66 |
-| 6 | screen start-up on sme | short screen runs, `serve` | measured: about 2.5 s of CPU to build and 1.2 s with a warm layer cache, against 0.2 s to screen 5,000 words; composing layers is 34% of the run and about 40% of it once loading is left out (derived), and the cache does not store the result | M | #1557 |
-| 7 | [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis) | `stems` | gate: at least 25% on tam | L | #1271 |
-| 8 | narrower marks for environment edits | what a consumer must parse again after a query | measured: the edits that opened #839 and #832 are fixed (79.5% of swh words to 15.4%, 96.3% of tam words to 29.4%). What is left is environments the gate cannot refute from the surface form, mostly those tested on the stem side of the affix (inferred): the median environment query still marks 37% of swh words and 26% of tam words. No design has a measured gain | L | #839, #832 |
-| 9 | repeat the synthesis census, then [recorded-allomorph-replay](#recorded-allomorph-replay) or [synthesis-template-walk-index](#synthesis-template-walk-index) | synthesis (15% of tam work steps, 34% of swh) | unknown until counted again; the old 7% to 13% is out of date | S, then M | #550, #573 |
-| 10 | screen on the grammars with large alphabets or large phonology | Cebuano and Mbugwe, then Amharic | makes `screen` usable there. Measured 2026-12-21: Cebuano and Mbugwe now build, in 4.4 s and 1.6 s, but run into the per-word caps: `undecided` for all of the first 16 Cebuano words and 36 of the first 70 Mbugwe words, at 1 to 3 s per word (wall). Amharic decides every word, at about 0.5 M steps and 8 ms of CPU on a loaded box against a bar of 1 ms. No gain on the lane grammars | L | #1034, #1049, #1101 |
-| 11 | [root-answers-table](#root-answers-table): cap it at 1 MiB and list it, or delete it | main parse | none expected; a policy gap | S | #559 |
-| 12 | one HermitCrab allomorph per environment set | sme | about 0.4% of work steps left after #1541 (derived); worth doing so that the replay can go | M | #1536 |
-
-**What changed in the ranking, and why**
-- Rows 1 to 3 are new. No earlier pass asked what a screen verdict is worth to the parser. The 2026-11-27 list rejected a "lexicon-derived viability automaton" as an out-of-scope backend, without a measurement. That automaton now ships as the screen, so row 3 has the evidence the list asked for.
-- Narrower marks fell from row 5 to row 8, because most of that loss is already fixed. The swh environment edit went from 79.5% to 15.4% (#846), a swh null-affix edit from 79.5% to 14.9% (#1478), a mixed edit that marked 79.7% now marks 14.7% (#1488; measured 2026-12-21 on 5,000 words), and the tam compound rule went from 96.3% to 77.3% (#842) and then 29.4% (#857), where 8.3% really change. The tam and swh lane grammars have no compounding rule today, and the seven sme ones mark at most 11% of words. What is left, measured on 3,000 words with one query per environment: the environment gate applies to 5 of 38 swh environments and 21 of 117 tam ones. The other queries keep every marked word, in 95 of those 129 cases because some affix that uses the environment has no surface test the gate can refute: the environment is on the stem side of the affix, or has a form the gate does not model. 30 tam environments mark every word the screen accepts. #866 (open) marks single allomorphs and narrowed nothing on tam.
-- Row 10 changed shape: Cebuano and Mbugwe are no longer refused at build, they run out of steps or states per word. Amharic takes 2.2 times the steps it took at #1223 (118 M to 256 M on the same 500 words, user CPU 2.1 s to 4.4 s on one machine) and answers `no` to 22 more words, correctly; the likely cause is #1228 (inferred, not bisected).
-- The affixed non-head filter (#934) is built: [affixed-non-head-filter](#affixed-non-head-filter).
-- More speed in the plain screen's word loop is off the list. At 0.05 ms or less per word it is about 1% of a parse.
-- #1536 fell from the first main-parse candidate to row 12: #1541 removed 167M of the 170M steps it was filed for.
-- Composition, set-labelled arcs, flat scratch storage and distinct-layer builds from the 2026-12-08 list have all landed. Its item 6, skipping inert layers, is parked: 1 or 2 pre-images per word are left.
-
-**Smallest experiments that settle the open questions**
-1. Row 2: count, in a measurement build, the steps of one `PinScreen` read-out against the sum of the marked chains, on 500 words of tam and sme. Build the pass only if the read-out is under a third of the 20-query cost on tam.
-2. Row 3: in the same build, pass the read-out's roots and rules to `ParseRun::select` and compare total instructions, read-out included. Stop if sme gains less than 1.5x.
-3. Row 9: rerun the branch census on current main and count the variants that still reach pattern work.
-
 ## Ideas
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
 | split-class-one-constraint | landed (#1889, merged 2026-12-29; steps on 481 synthetic-variant words, against the unsplit table: 1.42x before, 1.08x after) | every segment test of a class that spans two identity words run twice, doubling again at each position under a repeat | #1873, #1889, #1842 | [entry](#split-class-one-constraint) |
 | compound-rows | landed (#1693) | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
-| affix-edge-refusal | in-progress (measured: instructions -18% on a Turkish grammar of today, -17% on an older one, -8% on ceb, -3% on isl, -1.4% on swh, -0.7% on tam, +0.2% on 20 heavy sme words; readings identical) | every affix rule pays for a whole attempt on a word whose edge it cannot match | #1842 | [entry](#affix-edge-refusal) |
-| affixed-non-head-filter | in-progress | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
-| screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
+| affix-edge-refusal | landed (PR #1891, merged 2026-12-29; measured: instructions -18% on a Turkish grammar of today, -17% on an older one, -8% on ceb, -3% on isl, -1.4% on swh, -0.7% on tam, +0.2% on 20 heavy sme words; readings identical) | every affix rule pays for a whole attempt on a word whose edge it cannot match | #1842 | [entry](#affix-edge-refusal) |
+| affixed-non-head-filter | landed (PR #1678, merged 2026-12-24; #934 closed) | every allowed affix tried on every compound split, twice over, in a grammar that sets a before-compounding option | #934 | [entry](#affixed-non-head-filter) |
+| screen-first-batch | landed (PR #1568, merged 2026-12-22; `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
 | screen-guided-parse | measured (by deletion on 36 words per grammar, a third of them from the slowest 2%: median parse cost down 1.80x on sme, 2.10x with compounding rules, 1.54x on tam, 1.44x on swh, read-out cost not included; not built) | rules tried on every form though no reading of the word can use them | PanGloss #1556 (gate: PanGloss #762) | [entry](#screen-guided-parse) |
 | deletion-tail-filter | landed (#1725, merged 2026-12-29; with one restored-segment node per gap holding a set of sounds; off where its load-time condition fails; filter on against off, grammars of 2026-12-28: Northern Sámi 500w 0.213x steps / 60w 0.346x, Icelandic 40w 0.911x; it acts on none of Tamil, Turkish, Swahili, Cebuano; 0 reading diffs; 48,295 acting fuzz grammars, 1 lost, whose shape now switches the filter off; 3 seeds of one declined shape still lost) | a deleted segment restored in places the rest of the word can never follow | PanGloss #1556, #1725 | [entry](#deletion-tail-filter) |
@@ -123,7 +97,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | machine-655-redundant-deletion-matches | landed (PanGloss #875 for #874, merged 2026-12-05; sillsdev/machine#655 merged 2026-12-07; Machine head a7ee83fd limits the prune to one-subrule one-node rules and never with variable bindings; on by default with an off switch; Mbugwe 5.121G to 3.339G work steps, -34.8%, 27 memory-capped words now answer, other five grammars byte-identical, Linux provisional) | the same deletion re-insertion blowup (up to 2^N optional copies per gap), filtered by a two-sided redundant-match test | sillsdev/machine#655; PanGloss #874 | [entry](#machine-655-redundant-deletion-matches) |
 | machine-670-deletion-star | landed (PanGloss #882, merged 2026-12-07; sillsdev/machine#670 is still an open PR; flag on by default with the #655 off switch; one-segment deletions unapplied as a star, morphological rules match it once; Mbugwe +3.4% work against main, Northern Sami -4.0%, other six lanes within +1.0%, 0 readings lost) | the readings lost to the one-copy-per-pass unapplication, and the star's own search cost when morphological rules repeat it | sillsdev/machine#670; PanGloss #882 | [entry](#machine-670-deletion-star) |
 | deletion-star-bounds (bleeding bound and run gating, pre-image pinning; the partial-aware final-template refusal landed as #1155) | landed with PanGloss#1036 (PR #1108): against main Mbugwe 1.22x work, Indonesian 1.28x, Cebuano 1.04x, Northern Sami 1.03x, other six grammars within 2%; 0 readings gained or lost on 12,168 words | the single-star design's invisible un-applications stacked through template-rule-template chains that synthesis refuses | PanGloss #1036; sillsdev/machine#670 | [entry](deletion-star-bounds.md) |
-| root-answers-table | landed as an unlisted 4 MiB table, gain only partly measured; needs a decision: cap at 1 MiB and list it as an exception, or delete it (PanGloss #559) | repeated root-trie search per canonical sharing a shape in the last analysed stratum of an explosive word | PanGloss #559, #262 | [entry](#root-answers-table) |
+| root-answers-table | landed (#262; PR #1981, merged 2026-12-30, moved it into the shared 1 MiB optional-memo pool and listed it in `memoization-exceptions.md`, which settles #559) | repeated root-trie search per canonical sharing a shape in the last analysed stratum of an explosive word | PanGloss #559, #262 | [entry](#root-answers-table) |
 | null-derivation-hypotheses | measured; exposure zero; folded into machine#653 | a null noun-to-verb affix duplicates every verb shape as a noun hypothesis: 1.87x | machine#653, #635 | [entry](#null-derivation-hypotheses) |
 | env-split-allomorph-fanout | rejected: 0.6% to 2.2% collapse ceiling on three grammars (controlled edit; census mean group size 1.00 to 1.02) | one analysis match per environment-split allomorph: median +0.4% per affix | none | [entry](#env-split-allomorph-fanout) |
 | deep-template-optional-slot | rejected: 1.6x to 3.3x per word is real ambiguity (cal-deep-template-16, pangloss batch) | a 17th optional template slot: 1.6x to 3.3x, genuine extra readings | PanGloss #66, machine#598 | [entry](#deep-template-optional-slot) |
@@ -142,7 +116,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | synthesis-rewrite-preparation-hoist | parked (PR #566 closed unmerged) | candidate-independent preparation inside the synthesis site scan: about 15% of instructions on mid-weight words of one heavy Bantu grammar | PanGloss #535, PR #566 | [entry](#synthesis-rewrite-preparation-hoist) |
 | allocator-share | in-progress (2026-12-03 owner decision: mimalloc is the pangloss binary global allocator, landed; PROVISIONAL Linux callgrind -13% to -15% parse instructions, Windows PENDING); (2026-12-03 owner approved #548: S3 is PR #791, merged (callgrind: swh -4.4%, tam -2.6%, sme -5.4% of parse instructions, analyses and work steps byte-identical on 10 sweep lists), S2a is PR #797, merged (swh -1.2%, tam -5.1%, sme -2.4%); retune-parser-work after both: KEEP 200 / 1.25 / 0 / 150 (docs/design/parse-cost.md); Windows instruction-compare pending; S1 and S4 under 1% on swh and tam, decided later) | malloc, free and realloc are 19.8%, 20.5% and 10.1% of parse instructions on swh, tam and sme (callgrind on v0.39.3 plus main, load excluded); earlier: 29.3%, 22.0% and 10.6% on three other grammars; preloaded alternative allocator deferred | PanGloss #548 | [entry](#allocator-share) |
 | synthesis-of-dying-variants | measured; split into the four design rows below | 99.9% of synthesis work on the heaviest word is on variants that die; 81.6% of one word's variants die on the first re-applied rule | PanGloss #550 | [entry](#synthesis-of-dying-variants) |
-| compound-head-gate | in-progress | a compound split taken although no root that may be head can start what it leaves | #1812, #1835 | [entry](#compound-head-gate) |
+| compound-head-gate | landed (with #1874 and #1835; hardened in PR #2100, merged 2026-12-31; #1812 stays open for the remaining gaps) | a compound split taken although no root that may be head can start what it leaves | #1812, #1835 | [entry](#compound-head-gate) |
 | compound-first-member-search | landed (#631, merged 2026-12-01) | compound rules search the whole root trie once per split: 8.3x on a compounding grammar, 99.4% of it with no eligible first member | PanGloss #437; machine#657 | [entry](#compound-first-member-search) |
 | restored-segment-compound-splits | landed (#673 and #691, both merged 2026-12-02; #673 alone: a North Sámi rules variant from 49.04M to 10.50M on its 12 longest words, analyses identical; D1c (prefix walk behind the root cache) in #691: a further -6.4% there and -13.3% on a 491-word sample, every grammar PARSE-EXACT, no word up; D2 not built: superseded by compound-tail-cutoff) | optional segments restored by deletion and lengthening un-application give up to r+1 first-member ends per optional run; each end repeats the prefix root search and the head walk: 23.85M on a 27-letter compound before #673 | PanGloss #626, #673, #437 | [file](restored-segment-compound-splits.md) |
 | required-root-gate | landed (#1907, #1913, merged 2026-12-29; 21.0% fewer work steps and 25.7% fewer instructions on 400 words of one grammar with irregular form types) | every word unapplies the null affix of every variant type's obligatory slot, and only synthesis finds that no root has the type | #1820, #1907, #1913 | [entry](#required-root-gate) |
@@ -155,7 +129,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | reject-path-edge-run | landed (#1305, merged 2026-12-19; Linux callgrind, provisional: tam prose rejects 555 words 9.704G to 9.067G (-6.57%), vern tam check replay 2,842 words 43.08G to 40.85G (-5.18%); same answers and order; work steps fall on rejected words, never rise) | the landed edge prefilter ignored an optional word edge, and 67% of rejected analysis allomorph calls end on an optional segment, so each ran the whole acceptance pass | PanGloss PR #1305; sillsdev/machine#698 (`AnalysisAffixProcessRule.cs:61-65` `EdgePasses` returns true on any optional node; same gap, read not replayed) | [entry](#reject-path-edge-run) |
 | reject-path-constraint-table | rejected: a per-rule-invocation constraint table raised instructions +0.73% (110 tam prose rejects, vern tam grammar), +0.85% (tam sweep first 500); Linux callgrind, provisional; PanGloss branch reject-path-constraint-table | the table hit only 50% (1.26 M of 2.52 M lookups over 6,137 rule invocations), not the 33x the research census counted per state, and a lookup costs about what `flat_unifiable` does | none: Machine has no `may_accept` | [entry](#reject-path-constraint-table) |
 | target-occurrence-rule-dispatch | rejected: 0 of 21,727 no-site calls lack a target on one production grammar (fable-pass r2 prefilter-census); Aweti win 0.65% of work | synthesis scans every phonological rule on every candidate, 90.9% of calls find no site: bound 1.31x to 1.62x work on Mbugwe | PanGloss #535 | [entry](#target-occurrence-rule-dispatch) |
-| rewrite-site-filter | in-progress (skip a rewrite rule on a shape with no place where left context, target and right context fit; Linux callgrind figures in the PR) | a phonological rule copies the shape and runs its matchers on forms it cannot change | PanGloss #535; sillsdev/machine#737 | [entry](#rewrite-site-filter) |
+| rewrite-site-filter | landed (PR #1694, merged 2026-12-24; skip a rewrite rule on a shape with no place where left context, target and right context fit; Linux callgrind figures in the PR) | a phonological rule copies the shape and runs its matchers on forms it cannot change | PanGloss #535; sillsdev/machine#737 | [entry](#rewrite-site-filter) |
 | match-before-copy | idea | mutable shape built before any site is known (about 13 allocations per call) | PanGloss #535 | [entry](#match-before-copy) |
 | per-node-class-masks | idea (constant factor; the per-rule-invocation form is rejected, see reject-path-constraint-table) | the same (constraint, node) pair is tested by every allomorph and instance | none yet | [entry](#per-node-class-masks) |
 | trail-prefix-synthesis-sharing | idea | variants with a shared trail prefix are synthesised one by one | none yet | [entry](#trail-prefix-synthesis-sharing) |
@@ -194,6 +168,10 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | required-slots-past-impure | landed (PR #1958, merged 2026-12-29; supply-set coverage and per-template budgets scan past bounded impure slots) | required-slot look-ahead breaks unconditionally at the first impure slot, missing unfillable required slots behind impure slots that cannot supply their material | PanGloss #1953, #1958; sillsdev/machine `origin/perf/hc-supply-set-lookahead` (`1afd0155`) | [entry](#required-slots-past-impure) |
 | owes-impossible-partial | landed (PR #2029, merged 2026-12-30; analysis tracks owed partial rules and prunes impossible partial-match lookahead states) | stratum inputs that already owe a partial rule still search even when neither the current nor any deeper stratum can supply one | PanGloss #1953, #2029; sillsdev/machine `origin/partials-prune` (`767c9d70`) | [entry](#owes-impossible-partial) |
 | final-stratum-unmerged-ab | issue-filed (2026-12-29; experiment, unmeasured) | final stratum (`s == 0`) merges equivalent analyses and retains `Word::alternatives` although it feeds no deeper stratum and `RootSearchCache` already caches root lookups | PanGloss #1953; sillsdev/machine#678 (`25582ca3`) | [entry](#final-stratum-unmerged-ab) |
+| rule-reachability-prune | landed (PR #2045, merged 2026-12-31; work steps -67% on the #1842 benchmark fixture) | affix and compounding rules tried although no reachable root or rule can supply what they need | PanGloss #1842, #2045 | [entry](#rule-reachability-prune) |
+| far-side-env-merge | landed (PR #2063, merged 2026-12-31; fewer synthesis passes, not measured on the corpora) | one synthesis pass per far-side environment of one affix allomorph | PanGloss #1536, #2063 | [entry](#far-side-env-merge) |
+| bare-compound-prefix-bitmask | landed (PR #2086, merged 2026-12-31; one shared trie walk per shape, not measured on the corpora) | each bare compounding rule walks the non-head trie again | PanGloss #1878, #2086 | [entry](#bare-compound-prefix-bitmask) |
+| screen-coreach-and-warm-cache | landed (PR #2092, merged 2026-12-31; not measured here) | plain-screen backward reach, and `.pgcl` decode on a warm screen cache hit | PanGloss #1847, #1557, #2092 | [entry](#screen-coreach-and-warm-cache) |
 
 Do not re-propose without new evidence: machine#601 and PanGloss #103 list the dead ends.
 
@@ -338,7 +316,7 @@ Parked, needs an owner ruling before any work: **batch-trie** (PanGloss #648), s
 Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; Issues; Next. Where a field is unknown it says so.
 
 ### screen-first-batch
-- **Status:** in-progress (2026-12-21, #1553: `batch --screen-first skip|check`). History: 2026-12-21 measured (ceiling only).
+- **Status:** landed (PR #1568, merged 2026-12-22: `batch --screen-first skip|check`; #1553 closed). History: 2026-12-21 measured (ceiling only).
 - **Blowup it targets:** in a corpus run HermitCrab searches in full for words the grammar cannot parse. The screen already answers `no` for many of them at 0.05 ms or less per word.
 - **Mechanism:** an opt-in `batch` flag builds the plain screen first and writes the ordinary no-parse row for a word whose verdict is `no`. A `yes`, an `undecided` or a refused screen build goes to HermitCrab as today.
 - **Where in PanGloss:** `rust/crates/pg-cli/src/batch.rs` and the screen session in `rust/crates/pg-service/src/screen/`. In C#: nothing to match.
@@ -361,7 +339,7 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Memo/cache?** no. Both passes belong to one word.
 - **Prior art:** forward-backward computation of arc posteriors on lattices, with "possible or not" in place of a probability. No published measurement of it on a cascade of transducers was found.
 - **Issues:** PanGloss #1555. It replaces the remaining ideas of PanGloss #739 (closed).
-- **Next step:** experiment 1 of [Next to optimize](#next-to-optimize-2026-12-21).
+- **Next step:** count the steps of one `PinScreen` read-out against the sum of the marked chains on 500 words of tam and sme, and build the pass only if it is under a third of the 20-query cost on tam (#2116, parked under #2118).
 
 ### deletion-tail-filter
 - **Status:** landed (#1725, merged 2026-12-29). Earlier: in-progress.
@@ -385,7 +363,7 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Memo/cache?** no.
 - **Prior art:** Matsuzaki, Miyao and Tsujii 2007 filter an HPSG parser with a context-free approximation and report about a six-fold gain; Kiefer, Krieger, Carroll and Malouf 1999 use exact rule filters. No published case of a finite-state approximation guiding a rule un-application search was found.
 - **Issues:** PanGloss #1556.
-- **Next step:** experiment 2 of [Next to optimize](#next-to-optimize-2026-12-21).
+- **Next step:** in that build, pass the read-out's roots and rules to `ParseRun::select`, compare total instructions with the read-out included, and stop if sme gains less than 1.5x (#1556).
 
 ### landed-screen-work-2026-12
 
@@ -458,8 +436,28 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 ### expand-alternatives-memo
 - **Status:** rejected: word clones unchanged at 4,747,013 (machine#584).
 
+### rule-reachability-prune
+- **Status:** landed (PR #2045, merged 2026-12-31).
+- **Mechanism:** `RuleReachabilityGate` drops an affix or compounding rule whose required features or non-head stems no reachable root or rule can supply.
+- **Issues:** PanGloss #1842, #2045. Work steps -67.0% on the benchmark fixture (from the PR).
+
+### far-side-env-merge
+- **Status:** landed (PR #2063, merged 2026-12-31).
+- **Mechanism:** at load, adjacent far-side synthesis passes of one affix allomorph that differ only in non-overlapping environments become one pass.
+- **Issues:** PanGloss #1536, #2063. Corpus cost not measured.
+
+### bare-compound-prefix-bitmask
+- **Status:** landed (PR #2086, merged 2026-12-31).
+- **Mechanism:** bare left-edge compounding rules share one 64-predicate trie walk per shape, and `AffixedMemo::ends` is keyed by non-head spec.
+- **Issues:** PanGloss #1878, #2086. Corpus cost not measured.
+
+### screen-coreach-and-warm-cache
+- **Status:** landed (PR #2092, merged 2026-12-31).
+- **Mechanism:** plain screens use `add_coreach` backward reach, and a warm `.pgsr` hit skips decoding `.pgcl`.
+- **Issues:** PanGloss #1847, #1557, #2092. Not measured here.
+
 ### affix-edge-refusal
-- **Status:** in-progress.
+- **Status:** landed (PR #1891, merged 2026-12-29; #1842 closed).
 - **Blowup:** each affix rule that cannot match a shape's edge was still attempted: charged, looked up in the shape graph, and given its own copy of the matcher segments. The per-grammar edge index decides few of these once a phonological rule widens edge features or leaves optional segments.
 - **Mechanism:** at rule dispatch, in this order: the edge index, the syntactic gates, then the existing edge predicate on each allomorph, over segments built once for the dispatch set and handed to the attempt. The gates and each edge test run once. Off for tree traces and with `edge_index` off.
 - **Parity:** the predicate, segments and shape are those the attempt itself would use, so a refused rule could produce nothing.
@@ -653,7 +651,7 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Parity risk:** medium to high overall; per design row. **Memo/cache?** no, except synthesis-prefix-table (yes, owner decision). **Prior art:** machine PR #570, PanGloss #21, machine#601. **Issues:** sillsdev/PanGloss#550 (the first design). **Next step:** slice 1 of recorded-allomorph-replay, then repeat the death census.
 
 ### compound-head-gate
-- **Status:** in-progress (#1812, #1874).
+- **Status:** landed (#1812, #1874, #1835; hardened in PR #2100, merged 2026-12-31). #1812 stays open for the remaining gaps.
 - **Blowup it targets:** a compounding rule's head restriction is checked in synthesis only, so every split with an impossible head is analysed further.
 - **Mechanism:** at load, the trie nodes under which a root with one of the rule's head features lies; per split, one walk of the head shape along the stratum tries, then along the tries of a session's added stems when the grammar's answer is no, charged as work. Beside a head-last rule in the same or an earlier stratum (the rule itself only when it applies more than once), the nodes also admit the roots that fit that rule's left member (part of speech, features, exception features), since a compound's head then starts with them. Off for any grammar, rule or parse where the head could gain the feature otherwise or its root could leave the left edge, and where such a left member is changed, has material before it, is affixed first, or is not restricted at all (the last is a cost choice: every root would be admitted).
 - **Where in PanGloss:** `pg-rules/src/morph/compound_head_gate.rs`, `pg-rules/src/morph/analysis_compound.rs`, `pg-parse/src/morpher/head_gate.rs`. In C#: `AnalysisCompoundingRule`.
@@ -782,19 +780,19 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Measured (release, one thread, words finished in both builds, against main):** Mbugwe +3.4% work (CPU 469 s against 487 s on a loaded machine; +12.9% before the at-most-once rule), Northern Sami -4.0%, Swahili +0.7%, Aweti +1.0%, Tamil, Indonesian, Amharic and Cebuano 0.0%. 0 readings lost or gained on every lane; the same 5 Mbugwe words reach the memory cap as on main. Fuzz: 240 seeds, 14,400 words, 0 lost.
 - **Parity:** finds readings hc.dll misses (tuki, bu, kana, t, RIPTT); drops the wrong metathesis `PRE+R0` and `PRE+R2` readings, as C# does. Divergence 141, [docs/deletion-unapplication.md](../../deletion-unapplication.md).
 ### root-answers-table
-- **Status:** landed (#262) as an unlisted 4 MiB table, gain only partly measured; the decision to cap and list it or delete it is open (#559). History: the work on a replacement was parked on 2026-11-27 (owner stop). Phase A (design and exactness) done; the with/without measurements (phase B, PanGloss #559) were not run, and the fix branch the design builds on was never pushed. Best number: #262's +3.80% instructions without the table against +0.36% with it on one heavy word (not re-measured).
+- **Status:** landed (#262). PR #1981 (merged 2026-12-30) moved the table into the shared 1 MiB optional-memo pool (256 KiB share) and listed it in `memoization-exceptions.md`, which settles #559. History: a table-free replacement was designed (phase A) and parked on 2026-11-27; the with/without measurements (phase B) were not run.
 - **Blowup it targets:** in the last analysed stratum an explosive word folds tens of thousands of arrivals into canonicals, and every canonical with no root still stores its alternatives until lookup. The rootless check drops them, and the table stops the check repeating one trie search per canonical that shares a shape.
-- **Mechanism:** a per-word map (stratum, shape) to has-root, stratum 0 only, read once a stratum call holds 1,024 words, capped at 4 MiB counted (about 31 KB counted per shape, so about 135 shapes; estimated), no eviction, dropped at word end. A table-free candidate: load-time per-node accept depths (fewest and most edges to an accept) plus an allocation-free existence walk (exact: drops only trie positions that cannot end on an accept with the segments left).
+- **Mechanism:** a per-word map (stratum, shape) to has-root, stratum 0 only, read once a stratum call holds 1,024 words, held in an `OptionalGenCache` that rolls over on overflow and sets `memo_capped`, dropped at word end. A table-free candidate, never built: load-time per-node accept depths plus an allocation-free existence walk.
 - **Where in PanGloss:** `pg-parse` `root_answers.rs`, `morpher.rs` `has_root`; `pg-rules` `stratum.rs` `keeps_alternatives`. In C#: none (analysis keeps all alternatives at the pin).
 - **Expected gain:** measured in #262 on the heaviest word of one heavy Bantu grammar at a 5M cap: without the table +3.80% instructions, with it +0.36% (not re-measured here). Up to 40,621 canonicals per pass (measured, 5M cap; 58,215 at the memory cap) against at most about 135 held shapes (estimated), so a repeat factor of up to about 300 per held shape (estimated; the real factor needs the phase B counter). No effect where no stratum call reaches 1,024 words.
 - **Parity risk:** none, argued. A pure function of (stratum, shape) within one parse; the answer only drops alternatives of a canonical that lookup cannot root; work is unmetered and identical.
-- **Memo/cache?** yes. Outside the root-trie exception and the shape graph; owner decision. The per-node trie bits of compound-first-member-search do not transfer (with no category filter every trie node has an accept below it).
+- **Memo/cache?** yes, listed in `memoization-exceptions.md` under the standing approval for 1 MiB or less.
 - **Prior art:** PanGloss #262 (adds the table, 4.5% figure).
 - **Issues:** sillsdev/PanGloss#559, #262.
-- **Next step:** phase B measurement (issue #559): one binary with the switch unset, off, walk and no-table; identity, callgrind and peak memory on the heavy and explosive words.
+- **Next step:** none. Measure with and without it only if memo cost becomes a question.
 
 ### rewrite-site-filter
-- **Status:** in-progress.
+- **Status:** landed (PR #1694, merged 2026-12-24).
 - **Blowup it targets:** most applications of a phonological rule change nothing, yet each builds a mutable shape and runs the matchers, in analysis and in synthesis.
 - **Mechanism:** walk the rule's compiled pattern nodes over the shape as sets of gaps (left context, then target, then right context), asking only whether lanes unify. No site means the rule would return the shape unchanged. Unlike target-occurrence-rule-dispatch, which was rejected for looking at the target alone, this one reads both contexts.
 - **Where in PanGloss:** `rust/crates/pg-rules/src/rewrite/site_filter.rs`; the module comment holds the soundness argument. A rule with joint deletion pairs, a synthesis target that is not a row of single segments, a shape over 63 nodes and metathesis are never skipped; traced or observed parses run the rule with work suspended when the filter would skip, so events match and steps match an ordinary parse.
@@ -1145,7 +1143,7 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Next step:** measure the rule mask (affix and compound rules that found nothing on a shape) on top.
 
 ## affixed-non-head-filter
-- **Status:** in-progress (measured, built, waits for review with #934).
+- **Status:** landed (PR #1678, merged 2026-12-24; #934 closed).
 - **Blowup it targets:** a compound rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` unapplies every allowed affix, up to two deep and a third time for the cap, on every split of every analysis state.
 - **Mechanism:** one walk of the root trie and a trie of the affixes' segments say where a first member can end and which affix is outermost. Chains of affixes that cannot give the rule's part of speech are dropped. A member is synthesised alone before its head is analysed. One parse keeps its answers by first-member shape.
 - **Where in PanGloss:** `pg-rules/src/morph/affixed_filter.rs`, `affixed_memo.rs`, `affixed_non_head.rs`; `pg-parse/src/root_trie.rs` (`root_ends`). In C#: none, hc.dll takes only a bare root.

@@ -189,16 +189,41 @@ Test-Case 'the compile-only form inserts --no-run after the runner subcommand an
     Assert-True $threw 'a non-test invocation must be refused, not passed through'
 }
 
-Test-Case 'pg.ps1 releases the build slot between compiling and running tests' {
-    $pg = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\pg.ps1')
-    Assert-True ($pg -match '(?s)Get-CompileOnlyArgs.*?Exit-ResourceSlot -Slot \$sem.*?Enter-ResourceSlot -Pool ''run''.*?Invoke-ManagedProcess @invokeArgs') 'compile, release the build slot, take a run slot, then run'
-}
-
 $docWs = @(
     [PSCustomObject]@{ Name = 'pg-cli'; HasDoctests = $false },
     [PSCustomObject]@{ Name = 'pg-core'; HasDoctests = $true },
     [PSCustomObject]@{ Name = 'pg-ffi'; HasDoctests = $true }
 )
+
+Test-Case 'a package list gives one -p per crate, split on commas as `pwsh -File` delivers it' {
+    Assert-Equal 'pg-parse|pg-cli' ((Split-PackageList -Package 'pg-parse, pg-cli,') -join '|') 'one comma string'
+    Assert-Equal 'pg-parse|pg-cli' ((Split-PackageList -Package 'pg-parse', 'pg-cli', 'pg-parse') -join '|') 'an array, repeats dropped'
+    Assert-Equal 0 @(Split-PackageList -Package @()).Count 'no package'
+    $inv = Get-CargoTestInvocation -Mode test -UseNextest:$true -TestThreads 1 -Package 'pg-parse', 'pg-cli'
+    Assert-True (($inv.CargoArgs -join '|') -like '*|-p|pg-parse|-p|pg-cli|*') ($inv.CargoArgs -join ' ')
+    $doc = Get-DoctestInvocation -TestThreads 1 -Package 'pg-core', 'pg-ffi', 'pg-cli' -WorkspacePackages $docWs
+    Assert-Equal 'test|--doc|--locked|-p|pg-core|-p|pg-ffi|--no-fail-fast|--|--test-threads|1' ($doc -join '|') 'doctests keep every crate that has them'
+}
+
+Test-Case 'a package list survives the re-run under stile run as one argument' {
+    $line = ConvertTo-PgArgumentList -Bound @{ Mode = 'check'; Package = [string[]]@('pg-parse', 'pg-cli') }
+    Assert-Equal '-Mode|check|-Package|pg-parse,pg-cli' ($line -join '|')
+}
+
+Test-Case 'pg.ps1 refuses a package list where only one crate can be meant' {
+    $pg = Join-Path $PSScriptRoot '..\pg.ps1'
+    foreach ($extra in @(@('-Mode', 'test', '-TestTarget', 'all'), @('-Mode', 'run', '-Bin', 'pangloss'))) {
+        $out = & pwsh -NoProfile -File $pg @extra -Package 'pg-parse,pg-cli' 2>&1 | Out-String
+        Assert-Equal 2 $LASTEXITCODE $out
+        Assert-True ($out -like '*take one -Package*') $out
+    }
+}
+
+Test-Case 'pg.ps1 releases the build slot between compiling and running tests' {
+    $pg = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\pg.ps1')
+    Assert-True ($pg -match '(?s)Get-CompileOnlyArgs.*?Exit-ResourceSlot -Slot \$sem.*?Enter-ResourceSlot -Pool ''run''.*?Invoke-ManagedProcess @invokeArgs') 'compile, release the build slot, take a run slot, then run'
+}
+
 
 Test-Case 'doctests are skipped when --package=<bin-only> is in ExtraArgs' {
     $doc = Get-DoctestInvocation -TestThreads 2 -ExtraArgs @('--package=pg-cli') -WorkspacePackages $docWs
