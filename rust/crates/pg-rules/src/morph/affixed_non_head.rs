@@ -809,6 +809,7 @@ fn search_members(
     let mut whole = Word::new(nh_shape.clone(), stratum);
     whole.syn_fs = g.fs_interner.get(rule.non_head_required_syn_fs).clone();
     let mut frontier = vec![(whole, 0)];
+    let cache = ctx.map(|ctx| ctx.cache);
     for level in 0..MAX_AFFIXES {
         let left = (lexicon, allowed.longest.saturating_sub(level));
         let given = given.filter(|_| level == 0);
@@ -828,12 +829,18 @@ fn search_members(
         for (w, _) in &next {
             if template_order_holds(g, stratum, allowed, filter, w) {
                 let before = out.len();
-                found_roots.extend(readings_of(g, rule, active_strata, w, filter, &mut out));
-                // Synthesis replays the member alone before it compounds it, so one it cannot finish is dropped here, before its split costs an analysis of the head.
-                if let Some(cache) = lexicon.and(ctx).map(|ctx| ctx.cache) {
+                let roots = readings_of(g, rule, active_strata, w, filter, &mut out);
+                // Synthesis replays the member alone before compounding, so drop unfinishable candidates here.
+                if let Some(cache) = cache {
                     let found = out.split_off(before);
-                    let finishes = |nh: &Word| member_can_finish(g, stratum, rule, nh, cache);
-                    out.extend(found.into_iter().filter(finishes));
+                    for (root, nh) in roots.into_iter().zip(found) {
+                        if member_can_finish(g, stratum, rule, &nh, cache) {
+                            found_roots.push(root);
+                            out.push(nh);
+                        }
+                    }
+                } else {
+                    found_roots.extend(roots);
                 }
             }
         }
@@ -842,7 +849,7 @@ fn search_members(
         }
         frontier = next;
     }
-    // The bound: is there a reading with one more application? Only one that repeats a root already found AND holds a step that left the shape alone (a null affix) is no loss.
+    // The bound: is there a finishable reading with one more application that a null step did not already find?
     let left = (lexicon, allowed.longest.saturating_sub(MAX_AFFIXES));
     let Some(beyond) = unapply_level(
         g,
@@ -860,10 +867,14 @@ fn search_members(
     let mut probe = Vec::new();
     let cut = beyond.iter().any(|(w, _)| {
         let null_step = unchanged.contains(&w.dedup_key());
-        template_order_holds(g, stratum, allowed, filter, w)
-            && readings_of(g, rule, active_strata, w, filter, &mut probe)
-                .iter()
-                .any(|root| !null_step || !found_roots.contains(root))
+        template_order_holds(g, stratum, allowed, filter, w) && {
+            probe.clear();
+            let roots = readings_of(g, rule, active_strata, w, filter, &mut probe);
+            roots.iter().zip(&probe).any(|(root, nh)| {
+                (!null_step || !found_roots.contains(root))
+                    && cache.is_none_or(|cache| member_can_finish(g, stratum, rule, nh, cache))
+            })
+        }
     });
     (out, cut)
 }

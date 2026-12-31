@@ -1,0 +1,1 @@
+- Compound non-head depth check now requires `member_can_finish` before reporting a word capped, and reports the fixed depth bound explicitly as `depth_capped` (`depthCapped` in JSON verdicts and CLI completion metadata, `LimitReason::DepthCapped`, `FailureStatus::DepthCap`, `depth_limit` in diagnostic evidence) while keeping `capped` true for compatibility (#2053)

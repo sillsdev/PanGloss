@@ -739,6 +739,7 @@ fn analyses_sidecar_preserves_cap_and_timeout_flags() {
         capped: true,
         capture_capped: false,
         word_mem_capped: false,
+        depth_capped: false,
         memo_capped: false,
         memo_overflow: pg_parse::MemoOverflow::default(),
         invalid_shape: false,
@@ -757,6 +758,32 @@ fn analyses_sidecar_preserves_cap_and_timeout_flags() {
     assert!(row.get("completion").is_none());
     assert_eq!(row["capped"], true);
     assert_eq!(row["timedOut"], true);
+}
+
+#[test]
+fn depth_capped_outcome_names_depth_limit_in_completion_and_failure_status() {
+    let mut outcome = pg_parse::ParseOutcome::not_searched();
+    assert!(serde_json::to_value(crate::engine::Completion::new(
+        crate::engine::Engine::Hc,
+        &outcome
+    ))
+    .expect("serialize calm completion")
+    .get("depthCapped")
+    .is_none());
+
+    outcome.capped = true;
+    outcome.depth_capped = true;
+    let json = serde_json::to_value(crate::engine::Completion::new(
+        crate::engine::Engine::Hc,
+        &outcome,
+    ))
+    .expect("serialize depth-capped completion");
+    assert_eq!(json["capped"], true);
+    assert_eq!(json["depthCapped"], true);
+    assert_eq!(
+        crate::batch_query::status_of(&outcome),
+        crate::batch_query::FailureStatus::DepthCap
+    );
 }
 
 #[test]

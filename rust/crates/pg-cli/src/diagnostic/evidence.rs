@@ -152,6 +152,7 @@ impl<'a> Recorder<'a> {
             (outcome.timed_out, "time_limit"),
             (outcome.capture_capped, "search_capture_limit"),
             (outcome.word_mem_capped, "word_memory_limit"),
+            (outcome.depth_capped, "depth_limit"),
         ]
         .into_iter()
         .filter_map(|(hit, reason)| hit.then_some(reason))

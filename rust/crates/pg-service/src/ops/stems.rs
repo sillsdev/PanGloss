@@ -551,6 +551,9 @@ impl Run<'_> {
         if outcome.capture_capped {
             self.note(limit_code(pg_analyzer::LimitReason::CaptureCapped));
         }
+        if outcome.depth_capped {
+            self.note(limit_code(pg_analyzer::LimitReason::DepthCapped));
+        }
         if outcome.timed_out {
             self.note(limit_code(pg_analyzer::LimitReason::TimedOut));
         }

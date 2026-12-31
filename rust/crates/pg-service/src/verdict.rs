@@ -60,6 +60,9 @@ pub struct WordVerdict {
     pub capture_capped: bool,
     /// The per-word retained parser-state memory budget interrupted the search; `capped` is also true then.
     pub word_mem_capped: bool,
+    /// A bounded sub-search (an affixed compound non-head) stopped at its fixed depth; `capped` is also true then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub depth_capped: bool,
     pub invalid_shape: bool,
     /// NFD character index where segmentation stopped; internal to `ops::check` and omitted from `WordVerdict` JSON.
     #[serde(skip)]
@@ -88,6 +91,7 @@ impl WordVerdict {
         self.capped
             || self.capture_capped
             || self.word_mem_capped
+            || self.depth_capped
             || self.timed_out
             || self.cancelled
     }
@@ -97,6 +101,7 @@ impl WordVerdict {
         [
             (self.capped, LimitReason::Capped),
             (self.capture_capped, LimitReason::CaptureCapped),
+            (self.depth_capped, LimitReason::DepthCapped),
             (self.timed_out, LimitReason::TimedOut),
             (self.invalid_shape, LimitReason::InvalidShape),
         ]
@@ -186,6 +191,7 @@ impl Session {
         } else if normal.capped
             || normal.capture_capped
             || normal.word_mem_capped
+            || normal.depth_capped
             || normal.invalid_shape
             || normal.timed_out
         {
@@ -201,6 +207,7 @@ impl Session {
             capped: normal.capped,
             capture_capped: normal.capture_capped,
             word_mem_capped: normal.word_mem_capped,
+            depth_capped: normal.depth_capped,
             invalid_shape: normal.invalid_shape,
             invalid_shape_position: normal.invalid_shape_position,
             timed_out: normal.timed_out,
@@ -312,13 +319,22 @@ impl Session {
                 push_unique(&mut analyses, &mut structured, pair, analysis);
             }
         }
-        let capped = normal.capped || confirmation_stop.capped || confirmation_stop.capture_capped;
+        let capped = normal.capped
+            || confirmation_stop.capped
+            || confirmation_stop.capture_capped
+            || confirmation_stop.depth_capped;
         let capture_capped = normal.capture_capped || confirmation_stop.capture_capped;
         let word_mem_capped = normal.word_mem_capped || confirmation_stop.word_mem_capped;
+        let depth_capped = normal.depth_capped || confirmation_stop.depth_capped;
         let invalid_shape = normal.invalid_shape || confirmation_stop.invalid_shape;
         let invalid_shape_position = normal.invalid_shape_position;
         let timed_out = normal.timed_out || confirmation_stop.timed_out;
-        let stopped = capped || capture_capped || word_mem_capped || invalid_shape || timed_out;
+        let stopped = capped
+            || capture_capped
+            || word_mem_capped
+            || depth_capped
+            || invalid_shape
+            || timed_out;
         let status = if !structured.is_empty() {
             Status::Accepted
         } else if stopped {
@@ -334,6 +350,7 @@ impl Session {
             capped,
             capture_capped,
             word_mem_capped,
+            depth_capped,
             invalid_shape,
             invalid_shape_position,
             timed_out,
@@ -428,6 +445,7 @@ fn limit_reason_code(reason: LimitReason) -> &'static str {
     match reason {
         LimitReason::Capped => "capped",
         LimitReason::CaptureCapped => "capture_capped",
+        LimitReason::DepthCapped => "depth_capped",
         LimitReason::TimedOut => "timed_out",
         LimitReason::InvalidShape => "invalid_shape",
         LimitReason::AlternativesCapped => "alternatives_capped",

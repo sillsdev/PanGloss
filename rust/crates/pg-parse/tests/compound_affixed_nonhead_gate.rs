@@ -216,13 +216,13 @@ fn a_third_application_is_not_tried_and_the_word_reports_it_capped() {
     let m = morpher(g);
     let capped = |word: &str| {
         let out = m.parse_word_opts(word, &ParseOptions::default());
-        (!out.analyses.is_empty(), out.capped)
+        (!out.analyses.is_empty(), out.capped, out.depth_capped)
     };
     // One and two derivational prefixes on the non-head.
-    assert_eq!(capped("mkal-ptum"), (true, false));
-    assert_eq!(capped("mkal-optum"), (true, false));
+    assert_eq!(capped("mkal-ptum"), (true, false, false));
+    assert_eq!(capped("mkal-optum"), (true, false, false));
     // Three would reach the root, but the pass stops at two and says so.
-    assert_eq!(capped("mkal-soptum"), (false, true));
+    assert_eq!(capped("mkal-soptum"), (false, true, true));
 }
 
 #[test]
@@ -401,6 +401,10 @@ fn a_three_affix_reading_is_reported_capped_though_two_affixes_reach_the_same_ro
     let out = m.parse_word_opts("mkal-soptum", &ParseOptions::default());
     assert!(!out.analyses.is_empty(), "the two-prefix reading parses");
     assert!(out.capped, "the three-prefix reading is not tried");
+    assert!(
+        out.depth_capped,
+        "the bound names the affixed non-head depth cap"
+    );
 }
 
 #[test]
@@ -1204,6 +1208,49 @@ fn malformed_compound_plan_fails_safely_without_panicking() {
         assert!(
             on.generate_words_from_analysis_traced(&wa, &sink).is_err(),
             "bad plan #{idx} should return Err from traced generation"
+        );
+    }
+}
+
+#[test]
+fn a_depth_three_candidate_that_cannot_finish_does_not_report_capped() {
+    // d1 requires mB while tum only carries mA: backward analysis and readings_of accept tum,
+    // but forward replay in member_can_finish rejects it.
+    let xml = grammar_with_a_long_prefix()
+        .replace(
+            r#"<MorphologicalInput><PhoneticSequence id="st_d1">"#,
+            r#"<MorphologicalInput requiredMPRFeatures="mB"><PhoneticSequence id="st_d1">"#,
+        )
+        .replace(
+            "</LexicalEntries>",
+            concat!(
+                r#"<LexicalEntry id="eptum" partOfSpeech="posN" ruleFeatures="mA">"#,
+                r#"<Allomorphs><Allomorph id="aptum"><PhoneticShape>ptum</PhoneticShape></Allomorph></Allomorphs>"#,
+                r#"<MorphemeId>PTUM</MorphemeId></LexicalEntry>"#,
+                "</LexicalEntries>",
+            ),
+        );
+    let g = Arc::new(load(&xml).expect("load"));
+    for filter in [true, false] {
+        let m = pg_parse::engine_config::EngineConfig::cli()
+            .with_work_cap(usize::MAX)
+            .with_switches(pg_parse::engine_config::EngineSwitches {
+                affixed_non_head_filter: filter,
+                ..Default::default()
+            })
+            .build(Arc::clone(&g));
+        let out = m.parse_word_opts("mkal-soptum", &ParseOptions::default());
+        assert!(
+            !out.analyses.is_empty(),
+            "filter={filter}: the finishable d4(ptum) reading parses"
+        );
+        assert!(
+            !out.capped,
+            "filter={filter}: unfinishable d3(d2(d1(tum))) must not mark the word capped"
+        );
+        assert!(
+            !out.depth_capped,
+            "filter={filter}: unfinishable d3(d2(d1(tum))) must not set depth_capped"
         );
     }
 }

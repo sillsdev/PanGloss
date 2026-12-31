@@ -28,6 +28,8 @@ pub(crate) struct Completion {
     timed_out: bool,
     capture_capped: bool,
     word_mem_capped: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    depth_capped: bool,
     invalid_shape: bool,
 }
 
@@ -39,6 +41,7 @@ impl Completion {
             timed_out: outcome.timed_out,
             capture_capped: outcome.capture_capped,
             word_mem_capped: outcome.word_mem_capped,
+            depth_capped: outcome.depth_capped,
             invalid_shape: outcome.invalid_shape,
         }
     }

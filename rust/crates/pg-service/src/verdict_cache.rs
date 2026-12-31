@@ -490,6 +490,7 @@ fn not_word(candidates_generated: usize, work_steps: usize, revision: Revision) 
         capped: false,
         capture_capped: false,
         word_mem_capped: false,
+        depth_capped: false,
         invalid_shape: false,
         invalid_shape_position: None,
         timed_out: false,

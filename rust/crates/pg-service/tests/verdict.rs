@@ -228,6 +228,18 @@ fn a_stopped_confirmation_surfaces_its_own_reason_and_is_incomplete() {
         ..Default::default()
     });
     assert!(capture.capture_capped && capture.capped);
+    let depth = run(StopReasons {
+        depth_capped: true,
+        ..Default::default()
+    });
+    assert!(depth.depth_capped && depth.capped);
+    assert!(depth
+        .limits()
+        .contains(&pg_analyzer::LimitReason::DepthCapped));
+    let depth_json = serde_json::to_value(&depth).expect("serialize depth-capped verdict");
+    assert_eq!(depth_json["depthCapped"], true);
+    let calm_json = serde_json::to_value(&calm).expect("serialize calm verdict");
+    assert!(calm_json.get("depthCapped").is_none());
     let shape = run(StopReasons {
         invalid_shape: true,
         ..Default::default()

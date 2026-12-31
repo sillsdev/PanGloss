@@ -8,6 +8,7 @@ pub struct StopReasons {
     pub capped: bool,
     pub capture_capped: bool,
     pub word_mem_capped: bool,
+    pub depth_capped: bool,
     pub invalid_shape: bool,
     pub timed_out: bool,
 }
@@ -17,6 +18,7 @@ impl StopReasons {
         self.capped
             || self.capture_capped
             || self.word_mem_capped
+            || self.depth_capped
             || self.invalid_shape
             || self.timed_out
     }
@@ -26,6 +28,7 @@ impl StopReasons {
             capped: self.capped || other.capped,
             capture_capped: self.capture_capped || other.capture_capped,
             word_mem_capped: self.word_mem_capped || other.word_mem_capped,
+            depth_capped: self.depth_capped || other.depth_capped,
             invalid_shape: self.invalid_shape || other.invalid_shape,
             timed_out: self.timed_out || other.timed_out,
         }
@@ -38,6 +41,7 @@ impl ParseOutcome {
             capped: self.capped,
             capture_capped: self.capture_capped,
             word_mem_capped: self.word_mem_capped,
+            depth_capped: self.depth_capped,
             invalid_shape: self.invalid_shape,
             timed_out: self.timed_out,
         }
@@ -61,6 +65,8 @@ pub struct ParseOutcome {
     pub capture_capped: bool,
     /// The per-word parser-state memory ceiling stopped the search.
     pub word_mem_capped: bool,
+    /// A bounded sub-search (an affixed compound non-head) stopped at its fixed depth; `capped` is also true then.
+    pub depth_capped: bool,
     /// Whether any optional per-word memo table rolled over or had a charge refused; parse results are unchanged.
     pub memo_capped: bool,
     /// Which optional memo tables overflowed and the peak optional bytes charged during this parse.
@@ -134,6 +140,7 @@ pub(super) fn empty_outcome(invalid_shape: bool) -> ParseOutcome {
         capped: false,
         capture_capped: false,
         word_mem_capped: false,
+        depth_capped: false,
         memo_capped: false,
         memo_overflow: pg_fst::work::MemoOverflow::default(),
         invalid_shape,

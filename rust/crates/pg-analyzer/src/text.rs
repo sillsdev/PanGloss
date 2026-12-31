@@ -145,6 +145,8 @@ pub enum EvidenceKind {
 pub enum LimitReason {
     Capped,
     CaptureCapped,
+    /// A bounded sub-search (an affixed compound non-head) stopped at its fixed depth.
+    DepthCapped,
     TimedOut,
     InvalidShape,
     /// The Occurrence has more Segmentation alternatives than the request allows.

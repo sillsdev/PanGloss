@@ -17,6 +17,7 @@ impl WordChecker for Direct {
         let limits: Vec<LimitReason> = [
             (outcome.capped, LimitReason::Capped),
             (outcome.capture_capped, LimitReason::CaptureCapped),
+            (outcome.depth_capped, LimitReason::DepthCapped),
             (outcome.timed_out, LimitReason::TimedOut),
             (outcome.invalid_shape, LimitReason::InvalidShape),
         ]
