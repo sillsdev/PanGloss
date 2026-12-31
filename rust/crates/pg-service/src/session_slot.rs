@@ -34,6 +34,9 @@ pub struct GrammarEntry {
     /// `pg1:<semantic>:<writingSystems>:<engineBuild>`.
     pub grammar_id: String,
     pub grammar_id_parts: GrammarIdParts,
+    /// The canonical `Language.Name` that `lexicon` validates `grammarName` against; omitted when the grammar has no name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_name: Option<String>,
     /// Ordered language tags bound to this grammar (explicit `--grammar` tag or project vernacular writing systems).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub languages: Vec<String>,
@@ -148,7 +151,50 @@ impl Engine {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReadyStampInputs {
+    pub(crate) static_hash: String,
+    pub(crate) lists: crate::HeldWordLists,
+    pub(crate) lexicon_hashes: Vec<String>,
+    pub(crate) slot_stamps: Vec<(String, Vec<String>, String)>,
+    pub(crate) text_policy_sha256: Option<String>,
+}
+
 impl Ready {
+    /// This record for a service that holds `marks`: it lists them, adds the `spellingMarks` capability and updates `inputsStamp` (and per-grammar stamps when multi-grammar).
+    pub fn with_spelling_marks(mut self, marks: &crate::SpellingMarks) -> Self {
+        if !marks.is_empty() {
+            self.capabilities.push("spellingMarks".to_string());
+            self.spelling_marks = marks.entries();
+            let refs: Vec<&str> = self
+                .stamp_inputs
+                .lexicon_hashes
+                .iter()
+                .map(String::as_str)
+                .collect();
+            self.inputs_stamp = compute_multi_inputs_stamp(
+                &self.stamp_inputs.static_hash,
+                marks,
+                &self.stamp_inputs.lists,
+                &refs,
+                self.stamp_inputs.text_policy_sha256.as_deref(),
+            );
+            for (entry, (static_hash, bound_languages, lexicon_hash)) in
+                self.grammars.iter_mut().zip(&self.stamp_inputs.slot_stamps)
+            {
+                entry.inputs_stamp = compute_slot_inputs_stamp(
+                    static_hash,
+                    bound_languages,
+                    marks,
+                    &self.stamp_inputs.lists,
+                    lexicon_hash,
+                    self.stamp_inputs.text_policy_sha256.as_deref(),
+                );
+            }
+        }
+        self
+    }
+
     /// Records grammars that failed to load during startup; empty leaves `failedGrammars` omitted.
     pub fn with_failed_grammars(mut self, failed_grammars: Vec<FailedGrammarEntry>) -> Self {
         self.failed_grammars = failed_grammars;

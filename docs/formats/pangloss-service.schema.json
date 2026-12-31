@@ -4323,6 +4323,13 @@
           "description": "Per-grammar `inputsStamp` covering this grammar, its lexicon, and its spelling marks / word lists.",
           "type": "string"
         },
+        "languageName": {
+          "description": "The canonical `Language.Name` that `lexicon` validates `grammarName` against; omitted when the grammar has no name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "languages": {
           "description": "Ordered language tags bound to this grammar (explicit `--grammar` tag or project vernacular writing systems).",
           "items": {
@@ -8255,6 +8262,13 @@
         "inputsStamp": {
           "description": "Opaque content stamp of every session input that `check` answers depend on.",
           "type": "string"
+        },
+        "languageName": {
+          "description": "The canonical `Language.Name` that `lexicon` validates `grammarName` against; omitted when the grammar has no name.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "limits": {
           "allOf": [

@@ -855,3 +855,55 @@ fn parse_and_check_report_unsegmentable_at_with_nfc_and_omit_otherwise() {
         }
     });
 }
+
+#[test]
+fn ready_language_name_matches_lexicon_lineage_key() {
+    let toy_xml = include_str!("../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
+    let padded_xml = toy_xml.replace("<Name>LexiconToy</Name>", "<Name>  LexiconToy  </Name>");
+    let session = Session::open_hc_xml(&padded_xml, EngineConfig::cli()).expect("grammar loads");
+    let ready = serde_json::to_value(session.ready()).unwrap();
+    assert_eq!(ready["languageName"], "LexiconToy", "{ready}");
+
+    let accepted = ask(
+        &session,
+        &json!({
+            "id": "lex-ok",
+            "op": "lexicon",
+            "document": {
+                "schemaVersion": 2,
+                "grammarName": ready["languageName"],
+                "sourceGrammarFingerprint": "sha256_any",
+                "glossLanguage": null,
+                "signatures": [],
+                "entries": []
+            }
+        })
+        .to_string(),
+    );
+    assert_eq!(accepted["type"], "result", "{accepted}");
+
+    let rejected = ask(
+        &session,
+        &json!({
+            "id": "lex-bad",
+            "op": "lexicon",
+            "document": {
+                "schemaVersion": 2,
+                "grammarName": "OtherName",
+                "sourceGrammarFingerprint": "sha256_any",
+                "glossLanguage": null,
+                "signatures": [],
+                "entries": []
+            }
+        })
+        .to_string(),
+    );
+    assert_eq!(rejected["code"], "lexicon_grammar_mismatch", "{rejected}");
+    assert_eq!(rejected["grammarName"], ready["languageName"], "{rejected}");
+
+    let blank_xml = toy_xml.replace("<Name>LexiconToy</Name>", "<Name>   </Name>");
+    let blank_session =
+        Session::open_hc_xml(&blank_xml, EngineConfig::cli()).expect("blank grammar loads");
+    let blank_ready = serde_json::to_value(blank_session.ready()).unwrap();
+    assert!(blank_ready.get("languageName").is_none(), "{blank_ready}");
+}

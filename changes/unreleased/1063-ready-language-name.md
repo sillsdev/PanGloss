@@ -1,0 +1,1 @@
+- Carry the grammar's canonical trimmed `Language.Name` as optional `languageName` on `pangloss serve`'s `ready` line and each `ready.grammars[]` entry (omitted when the grammar has no name), matching the `grammarName` lineage key validated by `lexicon` import.

@@ -17,7 +17,7 @@ use crate::grammar_runtime::GrammarRuntime;
 use crate::rich_trace::TraceMetadata;
 use crate::session_slot::{
     compute_multi_inputs_stamp, compute_session_static_inputs_hash, compute_slot_inputs_stamp,
-    hash_session_config, validate_grammar_bindings,
+    hash_session_config, validate_grammar_bindings, ReadyStampInputs,
 };
 use crate::workspace_overlay::WorkspaceOverlay;
 
@@ -1038,6 +1038,7 @@ impl Session {
             engine: self.engine.clone(),
             grammar_id: primary.grammar_id.clone(),
             grammar_id_parts: primary.grammar_id_parts.clone(),
+            language_name: pg_lexicon::lexicon_grammar_name(&primary.grammar),
             config_hash: self.config_hash.clone(),
             inputs_stamp,
             capabilities,
@@ -1227,13 +1228,16 @@ pub struct Ready {
     pub grammar_id: String,
     /// The three parts of `grammarId`, so a host can tell which one changed.
     pub grammar_id_parts: GrammarIdParts,
+    /// The canonical `Language.Name` that `lexicon` validates `grammarName` against; omitted when the grammar has no name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_name: Option<String>,
     /// A hash of the effective session options that change an answer. The same value is echoed on every result.
     pub config_hash: String,
     /// Opaque content stamp of every session input that `check` answers depend on.
     pub inputs_stamp: String,
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
-    stamp_inputs: ReadyStampInputs,
+    pub(crate) stamp_inputs: ReadyStampInputs,
     /// The ops this server answers. One entry per `op` the contract defines and this adapter serves.
     pub capabilities: Vec<String>,
     /// The per-word ceilings every request runs under.
@@ -1281,51 +1285,6 @@ impl SuggestStaging {
             first_answer_ms: RECOMMENDED_FIRST_ANSWER_MS,
             timeout_ms: RECOMMENDED_TIMEOUT_MS,
         }
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-struct ReadyStampInputs {
-    static_hash: String,
-    lists: crate::HeldWordLists,
-    lexicon_hashes: Vec<String>,
-    slot_stamps: Vec<(String, Vec<String>, String)>,
-    text_policy_sha256: Option<String>,
-}
-
-impl Ready {
-    /// This record for a service that holds `marks`: it lists them, adds the `spellingMarks` capability and updates `inputsStamp` (and per-grammar stamps when multi-grammar).
-    pub fn with_spelling_marks(mut self, marks: &crate::SpellingMarks) -> Self {
-        if !marks.is_empty() {
-            self.capabilities.push("spellingMarks".to_string());
-            self.spelling_marks = marks.entries();
-            let refs: Vec<&str> = self
-                .stamp_inputs
-                .lexicon_hashes
-                .iter()
-                .map(String::as_str)
-                .collect();
-            self.inputs_stamp = compute_multi_inputs_stamp(
-                &self.stamp_inputs.static_hash,
-                marks,
-                &self.stamp_inputs.lists,
-                &refs,
-                self.stamp_inputs.text_policy_sha256.as_deref(),
-            );
-            for (entry, (static_hash, bound_languages, lexicon_hash)) in
-                self.grammars.iter_mut().zip(&self.stamp_inputs.slot_stamps)
-            {
-                entry.inputs_stamp = compute_slot_inputs_stamp(
-                    static_hash,
-                    bound_languages,
-                    marks,
-                    &self.stamp_inputs.lists,
-                    lexicon_hash,
-                    self.stamp_inputs.text_policy_sha256.as_deref(),
-                );
-            }
-        }
-        self
     }
 }
 

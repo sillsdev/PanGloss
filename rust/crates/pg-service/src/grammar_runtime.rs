@@ -237,6 +237,7 @@ impl GrammarRuntime {
         GrammarEntry {
             grammar_id: self.grammar_id.clone(),
             grammar_id_parts: self.grammar_id_parts.clone(),
+            language_name: pg_lexicon::lexicon_grammar_name(&self.grammar),
             languages: self.bound_languages.clone(),
             default: default.then_some(true),
             config_hash: self.config_hash.clone(),

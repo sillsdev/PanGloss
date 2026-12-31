@@ -480,6 +480,7 @@
             },
             "hasScriptInventory": "boolean",
             "inputsStamp": "string",
+            "languageName": "string",
             "limits": {
               "memMib": "integer",
               "workSteps": "integer"
@@ -708,6 +709,7 @@
             },
             "hasScriptInventory": "boolean",
             "inputsStamp": "string",
+            "languageName": "string",
             "limits": {
               "memMib": "integer",
               "workSteps": "integer"
