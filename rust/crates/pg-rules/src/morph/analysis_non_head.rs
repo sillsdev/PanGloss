@@ -1,7 +1,6 @@
 use super::affixed_filter::IndexSet;
 use super::affixed_non_head::{self, rule_takes_affixed_non_head, FirstMemberEnds};
 use super::analysis_affix::AnalysisLhs;
-use super::analysis_compound::pattern_min_segments;
 use super::analysis_syntactic::{compound_gate, observed_syn_unifiable};
 use super::lanes::{cd_set_of, fit_cow, group_name};
 use super::transfer::{absorb_stars, claimed_nodes, freeze_out, is_star, Origin, OutNode};
@@ -37,7 +36,7 @@ pub(super) fn non_head_is_left_edge_copy(
         && lhs.captured.get("n0") == Some(&1)
         && !lhs.modify.contains_key("n0")
         && lhs.merged.is_empty()
-        && pattern_min_segments(g, table, &sr.non_head_lhs[0].nodes) >= 1
+        && crate::grammar_facts::min_segments(g, table, &sr.non_head_lhs[0]) >= 1
 }
 
 /// The input span `[start, end)` of this split's first member when it is a verbatim copy of input segments after only optional ones, within `len` prefix ends; computed once per split for the skip check and the walk. It is the span `generate_shape` copies, deletion stars beside the capture included.

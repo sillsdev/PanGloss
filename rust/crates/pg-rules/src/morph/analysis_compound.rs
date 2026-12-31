@@ -21,7 +21,7 @@ use crate::word::Word;
 use pg_featstruct::FeatureStruct;
 use pg_fst::{CompileInput, Direction, Fst, Segment, Transduce};
 use pg_grammar_model::model::{
-    CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, Pattern, PatternNode, TableId,
+    CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, Pattern, TableId,
 };
 use pg_shape::Shape;
 
@@ -844,27 +844,6 @@ fn record_masked_splits(
         );
         observe.not_root(&freeze_out(g, &nh_out));
     }
-}
-
-/// Fewest input segments a pattern can match; unknown or boundary-only nodes count as zero, so the answer never exceeds the truth.
-pub(super) fn pattern_min_segments(g: &Grammar, table: TableId, nodes: &[PatternNode]) -> u64 {
-    nodes
-        .iter()
-        .map(|n| match n {
-            PatternNode::Context(_) => 1,
-            PatternNode::CharDef(cd) => {
-                let t = &g.char_tables[table.0 as usize];
-                u64::from(
-                    (cd.0 as usize) < t.len()
-                        && t.get(*cd).kind() == pg_grammar_model::chardef::CharDefKind::Segment,
-                )
-            }
-            PatternNode::Quantifier { min, children, .. } => {
-                u64::from(*min).saturating_mul(pattern_min_segments(g, table, children))
-            }
-            PatternNode::Segments { .. } | PatternNode::Anchor(_) => 0,
-        })
-        .sum()
 }
 
 /// `push_remove_duplicates` for the (head, non-head) shape pair, for the lexicon-free path: a split is dropped only when one that stays covers both members.
