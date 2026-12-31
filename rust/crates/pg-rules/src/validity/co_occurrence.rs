@@ -67,6 +67,20 @@ fn co_occurs<T: Copy + PartialEq>(
     rest.is_empty()
 }
 
+/// Whether `others` stand contiguously, in order, right beside the key at `anchor`.
+fn stands_beside<T: Copy + PartialEq>(
+    others: &[T],
+    adjacency: CoOccurrenceAdjacency,
+    morph_list: &[T],
+    anchor: usize,
+) -> bool {
+    let start = match adjacency {
+        CoOccurrenceAdjacency::AdjacentToLeft => anchor.checked_sub(others.len()),
+        _ => Some(anchor + 1),
+    };
+    start.and_then(|s| morph_list.get(s..s + others.len())) == Some(others)
+}
+
 /// An `exclude` rule fails if any occurrence of `key` has `others` around it (gh-2091, unlike C#); a `require` rule is judged, as in C#, at the first occurrence met in scan direction.
 fn co_occurrence_rule_ok<T: Copy + PartialEq>(
     require: bool,
@@ -86,9 +100,16 @@ fn co_occurrence_rule_ok<T: Copy + PartialEq>(
         };
         at(anchor)
     } else {
+        // Not `co_occurs` when adjacent: it takes the first matching other in scan order, which need not be the near one.
+        let around = |i| match adjacency {
+            CoOccurrenceAdjacency::AdjacentToLeft | CoOccurrenceAdjacency::AdjacentToRight => {
+                stands_beside(others, adjacency, morph_list, i)
+            }
+            _ => at(Some(i)),
+        };
         match occurrences.next() {
             None => !at(None),
-            Some(first) => !at(Some(first)) && !occurrences.any(|i| at(Some(i))),
+            Some(first) => !around(first) && !occurrences.any(around),
         }
     }
 }
@@ -242,6 +263,25 @@ mod tests {
         assert!(!excluded(AdjacentToRight, &[KEY, FILL, OTHER, KEY]));
         assert!(!excluded(SomewhereToLeft, &[KEY, FILL, KEY]));
         assert!(!excluded(SomewhereToRight, &[KEY, FILL, KEY]));
+    }
+
+    #[test]
+    fn a_nearer_other_does_not_hide_behind_a_farther_one() {
+        assert!(excluded(AdjacentToRight, &[KEY, OTHER, FILL, OTHER]));
+        assert!(excluded(AdjacentToLeft, &[OTHER, FILL, OTHER, KEY]));
+    }
+
+    #[test]
+    fn several_others_stand_contiguously_in_order_beside_the_key() {
+        let excluded = |adjacency, list: &[u32]| {
+            !co_occurrence_rule_ok(false, KEY, &[OTHER, 4], adjacency, list)
+        };
+        assert!(excluded(AdjacentToRight, &[KEY, OTHER, 4]));
+        assert!(excluded(AdjacentToLeft, &[OTHER, 4, KEY]));
+        assert!(!excluded(AdjacentToRight, &[KEY, 4, OTHER]));
+        assert!(!excluded(AdjacentToLeft, &[4, OTHER, KEY]));
+        assert!(!excluded(AdjacentToRight, &[KEY, OTHER]));
+        assert!(!excluded(AdjacentToLeft, &[4, KEY]));
     }
 
     #[test]
