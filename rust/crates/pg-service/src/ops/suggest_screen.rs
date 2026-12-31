@@ -35,6 +35,8 @@ const MAX_SCREEN_TABLE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_SCREEN_TABLE_STATES: usize = 65_536;
 /// Maximum compiled layers before `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_LAYERS: usize = 128;
+/// Per-candidate screen step cap during `suggest` / `classify` so slow screens fall through to parsing instead of stalling.
+pub(super) const SUGGEST_SCREEN_MAX_STEPS: u64 = 250_000;
 
 /// Deterministic compiled-screen cost check against fixed byte, state, and layer bounds.
 fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64) -> bool {
@@ -147,7 +149,28 @@ pub(super) fn screen_rejects_words<'a>(
     len: usize,
     interrupted: impl Fn() -> bool + Sync,
 ) -> Vec<bool> {
-    use crate::screen::{Verdict, Word};
+    screen_rejects_words_with_max_steps(
+        session,
+        slot_idx,
+        bounds,
+        words,
+        len,
+        SUGGEST_SCREEN_MAX_STEPS,
+        interrupted,
+    )
+}
+
+/// Like `screen_rejects_words` with an explicit per-candidate `max_steps` cap.
+pub(super) fn screen_rejects_words_with_max_steps<'a>(
+    session: &Session,
+    slot_idx: usize,
+    bounds: &Bounds,
+    words: impl Iterator<Item = &'a str>,
+    len: usize,
+    max_steps: u64,
+    interrupted: impl Fn() -> bool + Sync,
+) -> Vec<bool> {
+    use crate::screen::Word;
     let entries: Vec<Word> = words
         .enumerate()
         .map(|(index, w)| Word {
@@ -161,21 +184,16 @@ pub(super) fn screen_rejects_words<'a>(
         return rejected;
     };
     let supplied = supplied_overlay_for(session, slot_idx, screen);
-    let ran = screen.plain_over(
+    let _stopped = screen.screen_rejects_over(
         &entries,
         &supplied,
-        1,
         bounds.mem_bytes().map(|b| b as u64),
-        &pg_cascade::Interrupt::never(),
-        |_| interrupted(),
-        |row| {
-            if row.outcome == Verdict::No {
-                rejected[row.index] = true;
-            }
-            Ok(())
+        max_steps,
+        interrupted,
+        |index| {
+            rejected[index] = true;
         },
     );
-    drop(ran);
     rejected
 }
 
@@ -520,5 +538,66 @@ mod tests {
         doc.entries.retain(|e| e.id != unsafe_id);
         lexicon.import_document(doc).unwrap();
         assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+    }
+
+    #[test]
+    fn screen_rejects_words_falls_back_conservatively_on_step_cap_and_interrupt() {
+        let session =
+            Session::open_hc_xml(&xml_with_subrules(1), pg_parse::EngineConfig::cli()).unwrap();
+        session
+            .screen_of(0, &pg_cascade::Interrupt::never())
+            .unwrap();
+        let cancel = crate::CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        let words = ["b", "bbb"];
+
+        // Normal suggest cap rejects the unparsable candidate and keeps the valid one.
+        let normal = screen_rejects_words_with_max_steps(
+            &session,
+            0,
+            &bounds,
+            words.iter().copied(),
+            words.len(),
+            SUGGEST_SCREEN_MAX_STEPS,
+            || false,
+        );
+        assert_eq!(normal, vec![false, true]);
+
+        // A 1-step cap forces `Undecided(StepCap)` and never falsely rejects `"bbb"`.
+        let capped = screen_rejects_words_with_max_steps(
+            &session,
+            0,
+            &bounds,
+            words.iter().copied(),
+            words.len(),
+            1,
+            || false,
+        );
+        assert_eq!(capped, vec![false, false]);
+
+        // An immediate cooperative interrupt skips screening and never falsely rejects.
+        let stopped = screen_rejects_words(
+            &session,
+            0,
+            &bounds,
+            words.iter().copied(),
+            words.len(),
+            || true,
+        );
+        assert_eq!(stopped, vec![false, false]);
+
+        // An interrupt firing mid-batch leaves unscreened trailing candidates `false`.
+        let batch = ["bbb", "bbb", "bbb", "bbb"];
+        let polls = std::sync::atomic::AtomicUsize::new(0);
+        let partial = screen_rejects_words(
+            &session,
+            0,
+            &bounds,
+            batch.iter().copied(),
+            batch.len(),
+            || polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 3,
+        );
+        assert!(partial[0], "{partial:?}");
+        assert!(!partial[3], "{partial:?}");
     }
 }

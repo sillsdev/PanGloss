@@ -3,11 +3,103 @@
 use rustc_hash::FxHashSet;
 
 use super::table::{Table, EPS};
-use super::{import, trim_vec, Scratch, ScreenCaps, ScreenReason, Stop, PAIR_BYTES};
-use crate::layer::{ReduceMutation, SetOut, TokenNfa};
+use super::{import, trim_vec, Halt, Scratch, ScreenCaps, ScreenReason, Stop, StopCb, PAIR_BYTES};
+use crate::layer::{LabelTable, ReduceMutation, SetOut, TokenNfa};
 
 /// Accounted bytes of one visited triple of the search.
 const TRIPLE_BYTES: u64 = PAIR_BYTES + 16;
+
+/// Buffers of top-layer emptiness checks, kept by the screen to avoid per-state allocations.
+#[derive(Default)]
+pub(crate) struct TopScratch {
+    seen: FxHashSet<(u32, u32)>,
+    stack: Vec<(u32, u32)>,
+    next: Vec<(u32, u32)>,
+}
+
+impl TopScratch {
+    pub(super) fn trim(&mut self, max_elems: usize) {
+        self.seen.clear();
+        if self.seen.capacity() > max_elems {
+            self.seen.shrink_to(max_elems);
+        }
+        trim_vec(&mut self.stack, max_elems);
+        trim_vec(&mut self.next, max_elems);
+    }
+}
+
+/// Whether the top layer (a free input tape) can write some string of the epsilon-free `a`.
+pub(super) fn top_writes_into(
+    t: &Table,
+    a: &TokenNfa,
+    labels: &LabelTable,
+    caps: ScreenCaps,
+    held: u64,
+    steps: &mut u64,
+    top: &mut TopScratch,
+) -> Result<bool, Stop> {
+    match top_writes_into_with_stop(t, a, labels, caps, held, steps, top, None) {
+        Ok(found) => Ok(found),
+        Err(Halt::Reason(r)) => Err(r),
+        Err(Halt::Stopped) => unreachable!("top_writes_into passes no stop callback"),
+    }
+}
+
+/// Like `top_writes_into`, polling `stop(steps)` every 256 pops and returning `Err(Halt::Stopped)` when it fires.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn top_writes_into_with_stop(
+    t: &Table,
+    a: &TokenNfa,
+    labels: &LabelTable,
+    caps: ScreenCaps,
+    held: u64,
+    steps: &mut u64,
+    top: &mut TopScratch,
+    mut stop: StopCb<'_, '_>,
+) -> Result<bool, Halt> {
+    if a.is_empty() {
+        return Ok(false);
+    }
+    let held = held + a.bytes() + labels.bytes();
+    let TopScratch { seen, stack, next } = top;
+    seen.clear();
+    stack.clear();
+    stack.push((t.start, 0u32));
+    seen.insert((t.start, 0));
+    let mut iters = 0usize;
+    while let Some((q, s)) = stack.pop() {
+        if (iters & 255) == 0 && stop.as_deref_mut().is_some_and(|f| f(*steps)) {
+            return Err(Halt::Stopped);
+        }
+        iters += 1;
+        if t.finals[q as usize] && a.finals[s as usize] {
+            return Ok(true);
+        }
+        if *steps > caps.max_steps {
+            return Err(ScreenReason::StepCap.into());
+        }
+        if held + seen.len() as u64 * (PAIR_BYTES + 8) > caps.max_bytes {
+            return Err(ScreenReason::ByteCap.into());
+        }
+        next.clear();
+        t.each_quiet_to(q, |to| next.push((to, s)));
+        for &(label, s2) in a.row(s) {
+            *steps += if labels.is_set(label) {
+                labels.op_cost()
+            } else {
+                1
+            };
+            *steps += t.each_target(q, labels, label, |to| next.push((to, s2)));
+        }
+        *steps += next.len() as u64 + 1;
+        for &nn in next.iter() {
+            if seen.insert(nn) {
+                stack.push(nn);
+            }
+        }
+    }
+    Ok(false)
+}
 
 /// Buffers of one search, kept by the screen so a word allocates nothing once they are grown.
 #[derive(Default)]
@@ -68,6 +160,27 @@ pub(super) fn search<const PRUNE: bool>(
     scratch: &mut Scratch,
     live: Option<&super::coreach::CoReach>,
 ) -> Result<bool, Stop> {
+    match search_with_stop::<PRUNE>(top, last, a, caps, held, steps, fault, scratch, live, None) {
+        Ok(found) => Ok(found),
+        Err(Halt::Reason(r)) => Err(r),
+        Err(Halt::Stopped) => unreachable!("search passes no stop callback"),
+    }
+}
+
+/// Like [`search`], polling `stop(steps)` every 256 pops and returning `Err(Halt::Stopped)` when it fires.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn search_with_stop<const PRUNE: bool>(
+    top: &Table,
+    last: &Table,
+    a: &TokenNfa,
+    caps: ScreenCaps,
+    held: u64,
+    steps: &mut u64,
+    fault: Fault,
+    scratch: &mut Scratch,
+    live: Option<&super::coreach::CoReach>,
+    mut stop: StopCb<'_, '_>,
+) -> Result<bool, Halt> {
     if a.is_empty() {
         return Ok(false);
     }
@@ -91,7 +204,12 @@ pub(super) fn search<const PRUNE: bool>(
     let start = (top.start, last.start, 0);
     seen.insert(start);
     stack.push(start);
+    let mut iters = 0usize;
     while let Some((q0, q1, s)) = stack.pop() {
+        if (iters & 255) == 0 && stop.as_deref_mut().is_some_and(|f| f(*steps)) {
+            return Err(Halt::Stopped);
+        }
+        iters += 1;
         if (planted(fault, FusedMutation::IgnoresTopFinal) || top.finals[q0 as usize])
             && (planted(fault, FusedMutation::IgnoresLastFinal) || last.finals[q1 as usize])
             && (planted(fault, FusedMutation::IgnoresWordFinal) || a.finals[s as usize])
@@ -99,10 +217,10 @@ pub(super) fn search<const PRUNE: bool>(
             return Ok(true);
         }
         if *steps > caps.max_steps {
-            return Err(ScreenReason::StepCap);
+            return Err(ScreenReason::StepCap.into());
         }
         if held + labels.bytes() + seen.len() as u64 * TRIPLE_BYTES > caps.max_bytes {
-            return Err(ScreenReason::ByteCap);
+            return Err(ScreenReason::ByteCap.into());
         }
         next.clear();
         if !planted(fault, FusedMutation::DropsTopQuiet) {

@@ -242,7 +242,7 @@ impl Screen {
                 if stop(*steps) {
                     return Err(Halt::Stopped);
                 }
-                let mut next = Rc::new(self.step_stoppable(id, &cur, steps, stop)?);
+                let mut next = Rc::new(self.step_stoppable(id, &cur, steps, Some(stop))?);
                 if next.states() > DETERMINISE_MIN_STATES {
                     next = self.determinise(next, *kept_bytes, steps, stop)?;
                 }

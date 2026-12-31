@@ -127,7 +127,7 @@ pub mod trace;
 mod witness_tests;
 
 use dense::DenseIndex;
-use fused::FusedScratch;
+use fused::{top_writes_into, top_writes_into_with_stop, FusedScratch, TopScratch};
 use table::{Table, EPS};
 
 /// Most cells of the dense node index of one pre-image.
@@ -295,24 +295,8 @@ pub(crate) enum Mutation {
 /// Why one word stopped.
 type Stop = ScreenReason;
 
-/// Buffers of [`top_writes_into`], kept by the screen so top-layer checks avoid per-state allocations.
-#[derive(Default)]
-pub(crate) struct TopScratch {
-    seen: FxHashSet<(u32, u32)>,
-    stack: Vec<(u32, u32)>,
-    next: Vec<(u32, u32)>,
-}
-
-impl TopScratch {
-    fn trim(&mut self, max_elems: usize) {
-        self.seen.clear();
-        if self.seen.capacity() > max_elems {
-            self.seen.shrink_to(max_elems);
-        }
-        trim_vec(&mut self.stack, max_elems);
-        trim_vec(&mut self.next, max_elems);
-    }
-}
+/// Optional cooperative stop callback with decoupled borrow and closure lifetimes.
+pub(super) type StopCb<'a, 'b> = Option<&'a mut (dyn FnMut(u64) -> bool + 'b)>;
 
 pub(super) fn trim_vec<T>(v: &mut Vec<T>, max_elems: usize) {
     v.clear();
@@ -432,7 +416,7 @@ fn preimage_with_stop(
     steps: &mut u64,
     fault: Option<ReduceMutation>,
     scratch: &mut Scratch,
-    stop: Option<&mut dyn FnMut(u64) -> bool>,
+    stop: StopCb<'_, '_>,
 ) -> Result<TokenNfa, Halt> {
     if a.is_empty() {
         return Ok(TokenNfa::empty());
@@ -455,7 +439,7 @@ fn product(
     fault: Option<ReduceMutation>,
     scratch: &mut Scratch,
     dense_cells: usize,
-    mut stop: Option<&mut dyn FnMut(u64) -> bool>,
+    mut stop: StopCb<'_, '_>,
 ) -> Result<TokenNfa, Halt> {
     let na = a.states();
     let held = held + a.bytes();
@@ -665,55 +649,6 @@ fn key(a: &TokenNfa) -> u64 {
     let mut h = FxHasher::default();
     a.hash(&mut h);
     h.finish()
-}
-
-/// Whether the top layer (a free input tape) can write some string of the epsilon-free `a`.
-fn top_writes_into(
-    t: &Table,
-    a: &TokenNfa,
-    labels: &LabelTable,
-    caps: ScreenCaps,
-    held: u64,
-    steps: &mut u64,
-    top: &mut TopScratch,
-) -> Result<bool, Stop> {
-    if a.is_empty() {
-        return Ok(false);
-    }
-    let held = held + a.bytes() + labels.bytes();
-    let TopScratch { seen, stack, next } = top;
-    seen.clear();
-    stack.clear();
-    stack.push((t.start, 0u32));
-    seen.insert((t.start, 0));
-    while let Some((q, s)) = stack.pop() {
-        if t.finals[q as usize] && a.finals[s as usize] {
-            return Ok(true);
-        }
-        if *steps > caps.max_steps {
-            return Err(ScreenReason::StepCap);
-        }
-        if held + seen.len() as u64 * (PAIR_BYTES + 8) > caps.max_bytes {
-            return Err(ScreenReason::ByteCap);
-        }
-        next.clear();
-        t.each_quiet_to(q, |to| next.push((to, s)));
-        for &(label, s2) in a.row(s) {
-            *steps += if labels.is_set(label) {
-                labels.op_cost()
-            } else {
-                1
-            };
-            *steps += t.each_target(q, labels, label, |to| next.push((to, s2)));
-        }
-        *steps += next.len() as u64 + 1;
-        for &nn in next.iter() {
-            if seen.insert(nn) {
-                stack.push(nn);
-            }
-        }
-    }
-    Ok(false)
 }
 
 /// A run of layers `run` applies as one step: `unit` (bottom to top) repeated `reps` times.
@@ -1008,41 +943,70 @@ impl Screen {
     }
 
     pub fn screen(&mut self, word: &[Token]) -> Screened {
+        self.screen_inner(word, self.caps.max_steps, None)
+            .expect("screen passes no stop callback")
+    }
+
+    /// Like `screen`, capping steps at `min(max_steps, caps.max_steps)` and polling `stop(steps)` cooperatively (`None` when stopped).
+    pub fn screen_with_stop(
+        &mut self,
+        word: &[Token],
+        max_steps: u64,
+        stop: &mut dyn FnMut(u64) -> bool,
+    ) -> Option<Screened> {
+        self.screen_inner(word, self.caps.max_steps.min(max_steps), Some(stop))
+    }
+
+    fn screen_inner(
+        &mut self,
+        word: &[Token],
+        max_steps: u64,
+        stop: StopCb<'_, '_>,
+    ) -> Option<Screened> {
         if let Some(r) = self.refusal {
             self.stats.undecided += 1;
-            return Screened::Undecided(r);
+            return Some(Screened::Undecided(r));
         }
         if word.iter().any(|&t| t as usize >= self.universe) {
             self.stats.undecided += 1;
-            return Screened::Undecided(ScreenReason::TokenOutsideAlphabet);
+            return Some(Screened::Undecided(ScreenReason::TokenOutsideAlphabet));
         }
+        let saved = self.caps.max_steps;
+        self.caps.max_steps = max_steps;
         let mut steps = 0u64;
-        let out = self.run(word, &mut steps);
+        let out = self.run(word, &mut steps, stop);
         self.scratch.trim_excess(self.caps.max_bytes);
+        self.caps.max_steps = saved;
         self.stats.steps += steps + self.witness_steps;
         self.witness_steps = 0;
         match out {
             Ok(true) => {
                 self.stats.yes += 1;
-                Screened::Yes
+                Some(Screened::Yes)
             }
             Ok(false) => {
                 self.stats.no += 1;
-                Screened::No
+                Some(Screened::No)
             }
-            Err(r) => {
+            Err(Halt::Reason(r)) => {
                 #[cfg(test)]
                 if self.mutation == Some(Mutation::CapAnswersNo) {
                     self.stats.no += 1;
-                    return Screened::No;
+                    return Some(Screened::No);
                 }
                 self.stats.undecided += 1;
-                Screened::Undecided(r)
+                Some(Screened::Undecided(r))
             }
+            Err(Halt::Stopped) => None,
         }
     }
 
-    fn run(&mut self, word: &[Token], steps: &mut u64) -> Result<bool, Stop> {
+    fn run(
+        &mut self,
+        word: &[Token],
+        steps: &mut u64,
+        mut stop: StopCb<'_, '_>,
+    ) -> Result<bool, Halt> {
         let mut a = TokenNfa::word(word);
         #[cfg(test)]
         let fault = match self.mutation {
@@ -1057,28 +1021,27 @@ impl Screen {
         let mut tested = false;
         for (i, b) in plan.iter().enumerate() {
             self.cur_ok = self.witness_allowed(i);
-            if self.cur_ok && !tested && self.witness(&a) {
+            if self.cur_ok && !tested && self.witness(&a, stop.as_deref_mut())? {
                 return Ok(true);
             }
             tested = self.cur_ok;
             if i + 1 == plan.len() && self.fuses_last() {
-                // all but the layer next to the top are built; that layer is searched with the top
                 if b.reps > 1 {
-                    a = self.block(&b.unit, a, b.reps - 1, steps)?;
+                    a = self.block(&b.unit, a, b.reps - 1, steps, stop.as_deref_mut())?;
                     if self.found {
                         return Ok(true);
                     }
                 }
                 let (last, rest) = b.unit.split_last().expect("a block has a layer");
                 if !rest.is_empty() && !a.is_empty() {
-                    a = self.unit_step(rest, &a, steps)?;
+                    a = self.unit_step(rest, &a, steps, stop.as_deref_mut())?;
                     if self.found {
                         return Ok(true);
                     }
                 }
-                return self.fused_last(*last, &a, steps);
+                return self.fused_last(*last, &a, steps, stop);
             }
-            a = self.block(&b.unit, a, b.reps, steps)?;
+            a = self.block(&b.unit, a, b.reps, steps, stop.as_deref_mut())?;
             if self.found {
                 return Ok(true);
             }
@@ -1089,7 +1052,7 @@ impl Screen {
         let held = self.held_bytes();
         let top_mode = self.top_mode.clone();
         match top_mode {
-            TopMode::Base => top_writes_into(
+            TopMode::Base => top_writes_into_with_stop(
                 &self.tables[self.ids[0]],
                 &a,
                 &self.scratch.labels,
@@ -1097,9 +1060,10 @@ impl Screen {
                 held,
                 steps,
                 &mut self.scratch.top,
+                stop,
             ),
             TopMode::Union(extra) => {
-                if top_writes_into(
+                if top_writes_into_with_stop(
                     &self.tables[self.ids[0]],
                     &a,
                     &self.scratch.labels,
@@ -1107,6 +1071,7 @@ impl Screen {
                     held,
                     steps,
                     &mut self.scratch.top,
+                    stop.as_deref_mut(),
                 )? {
                     return Ok(true);
                 }
@@ -1114,7 +1079,7 @@ impl Screen {
                 if self.mutation == Some(Mutation::SkipExtraTop) {
                     return Ok(false);
                 }
-                top_writes_into(
+                top_writes_into_with_stop(
                     &extra.table,
                     &a,
                     &self.scratch.labels,
@@ -1122,9 +1087,10 @@ impl Screen {
                     held,
                     steps,
                     &mut self.scratch.top,
+                    stop,
                 )
             }
-            TopMode::Replace(extra) => top_writes_into(
+            TopMode::Replace(extra) => top_writes_into_with_stop(
                 &extra.table,
                 &a,
                 &self.scratch.labels,
@@ -1132,6 +1098,7 @@ impl Screen {
                 held,
                 steps,
                 &mut self.scratch.top,
+                stop,
             ),
         }
     }
@@ -1145,7 +1112,44 @@ impl Screen {
         true
     }
 
-    fn fused_last(&mut self, id: usize, a: &TokenNfa, steps: &mut u64) -> Result<bool, Stop> {
+    fn fused_last(
+        &mut self,
+        id: usize,
+        a: &TokenNfa,
+        steps: &mut u64,
+        mut stop: StopCb<'_, '_>,
+    ) -> Result<bool, Halt> {
+        #[allow(clippy::too_many_arguments)]
+        fn run_one(
+            top_table: &Table,
+            last: &Table,
+            a: &TokenNfa,
+            caps: ScreenCaps,
+            held: u64,
+            fault: Option<fused::FusedMutation>,
+            live: Option<&coreach::CoReach>,
+            scratch: &mut Scratch,
+            steps: &mut u64,
+            stop: StopCb<'_, '_>,
+        ) -> Result<bool, Halt> {
+            match live {
+                Some(live) => fused::search_with_stop::<true>(
+                    top_table,
+                    last,
+                    a,
+                    caps,
+                    held,
+                    steps,
+                    fault,
+                    scratch,
+                    Some(live),
+                    stop,
+                ),
+                None => fused::search_with_stop::<false>(
+                    top_table, last, a, caps, held, steps, fault, scratch, None, stop,
+                ),
+            }
+        }
         #[cfg(test)]
         let fault = match self.mutation {
             Some(Mutation::Fused(m)) => Some(m),
@@ -1166,35 +1170,36 @@ impl Screen {
         let last = &tables[id];
         let held = self.held_bytes();
         let top_mode = self.top_mode.clone();
-        let run_one = |top_table: &Table,
-                       live: Option<&coreach::CoReach>,
-                       scratch: &mut Scratch,
-                       steps: &mut u64| {
-            match live {
-                Some(live) => fused::search::<true>(
-                    top_table,
+        match top_mode {
+            TopMode::Base => {
+                let found = run_one(
+                    top,
                     last,
                     a,
                     self.caps,
                     held,
-                    steps,
                     fault,
-                    scratch,
-                    Some(live),
-                ),
-                None => fused::search::<false>(
-                    top_table, last, a, self.caps, held, steps, fault, scratch, None,
-                ),
-            }
-        };
-        match top_mode {
-            TopMode::Base => {
-                let found = run_one(top, (*self.coreach).as_ref(), &mut self.scratch, steps)?;
+                    (*self.coreach).as_ref(),
+                    &mut self.scratch,
+                    steps,
+                    stop,
+                )?;
                 self.stats.preimages += 1;
                 Ok(found)
             }
             TopMode::Union(extra) => {
-                let found = run_one(top, (*self.coreach).as_ref(), &mut self.scratch, steps)?;
+                let found = run_one(
+                    top,
+                    last,
+                    a,
+                    self.caps,
+                    held,
+                    fault,
+                    (*self.coreach).as_ref(),
+                    &mut self.scratch,
+                    steps,
+                    stop.as_deref_mut(),
+                )?;
                 self.stats.preimages += 1;
                 if found {
                     return Ok(true);
@@ -1208,7 +1213,18 @@ impl Screen {
                 } else {
                     None
                 };
-                let found = run_one(&extra.table, extra_live, &mut self.scratch, steps)?;
+                let found = run_one(
+                    &extra.table,
+                    last,
+                    a,
+                    self.caps,
+                    held,
+                    fault,
+                    extra_live,
+                    &mut self.scratch,
+                    steps,
+                    stop,
+                )?;
                 self.stats.preimages += 1;
                 Ok(found)
             }
@@ -1219,7 +1235,18 @@ impl Screen {
                 } else {
                     None
                 };
-                let found = run_one(&extra.table, extra_live, &mut self.scratch, steps)?;
+                let found = run_one(
+                    &extra.table,
+                    last,
+                    a,
+                    self.caps,
+                    held,
+                    fault,
+                    extra_live,
+                    &mut self.scratch,
+                    steps,
+                    stop,
+                )?;
                 self.stats.preimages += 1;
                 Ok(found)
             }
@@ -1258,9 +1285,9 @@ impl Screen {
     }
 
     /// An early `Yes`: whether the top layer can write a string of `a`, a pass under identity layers only (see the module header).
-    fn witness(&mut self, a: &TokenNfa) -> bool {
+    fn witness(&mut self, a: &TokenNfa, stop: StopCb<'_, '_>) -> Result<bool, Halt> {
         if a.states() < self.witness_min {
-            return false;
+            return Ok(false);
         }
         let caps = ScreenCaps {
             max_steps: self.witness_max,
@@ -1269,7 +1296,7 @@ impl Screen {
         let mut spent = 0u64;
         let held = self.held_bytes();
         let hit = match &self.top_mode {
-            TopMode::Base | TopMode::Union(_) => top_writes_into(
+            TopMode::Base | TopMode::Union(_) => top_writes_into_with_stop(
                 &self.tables[self.ids[0]],
                 a,
                 &self.scratch.labels,
@@ -1277,8 +1304,9 @@ impl Screen {
                 held,
                 &mut spent,
                 &mut self.scratch.top,
+                stop,
             ),
-            TopMode::Replace(extra) => top_writes_into(
+            TopMode::Replace(extra) => top_writes_into_with_stop(
                 &extra.table,
                 a,
                 &self.scratch.labels,
@@ -1286,17 +1314,22 @@ impl Screen {
                 held,
                 &mut spent,
                 &mut self.scratch.top,
+                stop,
             ),
         };
         self.witness_steps += spent;
-        if matches!(hit, Ok(true)) {
-            self.found = true;
-            #[cfg(test)]
-            {
-                self.witness_hits += 1;
+        match hit {
+            Ok(true) => {
+                self.found = true;
+                #[cfg(test)]
+                {
+                    self.witness_hits += 1;
+                }
+                Ok(true)
             }
+            Err(Halt::Stopped) => Err(Halt::Stopped),
+            Ok(false) | Err(Halt::Reason(_)) => Ok(false),
         }
-        self.found
     }
 
     fn unit_step(
@@ -1304,14 +1337,15 @@ impl Screen {
         unit: &[usize],
         a: &TokenNfa,
         steps: &mut u64,
-    ) -> Result<TokenNfa, Stop> {
-        let mut out = self.step(unit[0], a, steps)?;
-        if self.cur_ok && self.witness(&out) {
+        mut stop: StopCb<'_, '_>,
+    ) -> Result<TokenNfa, Halt> {
+        let mut out = self.step_stoppable(unit[0], a, steps, stop.as_deref_mut())?;
+        if self.cur_ok && self.witness(&out, stop.as_deref_mut())? {
             return Ok(out);
         }
         for &id in &unit[1..] {
-            out = self.step(id, &out, steps)?;
-            if self.cur_ok && self.witness(&out) {
+            out = self.step_stoppable(id, &out, steps, stop.as_deref_mut())?;
+            if self.cur_ok && self.witness(&out, stop.as_deref_mut())? {
                 return Ok(out);
             }
         }
@@ -1336,29 +1370,11 @@ impl Screen {
     }
 
     fn step(&mut self, id: usize, a: &TokenNfa, steps: &mut u64) -> Result<TokenNfa, Stop> {
-        #[cfg(test)]
-        let fault = match self.mutation {
-            Some(Mutation::Reduce(m)) => Some(m),
-            _ => None,
-        };
-        #[cfg(not(test))]
-        let fault = None;
-        let held = self.held_bytes();
-        let next = preimage(
-            &self.tables[id],
-            a,
-            self.caps,
-            held,
-            steps,
-            fault,
-            &mut self.scratch,
-        )?;
-        if *steps > self.caps.max_steps {
-            return Err(ScreenReason::StepCap);
+        match self.step_stoppable(id, a, steps, None) {
+            Ok(next) => Ok(next),
+            Err(Halt::Reason(r)) => Err(r),
+            Err(Halt::Stopped) => unreachable!("step passes no stop callback"),
         }
-        self.stats.preimages += 1;
-        self.stats.peak_states = self.stats.peak_states.max(next.states());
-        Ok(next)
     }
 
     fn step_stoppable(
@@ -1366,7 +1382,7 @@ impl Screen {
         id: usize,
         a: &TokenNfa,
         steps: &mut u64,
-        stop: &mut dyn FnMut(u64) -> bool,
+        stop: StopCb<'_, '_>,
     ) -> Result<TokenNfa, Halt> {
         #[cfg(test)]
         let fault = match self.mutation {
@@ -1384,7 +1400,7 @@ impl Screen {
             steps,
             fault,
             &mut self.scratch,
-            Some(stop),
+            stop,
         )?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap.into());
@@ -1425,9 +1441,10 @@ impl Screen {
         a: TokenNfa,
         len: usize,
         steps: &mut u64,
-    ) -> Result<TokenNfa, Stop> {
+        mut stop: StopCb<'_, '_>,
+    ) -> Result<TokenNfa, Halt> {
         if len == 1 {
-            return self.unit_step(unit, &a, steps);
+            return self.unit_step(unit, &a, steps, stop);
         }
         let mut bytes = self.held_bytes() + a.bytes();
         let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
@@ -1435,7 +1452,7 @@ impl Screen {
         let mut seen: Vec<TokenNfa> = vec![a];
         loop {
             let t = seen.len();
-            let next = self.unit_step(unit, &seen[t - 1], steps)?;
+            let next = self.unit_step(unit, &seen[t - 1], steps, stop.as_deref_mut())?;
             if self.found || next.is_empty() || t == len {
                 return Ok(next);
             }
@@ -1457,7 +1474,7 @@ impl Screen {
             }
             bytes += next.bytes();
             if bytes > self.caps.max_bytes {
-                return Err(ScreenReason::ByteCap);
+                return Err(ScreenReason::ByteCap.into());
             }
             index.entry(h).or_default().push(t);
             seen.push(next);
