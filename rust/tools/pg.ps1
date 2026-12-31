@@ -794,10 +794,12 @@ $passKey = $null
 if (-not $preflightDone -and $Mode -in @('check', 'test') -and (Get-PgStileReuse)) {
     $made = Get-PgPassKey -Mode $Mode -RepoRoot $repoRoot -Bound $PSBoundParameters -Environment $entryEnvironment
     if ($made.Key) {
-        $names = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot | ForEach-Object Name)
-        $own = if ($targetDir) { $targetDir } else { Get-CargoTargetDir -RustRoot $rustRoot }
-        if (Confirm-PgTargetTrust -TargetDir $own -RepoRoot $repoRoot -CrateNames $names) { $passKey = $made }
-        else { $made.Reason = "$own was not built by this worktree (no .pg-built-here marker)" }
+        try {
+            $names = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot | ForEach-Object Name)
+            $own = if ($targetDir) { $targetDir } else { Get-CargoTargetDir -RustRoot $rustRoot }
+            if (Confirm-PgTargetTrust -TargetDir $own -RepoRoot $repoRoot -CrateNames $names) { $passKey = $made }
+            else { $made.Reason = "$own was not built by this worktree (no .pg-built-here marker)" }
+        } catch { $made.Reason = "cannot check the target folder: $($_.Exception.Message)" }
     }
     if ($passKey) { $script:PgPassKey = $passKey.Key; Write-Host "[pg] pass key: $($passKey.Key)" }
     else { Write-Host "[pg] no pass key, so this run is not reusable: $($made.Reason)" -ForegroundColor DarkGray }
@@ -828,6 +830,8 @@ if (-not $freshTree -and ($Mode -in @('check', 'build', 'test', 'corpus-test', '
         exit $wrapped
     }
 }
+# stile recorded nothing for a run that did not go under it.
+if (-not $preflightDone) { $script:PgPassKey = '' }
 if ($freshTree) { $slotPool = 'run'; $slotLimit = $runSlots }
 $slotClock = [Diagnostics.Stopwatch]::StartNew()
 $sem = if ($freshTree -and $Mode -eq 'check') { $null } else { Enter-ResourceSlot -Pool $slotPool -MaxConcurrent $slotLimit -TimeoutSeconds $BuildSlotTimeoutSeconds }

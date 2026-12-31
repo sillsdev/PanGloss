@@ -5,8 +5,9 @@
 #>
 
 $script:PassKeyModes = @('check', 'test')
-$script:PassKeyEnvPrefix = '^(CARGO_|RUST|NEXTEST_|PANGLOSS_|PG_|HC_|CASCADE_|SPELLER_|SCCACHE_|CC|CXX|CFLAGS|CXXFLAGS|AR|LD_|CLIPPY_|DOTNET_|MSBUILD|NUGET_|LC_|XDG_|RAYON_|MOTIF_)'
-$script:PassKeyEnvName = @('PATH', 'HOME', 'LANG', 'TZ', 'CI', 'GITHUB_ACTIONS', 'DOCS_RS', 'UPDATE_GOLDEN')
+$script:PassKeyEnvPrefix = '^(CARGO_|RUST|NEXTEST_|PANGLOSS_|PG_|HC_|CASCADE_|SPELLER_|SCCACHE_|CC|CXX|CFLAGS|CXXFLAGS|AR|LD_|CLIPPY_|DOTNET_|MSBUILD|NUGET_|LC_|XDG_|RAYON_|MOTIF_|PKG_CONFIG|GIT_)'
+$script:PassKeyEnvName = @('PATH', 'HOME', 'LANG', 'TZ', 'CI', 'GITHUB_ACTIONS', 'DOCS_RS', 'UPDATE_GOLDEN',
+    'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'PYTHONPATH', 'NODE_OPTIONS', 'BASH_ENV')
 # Per-run job and admission values: hashing them would stop every reuse.
 $script:PassKeyEnvPerRun = @('CARGO_BUILD_JOBS', 'CARGO_MAKEFLAGS', 'PANGLOSS_ADMITTED', 'PANGLOSS_PREFLIGHT_DONE', 'PANGLOSS_PASS_KEY', 'PANGLOSS_PASS_STATE', 'PANGLOSS_TIMINGS_LOG')
 # A set value rewrites an expectation, swaps the compiler or runner, or points a test at other data.
@@ -63,7 +64,11 @@ function Get-PgFolderStamp {
     # Path, size and write time of every file under a data folder the tests read; 'absent' when there is none.
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return 'absent' }
-    Get-PgTextHash (@(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction Stop | Sort-Object FullName |
+    $items = @(Get-Item -LiteralPath $Path -Force -ErrorAction Stop) + @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction Stop)
+    # A link's size and time are not its target's.
+    $link = $items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1
+    if ($link) { throw "symbolic link in a keyed data folder: $($link.FullName)" }
+    Get-PgTextHash (@($items | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName |
                 ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }) -join "`n")
 }
 
@@ -87,6 +92,7 @@ function Get-PgToolFacts {
     $facts.pwshVersion = "$($PSVersionTable.PSVersion)"
     $facts.dpkg = (Get-FileHash -LiteralPath '/var/lib/dpkg/status' -Algorithm SHA256 -ErrorAction Stop).Hash
     $facts.kernel = "$(& uname -r)"
+    if ($LASTEXITCODE -ne 0) { throw 'cannot read the kernel release' }
     $facts.cpu = "$(Select-String -LiteralPath '/proc/cpuinfo' -Pattern '^(flags|Features)' -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Line)"
     foreach ($tool in $script:PassKeyTools) {
         $found = Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -139,6 +145,15 @@ function Get-PgStateHash {
     foreach ($base in @('origin/main', $AffectedBase) | Where-Object { $_ } | Select-Object -Unique) {
         $lines.Add("base:$base=$(Invoke-PgKeyGit $RepoRoot @('merge-base', $base, 'HEAD'))")
     }
+    # write-tree records only the submodule's commit, so edits inside machine/ are checked apart.
+    $machine = Join-Path $RepoRoot 'machine'
+    if (Test-Path -LiteralPath (Join-Path $machine '.git')) {
+        $problem = Get-PgMachineProblem -RepoRoot $RepoRoot
+        if ($problem) { throw $problem }
+        $lines.Add("machine=$(Invoke-PgKeyGit $machine @('rev-parse', 'HEAD'))")
+    } elseif ((Test-Path -LiteralPath $machine) -and @(Get-ChildItem -LiteralPath $machine -Force).Count) {
+        throw 'machine/ holds files but is not a checkout'
+    } else { $lines.Add('machine=absent') }
     $suite = Join-Path $RepoRoot 'conformance'
     $pin = "$(Get-Content -LiteralPath (Join-Path $RepoRoot 'conformance.commit') -ErrorAction Stop)".Trim()
     if (-not (Test-Path -LiteralPath (Join-Path $suite '.git'))) { throw 'conformance/ is not a checkout' }
@@ -173,7 +188,7 @@ function Get-PgPassKey {
     if ($Mode -notin $script:PassKeyModes) { return & $none "-Mode $Mode is never keyed" }
     foreach ($switch in 'NoSccache', 'HygieneBootstrap', 'CompileOnly') { if ($Bound[$switch]) { return & $none "-$switch is never keyed" } }
     if ($Environment['PANGLOSS_SKIP_ADMIT'] -eq '1') { return & $none 'PANGLOSS_SKIP_ADMIT=1' }
-    $refused = @($Environment.Keys | Where-Object { $_ -match $script:PassKeyEnvRefuse -and $Environment[$_] } | Sort-Object)
+    $refused = @($Environment.Keys | Where-Object { $_ -match $script:PassKeyEnvRefuse } | Sort-Object)
     if ($Environment['RUSTC_WRAPPER'] -and (Split-Path -Leaf $Environment['RUSTC_WRAPPER']) -ne 'sccache') { $refused += 'RUSTC_WRAPPER' }
     if ($refused.Count) { return & $none "$($refused -join ', ') set" }
     $outside = @($Bound['ExtraArgs'] | Where-Object { $_ -match '^--(config|manifest-path|target-dir|lockfile-path)(=|$)' })
@@ -200,12 +215,12 @@ function Get-PgPassKey {
 function Get-PgWriteTimes {
     <#
       .DESCRIPTION
-      Write time and size of every tracked or new file, the suite's included. Compared at start and end of a run, so
+      Write time and size of every tracked or new file, conformance/ and machine/ included. Compared at start and end of a run, so
       an edit that was undone still shows. Never part of the key.
     #>
     param([Parameter(Mandatory)][string]$RepoRoot)
     $times = @{}
-    foreach ($root in @($RepoRoot, (Join-Path $RepoRoot 'conformance'))) {
+    foreach ($root in @($RepoRoot, (Join-Path $RepoRoot 'conformance'), (Join-Path $RepoRoot 'machine'))) {
         if (-not (Test-Path -LiteralPath (Join-Path $root '.git'))) { continue }
         foreach ($rel in Invoke-PgKeyGit $root @('ls-files', '--cached', '--others', '--exclude-standard')) {
             if ($rel -match '__pycache__/') { continue }
@@ -253,6 +268,9 @@ function Confirm-PgTargetTrust {
       fingerprints, so the next build recompiles those crates.
     #>
     param([Parameter(Mandatory)][string]$TargetDir, [Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$CrateNames)
+    # Cargo runs in rust/, so a relative folder starts there.
+    $rustRoot = [IO.Path]::GetFullPath((Join-Path $RepoRoot 'rust'))
+    $TargetDir = [IO.Path]::GetFullPath($TargetDir, $rustRoot).TrimEnd('/', '\')
     $marker = Join-Path $TargetDir '.pg-built-here'
     $owner = [IO.Path]::GetFullPath($RepoRoot)
     if ((Test-Path -LiteralPath $marker) -and "$(Get-Content -LiteralPath $marker -TotalCount 1)" -ceq $owner) { return $true }
@@ -262,8 +280,7 @@ function Confirm-PgTargetTrust {
         $prints = @($profiles | ForEach-Object { Join-Path $_.FullName '.fingerprint' } | Where-Object { Test-Path -LiteralPath $_ })
     }
     if ($prints.Count) {
-        $default = [IO.Path]::GetFullPath((Join-Path $RepoRoot 'rust/target'))
-        if ([IO.Path]::GetFullPath($TargetDir).TrimEnd('/') -cne $default -or -not $CrateNames.Count) { return $false }
+        if ($TargetDir -cne (Join-Path $rustRoot 'target') -or -not $CrateNames.Count) { return $false }
         $pattern = "^($(($CrateNames | ForEach-Object { [regex]::Escape($_) }) -join '|'))-[0-9a-f]{16}$"
         foreach ($dir in $prints) {
             Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -cmatch $pattern } | Remove-Item -Recurse -Force -ErrorAction Stop
@@ -298,7 +315,7 @@ function Get-PgMachineProblem {
         $pin = "$(Invoke-PgKeyGit $RepoRoot @('rev-parse', 'HEAD:machine'))"
         if (-not (Test-Path -LiteralPath (Join-Path $machine '.git'))) { return 'machine/ is not checked out' }
         if ("$(Invoke-PgKeyGit $machine @('rev-parse', 'HEAD'))" -ne $pin) { return "machine/ is not at its pinned commit $pin" }
-        $edits = @(Invoke-PgKeyGit $machine @('--no-optional-locks', 'status', '--porcelain'))
+        $edits = @(Invoke-PgKeyGit $machine @('--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'))
         if ($edits.Count) { return "machine/ has local changes: $($edits[0])" }
         ''
     } catch { "machine/ cannot be read: $($_.Exception.Message)" }

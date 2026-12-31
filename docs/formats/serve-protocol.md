@@ -773,7 +773,7 @@ Which grammatical class does an unknown stem belong to? `classificationMatrix` d
 
 Serve-only (`interfaces.serveOps.wordStates`, read-only). Classifies up to 65,536 distinct words from their token counts, either by parsing them live against the session or from finished parse rows.
 
-- **Request.** `words` (`[{word, count}]`, required, `count` at least 1); `judgements?` (`{set_aside: [{word, reason?}], grammar_gaps: [word], confirmed_diacritics: [{word, target}]}`); `rows?` with `rowsProvenance` (`{panglossVersion, grammarDigest, stemsDigest}`) and `expectedProvenance?` (default: the session's own); `language?` or `grammarId?`.
+- **Request.** `words` (`[{word, count}]`, required, `count` at least 1); `judgements?` (`{setAside: [{word, reason?}], grammarGaps: [word], confirmedDiacritics: [{word, target}]}`); `rows?` with `rowsProvenance` (`{panglossVersion, grammarDigest, stemsDigest}`) and `expectedProvenance?` (default: the session's own); `language?` or `grammarId?`.
 - **Answer.** `words[]` (`{word, count, state, reason?, correction?, unfinishedReason?}`, `state` one of `setAside`, `parses`, `needsStem`, `unfinished`, `grammarGap`, `notJudged`), per-state and coverage counts, `setAsideByReason`, `setAsideThatParse`, `staleJudgements`, `corrections` and `provenance`.
 - **Refusals.** `bad_request` with `reason` `provenance_mismatch` or `invalid_input`.
 

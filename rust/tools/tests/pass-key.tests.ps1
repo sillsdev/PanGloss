@@ -104,6 +104,46 @@ Test-Case 'canary 4: a dirty machine/ is named, and conformance-test is never ke
     Invoke-Git "$($f.Repo)/machine" checkout --quiet -- . | Out-Null
 }
 
+Test-Case 'an edit or another commit in machine/ gives check and test no key, and an unchecked-out machine/ is keyed' {
+    foreach ($mode in 'check', 'test') {
+        Set-Content "$($f.Repo)/machine/e.cs" 'class F;'
+        Assert-NoKey (Get-Key $f @{ Mode = $mode }) 'machine/ has local changes'
+        Invoke-Git "$($f.Repo)/machine" checkout --quiet -- . | Out-Null
+        Set-Content "$($f.Repo)/machine/new.cs" 'class G;'
+        Assert-NoKey (Get-Key $f @{ Mode = $mode }) 'machine/ has local changes'
+        Remove-Item "$($f.Repo)/machine/new.cs"
+    }
+    Invoke-Git "$($f.Repo)/machine" commit --quiet --allow-empty -m other | Out-Null
+    Assert-NoKey (Get-Key $f) 'not at its pinned commit'
+    Invoke-Git "$($f.Repo)/machine" reset --quiet --hard HEAD~1 | Out-Null
+    $g = New-Fixture
+    Invoke-Git $g.Repo submodule deinit --quiet -f machine | Out-Null
+    Assert-Keyed (Get-Key $g)
+    Set-Content "$($g.Repo)/machine/stray.cs" 'x'
+    Assert-NoKey (Get-Key $g) 'not a checkout'
+}
+
+Test-Case 'a symbolic link in a stamped data folder, to a file or a folder, gives no key' -LinuxOnly 'makes symbolic links' {
+    $corpus = "$($f.Root)/corpus"
+    New-Item -ItemType Directory -Force "$corpus/sub", "$($f.Root)/outside" | Out-Null
+    Set-Content "$($f.Root)/outside/w.txt" 'w'
+    $with = @{ PANGLOSS_CORPUS_ROOT = $corpus }
+    Assert-Keyed (Get-Key $f -Extra $with)
+    foreach ($link in @{ Path = "$corpus/sub/w.txt"; Target = "$($f.Root)/outside/w.txt" }, @{ Path = "$corpus/dir"; Target = "$($f.Root)/outside" }) {
+        New-Item -ItemType SymbolicLink -Path $link.Path -Target $link.Target | Out-Null
+        Assert-NoKey (Get-Key $f -Extra $with) 'symbolic link'
+        (Get-Item -LiteralPath $link.Path -Force).Delete()
+    }
+}
+
+Test-Case 'compiler, script and git variables change the key, and an empty refused one still refuses' {
+    foreach ($name in 'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'PKG_CONFIG_PATH', 'PYTHONPATH', 'NODE_OPTIONS', 'BASH_ENV', 'GIT_CONFIG_GLOBAL') {
+        $made = (Get-Key $f -Extra @{ $name = 'z' }).Key
+        Assert-True ($made -and $made -ne $base) $name
+    }
+    Assert-NoKey (Get-Key $f -Extra @{ UPDATE_GOLDEN = '' }) 'UPDATE_GOLDEN'
+}
+
 Test-Case 'canary 5: -Filter, RUSTFLAGS and the mode each change the key; a per-run job count does not' {
     $filtered = (Get-Key $f @{ Mode = 'test'; Filter = 'x' }).Key
     Assert-True ($filtered -and $filtered -ne $base) 'filter'
@@ -192,7 +232,7 @@ Test-Case 'a tree edited during the run creates the void file' {
 }
 
 Test-Case 'a file edited and put back during the run creates the void file, in the tree or in conformance/' {
-    foreach ($path in "$($f.Repo)/rust/crates/a/src/lib.rs", "$($f.Repo)/conformance/fixtures/a.yaml") {
+    foreach ($path in "$($f.Repo)/rust/crates/a/src/lib.rs", "$($f.Repo)/conformance/fixtures/a.yaml", "$($f.Repo)/machine/e.cs") {
         $r = Invoke-Void $f {
             $old = [IO.File]::ReadAllText($path)
             Start-Sleep -Milliseconds 20
@@ -234,6 +274,8 @@ Test-Case 'the target marker: a new folder is trusted; an unmarked own one loses
     New-Item -ItemType Directory -Force "$shared/debug/.fingerprint" | Out-Null
     Set-Content "$shared/.pg-built-here" '/elsewhere'
     Assert-False (Confirm-PgTargetTrust -TargetDir $shared -RepoRoot $f.Repo -CrateNames @('pg-a'))
+    New-Item -ItemType Directory -Force $mine | Out-Null
+    Assert-True (Confirm-PgTargetTrust -TargetDir 'target/' -RepoRoot $f.Repo -CrateNames @('pg-a')) 'a relative folder starts in rust/'
     Set-Content "$target/.pg-built-here" '/elsewhere' -Force
     Assert-True (Confirm-PgTargetTrust -TargetDir $target -RepoRoot $f.Repo -CrateNames @('pg-a')) 'a copied marker resets and is replaced'
     Assert-False (Test-Path $mine)
