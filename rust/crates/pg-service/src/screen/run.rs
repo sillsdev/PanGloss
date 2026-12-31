@@ -258,6 +258,47 @@ impl ScreenSession {
         })
     }
 
+    /// Screens `words` serially with a per-word step cap and cooperative `interrupted` poll, calling `on_reject` only for proven `Verdict::No` rows.
+    pub(crate) fn screen_rejects_over(
+        &self,
+        words: &[Word],
+        supplied: &SuppliedOverlay,
+        mem_bytes: Option<u64>,
+        max_steps: u64,
+        interrupted: impl Fn() -> bool,
+        mut on_reject: impl FnMut(usize),
+    ) -> bool {
+        let mut screen = match &self.answerer {
+            Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
+            Answerer::Refused(_) => None,
+        };
+        if let Some(screen) = screen.as_mut() {
+            screen.begin_run(mem_bytes);
+        }
+        let (mut guard, added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        let mut stopped = false;
+        let mut stop = |_steps: u64| interrupted();
+        for word in words {
+            if interrupted() {
+                stopped = true;
+                break;
+            }
+            let Some((verdict, _, _)) = self.answer_with_stop(
+                guard.screen_mut(),
+                &word.wordform,
+                added_stems,
+                Some((max_steps, &mut stop)),
+            ) else {
+                stopped = true;
+                break;
+            };
+            if verdict == Verdict::No {
+                on_reject(word.index);
+            }
+        }
+        stopped
+    }
+
     /// Answers `words` in order, handing each row to `emit`; an `Err` from `emit` stops the run. `stop` is asked before each word with the screen steps this run has used, and a `true` ends the run there. On several threads the steps are those the words before it used, so `stop` ends the run at the same word and the rows are a prefix in input order; the workers' counters still cover every word they answered before the run ended.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn run(

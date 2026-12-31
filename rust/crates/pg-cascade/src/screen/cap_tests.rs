@@ -462,3 +462,94 @@ fn an_exhausted_early_test_gives_the_answer_the_pipeline_gives_without_it() {
         assert_eq!(starved.witness_hits, 0, "cap {cap}");
     }
 }
+
+#[test]
+fn cooperative_stop_aborts_refinement_fused_and_top_search() {
+    // Refinement (3 layers, NoWitness).
+    let layers3 = [identity(), identity(), identity()];
+    let word = [0; 300];
+    let mut refine = Screen::new(&refs(&layers3), ScreenCaps::default());
+    refine.mutation = Some(Mutation::NoWitness);
+    assert_eq!(
+        refine.screen_with_stop(&word, u64::MAX, &mut |_| true),
+        None
+    );
+    assert_eq!(refine.stats().no, 0);
+    assert_eq!(refine.stats().yes, 0);
+
+    // Cooperative stop never triggers CapAnswersNo.
+    let mut no_fault = Screen::new(&refs(&layers3), ScreenCaps::default());
+    no_fault.mutation = Some(Mutation::CapAnswersNo);
+    assert_eq!(
+        no_fault.screen_with_stop(&word, u64::MAX, &mut |_| true),
+        None
+    );
+    assert_eq!(no_fault.stats().no, 0);
+
+    // Fused search (2 layers, NoWitness): stop on poll #1 finishes mid-word with fewer steps.
+    let layers2 = [identity(), identity()];
+    let mut full_fused = Screen::new(&refs(&layers2), ScreenCaps::default());
+    full_fused.mutation = Some(Mutation::NoWitness);
+    assert_eq!(full_fused.screen(&word), Screened::Yes);
+    let mut stopped_fused = Screen::new(&refs(&layers2), ScreenCaps::default());
+    stopped_fused.mutation = Some(Mutation::NoWitness);
+    let mut polls = 0usize;
+    let out = stopped_fused.screen_with_stop(&word, u64::MAX, &mut |_| {
+        polls += 1;
+        polls >= 1
+    });
+    assert_eq!(out, None);
+    assert_eq!(stopped_fused.stats().no, 0);
+    assert!(stopped_fused.stats().steps < full_fused.stats().steps);
+
+    // Top-layer search (1 layer, dead chain > 256 nodes): stops mid-DFS at poll #2.
+    let top_only = [dead_chain(600)];
+    let mut full_top = Screen::new(&refs(&top_only), ScreenCaps::default());
+    assert_eq!(full_top.screen(&[0]), Screened::No);
+    let mut stopped_top = Screen::new(&refs(&top_only), ScreenCaps::default());
+    let mut top_polls = 0usize;
+    let top_out = stopped_top.screen_with_stop(&[0], u64::MAX, &mut |_| {
+        top_polls += 1;
+        top_polls >= 2
+    });
+    assert_eq!(top_out, None);
+    assert_eq!(stopped_top.stats().no, 0);
+    assert_eq!(top_polls, 2);
+    assert!(stopped_top.stats().steps < full_top.stats().steps);
+}
+
+#[test]
+fn screen_with_stop_tightens_step_cap_and_restores_default() {
+    let layers = [identity(), identity(), identity()];
+    let word = [0; 300];
+    let mut screen = Screen::new(&refs(&layers), ScreenCaps::default());
+    screen.mutation = Some(Mutation::NoWitness);
+    assert_eq!(
+        screen.screen_with_stop(&word, 5_000, &mut |_| false),
+        Some(Screened::Undecided(ScreenReason::StepCap))
+    );
+    // Subsequent `screen` sees the restored default step cap.
+    assert_eq!(screen.screen(&word), Screened::Yes);
+
+    // A caller passing a larger `max_steps` cannot loosen the screen's own cap.
+    let mut tight = Screen::new(&refs(&layers), caps(u64::MAX, 5_000));
+    tight.mutation = Some(Mutation::NoWitness);
+    assert_eq!(
+        tight.screen_with_stop(&word, u64::MAX, &mut |_| false),
+        Some(Screened::Undecided(ScreenReason::StepCap))
+    );
+}
+
+#[test]
+fn cooperative_stop_aborts_witness_early_test() {
+    let (layers, word) = long_identity_word();
+    let mut screen = Screen::new(&refs(&layers), ScreenCaps::default());
+    screen.witness_min = 0;
+    assert_eq!(
+        screen.screen_with_stop(&word, u64::MAX, &mut |_| true),
+        None
+    );
+    assert_eq!(screen.witness_hits, 0);
+    assert_eq!(screen.stats().yes, 0);
+    assert_eq!(screen.stats().no, 0);
+}

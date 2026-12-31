@@ -90,46 +90,63 @@ impl ScreenSession {
         wordform: &str,
         added_stems: bool,
     ) -> (Verdict, Option<String>, Option<UnsegmentableAt>) {
-        let answer = self.grammar_answer(screen, wordform);
-        if added_stems && answer.0 == Verdict::No {
-            return (Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None);
-        }
-        answer
+        self.answer_with_stop(screen, wordform, added_stems, None)
+            .expect("answer passes no stop callback")
     }
 
-    /// [`Self::answer`] by the grammar's own roots.
-    fn grammar_answer(
+    /// Like `answer`, optionally tightening `max_steps` and polling `stop(steps)` cooperatively (`None` when stopped).
+    pub(super) fn answer_with_stop(
         &self,
         screen: Option<&mut Screen>,
         wordform: &str,
-    ) -> (Verdict, Option<String>, Option<UnsegmentableAt>) {
+        added_stems: bool,
+        limit: Option<(u64, &mut dyn FnMut(u64) -> bool)>,
+    ) -> Option<(Verdict, Option<String>, Option<UnsegmentableAt>)> {
+        let answer = self.grammar_answer_with_stop(screen, wordform, limit)?;
+        if added_stems && answer.0 == Verdict::No {
+            return Some((Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None));
+        }
+        Some(answer)
+    }
+
+    /// `answer_with_stop` by the grammar's own roots.
+    fn grammar_answer_with_stop(
+        &self,
+        screen: Option<&mut Screen>,
+        wordform: &str,
+        limit: Option<(u64, &mut dyn FnMut(u64) -> bool)>,
+    ) -> Option<(Verdict, Option<String>, Option<UnsegmentableAt>)> {
         #[cfg(test)]
         ANSWERED.with(|count| count.set(count.get() + 1));
         let tokenized = self.tokenize(wordform);
         match (&self.answerer, tokenized) {
-            (Answerer::Refused(code), _) => (Verdict::Undecided, Some(code.clone()), None),
-            (_, Some(Tokenized::NoLayers)) => (
+            (Answerer::Refused(code), _) => Some((Verdict::Undecided, Some(code.clone()), None)),
+            (_, Some(Tokenized::NoLayers)) => Some((
                 Verdict::Undecided,
                 Some(ScreenReason::NoLayers.code().to_string()),
                 None,
-            ),
+            )),
             (_, Some(Tokenized::InvalidShape(at))) => {
-                (Verdict::No, Some(SHAPE_INVALID.to_string()), at)
+                Some((Verdict::No, Some(SHAPE_INVALID.to_string()), at))
             }
-            (_, Some(Tokenized::UnknownCharacter)) => (
+            (_, Some(Tokenized::UnknownCharacter)) => Some((
                 Verdict::Undecided,
                 Some(ScreenReason::TokenOutsideAlphabet.code().to_string()),
                 None,
-            ),
+            )),
             (Answerer::Screen(_), Some(Tokenized::Tokens(tokens))) => {
                 let screen = screen.expect("a screen answerer is run with its screen");
-                match screen.screen(&tokens) {
+                let screened = match limit {
+                    Some((max_steps, stop)) => screen.screen_with_stop(&tokens, max_steps, stop)?,
+                    None => screen.screen(&tokens),
+                };
+                Some(match screened {
                     Screened::Yes => (Verdict::Yes, None, None),
                     Screened::No => (Verdict::No, None, None),
                     Screened::Undecided(reason) => {
                         (Verdict::Undecided, Some(reason.code().to_string()), None)
                     }
-                }
+                })
             }
             (Answerer::Screen(_), None) => unreachable!("a screen always tokenizes"),
         }
