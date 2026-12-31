@@ -5481,6 +5481,7 @@ export interface CompoundRuleEntry {
   name?: string | null;
   nonHead: ConstraintEntry;
   output: ConstraintEntry;
+  requireAffixedNonHead: boolean;
   /**
    * The id `rulesFired` reports for the rule.
    */

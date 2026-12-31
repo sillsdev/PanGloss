@@ -93,7 +93,7 @@ impl RootAllomorphTrie {
                     if !pg_fst::work::consume() {
                         return None;
                     }
-                    if !Self::edge_matches(e, cd, lanes, opts.closure) {
+                    if !self.edge_matches(e, cd, lanes, opts.closure) {
                         continue;
                     }
                     if self.featureless
@@ -300,7 +300,7 @@ impl RootAllomorphTrie {
                     if !pg_fst::work::consume() {
                         return (out, false);
                     }
-                    if Self::edge_matches(edge, *cd, lanes, closure) {
+                    if self.edge_matches(edge, *cd, lanes, closure) {
                         if e0_visited.insert((edge.target, qi + 1)) {
                             next_e0.push(edge.target);
                         }
@@ -327,13 +327,13 @@ impl RootAllomorphTrie {
                     if qi + 1 < m {
                         let (cd1, lanes1, _) = &segs[qi + 1];
                         if (*cd != *cd1 || lanes != lanes1)
-                            && Self::edge_matches(edge, *cd1, lanes1, closure)
+                            && self.edge_matches(edge, *cd1, lanes1, closure)
                         {
                             for e2 in &self.nodes[edge.target].edges {
                                 if !pg_fst::work::consume() {
                                     return (out, false);
                                 }
-                                if Self::edge_matches(e2, *cd, lanes, closure)
+                                if self.edge_matches(e2, *cd, lanes, closure)
                                     && e1_visited.insert((e2.target, qi + 2))
                                 {
                                     e1_queue.push_back((
@@ -384,7 +384,7 @@ impl RootAllomorphTrie {
                 if !pg_fst::work::consume() {
                     return (out, false);
                 }
-                if Self::edge_matches(edge, *cd, lanes, closure)
+                if self.edge_matches(edge, *cd, lanes, closure)
                     && !e0_visited.contains(&(edge.target, qi + 1))
                     && e1_visited.insert((edge.target, qi + 1))
                 {

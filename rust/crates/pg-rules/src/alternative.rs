@@ -40,6 +40,61 @@ fn same_source(a: &Option<Rc<Word>>, b: &Option<Rc<Word>>) -> bool {
     }
 }
 
+fn same_non_heads(a: &[Word], b: &[Word]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_word_exact(a, b))
+}
+
+fn same_word_exact(a: &Word, b: &Word) -> bool {
+    // Destructure every field so a new `Word` field fails to compile here until compared.
+    let Word {
+        shape,
+        stratum,
+        syn_fs,
+        real_fs,
+        mpr,
+        morphs,
+        extras,
+        non_head_app_index,
+        trail,
+        analysis_allomorph,
+        mrule_app_index,
+        root_allomorph,
+        obligatory,
+        flags,
+        source,
+        alternatives,
+        trace,
+    } = a;
+    *shape == b.shape
+        && *stratum == b.stratum
+        && *syn_fs == b.syn_fs
+        && *real_fs == b.real_fs
+        && *mpr == b.mpr
+        && *morphs == b.morphs
+        && same_non_heads(extras.non_heads(), b.non_heads())
+        && extras.applied_realizational_rules() == b.applied_realizational_rules()
+        && extras.applied_phonological_rules() == b.applied_phonological_rules()
+        && extras.root_runtime_id() == b.root_runtime_id()
+        && *non_head_app_index == b.non_head_app_index
+        && *trail == b.trail
+        && *analysis_allomorph == b.analysis_allomorph
+        && *mrule_app_index == b.mrule_app_index
+        && *root_allomorph == b.root_allomorph
+        && *obligatory == b.obligatory
+        && a.collect_partials() == b.collect_partials()
+        && flags.is_partial() == b.flags.is_partial()
+        && flags.needs_partial() == b.flags.needs_partial()
+        && flags.is_last_applied_rule_final == b.flags.is_last_applied_rule_final
+        && flags.final_template_state == b.flags.final_template_state
+        && same_source(source, &b.source)
+        && alternatives.len() == b.alternatives.len()
+        && alternatives
+            .iter()
+            .zip(b.alternatives.iter())
+            .all(|(x, y)| same_word_exact(&x.word(a), &y.word(b)))
+        && *trace == b.trace
+}
+
 impl TrailAlternative {
     /// `w` as a trail against `canonical`, or `None` when rebuilding from `canonical` would not give `w` back exactly.
     fn of(w: &Word, fields: &KeyFields<'_>) -> Option<Self> {
@@ -70,8 +125,7 @@ impl TrailAlternative {
             && *real_fs == canonical.real_fs
             && *mpr == canonical.mpr
             && *morphs == canonical.morphs
-            && extras.non_heads().is_empty()
-            && canonical.non_heads().is_empty()
+            && same_non_heads(extras.non_heads(), canonical.non_heads())
             && *non_head_app_index == canonical.non_head_app_index
             && *analysis_allomorph == canonical.analysis_allomorph
             && extras.applied_realizational_rules() == canonical.applied_realizational_rules()

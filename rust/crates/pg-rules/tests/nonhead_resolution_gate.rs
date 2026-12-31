@@ -175,6 +175,7 @@ fn clone_def(def: &CompoundingRuleDef) -> CompoundingRuleDef {
         max_apps: def.max_apps,
         inflect_before_compounding: def.inflect_before_compounding,
         derive_before_compounding: def.derive_before_compounding,
+        require_affixed_non_head: def.require_affixed_non_head,
         head_required_syn_fs: def.head_required_syn_fs,
         non_head_required_syn_fs: def.non_head_required_syn_fs,
         out_syn_fs: def.out_syn_fs,

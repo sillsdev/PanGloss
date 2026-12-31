@@ -1,24 +1,5 @@
 {
   "schema_version": 2,
   "comparison_profile": "underdefined-structured-identity-and-status/v2",
-  "expected_differences": [
-    {
-      "difference": {
-        "word": "mupa",
-        "identity": {
-          "morphemes": [
-            "d53918cb-330f-4068-b9bd-3dbde34e7349"
-          ],
-          "rootIndex": 0,
-          "category": "62e4c03b-fefc-434b-8242-1ebb4a702eea"
-        },
-        "csharp_present": true,
-        "pangloss_present": false,
-        "csharp_error": null,
-        "pangloss_invalid_shape": false
-      },
-      "ledger": "076-underdefined-natural-class-membership-decision.md",
-      "reason": "C# analysis-side unification yields the extra xuma root for mupa through featureless x; ledger 076 records this case and the analysis-side extra-root mechanism."
-    }
-  ]
+  "expected_differences": []
 }

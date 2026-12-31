@@ -187,6 +187,7 @@ pub struct CompoundRuleEntry {
     pub output: ConstraintEntry,
     pub inflect_before_compounding: bool,
     pub derive_before_compounding: bool,
+    pub require_affixed_non_head: bool,
 }
 
 /// How a stratum orders its morphological rules.
@@ -304,7 +305,7 @@ pub fn describe() -> Value {
         "derivationAffixFields": ["msaClass"],
         "affixRuleFields": ["ruleId", "entryGuid", "senseGuid", "msaGuid", "msaClass", "forms", "gloss", "kind", "stratum", "requires", "produces"],
         "constraintFields": ["pos", "features"],
-        "compoundRuleFields": ["ruleId", "guid", "name", "stratum", "maxApps", "head", "nonHead", "output", "inflectBeforeCompounding", "deriveBeforeCompounding"],
+        "compoundRuleFields": ["ruleId", "guid", "name", "stratum", "maxApps", "head", "nonHead", "output", "inflectBeforeCompounding", "deriveBeforeCompounding", "requireAffixedNonHead"],
         "stratumFields": ["index", "name", "ruleOrder", "rules"],
         "ruleOrders": ["linear", "unordered"],
     })
@@ -774,6 +775,7 @@ fn derivation_layers(
                     output: constraint(grammar, grammar.fs_interner.get(d.out_syn_fs))?,
                     inflect_before_compounding: d.inflect_before_compounding,
                     derive_before_compounding: d.derive_before_compounding,
+                    require_affixed_non_head: d.require_affixed_non_head,
                 });
                 continue;
             }

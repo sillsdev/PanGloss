@@ -114,6 +114,7 @@ fn apply_before_compounding(
         };
         def.inflect_before_compounding = opts.inflect_before_compounding;
         def.derive_before_compounding = opts.derive_before_compounding;
+        def.require_affixed_non_head = opts.require_affixed_non_head;
     }
 }
 
@@ -178,6 +179,7 @@ fn default_compounding_rules(ctx: &Ctx, acc: &mut Acc) -> Result<Vec<MRuleId>, G
                 max_apps: 1,
                 inflect_before_compounding: false,
                 derive_before_compounding: false,
+                require_affixed_non_head: false,
                 head_required_syn_fs: empty,
                 non_head_required_syn_fs: empty,
                 out_syn_fs: empty,
@@ -308,6 +310,7 @@ fn build_endo(
             max_apps,
             inflect_before_compounding: false,
             derive_before_compounding: false,
+            require_affixed_non_head: false,
             head_required_syn_fs,
             non_head_required_syn_fs,
             out_syn_fs,
@@ -400,6 +403,7 @@ fn build_exo(
                 max_apps,
                 inflect_before_compounding: false,
                 derive_before_compounding: false,
+                require_affixed_non_head: false,
                 head_required_syn_fs: right_fs,
                 non_head_required_syn_fs: left_fs,
                 out_syn_fs,
@@ -433,6 +437,7 @@ fn build_exo(
                 max_apps,
                 inflect_before_compounding: false,
                 derive_before_compounding: false,
+                require_affixed_non_head: false,
                 head_required_syn_fs: left_fs,
                 non_head_required_syn_fs: right_fs,
                 out_syn_fs,

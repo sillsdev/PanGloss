@@ -21,7 +21,7 @@ use crate::word::Word;
 use pg_featstruct::FeatureStruct;
 use pg_fst::{CompileInput, Direction, Fst, Segment, Transduce};
 use pg_grammar_model::model::{
-    CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, Pattern, PatternNode, TableId,
+    CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, Pattern, TableId,
 };
 use pg_shape::Shape;
 
@@ -678,6 +678,9 @@ fn ana_compound_subrule_pass(
         let nh_shape = freeze_out(g, &nh_out);
         match root_filter {
             None => {
+                if rule.require_affixed_non_head {
+                    continue;
+                }
                 let mut w = word.clone();
                 w.shape = freeze_out(g, &head_out);
                 w.syn_fs = new_syn.clone();
@@ -690,29 +693,32 @@ fn ana_compound_subrule_pass(
                 let multi = active_strata.len() > 1;
                 let mut seen_grammar = Vec::new();
                 let mut found_by_stratum = Vec::new();
-                for &s in active_strata {
-                    // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
-                    let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
-                        p.roots_of_split_in(start, end, s, &nh_shape)
-                    });
-                    let mut found = walked
-                        .unwrap_or_else(|| filter.search(s, &nh_shape, mstats.map(|m| m.stats)));
-                    if multi && !found.is_empty() {
-                        found.retain(|root| match root {
-                            crate::word::ResolvedRoot::Grammar(allo, entry) => {
-                                let pair = (*allo, *entry);
-                                if seen_grammar.contains(&pair) {
-                                    false
-                                } else {
-                                    seen_grammar.push(pair);
-                                    true
-                                }
-                            }
-                            crate::word::ResolvedRoot::Supplied(_) => true,
+                if !rule.require_affixed_non_head {
+                    for &s in active_strata {
+                        // The first member's roots, read off the walk from where it starts when that answers them; otherwise the search.
+                        let walked = prefix.zip(first_member).and_then(|(p, (start, end))| {
+                            p.roots_of_split_in(start, end, s, &nh_shape)
                         });
-                    }
-                    if !found.is_empty() {
-                        found_by_stratum.push((s, found));
+                        let mut found = walked.unwrap_or_else(|| {
+                            filter.search(s, &nh_shape, mstats.map(|m| m.stats))
+                        });
+                        if multi && !found.is_empty() {
+                            found.retain(|root| match root {
+                                crate::word::ResolvedRoot::Grammar(allo, entry) => {
+                                    let pair = (*allo, *entry);
+                                    if seen_grammar.contains(&pair) {
+                                        false
+                                    } else {
+                                        seen_grammar.push(pair);
+                                        true
+                                    }
+                                }
+                                crate::word::ResolvedRoot::Supplied(_) => true,
+                            });
+                        }
+                        if !found.is_empty() {
+                            found_by_stratum.push((s, found));
+                        }
                     }
                 }
                 // A rule that sets `inflectBeforeCompounding` or `deriveBeforeCompounding` also gives the split one bounded pass for an affixed non-head (#905, divergence 143), whether or not a bare root has the same shape: the two readings are different analyses.
@@ -844,27 +850,6 @@ fn record_masked_splits(
         );
         observe.not_root(&freeze_out(g, &nh_out));
     }
-}
-
-/// Fewest input segments a pattern can match; unknown or boundary-only nodes count as zero, so the answer never exceeds the truth.
-pub(super) fn pattern_min_segments(g: &Grammar, table: TableId, nodes: &[PatternNode]) -> u64 {
-    nodes
-        .iter()
-        .map(|n| match n {
-            PatternNode::Context(_) => 1,
-            PatternNode::CharDef(cd) => {
-                let t = &g.char_tables[table.0 as usize];
-                u64::from(
-                    (cd.0 as usize) < t.len()
-                        && t.get(*cd).kind() == pg_grammar_model::chardef::CharDefKind::Segment,
-                )
-            }
-            PatternNode::Quantifier { min, children, .. } => {
-                u64::from(*min).saturating_mul(pattern_min_segments(g, table, children))
-            }
-            PatternNode::Segments { .. } | PatternNode::Anchor(_) => 0,
-        })
-        .sum()
 }
 
 /// `push_remove_duplicates` for the (head, non-head) shape pair, for the lexicon-free path: a split is dropped only when one that stays covers both members.

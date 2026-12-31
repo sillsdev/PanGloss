@@ -608,3 +608,22 @@ fn before_compounding_bad_values_warn_structurally_and_count_as_false() {
         );
     }
 }
+
+#[test]
+fn require_affixed_non_head_without_inflect_or_derive_warns_and_stores_nothing() {
+    let xml = "<ParserParameters><CompoundRules><CompoundRule guid=\"{G2}\" requireAffixedNonHead=\"true\"/></CompoundRules></ParserParameters>";
+    let (p, issues, _) = parse_with_issues(Some(xml)).unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].code, codes::INVALID_PARSER_PARAMETER.wire());
+    assert!(
+        issues[0].message.contains("requireAffixedNonHead"),
+        "{}",
+        issues[0].message
+    );
+    assert!(p.compound_rule_before_compounding.is_empty());
+
+    let ok_xml = "<ParserParameters><CompoundRules><CompoundRule guid=\"{G2}\" inflectBeforeCompounding=\"true\" requireAffixedNonHead=\"true\"/></CompoundRules></ParserParameters>";
+    let (p, issues, _) = parse_with_issues(Some(ok_xml)).unwrap();
+    assert!(issues.is_empty());
+    assert!(p.compound_rule_before_compounding[0].require_affixed_non_head);
+}

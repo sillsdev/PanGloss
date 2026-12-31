@@ -1,7 +1,6 @@
 use super::affixed_filter::IndexSet;
 use super::affixed_non_head::{self, rule_takes_affixed_non_head, FirstMemberEnds};
 use super::analysis_affix::AnalysisLhs;
-use super::analysis_compound::pattern_min_segments;
 use super::analysis_syntactic::{compound_gate, observed_syn_unifiable};
 use super::lanes::{cd_set_of, fit_cow, group_name};
 use super::transfer::{absorb_stars, claimed_nodes, freeze_out, is_star, Origin, OutNode};
@@ -37,7 +36,7 @@ pub(super) fn non_head_is_left_edge_copy(
         && lhs.captured.get("n0") == Some(&1)
         && !lhs.modify.contains_key("n0")
         && lhs.merged.is_empty()
-        && pattern_min_segments(g, table, &sr.non_head_lhs[0].nodes) >= 1
+        && crate::grammar_facts::min_segments(g, table, &sr.non_head_lhs[0]) >= 1
 }
 
 /// The input span `[start, end)` of this split's first member when it is a verbatim copy of input segments after only optional ones, within `len` prefix ends; computed once per split for the skip check and the walk. It is the span `generate_shape` copies, deletion stars beside the capture included.
@@ -230,6 +229,7 @@ impl BarePrefixBatch {
             };
             if r.subrules.is_empty()
                 || rule_takes_affixed_non_head(r)
+                || r.require_affixed_non_head
                 || !rule_has_left_edge_non_head(r)
                 || word.trail.count_of(mrid) >= u32::from(r.max_apps)
                 || crate::cache::owning_table_for_mrule(g, mrid) != Some(table)
@@ -433,6 +433,13 @@ pub(super) fn non_head_prefix_walk<'f>(
                     budget.suspend()
                 }
             });
+            if rule.require_affixed_non_head {
+                return affixed.map(|affixed| {
+                    let mut ends = with_affixed(None, &affixed.outermost);
+                    reach_over_stars(&mut ends, &word.shape, node_of);
+                    ends
+                });
+            }
             eligible_prefix_ends_in(
                 filter,
                 active_slice,
@@ -449,6 +456,17 @@ pub(super) fn non_head_prefix_walk<'f>(
                 ends
             })
         };
+    if rule.require_affixed_non_head && !rule_takes_affixed_non_head(rule) {
+        return Some(NonHeadPrefix {
+            ends: PrefixEnds::SkipAll(node_of.len() + 1),
+            report_ends: None,
+            first_members: std::cell::RefCell::new(FirstMembers::new(&[])),
+            active_strata: ActiveStrata::Many(Vec::new()),
+            filter,
+            probe: None,
+            affixed: None,
+        });
+    }
     if !rule_takes_affixed_non_head(rule) {
         if let Some(dispatch) = dispatch {
             if let Some(answer) = dispatch.bare_prefix_ends(

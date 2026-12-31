@@ -143,9 +143,9 @@ pub(crate) fn matching_reps_for_node<'t>(
                 pg_shape::CdSet::Members(b) => b.contains(id.0),
             }
         } else if feature_bearing_table {
-            // Feature-bearing table: hc.dll matches by `FeatureStruct.IsUnifiable` alone, never
-            // char_def identity -- `flat_unifiable` below decides; pinned by `all_discovered_fixtures_match_oracle`.
-            true
+            // Feature-bearing tables match by features except distinct featureless segments stay apart.
+            id.0 == char_def
+                || !(table.get(CharDefId(char_def)).is_featureless() && cd.is_featureless())
         } else {
             // Zero-feature table, or `char_def` names a foreign index this table can't resolve at all: identity is the only signal available.
             id.0 == char_def

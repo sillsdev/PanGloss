@@ -271,6 +271,7 @@ fn inverse_grammar(output_compatible: bool, compound: bool, output_only: bool) -
             max_apps: 1,
             inflect_before_compounding: false,
             derive_before_compounding: false,
+            require_affixed_non_head: false,
             head_required_syn_fs: rule.required_syn_fs,
             non_head_required_syn_fs: pg_featstruct::FsId(0),
             out_syn_fs: rule.out_syn_fs,
@@ -533,5 +534,75 @@ mod left_edge_copy_guard {
             vec![zero_or_more()],
             vec![nh_copy(), head_copy()]
         )));
+    }
+
+    #[test]
+    fn empty_or_boundary_segment_class_does_not_qualify() {
+        use pg_grammar_model::chardef::CharDefKind;
+        use pg_grammar_model::model::{NaturalClass, NaturalClassKind};
+        let table = TableId(0);
+        let xml = REAL_XML.replace(
+            "</SegmentDefinitions>",
+            "</SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id=\"cb\"><Representations><Representation>-</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>",
+        );
+        for boundary in [false, true] {
+            let mut g = pg_grammar::load(&xml).expect("fixture loads");
+            let ids = if boundary {
+                let bnd = g.char_tables[0]
+                    .iter()
+                    .find(|(_, cd)| cd.kind() == CharDefKind::Boundary)
+                    .map(|(id, _)| id)
+                    .expect("fixture has a boundary");
+                vec![bnd]
+            } else {
+                Vec::new()
+            };
+            let nc_id = NatClassId(g.natural_classes.len() as u32);
+            g.natural_classes.push(NaturalClass {
+                xml_id: "nc_test".into(),
+                name: None,
+                full_name: None,
+                kind: NaturalClassKind::Segments(ids),
+            });
+            let sr = subrule(
+                vec![Pattern {
+                    nodes: vec![PatternNode::Context(SimpleContext {
+                        nat_class: nc_id,
+                        vars: Vec::new(),
+                    })],
+                }],
+                vec![nh_copy(), head_copy()],
+            );
+            let (_, lhs) = build_ana_compound_lhs(&g, table, &sr).expect("analysis lhs builds");
+            assert!(
+                !non_head_is_left_edge_copy(&sr, &lhs, &g, table),
+                "boundary={boundary}"
+            );
+        }
+    }
+
+    #[test]
+    fn segment_only_literal_pattern_qualifies() {
+        let g = grammar();
+        let table = TableId(0);
+        let seg_id = g.char_tables[0]
+            .iter()
+            .find(|(_, cd)| cd.kind() == pg_grammar_model::chardef::CharDefKind::Segment)
+            .map(|(id, _)| id)
+            .expect("fixture has a segment");
+        let rep = g.char_tables[0].get(seg_id).representations()[0].clone();
+        let shape =
+            pg_grammar_model::segment::segment(&g.char_tables[0], &rep).expect("segment compiles");
+        let sr = subrule(
+            vec![Pattern {
+                nodes: vec![PatternNode::Segments {
+                    table,
+                    shape: pg_grammar_model::model::SegmentedText { text: rep, shape },
+                }],
+            }],
+            vec![nh_copy(), head_copy()],
+        );
+        let (_, lhs) = build_ana_compound_lhs(&g, table, &sr).expect("analysis lhs builds");
+        assert!(non_head_is_left_edge_copy(&sr, &lhs, &g, table));
     }
 }

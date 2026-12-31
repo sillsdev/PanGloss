@@ -18,33 +18,11 @@ type PendingRow = (&'static str, &'static str, &'static str);
 
 /// Known gaps. The gate tolerates a listed row's mismatch only while PanGloss gives exactly the pinned wrong answer, so a regression to a different wrong answer fails, and an entry fails once PanGloss answers the row. The fixing PR removes its entry; `run-conformance.sh` reads `conformance/status.yaml` directly so no separate divergence line is added.
 // Each row waits for the PanGloss issue in its last field and leaves with it.
-const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
-    (
-        "edge-cases/underspecified-phoneme-cells-featureless non",
-        "[\"R2_featureless|[gnqz][egoq][gnqz]\"]",
-        "PanGloss#1260",
-    ),
-    (
-        "edge-cases/underspecified-phoneme-cells-featureless noq",
-        "[\"R3_featureless|[gnqz][egoq][egiknoqtyz]\"]",
-        "PanGloss#1260",
-    ),
-    (
-        "edge-cases/underspecified-phoneme-cells-featureless kity",
-        "[\"R1_rulemembership|[gkq][giqy][gqt][giqy]\"]",
-        "PanGloss#1260",
-    ),
-    (
-        "edge-cases/underspecified-phoneme-cells-featureless gkity",
-        "[\"R2_rulemembership|[egiknoqtyz][gkq][giqy][gqt][giqy]\"]",
-        "PanGloss#1260",
-    ),
-    (
-        "edge-cases/deletion-cells-required-slots k",
-        "[\"K2|k\"]",
-        "PanGloss#1556",
-    ),
-];
+const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[(
+    "edge-cases/deletion-cells-required-slots k",
+    "[\"K2|k\"]",
+    "PanGloss#1556",
+)];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.
 fn pending_tolerates(pending: &[PendingRow], key: &str, got: &str) -> bool {

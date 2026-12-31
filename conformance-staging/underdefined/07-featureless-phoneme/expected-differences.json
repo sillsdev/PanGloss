@@ -1,42 +1,5 @@
 {
   "schema_version": 2,
   "comparison_profile": "underdefined-structured-identity-and-status/v2",
-  "expected_differences": [
-    {
-      "difference": {
-        "word": "mum",
-        "identity": {
-          "morphemes": [
-            "99a4fd88-0ca8-4a12-8714-0f8d25594de1"
-          ],
-          "rootIndex": 0,
-          "category": "9897a023-202c-47e8-9146-784bae2e8d50"
-        },
-        "csharp_present": true,
-        "pangloss_present": false,
-        "csharp_error": null,
-        "pangloss_invalid_shape": false
-      },
-      "ledger": "076-underdefined-natural-class-membership-decision.md",
-      "reason": "C# analysis-side unification admits an extra root identity through the featureless x; PanGloss retains literal constraints. Ledger 076 explicitly records this staged witness and the extra-root unification divergence."
-    },
-    {
-      "difference": {
-        "word": "mux",
-        "identity": {
-          "morphemes": [
-            "fbd31f71-be00-4ffe-93f3-83855d8d6d25"
-          ],
-          "rootIndex": 0,
-          "category": "9897a023-202c-47e8-9146-784bae2e8d50"
-        },
-        "csharp_present": true,
-        "pangloss_present": false,
-        "csharp_error": null,
-        "pangloss_invalid_shape": false
-      },
-      "ledger": "076-underdefined-natural-class-membership-decision.md",
-      "reason": "C# analysis-side unification admits an extra root identity through the featureless x; PanGloss retains literal constraints. Ledger 076 explicitly records this staged witness and the extra-root unification divergence."
-    }
-  ]
+  "expected_differences": []
 }

@@ -889,6 +889,7 @@ fn include_derivation_lists_strata_derivational_affixes_and_compounding() {
     assert_eq!(compounds[0]["output"]["pos"][0]["abbreviation"], "N");
     assert_eq!(compounds[0]["inflectBeforeCompounding"], false);
     assert_eq!(compounds[0]["deriveBeforeCompounding"], false);
+    assert_eq!(compounds[0]["requireAffixedNonHead"], false);
 }
 
 #[test]
@@ -1008,6 +1009,7 @@ fn include_derivation_keeps_derivational_and_compounding_rules_inside_template_s
             out_syn_fs: pos_fs,
             inflect_before_compounding: true,
             derive_before_compounding: true,
+            require_affixed_non_head: false,
             head_prod_restrictions_mpr: MprSet::EMPTY,
             non_head_prod_restrictions_mpr: MprSet::EMPTY,
             output_prod_restrictions_mpr: MprSet::EMPTY,
@@ -1073,6 +1075,7 @@ fn include_derivation_keeps_derivational_and_compounding_rules_inside_template_s
     assert_eq!(cmp["stratum"], 0);
     assert_eq!(cmp["inflectBeforeCompounding"], true);
     assert_eq!(cmp["deriveBeforeCompounding"], true);
+    assert_eq!(cmp["requireAffixedNonHead"], false);
 
     let stratum_rules: Vec<&str> = ok["strata"][0]["rules"]
         .as_array()

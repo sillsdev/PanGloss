@@ -1563,6 +1563,25 @@ fn explicit_false_before_compounding_loads_the_same_grammar_as_no_attribute() {
     crate::compile::test_support::assert_grammars_equal(&plain, &explicit);
 }
 
+#[test]
+fn require_affixed_non_head_needs_inflect_or_derive() {
+    let err = load(&compound_xml(r#"requireAffixedNonHead="true""#))
+        .expect_err("requireAffixedNonHead alone must fail")
+        .to_string();
+    assert!(
+        err.contains("requireAffixedNonHead") && err.contains("cr1"),
+        "{err}"
+    );
+    for attrs in [
+        r#"inflectBeforeCompounding="true" requireAffixedNonHead="true""#,
+        r#"deriveBeforeCompounding="true" requireAffixedNonHead="true""#,
+    ] {
+        let g = load(&compound_xml(attrs)).expect("loads");
+        let rule = only_compound(&g);
+        assert!(rule.require_affixed_non_head, "{attrs}");
+    }
+}
+
 /// Sounds `p b k g n` by voice and place, a digit with no feature values, and classes listing some of them.
 fn listed_class_grammar(features: bool) -> String {
     let segment = |id: &str, voice: &str, place: &str| {

@@ -368,6 +368,7 @@ fn parse_is_clitic_rule(rule: &Node) -> Result<Option<bool>, GrammarError> {
 }
 
 // Entry point.
+mod compounding;
 mod listed_classes;
 mod skip_warnings;
 pub use skip_warnings::{char_def_skip_warnings, widened_class_warnings};
@@ -2058,15 +2059,7 @@ fn try_load_compounding_rule(
         }
     }
 
-    let max_apps = match comp.attr_ne("multipleApplication") {
-        Some(s) => s
-            .parse()
-            .map_err(|_| GrammarError::Semantic(format!("bad multipleApplication '{s}'")))?,
-        None => 1,
-    };
-
-    let inflect_before_compounding = parse_strict_bool(comp, "inflectBeforeCompounding")?;
-    let derive_before_compounding = parse_strict_bool(comp, "deriveBeforeCompounding")?;
+    let bc = compounding::before_compounding_options(comp)?;
 
     let mut subrules = Vec::new();
     for sub in comp
@@ -2089,9 +2082,10 @@ fn try_load_compounding_rule(
         source_guid: None,
         name: comp.text_of("Name").map(str::to_string),
         blockable: parse_bool(comp.attr("blockable"), true),
-        max_apps,
-        inflect_before_compounding,
-        derive_before_compounding,
+        max_apps: bc.max_apps,
+        inflect_before_compounding: bc.inflect,
+        derive_before_compounding: bc.derive,
+        require_affixed_non_head: bc.require_affixed,
         head_required_syn_fs,
         non_head_required_syn_fs,
         out_syn_fs,

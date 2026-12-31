@@ -314,6 +314,7 @@ fn build_snapshot(inflect_before_compound: bool, derive_before_compound: bool) -
             compound_rule: "cmp-vn".into(),
             inflect_before_compounding: inflect_before_compound,
             derive_before_compounding: derive_before_compound,
+            require_affixed_non_head: false,
         });
 
     Snapshot::new(

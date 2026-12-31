@@ -520,6 +520,8 @@ pub struct CompoundRuleBeforeCompounding {
     pub inflect_before_compounding: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub derive_before_compounding: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub require_affixed_non_head: bool,
 }
 
 /// One affix MSA's maximum application count (2..=10).

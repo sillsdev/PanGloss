@@ -1,6 +1,6 @@
-use crate::root_trie::TrieEdit;
+use crate::root_trie::{distinct_segments_match, SegmentKind, TrieEdit};
 use pg_featstruct::{flat_unifiable, FeatureStruct};
-use pg_grammar_model::chardef::CharDefId;
+use pg_grammar_model::chardef::{CharDefId, CharDefTable};
 use pg_grammar_model::model::{Grammar, MprSet, StratumId, TableId};
 use pg_rules::morph::compound_head_gate::EdgeRoots;
 use pg_rules::shape_feat::segment_with_features;
@@ -552,7 +552,14 @@ impl OverlayTrie {
                             || closure
                                 .is_some_and(|rows| rows[edge.char_def as usize].contains(cd));
                         if identity
-                            && flat_unifiable(&query_lanes, &edge.lanes)
+                            && edge_lanes_match(
+                                table,
+                                self.feat_width,
+                                edge.char_def,
+                                &edge.lanes,
+                                cd,
+                                &query_lanes,
+                            )
                             && !next.contains(&edge.target)
                         {
                             next.push(edge.target);
@@ -637,7 +644,14 @@ impl OverlayTrie {
                             && closure
                                 .is_some_and(|rows| rows[edge.char_def as usize].contains(cd)));
                     if identity
-                        && flat_unifiable(&query_lanes, &edge.lanes)
+                        && edge_lanes_match(
+                            table,
+                            self.feat_width,
+                            edge.char_def,
+                            &edge.lanes,
+                            cd,
+                            &query_lanes,
+                        )
                         && !next.contains(&edge.target)
                     {
                         next.push(edge.target);
@@ -722,7 +736,15 @@ impl OverlayTrie {
                 || edge.char_def == cd
                 || (edge.char_def != NO_CHAR_DEF
                     && closure.is_some_and(|rows| rows[edge.char_def as usize].contains(cd)));
-            identity && flat_unifiable(query_lanes, &edge.lanes)
+            identity
+                && edge_lanes_match(
+                    table,
+                    self.feat_width,
+                    edge.char_def,
+                    &edge.lanes,
+                    cd,
+                    query_lanes,
+                )
         };
 
         let m = segments.len();
@@ -963,6 +985,32 @@ impl SuppliedRoot {
             authority,
         }
     }
+}
+
+fn edge_lanes_match(
+    table: &CharDefTable,
+    feat_width: usize,
+    edge_cd: u32,
+    edge_lanes: &[u64],
+    query_cd: u32,
+    query_lanes: &[u64],
+) -> bool {
+    let known = |cd: u32| cd != NO_CHAR_DEF && (cd as usize) < table.len();
+    if query_cd == edge_cd || !known(query_cd) || !known(edge_cd) {
+        return flat_unifiable(query_lanes, edge_lanes);
+    }
+    let kind = |cd| {
+        let def = table.get(CharDefId(cd));
+        SegmentKind {
+            featureless: def.is_featureless(),
+            defined: def.is_defined(),
+        }
+    };
+    distinct_segments_match(
+        (kind(query_cd), query_lanes),
+        (kind(edge_cd), edge_lanes),
+        feat_width,
+    )
 }
 
 fn lanes(

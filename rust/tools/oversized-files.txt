@@ -3,5 +3,5 @@
 rust/crates/pg-cli/src/stats_cmd/tests.rs	4281
 rust/crates/pg-conformance-fixtures/src/lib.rs	2102
 rust/crates/pg-grammar/src/compile/affixes.rs	1762
-rust/crates/pg-grammar/src/compile/tests.rs	8495
-rust/crates/pg-grammar/src/load.rs	2359
+rust/crates/pg-grammar/src/compile/tests.rs	8465
+rust/crates/pg-grammar/src/load.rs	2353

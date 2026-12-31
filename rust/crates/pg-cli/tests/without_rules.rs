@@ -295,6 +295,7 @@ fn without_a_compound_rule_prunes_its_before_compounding_entry() {
             compound_rule: "crule-vv".to_string(),
             inflect_before_compounding: true,
             derive_before_compounding: false,
+            require_affixed_non_head: false,
         });
     let path = dir.path().join("grammar.json");
     std::fs::write(&path, with_option.to_json()).unwrap();
