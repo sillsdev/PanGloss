@@ -5,6 +5,34 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.66.0
+
+Released 2026-12-31.
+
+### Parse results may change
+
+- Add opt-in `requireAffixedNonHead` on compounding rules (snapshot parser parameters, HC XML loading, engine analysis/synthesis, and `templates` service metadata), rejecting bare grammar and overlay non-head roots while keeping inflected, derived, and null-affix non-heads (#1787).
+- Allow `TrailAlternative` to share matching non-empty `non_heads`, preserve earlier rules without orphaned nodes when `HeadGate::build_within` hits its byte bound, and scope `compound_head_gate` rule checks and head root admission by backward-reachable POS (#1812).
+- Reuse `grammar_facts::min_segments` for left-edge non-head copy checks and remove duplicate `pattern_min_segments` (#1884).
+- Match featureless segments against defined segments on phonological lanes while keeping distinct featureless segments apart in root lookup, overlay lookup, and surface rendering, removing the four pending `PanGloss#1260` rows (#1260).
+
+### Changes
+
+- Reordered costed edit-2 ball survivors prior-first (after `pool_cap` truncation by `(cost, word)`) with NFC normalization before `surface_prior_hint` and sound remaining-floor early stopping under dynamic signals, preserving `(cost, word)` order when dynamic signals are inactive.
+- Wired `SuggestWorkBudget` into `suggest` under `BudgetConfig::parse_only(max_candidates)`, keeping `candidatesTried` synchronized via `charge_parse`, recording screen probes passively without charging `maxCandidates`, and releasing the `RootNgram` reserve when `ball_screen(2)` returns a filter. Part of #2000.
+- Restricted deletion-tail `anywhere` states and `SuffixOrder` loosening on head-final compounds with `inflectBeforeCompounding` or `deriveBeforeCompounding` to each rule's own allowed non-head affix sites and outermost suffixes, keeping `order.inside` capped to those sites instead of disabling suffix ordering grammar-wide (#2102).
+- Marking a few roots for `screen` queries now builds only their paths through the lexicon instead of two copies of the whole trie; answers are unchanged.
+- The screen reads its reduced layers' arcs directly instead of asking each state about every token.
+- `suggest` and `classify` keep the edit-ball screen when stems have been added to the lexicon, instead of screening candidates one at a time (#2112, part of #1849).
+- Internal: the marked `screen` search can prune with a `CoReach` table; no query attaches one yet.
+- `export-hc-xml` now writes irregular inflection types, variants, clitics, circumfixes, metathesis rules, ad hoc prohibitions and entries with several MSAs, so it exports the FieldWorks fixture projects it used to refuse. (#995)
+  - The `entry_refs_unsupported`, `infl_types_unsupported` and `msa_equality_unsupported` refusals are no longer emitted.
+- The Morph-LM scorer now takes `root_pos_id` from the root's own lexical part of speech, so a derived word is no longer scored as if its root had the derived part of speech.
+- Raised the `pg-train` deploy gate's default `min_verses` from 500 to 2000.
+- The `pangloss` binary now builds with the `morphlm` feature and loads a pack's `MLM1` section. The default language-model weight stays 0, so results do not change.
+- The Morph-LM scorer can score a candidate as a masked cloze in its sentence (context tokens with their affixes, cropped to the model's window). No request supplies a sentence yet, so results do not change. The affix id encoding is provisional until `PGMLM1` carries id maps.
+- Added ADR 0040: new-stem preseeding and gloss guessing run offline on the user's device, with an optional static gloss-vector pack.
+
 ## 0.65.0
 
 Released 2026-12-31.
