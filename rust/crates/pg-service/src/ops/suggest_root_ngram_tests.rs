@@ -1113,17 +1113,56 @@ fn deferred_root_ngram_suppresses_cap_when_tier2_completes_and_dedups_seen() {
     // When deferred root_ngram runs ahead of later tiers, verified candidates are recorded in seen.
     let mut dedup = make_search(5);
     let mut seen = HashSet::from(["kixapu".to_string()]);
-    let _ = dedup.maybe_run_root_ngram_deferred(("kixapu", None, &mut seen), 2, None, true);
+    let _ = dedup.maybe_run_root_ngram_deferred(("kixapu", None, &mut seen), 2, None, true, true);
     assert!(
         seen.contains("kitabu"),
         "expected verified word in seen: {seen:?}"
     );
 
+    // Under non-metric tables (`record_accepted_in_seen = false`), accepted hits stay out of seen so cheaper paths can replace them.
+    let mut non_metric = make_search(5);
+    let mut seen_nm = HashSet::from(["kixapu".to_string()]);
+    let _ = non_metric.maybe_run_root_ngram_deferred(
+        ("kixapu", None, &mut seen_nm),
+        2,
+        None,
+        true,
+        false,
+    );
+    assert!(
+        non_metric.found.iter().any(|s| s.word == "kitabu"),
+        "expected accepted word in found: {:?}",
+        non_metric.found
+    );
+    assert!(
+        !seen_nm.contains("kitabu"),
+        "accepted word must stay out of seen when record_accepted_in_seen=false: {seen_nm:?}"
+    );
+
+    // Pre-existing work stop latches stopped=true so callers skip constructing CostedTier2.
+    let mut stopped_search = make_search(5);
+    stopped_search.work = Some(0);
+    let mut seen_stop = HashSet::from(["kixapu".to_string()]);
+    let stop_run = stopped_search.maybe_run_root_ngram_deferred(
+        ("kixapu", None, &mut seen_stop),
+        2,
+        None,
+        true,
+        true,
+    );
+    assert!(stop_run.stopped, "{stop_run:?}");
+    assert_eq!(stopped_search.stop, Some(crate::StopReason::WorkLimit));
+
     // Filling max while later tiers remain marks more_after_full = true.
     let mut capped_max = make_search(1);
     let mut seen_max = HashSet::from(["kixapu".to_string()]);
-    let run =
-        capped_max.maybe_run_root_ngram_deferred(("kixapu", None, &mut seen_max), 2, None, true);
+    let run = capped_max.maybe_run_root_ngram_deferred(
+        ("kixapu", None, &mut seen_max),
+        2,
+        None,
+        true,
+        true,
+    );
     assert!(run.filled, "{run:?}");
     assert!(capped_max.more_after_full);
 }

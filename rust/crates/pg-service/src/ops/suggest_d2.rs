@@ -39,6 +39,7 @@ impl<'a> Search<'a> {
                 self.requested_max_edits,
                 None,
                 true,
+                true,
             );
             if rn.stopped || rn.filled {
                 self.finish_deferred_root_ngram(rn, false);

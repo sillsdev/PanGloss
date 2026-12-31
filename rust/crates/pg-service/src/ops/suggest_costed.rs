@@ -467,8 +467,9 @@ impl Search<'_> {
                 self.requested_max_edits,
                 Some(costing),
                 true,
+                true,
             );
-            if rn.stopped || rn.filled {
+            if rn.stopped || rn.filled || self.stop.is_some() {
                 self.finish_deferred_root_ngram(rn, false);
                 return Some(seen_d2);
             }
@@ -581,6 +582,7 @@ impl Search<'_> {
             let mut rn = super::root_ngram::RootNgramRun::default();
             let mut run_after_d2 = went_on;
             let mut exhausted = false;
+            let before_rn = self.found.len();
             if run_after_d2 && (has_next || tier2.capped || tier2.stopped || tier2.work_stopped) {
                 let locale =
                     super::casing_locale(self.bounds.text_policy(), self.language.as_deref())
@@ -590,14 +592,30 @@ impl Search<'_> {
                     self.requested_max_edits,
                     Some(costing),
                     has_next,
+                    !may_lower_edit1,
                 );
-                if rn.stopped || rn.filled {
+                if rn.stopped || rn.filled || self.stop.is_some() {
                     run_after_d2 = false;
                 }
             }
             if run_after_d2 && has_next {
+                // Hold deferred hits aside under non-metric tables so cheaper tier-2 paths replace them without wasting max slots.
+                let deferred_rn = if may_lower_edit1 && before_rn < self.found.len() {
+                    self.found.drain(before_rn..).collect()
+                } else {
+                    Vec::new()
+                };
                 exhausted =
                     self.run_tier(tier2.by_ref().filter(|c| !seen_d2.contains(&c.word)), false);
+                for entry in deferred_rn {
+                    if let Some(existing) = self.found.iter_mut().find(|s| s.word == entry.word) {
+                        if entry.cost_units < existing.cost_units {
+                            *existing = entry;
+                        }
+                    } else {
+                        self.found.push(entry);
+                    }
+                }
             }
             self.made = base_made + structured_made + tier2.generated;
             self.note_tier2(&tier2);

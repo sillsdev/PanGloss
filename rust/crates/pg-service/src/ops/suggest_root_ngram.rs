@@ -705,7 +705,15 @@ impl Search<'_> {
         if gen.candidates.is_empty() {
             return;
         }
-        self.verify_root_ngram_candidates(word, locale, costing, &gen.candidates, false, None);
+        self.verify_root_ngram_candidates(
+            word,
+            locale,
+            costing,
+            &gen.candidates,
+            false,
+            None,
+            true,
+        );
     }
 
     /// Runs the bounded root n-gram fallback before a later edit-2 tier, recording verified words in `seen` and deferring `root_ngram_capped`.
@@ -715,9 +723,13 @@ impl Search<'_> {
         requested_max_edits: u64,
         costing: Option<&Costing>,
         later_tiers: bool,
+        record_accepted_in_seen: bool,
     ) -> RootNgramRun {
         if requested_max_edits < 2 || self.found.len() >= self.max || self.stop_now() {
-            return RootNgramRun::default();
+            return RootNgramRun {
+                stopped: self.stop.is_some(),
+                ..RootNgramRun::default()
+            };
         }
         let gen = self.generate_root_ngram(word, locale, seen, requested_max_edits);
         if gen.stopped {
@@ -742,6 +754,7 @@ impl Search<'_> {
             &gen.candidates,
             later_tiers,
             Some(seen),
+            record_accepted_in_seen,
         );
         run.capped = gen.capped;
         run
@@ -783,6 +796,7 @@ impl Search<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn verify_root_ngram_candidates(
         &mut self,
         word: &str,
@@ -791,6 +805,7 @@ impl Search<'_> {
         candidates: &[(String, SuggestionKind, u8)],
         later_tiers: bool,
         mut seen: Option<&mut HashSet<String>>,
+        record_accepted_in_seen: bool,
     ) -> RootNgramRun {
         let mut run = RootNgramRun::default();
         let mut held_nfc: HashSet<String> = self.found.iter().map(|s| s.word.clone()).collect();
@@ -834,9 +849,11 @@ impl Search<'_> {
                 break;
             };
             self.tried += 1;
-            // Record only candidates actually sent to verify, never skipped by held_nfc, max_cost, or stop_now.
+            // Record rejected words always; accepted words only when later tiers cannot undercut the OSA cost.
             if let Some(s) = seen.as_deref_mut() {
-                s.insert(cand_word.clone());
+                if accepted.is_none() || record_accepted_in_seen {
+                    s.insert(cand_word.clone());
+                }
             }
             let Some((word_nfc, score)) = accepted else {
                 continue;
