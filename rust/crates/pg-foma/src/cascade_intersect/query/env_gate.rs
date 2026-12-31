@@ -23,7 +23,6 @@ use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{
     AffixAllomorphDef, EnvironmentDef, Grammar, Pattern, PatternNode, RootAllomorphDef,
 };
-use pg_rules::morph::synthesis_affix::constraints_equal;
 use pg_rules::validity::root_constraints_equal;
 use pg_shape::NodeKind;
 
@@ -107,6 +106,31 @@ fn pass_is_q(a: &AffixAllomorphDef, q: &BTreeSet<String>) -> bool {
 /// Why an owner cannot be gated; the caller keeps the owner's marks for every word.
 pub type Wide = &'static str;
 
+fn env_set_equal(a: &[EnvironmentDef], b: &[EnvironmentDef]) -> bool {
+    a.iter().all(|x| b.contains(x)) && b.iter().all(|y| a.contains(y))
+}
+
+fn constraints_equal_with_envs(
+    g: &Grammar,
+    a: &AffixAllomorphDef,
+    a_envs: &[EnvironmentDef],
+    b: &AffixAllomorphDef,
+    b_envs: &[EnvironmentDef],
+) -> bool {
+    env_set_equal(a_envs, b_envs)
+        && a.required_mpr == b.required_mpr
+        && a.excluded_mpr == b.excluded_mpr
+        && a.lhs == b.lhs
+        && g.fs_interner.get(a.required_syn_fs) == g.fs_interner.get(b.required_syn_fs)
+}
+
+fn env_matches_guid(e: &EnvironmentDef, guid: &str) -> bool {
+    e.source.as_ref().is_some_and(|s| match &s.guid {
+        Some(eg) => eg == guid,
+        None => s.id.as_deref() == Some(guid),
+    })
+}
+
 /// An affix rule's passes against `q`, adding the surface environments to refute to `gate`.
 pub fn affix_rule(
     g: &Grammar,
@@ -118,24 +142,39 @@ pub fn affix_rule(
         return Ok(());
     }
     for a in passes.iter().filter(|a| pass_is_q(a, q)) {
-        let PassShape::Gated(e) = classify_pass(g, a) else {
+        if a.environments.is_empty() {
             return Err("wide.pass-without-gated-surface-environment");
-        };
-        // HC XML (no FieldWorks environment identity): no pass model.
-        if !env_is_fieldworks_q(e, q) {
-            let halves = g
-                .allomorph_sources
-                .get(a.id.0 as usize)
-                .map_or(0, |s| s.form_guids.len());
-            return Err(if halves > 1 {
-                "wide.circumfix"
-            } else {
-                "wide.hc-xml-allomorph"
-            });
         }
-        gate.add(e);
+        let halves = g
+            .allomorph_sources
+            .get(a.id.0 as usize)
+            .map_or(0, |s| s.form_guids.len());
+        if halves > 1 {
+            return Err("wide.circumfix");
+        }
+        let mut saw_q_env = false;
+        for e in a.environments.iter().filter(|e| env_is_q(e, q)) {
+            saw_q_env = true;
+            if !gated_env(g, e) {
+                return Err("wide.pass-without-gated-surface-environment");
+            }
+            // HC XML (no FieldWorks environment identity): no pass model.
+            if !env_is_fieldworks_q(e, q) {
+                return Err("wide.hc-xml-allomorph");
+            }
+            gate.add(e);
+        }
+        if !saw_q_env {
+            return Err("wide.pass-without-gated-surface-environment");
+        }
+        // Every queried GUID recorded on the pass must be accounted for by a surface environment.
+        for guid in a.env_guids.iter().filter(|guid| q.contains(*guid)) {
+            if !a.environments.iter().any(|e| env_matches_guid(e, guid)) {
+                return Err("wide.pass-without-gated-surface-environment");
+            }
+        }
     }
-    // U: every FieldWorks allomorph carrying a Q pass keeps a pass outside Q.
+    // U: every FieldWorks allomorph carrying a Q pass keeps an environment outside Q.
     let key = |a: &AffixAllomorphDef| -> Option<Vec<String>> {
         g.allomorph_sources
             .get(a.id.0 as usize)?
@@ -149,25 +188,37 @@ pub fn affix_rule(
         let Some(k) = key(a) else {
             return Err("wide.allomorph-without-form-identity");
         };
-        let kept = passes
+        let kept_in_pass = a.environments.iter().any(|e| !env_is_q(e, q));
+        let kept_elsewhere = passes
             .iter()
             .any(|b| !pass_is_q(b, q) && key(b).as_ref() == Some(&k));
-        if !kept {
+        if !kept_in_pass && !kept_elsewhere {
             return Err("wide.no-environment-outside-the-query");
         }
     }
-    // Per-run free-fluctuation check: the non-Q neighbours of each maximal block of Q passes differ.
-    let mut i = 0;
-    while i < passes.len() {
-        if !pass_is_q(&passes[i], q) {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < passes.len() && pass_is_q(&passes[i], q) {
-            i += 1;
-        }
-        if start > 0 && i < passes.len() && constraints_equal(g, &passes[start - 1], &passes[i]) {
+    // Per-run free-fluctuation check: removing Q from merged or separate passes must not equalize neighbours.
+    let after_q: Vec<(usize, bool, Vec<EnvironmentDef>)> = passes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            if !pass_is_q(a, q) {
+                return Some((i, false, a.environments.clone()));
+            }
+            let remaining: Vec<EnvironmentDef> = a
+                .environments
+                .iter()
+                .filter(|e| !env_is_q(e, q))
+                .cloned()
+                .collect();
+            (!remaining.is_empty()).then_some((i, true, remaining))
+        })
+        .collect();
+    for pair in after_q.windows(2) {
+        let (prev_i, prev_shrunk, ref prev_envs) = pair[0];
+        let (cur_i, cur_shrunk, ref cur_envs) = pair[1];
+        if (prev_shrunk || cur_shrunk || cur_i != prev_i + 1)
+            && constraints_equal_with_envs(g, &passes[prev_i], prev_envs, &passes[cur_i], cur_envs)
+        {
             return Err("wide.free-fluctuation-across-the-query");
         }
     }
@@ -291,6 +342,76 @@ mod tests {
         let mut gate = EnvGate::default();
         assert_eq!(
             root_entry(&g, &[a, s], &query, &mut gate),
+            Err("wide.free-fluctuation-across-the-query")
+        );
+    }
+
+    #[test]
+    fn merged_affix_pass_gates_q_env_and_detects_post_removal_free_fluctuation() {
+        use pg_grammar::model::{
+            AllomorphSource, MprSet, ReduplicationHint, SourceMorphPlacement, VarTable,
+        };
+        let mut g = grammar();
+        let u = env(0, "u");
+        let mut q = env(0, "q");
+        q.right = Some(Pattern {
+            nodes: vec![PatternNode::CharDef(pg_grammar::chardef::CharDefId(0))],
+        });
+        g.allomorph_sources.push(AllomorphSource {
+            form_guids: vec![Some("f-a".into())],
+            form_texts: vec![Some("-a".into())],
+            omitted: false,
+            placement: SourceMorphPlacement::Append,
+        });
+        g.allomorph_sources.push(AllomorphSource {
+            form_guids: vec![Some("f-b".into())],
+            form_texts: vec![Some("-a".into())],
+            omitted: false,
+            placement: SourceMorphPlacement::Append,
+        });
+        let make = |id: u32, envs: Vec<EnvironmentDef>, guids: Vec<&str>| AffixAllomorphDef {
+            id: AllomorphId(id),
+            xml_key: String::new(),
+            environments: envs,
+            env_guids: guids.into_iter().map(str::to_string).collect(),
+            co_occurrence: Vec::new(),
+            required_syn_fs: pg_featstruct::FsId(0),
+            vars: VarTable::default(),
+            required_mpr: MprSet::EMPTY,
+            excluded_mpr: MprSet::EMPTY,
+            out_mpr: MprSet::EMPTY,
+            redup_hint: ReduplicationHint::Suffix,
+            lhs: Vec::new(),
+            rhs: Vec::new(),
+            properties: Vec::new(),
+        };
+        let query: BTreeSet<String> = ["q".to_string()].into();
+
+        // Single merged pass [u, q]: gates q and keeps u.
+        let mut gate = EnvGate::default();
+        assert_eq!(
+            affix_rule(
+                &g,
+                &[make(0, vec![u.clone(), q.clone()], vec!["u", "q"])],
+                &query,
+                &mut gate,
+            ),
+            Ok(())
+        );
+        assert_eq!(gate.envs, vec![q.clone()]);
+
+        // Merged pass [u, q] beside sibling [u]: removing q makes them free-fluctuate.
+        let mut gate = EnvGate::default();
+        assert_eq!(
+            affix_rule(
+                &g,
+                &[
+                    make(0, vec![u.clone(), q], vec!["u", "q"]),
+                    make(1, vec![u], vec!["u"])
+                ],
+                &query,
+                &mut gate,
+            ),
             Err("wide.free-fluctuation-across-the-query")
         );
     }
