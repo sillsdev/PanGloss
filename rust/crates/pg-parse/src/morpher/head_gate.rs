@@ -29,7 +29,7 @@ impl HeadGate {
         max_bytes: usize,
     ) -> Self {
         let mut out = HeadGate::default();
-        let mut bytes = 0;
+        let mut bytes = 0usize;
         for (si, sd) in g.strata.iter().enumerate() {
             let stratum = StratumId(si as u8);
             for &rule in &sd.mrules {
@@ -42,6 +42,8 @@ impl HeadGate {
                     None => continue,
                 };
                 let mut of_rule = Vec::new();
+                let mut pending = Vec::new();
+                let mut pending_bytes = 0usize;
                 for target in (0..=si).map(|j| StratumId(j as u8)) {
                     if g.strata[target.0 as usize].entries.is_empty() {
                         continue;
@@ -50,23 +52,28 @@ impl HeadGate {
                         .nodes
                         .iter()
                         .position(|(t, e, _)| *t == target && *e == edge);
-                    let at = known.unwrap_or_else(|| {
+                    if let Some(at) = known {
+                        of_rule.push(at);
+                    } else {
                         let nodes = index.trie(target).eligible_nodes(&mut |le: LexEntryId| {
                             let entry = &g.entries[le.0 as usize];
                             edge.admits(g, g.fs_interner.get(entry.syn_fs), &entry.mpr)
                         });
-                        bytes += nodes.bytes();
-                        out.nodes.push((target, edge.clone(), nodes));
-                        out.nodes.len() - 1
-                    });
-                    if bytes > max_bytes {
-                        return HeadGate {
-                            refusals: out.refusals,
-                            past_bound: true,
-                            ..Default::default()
-                        };
+                        let next_bytes = bytes
+                            .saturating_add(pending_bytes)
+                            .saturating_add(nodes.bytes());
+                        if next_bytes > max_bytes {
+                            out.past_bound = true;
+                            return out;
+                        }
+                        pending_bytes = pending_bytes.saturating_add(nodes.bytes());
+                        of_rule.push(out.nodes.len() + pending.len());
+                        pending.push((target, nodes));
                     }
-                    of_rule.push(at);
+                }
+                bytes = bytes.saturating_add(pending_bytes);
+                for (target, nodes) in pending {
+                    out.nodes.push((target, edge.clone(), nodes));
                 }
                 out.rules.insert((stratum, rule), (edge, of_rule));
             }
@@ -75,7 +82,10 @@ impl HeadGate {
     }
 
     pub(super) fn bytes(&self) -> usize {
-        self.nodes.iter().map(|(_, _, n)| n.bytes()).sum()
+        self.nodes
+            .iter()
+            .map(|(_, _, n)| n.bytes())
+            .fold(0usize, usize::saturating_add)
     }
 
     /// See `NonHeadLookup::head_root_at_edge`.
@@ -145,5 +155,46 @@ mod tests {
             base.root_annotations.head_gate.bytes()
         );
         assert!(own.root_annotations.head_gate.bytes() > 0);
+    }
+
+    #[test]
+    fn overflow_on_a_later_rule_keeps_earlier_rules_without_orphaned_nodes() {
+        use pg_grammar_model::model::{MRuleId, MorphRuleDef, MprSet, StratumId};
+        let mut g = crate::integration::compound_head_gate::gated_grammar();
+        let restrict = MprSet::from_bits(1u64 << (g.mpr_features.len() - 1));
+        let mut second = None;
+        for r in &mut g.mrules {
+            if let MorphRuleDef::Compounding(c) = r {
+                if !c.head_prod_restrictions_mpr.is_empty() {
+                    // Restrict both head-last rules so neither triggers HeadLastUnrestrictedNonHead against the other.
+                    c.non_head_prod_restrictions_mpr = restrict.clone();
+                    let s = serde_json::to_string(c).unwrap();
+                    let mut c2: pg_grammar_model::model::CompoundingRuleDef =
+                        serde_json::from_str(&s).unwrap();
+                    c2.xml_id = "cr_second".into();
+                    c2.head_prod_restrictions_mpr = restrict.clone();
+                    second = Some(c2);
+                    break;
+                }
+            }
+        }
+        let mut second = second.expect("gated rule");
+        let new_id = MRuleId(g.mrules.len() as u32);
+        second.name = Some("second".into());
+        g.mrules.push(MorphRuleDef::Compounding(second));
+        g.strata[0].mrules.push(new_id);
+
+        let cache = pg_rules::cache::RuleCache::build(&g);
+        let index = RootAllomorphIndex::build(&g);
+        let full = HeadGate::build_within(&g, cache.facts(), &index, MAX_BYTES);
+        assert!(full.refusals.is_empty(), "{:?}", full.refusals);
+        assert_eq!(full.rules.len(), 2);
+        assert!(full.nodes.len() >= 2);
+        let first_rule_bytes = full.nodes[0].2.bytes();
+        let partial = HeadGate::build_within(&g, cache.facts(), &index, first_rule_bytes);
+        assert!(partial.past_bound);
+        assert_eq!(partial.rules.len(), 1);
+        assert_eq!(partial.nodes.len(), 1);
+        assert!(!partial.rules.contains_key(&(StratumId(0), new_id)));
     }
 }

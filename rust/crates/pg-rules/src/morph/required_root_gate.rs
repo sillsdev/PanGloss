@@ -166,14 +166,18 @@ fn is_same_table_affix(
             .all(|af| af.inserted_material.is_none() || af.table == table)
 }
 
-fn pos_of(g: &Grammar, id: pg_featstruct::FsId) -> Option<u64> {
-    match g.fs_interner.get(id).get(g.syn_features.pos) {
+pub(super) fn pos_of(g: &Grammar, id: pg_featstruct::FsId) -> Option<u64> {
+    pos_of_fs(g, g.fs_interner.get(id))
+}
+
+pub(super) fn pos_of_fs(g: &Grammar, fs: &pg_featstruct::FeatureStruct) -> Option<u64> {
+    match fs.get(g.syn_features.pos) {
         Some(FeatureValue::Symbolic(bits)) => Some(bits.0),
         _ => None,
     }
 }
 
-fn rule_pos_move(g: &Grammar, rule: &MorphRuleDef) -> (Option<u64>, Option<u64>) {
+pub(super) fn rule_pos_move(g: &Grammar, rule: &MorphRuleDef) -> (Option<u64>, Option<u64>) {
     match rule {
         MorphRuleDef::AffixProcess(r) => (pos_of(g, r.required_syn_fs), pos_of(g, r.out_syn_fs)),
         MorphRuleDef::Compounding(r) => {
@@ -188,26 +192,27 @@ fn rule_req_pos(g: &Grammar, rule: &MorphRuleDef) -> Option<u64> {
     rule_pos_move(g, rule).0
 }
 
-fn rule_out_pos(g: &Grammar, rule: &MorphRuleDef) -> Option<u64> {
+pub(super) fn rule_out_pos(g: &Grammar, rule: &MorphRuleDef) -> Option<u64> {
     let (req, out) = rule_pos_move(g, rule);
     out.or(req)
 }
 
-/// Root POS bits from which synthesis rules in `0..=stratum` can reach `def.required_syn_fs`.
-fn pos_reach_for_rule(
+/// Root POS bits from which synthesis rules in `0..=stratum` can reach `req_syn_fs`.
+pub(super) fn pos_reach_for(
     g: &Grammar,
     facts: &GrammarFacts,
     stratum: StratumId,
     id: MRuleId,
-    def: &AffixProcessRuleDef,
+    req_syn_fs: pg_featstruct::FsId,
+    max_apps: u16,
 ) -> u64 {
-    let Some(mut reach) = pos_of(g, def.required_syn_fs) else {
+    let Some(mut reach) = pos_of(g, req_syn_fs) else {
         return u64::MAX;
     };
     let mut moves = Vec::new();
     for s in 0..=stratum.0 as usize {
         for &qid in facts.stratum_rules(StratumId(s as u8)) {
-            if qid == id && def.max_apps <= 1 {
+            if qid == id && max_apps <= 1 {
                 continue;
             }
             let (req, out) = rule_pos_move(g, &g.mrules[qid.0 as usize]);
@@ -227,6 +232,17 @@ fn pos_reach_for_rule(
             return reach;
         }
     }
+}
+
+/// Root POS bits from which synthesis rules in `0..=stratum` can reach `def.required_syn_fs`.
+fn pos_reach_for_rule(
+    g: &Grammar,
+    facts: &GrammarFacts,
+    stratum: StratumId,
+    id: MRuleId,
+    def: &AffixProcessRuleDef,
+) -> u64 {
+    pos_reach_for(g, facts, stratum, id, def.required_syn_fs, def.max_apps)
 }
 
 /// POS bits reachable in synthesis after `def` using rules in `stratum`.

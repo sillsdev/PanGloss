@@ -659,7 +659,7 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Where in PanGloss:** `pg-rules/src/morph/compound_head_gate.rs`, `pg-rules/src/morph/analysis_compound.rs`, `pg-parse/src/morpher/head_gate.rs`. In C#: `AnalysisCompoundingRule`.
 - **Expected gain:** measured with `batch --work-columns` on 18 words of one compounding grammar at the 100 MiB per-word cap: 18 capped without, 1 with. With head-last rules in the grammar (#1874), 18 words at 200M work: 14 capped before, 1 after; 1.47x fewer steps on the 4 that finish on both; 40 ordinary words: 10.5% fewer instructions; 93 words of another grammar of the same language: no change, their cost is not in compounding.
 - **Parity risk:** none intended; the dropped split fails the synthesis head gate. Same readings on the conformance fixtures and 500 words of each of three grammars.
-- **Memo/cache?** no (a table built once per parser, at most 512 KiB; 14 KiB on the grammar above).
+- **Memo/cache?** no (a table built once per parser, at most 1 MiB; 14 KiB on the grammar above).
 - **Prior art:** compound-first-member-search.
 - **Issues:** sillsdev/PanGloss#1812, #1874; sillsdev/machine#743; added stems keep the gate on since sillsdev/PanGloss#1835.
 - **Next step:** the conformance fixture and instruction counts of `land-an-optimization`.
@@ -671,7 +671,7 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Where in PanGloss:** `pg-rules/src/morph/required_root_gate.rs`, `pg-rules/src/stratum/analyzer.rs`, `pg-parse/src/morpher/required_root_gate.rs`. In C#: `AnalysisAffixTemplateRule`.
 - **Expected gain:** measured on 400 words of one grammar with irregular form types: 21.0% fewer work steps and 25.7% fewer instructions (Linux callgrind). A second grammar: 13.3% fewer steps on 4,421 words. A grammar without such types: instructions +0.03%. Readings identical on nine grammars.
 - **Parity risk:** none intended; a refused affix fails the synthesis required-feature gate. Work steps drop.
-- **Memo/cache?** no (a table built once per parser under `HeadGate`'s 512 KiB).
+- **Memo/cache?** no (a table built once per parser under `HeadGate`'s 1 MiB).
 - **Prior art:** compound-head-gate.
 - **Issues:** sillsdev/PanGloss#1820.
 - **Next step:** instruction counts on Windows.

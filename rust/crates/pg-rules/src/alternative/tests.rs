@@ -217,3 +217,24 @@ fn a_trail_alternative_keeps_its_own_counts_and_any_id() {
     assert_eq!(printed(&rebuilt), printed(&folded));
     assert_eq!(rebuilt.trail.count_of(MRuleId(9)), 1);
 }
+
+#[test]
+fn identical_non_empty_non_heads_use_trail_alternative_and_differing_hold_whole() {
+    let mut canonical = canonical();
+    canonical
+        .non_heads_mut()
+        .push(Word::new(shape(3), StratumId(1)));
+    let mut same = reordered(&canonical);
+    same.non_heads_mut().clear();
+    same.non_heads_mut().push(Word::new(shape(3), StratumId(1)));
+    let stored_same = Alternative::of(same.clone(), &canonical);
+    assert!(matches!(stored_same, Alternative::Trail(_)));
+    assert_eq!(printed(&stored_same.word(&canonical)), printed(&same));
+
+    let mut diff = reordered(&canonical);
+    diff.non_heads_mut().clear();
+    diff.non_heads_mut().push(Word::new(shape(4), StratumId(1)));
+    let stored_diff = Alternative::of(diff.clone(), &canonical);
+    assert!(matches!(stored_diff, Alternative::Whole(_)));
+    assert_eq!(printed(&stored_diff.word(&canonical)), printed(&diff));
+}
