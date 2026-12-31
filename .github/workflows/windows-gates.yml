@@ -59,13 +59,13 @@ jobs:
         run: pwsh -NoProfile -File tools/tests/run-all.ps1 -ThrottleLimit 4
       # One invocation for both groups: they share one compiled test binary. The dev profile is enough: both groups
       # drive the pangloss binary over file semantics (hard links, directory deletion, markers), nothing profile-dependent.
-      # A filter that matches nothing still passes, so require the six tests by count.
+      # A filter that matches nothing still passes, so require the seven tests by count.
       - name: Run the Windows file-identity and result-cache tests
         shell: bash
         run: |
           set -o pipefail
           cargo test -p pg-cli --test all --locked -- frozen_batch_hard_links result_cache_cli | tee windows-fs.log
-          grep -q 'test result: ok\. 6 passed' windows-fs.log
+          grep -q 'test result: ok\. 7 passed' windows-fs.log
   windows-release-build:
     name: Windows release build
     runs-on: windows-latest
