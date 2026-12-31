@@ -35,7 +35,7 @@ fn spelling_source_clash(language: &str, holder: &str) -> ErrorBody {
     .with_field("language", language)
 }
 
-/// Refuses if any dictionary pack claims a language already bound by `bound_languages` (ASCII case-insensitive).
+/// Refuses when a dictionary pack claims a language already bound by the grammar (ASCII case-insensitive).
 pub fn check_dictionary_clash(
     dictionaries: &[DictionaryPack],
     bound_languages: &[String],
