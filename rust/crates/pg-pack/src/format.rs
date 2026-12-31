@@ -345,6 +345,18 @@ pub enum PgPackError {
     },
     #[error("container v2 is missing required section {tag:?}")]
     MissingRequiredSection { tag: [u8; 4] },
+    #[error("payload header has invalid magic: expected {expected:02x?}, found {found:02x?}")]
+    BadPayloadMagic { expected: [u8; 4], found: [u8; 4] },
+    #[error("unknown payload encoding byte {found}")]
+    UnknownPayloadEncoding { found: u8 },
+    #[error("payload header has non-zero reserved bytes {reserved:02x?}")]
+    NonZeroPayloadReserved { reserved: [u8; 3] },
+    #[error("payload encoding mismatch: expected {expected:?}, found {found:?}")]
+    PayloadEncodingMismatch { expected: u8, found: u8 },
+    #[error("payload format version mismatch: expected {expected}, found {found}")]
+    PayloadVersionMismatch { expected: u32, found: u32 },
+    #[error("payload type fingerprint mismatch: schema does not match this build")]
+    PayloadTypeFingerprintMismatch,
 }
 
 fn validate_manifest_schema(manifest: &PackManifest) -> Result<(), PgPackError> {
