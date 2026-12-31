@@ -550,4 +550,132 @@ mod screen {
             "{costed}"
         );
     }
+
+    #[test]
+    fn parse_only_budget_tracks_tried_and_stops_at_max_candidates() {
+        let session = Session::open_hc_xml(
+            include_str!("../../tests/data/suggest-diacritic.xml"),
+            EngineConfig::cli(),
+        )
+        .unwrap();
+        let _ = session.screen(&Interrupt::never());
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let scorer = crate::ranking::WeightedLinearScorer::default_static();
+        let signals = crate::ranking::SignalStore::empty();
+        let mut search = super::super::Search::new(
+            &session,
+            0,
+            &bounds,
+            super::super::Screening {
+                stage: None,
+                state: ScreenState::Used,
+                ball: false,
+                scorer,
+                signals: &signals,
+            },
+            web_time::Instant::now(),
+            web_time::Duration::from_secs(10),
+            5,
+        );
+        search.set_work_limit(Some(2));
+        let alphabet = alphabet(&session);
+        let mut seen = std::collections::HashSet::from(["zzq".to_string()]);
+        let edit1 = crate::candidates::tier1("zzq", &alphabet, &mut seen);
+        let cands = edit1.into_iter().map(|word| crate::candidates::Candidate {
+            word,
+            kind: crate::candidates::Kind::Edit,
+            edits: 1,
+            cost: crate::cost_table::UNIT,
+        });
+        assert!(!search.run_tier(cands, true));
+        assert_eq!(search.tried, 2);
+        assert_eq!(search.budget.snapshot().spent_parses, 2);
+        assert_eq!(search.stop, Some(crate::StopReason::WorkLimit));
+    }
+
+    #[test]
+    fn screen_rejects_records_spent_screens_without_charging_max_candidates() {
+        let session = guessing(EngineConfig::cli());
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let scorer = crate::ranking::WeightedLinearScorer::default_static();
+        let signals = crate::ranking::SignalStore::empty();
+        let mut search = super::super::Search::new(
+            &session,
+            0,
+            &bounds,
+            super::super::Screening {
+                stage: None,
+                state: ScreenState::Used,
+                ball: false,
+                scorer,
+                signals: &signals,
+            },
+            web_time::Instant::now(),
+            web_time::Duration::from_secs(10),
+            5,
+        );
+        search.set_work_limit(Some(3));
+        let chunk = vec![
+            crate::candidates::Candidate {
+                word: "tta".to_string(),
+                kind: crate::candidates::Kind::Edit,
+                edits: 1,
+                cost: crate::cost_table::UNIT,
+            },
+            crate::candidates::Candidate {
+                word: "kka".to_string(),
+                kind: crate::candidates::Kind::Edit,
+                edits: 1,
+                cost: crate::cost_table::UNIT,
+            },
+        ];
+        let _ = search.screen_rejects(&chunk);
+        let snap = search.budget.snapshot();
+        assert_eq!(snap.spent_screens, 2);
+        assert_eq!(snap.spent_parses, 0);
+        assert_eq!(snap.total_spent, 0);
+        assert_eq!(search.budget.remaining_total(), 3);
+    }
+
+    #[test]
+    fn ball_screen_edit2_filter_deactivates_root_ngram_stage() {
+        use crate::ops::suggest_budget::{
+            BudgetConfig, StageMask, SuggestStage, SuggestWorkBudget,
+        };
+        let session = guessing(EngineConfig::cli());
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let scorer = crate::ranking::WeightedLinearScorer::default_static();
+        let signals = crate::ranking::SignalStore::empty();
+        let mut search = super::super::Search::new(
+            &session,
+            0,
+            &bounds,
+            super::super::Screening {
+                stage: None,
+                state: ScreenState::Used,
+                ball: true,
+                scorer,
+                signals: &signals,
+            },
+            web_time::Instant::now(),
+            web_time::Duration::from_secs(10),
+            5,
+        );
+        search.budget = SuggestWorkBudget::new(
+            BudgetConfig::default_anytime(Some(600)),
+            StageMask::for_request(2, 2, true),
+        );
+        assert_eq!(search.budget.remaining_for(SuggestStage::Edit2), 536);
+        let alphabet = alphabet(&session);
+        search.ball_screen("kt", &alphabet, 2, web_time::Duration::from_secs(5));
+        assert!(search.ball.is_some(), "expected edit-2 ball filter for kt");
+        assert_eq!(
+            search.budget.snapshot().effective_reserves[SuggestStage::RootNgram as usize],
+            0
+        );
+        assert_eq!(search.budget.remaining_for(SuggestStage::Edit2), 600);
+    }
 }

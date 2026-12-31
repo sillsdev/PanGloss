@@ -1141,7 +1141,7 @@ fn deferred_root_ngram_suppresses_cap_when_tier2_completes_and_dedups_seen() {
 
     // Pre-existing work stop latches stopped=true so callers skip constructing CostedTier2.
     let mut stopped_search = make_search(5);
-    stopped_search.work = Some(0);
+    stopped_search.set_work_limit(Some(0));
     let mut seen_stop = HashSet::from(["kixapu".to_string()]);
     let stop_run = stopped_search.maybe_run_root_ngram_deferred(
         ("kixapu", None, &mut seen_stop),

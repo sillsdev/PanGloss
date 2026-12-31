@@ -1306,7 +1306,7 @@ fn run_ball_edit2_with(
         max,
     );
     search.stage_now = 2;
-    search.work = work;
+    search.set_work_limit(work);
     search.run_ball_edit2(filter, &seen);
     let words = search.found.into_iter().map(|s| s.word).collect();
     (search.stage2_accepted, search.verified as usize, words)
@@ -1672,7 +1672,7 @@ fn run_costed_ball_with(
         max,
     );
     search.stage_now = 2;
-    search.work = work;
+    search.set_work_limit(work);
     search.run_costed_ball(filter, &seen, &edit1, alphabet.as_ref(), costing, 0, false);
     let words = search.found.into_iter().map(|s| s.word).collect();
     (

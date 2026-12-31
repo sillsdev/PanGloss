@@ -9,6 +9,7 @@ use super::{pool_cut_reason, Costing, Search, SuggestionKind};
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, EditOp, Kind};
 use crate::cost_table::CostTable;
+use crate::ops::suggest_budget::SuggestStage;
 use crate::ranking::{CandidateOrigin, SuggestFeatures};
 use crate::screen::BallFilter;
 use crate::StopReason;
@@ -228,10 +229,13 @@ impl Search<'_> {
         self.ball = None;
         self.confusable_words.clear();
         self.stage_now = 2;
+        let prev_budget_stage = self.budget_stage;
+        self.budget_stage = SuggestStage::StructuredD2;
         let table = costing.map(|c| c.table.as_ref());
         let max_cost = costing.and_then(|c| c.max_cost);
         let cands = candidates::structured_d2(word, alphabet, seen, table, max_cost);
         if cands.is_empty() {
+            self.budget_stage = prev_budget_stage;
             return true;
         }
         if costing.is_some() {
@@ -240,7 +244,9 @@ impl Search<'_> {
         for c in &cands {
             seen.insert(c.word.clone());
         }
-        self.run_tier(cands.into_iter(), later_tiers)
+        let ok = self.run_tier(cands.into_iter(), later_tiers);
+        self.budget_stage = prev_budget_stage;
+        ok
     }
 
     /// The costed tiers after tier 0: edit-1 verified first, then ball-direct or lazy best-first edit-2 inside the time left. Returns `seen_d2` when structured d=2 ran so follow-up fallback skips re-verifying edit-1 and structured d=2 words.
@@ -362,6 +368,7 @@ impl Search<'_> {
             && edit1.max_one_cost > two_cheapest;
         self.settle = may_lower_edit1.then_some(two_cheapest);
         self.stage_now = 1;
+        self.budget_stage = SuggestStage::Edit1;
         let went_on = self.run_tier(
             edit1.candidates.iter().cloned(),
             can_edit2 || will_structured_d2,
@@ -492,6 +499,7 @@ impl Search<'_> {
                 &mut stop,
             );
             let has_next = tier2.peek_has_next();
+            self.budget_stage = SuggestStage::Edit2;
             let exhausted = if has_next {
                 self.run_tier(tier2.by_ref(), false)
             } else {
@@ -605,6 +613,7 @@ impl Search<'_> {
                 } else {
                     Vec::new()
                 };
+                self.budget_stage = SuggestStage::Edit2;
                 exhausted =
                     self.run_tier(tier2.by_ref().filter(|c| !seen_d2.contains(&c.word)), false);
                 for entry in deferred_rn {
@@ -634,6 +643,7 @@ impl Search<'_> {
             self.note_tier2(&tier2);
             return None;
         }
+        self.budget_stage = SuggestStage::Edit2;
         self.run_tier(tier2.by_ref(), false);
         self.made = base_made + tier2.generated;
         self.note_tier2(&tier2);
@@ -710,6 +720,7 @@ impl Search<'_> {
             self.pool_cut = Some(StopReason::WorkLimit);
         }
         self.made = base_made + ball.edit2.len() as u64;
+        self.budget_stage = SuggestStage::Edit2;
         if !self.policy.has_dynamic_signals {
             ball.edit2.sort_by(cmp);
             self.run_tier_inner(ball.edit2.into_iter(), false, true, None);

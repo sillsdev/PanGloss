@@ -8,6 +8,7 @@ use super::root_ngram::RootNgramRun;
 use super::Search;
 use crate::candidates::{Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table;
+use crate::ops::suggest_budget::SuggestStage;
 use crate::StopReason;
 
 impl<'a> Search<'a> {
@@ -20,6 +21,7 @@ impl<'a> Search<'a> {
         seen: &mut HashSet<String>,
         as_edit2: impl Fn(String) -> Candidate,
     ) {
+        self.budget_stage = SuggestStage::Edit2;
         self.ball_screen(word, alphabet, 2, self.edit2_ball_limit());
         if let Some(filter) = self.ball.take() {
             self.run_ball_edit2(&filter, seen);
@@ -204,6 +206,7 @@ impl<'a> Search<'a> {
     }
 
     /// Lower-bound score for each unverified tail of prior-sorted edit-2 survivors, tightened only by `max_prior_bonus`.
+    #[cfg(test)]
     pub(super) fn ball_edit2_remaining_floors(
         &self,
         survivors: &[(bool, f64, &str)],

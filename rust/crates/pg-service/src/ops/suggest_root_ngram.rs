@@ -18,6 +18,7 @@ use super::{Costing, Search, Suggestion, SuggestionKind};
 use crate::candidates::{self, Candidate, Kind};
 use crate::cost_table::{self, CostTable};
 use crate::edit_metric::{base_and_spans, base_letters, osa_distance_le, weighted_osa_units};
+use crate::ops::suggest_budget::SuggestStage;
 use crate::session::Session;
 use crate::StopReason;
 
@@ -773,7 +774,7 @@ impl Search<'_> {
         let bounds = self.bounds;
         let started = self.started;
         let timeout = self.timeout;
-        let work_reached = self.work.is_some_and(|w| self.tried >= w);
+        let work_reached = self.budget.remaining_for(SuggestStage::RootNgram) == 0;
         let stop = || work_reached || bounds.is_cancelled() || started.elapsed() >= timeout;
         index.generate_candidates(
             overlay.as_deref(),
@@ -811,7 +812,9 @@ impl Search<'_> {
         let mut held_nfc: HashSet<String> = self.found.iter().map(|s| s.word.clone()).collect();
         let mut cost_rows: [Vec<u64>; 3] = Default::default();
         let prev_stage = self.stage_now;
+        let prev_budget_stage = self.budget_stage;
         self.stage_now = 2;
+        self.budget_stage = SuggestStage::RootNgram;
         for (idx, (cand_word, kind, edits)) in candidates.iter().enumerate() {
             if self.stop_now() {
                 run.stopped = true;
@@ -848,7 +851,10 @@ impl Search<'_> {
                 run.stopped = true;
                 break;
             };
-            self.tried += 1;
+            if !self.charge_parse() {
+                run.stopped = self.stop.is_some();
+                break;
+            }
             // Record rejected words always; accepted words only when later tiers cannot undercut the OSA cost.
             if let Some(s) = seen.as_deref_mut() {
                 if accepted.is_none() || record_accepted_in_seen {
@@ -887,6 +893,7 @@ impl Search<'_> {
             }
         }
         self.stage_now = prev_stage;
+        self.budget_stage = prev_budget_stage;
         run
     }
 }

@@ -160,3 +160,23 @@ fn zero_unit_charge_never_exhausts_even_at_limit() {
     );
     assert!(!b.any_exhausted());
 }
+
+#[test]
+fn deactivate_root_ngram_releases_reserve_immediately_to_edit2() {
+    let mut b = SuggestWorkBudget::new(
+        BudgetConfig::default_anytime(Some(600)),
+        StageMask::for_request(2, 2, true),
+    );
+    assert_eq!(
+        b.snapshot().effective_reserves[SuggestStage::RootNgram as usize],
+        64
+    );
+    assert_eq!(b.remaining_for(SuggestStage::Edit2), 536);
+
+    b.deactivate(SuggestStage::RootNgram);
+    assert_eq!(
+        b.snapshot().effective_reserves[SuggestStage::RootNgram as usize],
+        0
+    );
+    assert_eq!(b.remaining_for(SuggestStage::Edit2), 600);
+}
