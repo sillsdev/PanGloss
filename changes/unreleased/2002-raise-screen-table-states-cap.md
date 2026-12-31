@@ -1,1 +1,0 @@
-- Raise `MAX_SCREEN_TABLE_STATES` in `suggest`/`classify`'s compiled-screen cost gate from `8_192` to `65_536` so compiled screens for `tur` (13.6k states), `ceb` (14.5k), `swh` (14.6k), `sme` (16.1k), and `isl` (26.6k) stay `used` instead of flipping to `tooCostly` (#2002).

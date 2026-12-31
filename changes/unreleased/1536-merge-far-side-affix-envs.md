@@ -1,1 +1,0 @@
-- Merge contiguous far-side environment passes of one FieldWorks affix allomorph into a single compiled `AffixAllomorphDef` carrying all of their environments and `env_guids`, avoiding duplicate analysis work while keeping near-side passes, empty-environment passes, and free-fluctuation boundaries intact (#1536).

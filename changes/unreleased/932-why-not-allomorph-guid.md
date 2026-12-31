@@ -1,1 +1,0 @@
-- `why-not --expect-json` accepts `choice.guid.allomorph_guid` (a FieldWorks `MoForm` GUID, matching any compiled pass of that form on the morpheme) and optional 0-based `choice.guid.allomorph_pass` to narrow it to one compiled pass; `pangloss --describe` advertises `interfaces.whyNot.expectAllomorphGuid: true` (#932).
