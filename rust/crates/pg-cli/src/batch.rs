@@ -764,6 +764,7 @@ fn run_batch_impl(
                 word_mem_cap,
                 word_timeout_ms,
                 guess,
+                refuse_listed_stem_guesses,
                 always_enforce_final_templates,
                 stats_cache_path
                     .as_deref()
@@ -784,6 +785,7 @@ fn run_batch_impl(
                 word_mem_cap,
                 word_timeout_ms,
                 guess,
+                refuse_listed_stem_guesses,
                 always_enforce_final_templates,
                 cache_path_arg.as_deref(),
                 stats_compact,
@@ -1435,6 +1437,7 @@ fn run_batch_impl(
                 search_budget_semantics: stats_cmd::SEARCH_BUDGET_SEMANTICS,
                 word_timeout_ms,
                 guess,
+                refuse_listed_stem_guesses,
                 always_enforce_final_templates,
                 start: start_idx,
                 analyses_requested: analyses_path_arg.is_some(),

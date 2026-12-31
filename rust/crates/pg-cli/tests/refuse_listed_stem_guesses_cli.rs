@@ -378,3 +378,202 @@ fn serve_emits_and_omits_refused_guesses_and_describe_documents_case_rule() {
 
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn batch_refuses_retire_and_screen_first_with_refuse_listed_stem_guesses() {
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = write_grammar(&dir);
+    let words = dir.path().join("words.txt");
+    std::fs::write(&words, "talu'in\n").unwrap();
+    let retire_out = dir.path().join("retire.json");
+
+    let retire = Command::new(BIN)
+        .arg("batch")
+        .arg(&grammar)
+        .arg(&words)
+        .args([
+            "--guess",
+            "--refuse-listed-stem-guesses",
+            "--retire",
+            "eTalu",
+            "--retire-out",
+        ])
+        .arg(&retire_out)
+        .output()
+        .unwrap();
+    assert_eq!(retire.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&retire.stderr).contains("--retire"));
+
+    let screen_first = Command::new(BIN)
+        .arg("batch")
+        .arg(&grammar)
+        .arg(&words)
+        .args(["--screen-first", "skip", "--refuse-listed-stem-guesses"])
+        .output()
+        .unwrap();
+    assert_eq!(screen_first.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&screen_first.stderr).contains("--screen-first"));
+}
+
+#[test]
+fn parse_trace_rejections_honors_refuse_listed_stem_guesses() {
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = write_grammar(&dir);
+    let trace_off = dir.path().join("off.jsonl");
+    let trace_on = dir.path().join("on.jsonl");
+
+    let off = Command::new(BIN)
+        .arg("parse")
+        .arg(&grammar)
+        .args(["talu'in", "--guess", "--trace-rejections"])
+        .arg(&trace_off)
+        .output()
+        .unwrap();
+    assert!(
+        off.status.success(),
+        "{}",
+        String::from_utf8_lossy(&off.stderr)
+    );
+    let off_stdout = String::from_utf8_lossy(&off.stdout);
+    assert!(off_stdout.contains("guessed:\ttrue"), "{off_stdout}");
+
+    let on = Command::new(BIN)
+        .arg("parse")
+        .arg(&grammar)
+        .args([
+            "talu'in",
+            "--guess",
+            "--refuse-listed-stem-guesses",
+            "--trace-rejections",
+        ])
+        .arg(&trace_on)
+        .output()
+        .unwrap();
+    assert!(
+        on.status.success(),
+        "{}",
+        String::from_utf8_lossy(&on.stderr)
+    );
+    let on_stdout = String::from_utf8_lossy(&on.stdout);
+    assert!(on_stdout.contains("guessed:\tfalse"), "{on_stdout}");
+}
+
+#[test]
+fn batch_stats_separates_cache_options_hash_for_refuse_listed_stem_guesses() {
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = write_grammar(&dir);
+    let words = dir.path().join("words.txt");
+    std::fs::write(&words, "talu'in\n").unwrap();
+    let cache = dir.path().join("stats.sqlite3");
+    let off_tsv = dir.path().join("off.tsv");
+    let on_tsv = dir.path().join("on.tsv");
+
+    let off = Command::new(BIN)
+        .arg("batch")
+        .arg(&grammar)
+        .arg(&words)
+        .args(["--threads", "1", "--guess", "--stats", "--cache"])
+        .arg(&cache)
+        .arg("--out")
+        .arg(&off_tsv)
+        .output()
+        .unwrap();
+    assert!(
+        off.status.success(),
+        "{}",
+        String::from_utf8_lossy(&off.stderr)
+    );
+    let off_tsv_text = std::fs::read_to_string(&off_tsv).unwrap();
+    assert!(off_tsv_text.contains("\ttrue"), "{off_tsv_text}");
+
+    let on = Command::new(BIN)
+        .arg("batch")
+        .arg(&grammar)
+        .arg(&words)
+        .args([
+            "--threads",
+            "1",
+            "--guess",
+            "--refuse-listed-stem-guesses",
+            "--stats",
+            "--cache",
+        ])
+        .arg(&cache)
+        .arg("--out")
+        .arg(&on_tsv)
+        .output()
+        .unwrap();
+    assert!(
+        on.status.success(),
+        "{}",
+        String::from_utf8_lossy(&on.stderr)
+    );
+    let on_tsv_text = std::fs::read_to_string(&on_tsv).unwrap();
+    assert!(on_tsv_text.contains("\tfalse"), "{on_tsv_text}");
+
+    let conn = rusqlite::Connection::open(&cache).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT options_hash, options_json FROM run ORDER BY run_id")
+        .unwrap();
+    let runs: Vec<(String, String)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_ne!(runs[0].0, runs[1].0, "options_hash must differ: {runs:?}");
+    assert!(!runs[0].1.contains("refuse_listed_stem_guesses"));
+    assert!(runs[1].1.contains("\"refuse_listed_stem_guesses\":true"));
+}
+
+#[test]
+fn multi_grammar_serve_refuses_mixed_guess_roots_without_explicit_guess() {
+    let dir = tempfile::tempdir().unwrap();
+    let xml = write_grammar(&dir);
+    let fwdata = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-fwdata/tests/data/fixture.fwdata");
+
+    let refused = Command::new(BIN)
+        .args([
+            "serve",
+            "--grammar",
+            &format!("aaa={}", fwdata.display()),
+            "--grammar",
+            &format!("bbb={}", xml.display()),
+            "--refuse-listed-stem-guesses",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        refused.status.code(),
+        Some(2),
+        "stderr={}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("requires guessing"));
+
+    let mut allowed = Command::new(BIN)
+        .args([
+            "serve",
+            "--grammar",
+            &format!("aaa={}", fwdata.display()),
+            "--grammar",
+            &format!("bbb={}", xml.display()),
+            "--guess",
+            "--refuse-listed-stem-guesses",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = allowed.stdin.take().unwrap();
+    let mut reader = BufReader::new(allowed.stdout.take().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let ready: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(ready["type"], "ready");
+    writeln!(stdin, "{}", json!({"id": "1", "op": "shutdown"})).unwrap();
+    stdin.flush().unwrap();
+    assert!(allowed.wait().unwrap().success());
+}

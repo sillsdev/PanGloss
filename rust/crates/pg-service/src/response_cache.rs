@@ -216,6 +216,26 @@ impl TraceDetailsCache {
     }
 }
 
+fn refused_guess_bytes(refused: &[RefusedListedStemGuessWire], capacity: usize) -> usize {
+    capacity * size_of::<RefusedListedStemGuessWire>()
+        + refused
+            .iter()
+            .map(|r| {
+                r.guess.len()
+                    + match &r.matched {
+                        crate::ops::parse::MatchedListedStemWire::Grammar {
+                            entry_id,
+                            allomorph_id,
+                        } => entry_id.len() + allomorph_id.len(),
+                        crate::ops::parse::MatchedListedStemWire::Supplied {
+                            entry_id,
+                            realization_id,
+                        } => entry_id.len() + realization_id.len(),
+                    }
+            })
+            .sum::<usize>()
+}
+
 fn weigh_trace_details(key: &TraceDetailsKey, value: &CachedTraceDetails) -> usize {
     let structured: usize = value
         .structured
@@ -227,6 +247,10 @@ fn weigh_trace_details(key: &TraceDetailsKey, value: &CachedTraceDetails) -> usi
         + value.document.get().len()
         + value.structured.capacity() * size_of::<WordAnalysis>()
         + structured
+        + refused_guess_bytes(
+            &value.refused_listed_stem_guesses,
+            value.refused_listed_stem_guesses.capacity(),
+        )
 }
 
 #[cfg(test)]

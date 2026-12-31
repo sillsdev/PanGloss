@@ -46,6 +46,7 @@ fn exercise_batch_rollback(profile: StatsProfile) {
             None,
             false,
             false,
+            false,
             path.to_str(),
             false,
             profile,
@@ -177,6 +178,7 @@ fn batch_rechecks_search_budget_before_appending() {
                 crate::DEFAULT_WORK_CAP,
                 None,
                 None,
+                false,
                 false,
                 false,
                 path.to_str(),
@@ -3337,28 +3339,33 @@ fn frozen_batch_manifest_records_partial_searches_and_refuses_missing_rows() {
     assert_eq!(value["completion"]["words"][0]["status"], "incomplete");
     assert_eq!(value["completion"]["words"][0]["timed_out"], true);
 
+    let hash = crate::stats_manifest::SourceIdentity::from_hc_xml(&grammar_xml)
+        .unwrap()
+        .grammar_hash;
+    let prep_frozen = |args: &[String], cache: &std::path::Path| {
+        prepare_frozen_batch_stats_hc(
+            &args[0],
+            std::slice::from_ref(&word),
+            crate::DEFAULT_WORK_CAP,
+            Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES),
+            None,
+            false,
+            false,
+            false,
+            cache.to_str().unwrap(),
+            &hash,
+            false,
+            StatsProfile::Full,
+            WordOnlySearchOptions::default(),
+        )
+        .expect("prepare the fresh frozen cache")
+    };
     let cancelled_dir = scratch_dir("frozen-manifest-cancel-before-flush");
     let cancelled_cache = cancelled_dir.join("cache.sqlite3");
     let cancelled_manifest = cancelled_dir.join("stats-run.json");
     let (cancelled_args, _) =
         run_batch_args(&cancelled_dir, &grammar_xml, &format!("{word}\n"), &[]);
-    let prepared = prepare_frozen_batch_stats_hc(
-        &cancelled_args[0],
-        std::slice::from_ref(&word),
-        crate::DEFAULT_WORK_CAP,
-        Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES),
-        None,
-        false,
-        false,
-        cancelled_cache.to_str().unwrap(),
-        &crate::stats_manifest::SourceIdentity::from_hc_xml(&grammar_xml)
-            .unwrap()
-            .grammar_hash,
-        false,
-        StatsProfile::Full,
-        WordOnlySearchOptions::default(),
-    )
-    .expect("prepare the fresh frozen cache");
+    let prepared = prep_frozen(&cancelled_args, &cancelled_cache);
     drop(prepared);
     assert!(!cancelled_manifest.exists());
     let cancelled_conn = rusqlite::Connection::open(&cancelled_cache).unwrap();
@@ -3370,23 +3377,7 @@ fn frozen_batch_manifest_records_partial_searches_and_refuses_missing_rows() {
     let missing_dir = scratch_dir("frozen-manifest-missing-word");
     let missing_cache = missing_dir.join("cache.sqlite3");
     let (missing_args, _) = run_batch_args(&missing_dir, &grammar_xml, &format!("{word}\n"), &[]);
-    let prepared = prepare_frozen_batch_stats_hc(
-        &missing_args[0],
-        std::slice::from_ref(&word),
-        crate::DEFAULT_WORK_CAP,
-        Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES),
-        None,
-        false,
-        false,
-        missing_cache.to_str().unwrap(),
-        &crate::stats_manifest::SourceIdentity::from_hc_xml(&grammar_xml)
-            .unwrap()
-            .grammar_hash,
-        false,
-        StatsProfile::Full,
-        WordOnlySearchOptions::default(),
-    )
-    .expect("prepare the fresh frozen cache");
+    let prepared = prep_frozen(&missing_args, &missing_cache);
     let source = crate::stats_manifest::SourceIdentity::from_hc_xml(&grammar_xml).unwrap();
     let err = finish_frozen_batch_stats_hc(
         prepared,
@@ -3400,6 +3391,7 @@ fn frozen_batch_manifest_records_partial_searches_and_refuses_missing_rows() {
             search_budget_semantics: SEARCH_BUDGET_SEMANTICS,
             word_timeout_ms: None,
             guess: false,
+            refuse_listed_stem_guesses: false,
             always_enforce_final_templates: false,
             start: 0,
             analyses_requested: false,

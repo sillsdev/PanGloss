@@ -309,13 +309,9 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         .with_word_mem_cap(parsed.word_mem_cap)
         .with_word_timeout(parsed.word_timeout)
         .with_redundant_deletions(parsed.redundant_deletions_arg)
-<<<<<<< HEAD
-        .with_guess(parsed.guess_arg);
-    let engine = pg_service::Engine::current();
-=======
         .with_guess(parsed.guess_arg)
         .with_refuse_listed_stem_guesses(parsed.refuse_listed_stem_guesses);
->>>>>>> 4cb50e40a (feat(pg-cli,pg-service): wire --refuse-listed-stem-guesses and emit refusedListedStemGuesses (#2043))
+    let engine = pg_service::Engine::current();
     let mut inputs: Vec<GrammarInput> = Vec::with_capacity(specs.len());
     let mut failed_grammars: Vec<pg_service::FailedGrammarEntry> = Vec::new();
     let mut pack_bundles: Vec<(usize, pg_service::LoadedPackBundle)> = Vec::new();

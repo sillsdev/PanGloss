@@ -122,6 +122,8 @@ pub(crate) struct BatchOptions {
     pub(crate) search_budget_semantics: u32,
     pub(crate) word_timeout_ms: Option<u64>,
     pub(crate) guess: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) refuse_listed_stem_guesses: bool,
     pub(crate) always_enforce_final_templates: bool,
     pub(crate) start: usize,
     pub(crate) analyses_requested: bool,

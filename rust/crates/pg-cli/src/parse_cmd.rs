@@ -185,7 +185,9 @@ fn run_parse_impl(
     let text_trace = trace_dest.is_some() && !json_trace && !trace_details;
     if let Some(options) = diagnostic {
         let morpher = session.parse_morpher();
-        let opts = morpher.project_parse_options();
+        let opts = morpher
+            .project_parse_options()
+            .with_refuse_listed_stem_guesses(refuse_listed_stem_guesses);
         let identity = diagnostic::identity(
             &grammar,
             &trace_metadata,
