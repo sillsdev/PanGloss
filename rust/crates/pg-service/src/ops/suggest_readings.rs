@@ -1,4 +1,4 @@
-//! The readings a `suggest` request asked for, projected from the verdicts its search took; nothing here parses.
+//! The readings a `suggest` request asked for, projected from the verdicts its caller hands in; nothing here parses.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

@@ -28,6 +28,7 @@ use super::stems_group::{self, StemCandidate};
 use super::suggest::{limit_code, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_WORD_CHARS};
 use crate::bounds::Bounds;
 use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::morpheme_stats::LiveShape;
 use crate::ops::ServiceOp;
 use crate::ranking::{self, CandidateScorer, SettleAdapter, StemScorer, WeightedLinearScorer};
 use crate::session::Session;
@@ -1032,6 +1033,28 @@ pub(crate) fn run_with_document_weight(
     run_slot_with_scorer(session, 0, request, bounds, &scorer)
 }
 
+/// The open document's word-shape counts, built only when `scorer` gives them weight in `stems`.
+fn stems_live_document(
+    session: &Session,
+    slot_idx: usize,
+    document_id: Option<&str>,
+    scorer: &dyn CandidateScorer,
+) -> Result<Option<LiveShape>, ErrorBody> {
+    let Some(doc_id) = document_id.filter(|_| scorer.stems_use_document_shape()) else {
+        return Ok(None);
+    };
+    let mut docs = session
+        .documents()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let snapshot = docs
+        .rank_snapshot(doc_id, session, true, false)
+        .map_err(|e| super::document_stats::rank_document_error("stems", e))?;
+    Ok((snapshot.slot_idx == slot_idx)
+        .then_some(snapshot.live_shape)
+        .flatten())
+}
+
 /// Answers one `stems` request for grammar slot `slot_idx` using a pluggable [`CandidateScorer`].
 pub(crate) fn run_slot_with_scorer(
     session: &Session,
@@ -1120,21 +1143,8 @@ pub(crate) fn run_slot_with_scorer(
         .uses_word_shape_signals()
         .then(|| session.training_of(slot_idx))
         .flatten();
-    let live_document = match &request.document_id {
-        Some(doc_id) if scorer.uses_word_shape_signals() && scorer.uses_document() => {
-            let mut docs = session
-                .documents()
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let snapshot = docs
-                .rank_snapshot(doc_id, session, true, false)
-                .map_err(|e| super::document_stats::rank_document_error("stems", e))?;
-            (snapshot.slot_idx == slot_idx)
-                .then_some(snapshot.live_shape)
-                .flatten()
-        }
-        _ => None,
-    };
+    let live_document =
+        stems_live_document(session, slot_idx, request.document_id.as_deref(), scorer)?;
     let signals = ranking::stems_signals(
         lexicon,
         doc_probs.as_ref(),
@@ -1403,3 +1413,7 @@ mod tests {
         assert_eq!(super::preview_stop(&active, 1), None);
     }
 }
+
+#[cfg(test)]
+#[path = "stems_document_tests.rs"]
+mod document_tests;

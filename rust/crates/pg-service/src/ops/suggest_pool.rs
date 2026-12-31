@@ -72,7 +72,7 @@ fn rerank_cached_answer(
     }
 }
 
-/// Gives a cached answer its readings from the verdict cache, which holds the verdicts the search took.
+/// Gives a kept answer its readings from the verdict cache, parsing a word again if its verdict was evicted.
 fn attach_cached_readings(session: &Session, answer: &mut SuggestAnswer, bounds: &Bounds) {
     for group in &mut answer.results {
         let slot_idx = grammar_slot_of(session, group.language.as_deref());

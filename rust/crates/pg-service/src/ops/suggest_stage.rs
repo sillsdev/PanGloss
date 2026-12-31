@@ -223,6 +223,7 @@ impl Drop for Stage {
 impl Search<'_> {
     /// The group as it stands, for a `partial` frame: not complete, stopped by `stage`.
     pub(super) fn snapshot(&self) -> SuggestGroup {
+        let scoring_basis = self.scorer.scoring_basis(self.signals);
         let mut group = SuggestGroup {
             language: self.language.clone(),
             source: Source::Grammar,
@@ -242,8 +243,8 @@ impl Search<'_> {
             screened_out: self.screened_out,
             candidates_made: self.made,
             weights: self.scorer.weights_used(),
-            counts_loaded: self.scorer.scoring_basis(self.signals).counts_loaded(),
-            scoring_basis: self.scorer.scoring_basis(self.signals),
+            counts_loaded: scoring_basis.counts_loaded(),
+            scoring_basis,
             screen: self.session.is_multi_grammar().then_some(self.screen),
         };
         super::capitals::apply(&mut group, self.typed, self.bounds);

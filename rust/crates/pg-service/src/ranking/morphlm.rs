@@ -742,6 +742,10 @@ impl CandidateScorer for MorphLmScorer {
         }
     }
 
+    fn stems_use_document_shape(&self) -> bool {
+        self.base.stems_use_document_shape()
+    }
+
     fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {
         self.base.prepare_stems(signals)
     }

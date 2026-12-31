@@ -53,7 +53,7 @@ impl StemWeights {
         order_whole_word: -10.0,
     };
 
-    /// The weights when word-shape counts are loaded: the affixes' own odds take over part of the flat morpheme price.
+    /// The weights (#1401) when word-shape counts are loaded: the affixes' own odds take over part of the flat morpheme price.
     pub(crate) const COUNTED: Self = Self {
         morpheme: 4.5,
         class: 1.0,
@@ -267,6 +267,10 @@ impl CandidateScorer for WeightedLinearScorer {
 
     fn uses_word_shape_signals(&self) -> bool {
         self.weights.counts_weigh()
+    }
+
+    fn stems_use_document_shape(&self) -> bool {
+        self.weights.counts_weigh() && self.effective_stem_doc_weight() > 0.0
     }
 
     fn scoring_basis(&self, signals: &SignalStore<'_>) -> ScoringBasis {

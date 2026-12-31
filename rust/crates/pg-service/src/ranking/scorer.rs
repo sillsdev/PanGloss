@@ -209,6 +209,11 @@ pub trait CandidateScorer: Send + Sync {
         true
     }
 
+    /// Whether `stems` gives an open document's word-shape counts any weight.
+    fn stems_use_document_shape(&self) -> bool {
+        self.uses_document()
+    }
+
     /// Which counts and models this scorer reads from `signals`.
     fn scoring_basis(&self, signals: &SignalStore<'_>) -> ScoringBasis {
         let shape = self.uses_word_shape_signals();
