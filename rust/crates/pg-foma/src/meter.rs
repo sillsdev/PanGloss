@@ -248,7 +248,7 @@ impl Meter {
         self.refused.load(Relaxed)
     }
 
-    #[cfg(test)]
+    /// Foma construction units spent so far on this meter.
     pub(crate) fn units(&self) -> u64 {
         self.units.load(Relaxed)
     }

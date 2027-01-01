@@ -226,9 +226,16 @@ pub struct PhonNets {
     sites: Vec<Option<Fsm>>,
     /// Whether each net was widened by the per-rule complexity ladder.
     widened: Vec<bool>,
+    /// Foma construction units spent compiling these nets and their site nets.
+    foma_units: u64,
 }
 
 impl PhonNets {
+    /// Foma construction units spent compiling these nets and their site nets.
+    pub fn foma_units(&self) -> u64 {
+        self.foma_units
+    }
+
     #[doc(hidden)]
     /// The one-pass site net of the rule at `k`, when its layer carries a sites layer.
     pub fn site_net(&self, k: usize) -> Option<&Fsm> {
@@ -329,6 +336,27 @@ pub fn compile_nets(
     caps: OpCaps,
     interrupt: &Interrupt,
 ) -> Result<Option<PhonNets>, BuildError> {
+    compile_nets_inner(g, units, caps, interrupt, None)
+}
+
+/// `compile_nets` recording spent foma units into `build_meter` on both success and refusal.
+pub(crate) fn compile_nets_metered(
+    g: &Grammar,
+    units: u64,
+    caps: OpCaps,
+    interrupt: &Interrupt,
+    build_meter: &mut BuildMeter,
+) -> Result<Option<PhonNets>, BuildError> {
+    compile_nets_inner(g, units, caps, interrupt, Some(build_meter))
+}
+
+fn compile_nets_inner(
+    g: &Grammar,
+    units: u64,
+    caps: OpCaps,
+    interrupt: &Interrupt,
+    build_meter: Option<&mut BuildMeter>,
+) -> Result<Option<PhonNets>, BuildError> {
     let list = rewrites_of(g);
     if list.is_empty() && !has_morphology_rows(g) {
         return Ok(None);
@@ -358,6 +386,10 @@ pub fn compile_nets(
     let parts = match built {
         Ok(parts) => parts,
         Err(err) => {
+            let spent = meter.units();
+            if let Some(m) = build_meter {
+                m.record_steps(spent);
+            }
             if let Some(reason) = meter.interrupted() {
                 return Err(BuildError::Budget(Interrupt::refusal(
                     reason,
@@ -368,10 +400,13 @@ pub fn compile_nets(
                 let why = meter.stopped_by().unwrap_or_default();
                 let detail = match err.refused_at {
                     Some(at) => format!(
-                        "foma phase of phonology rule {}: {why}; the rule nets are laid over {} alphabet rows ({} attested)",
+                        "foma phase of phonology rule {}: {why}; the rule nets are laid over {} alphabet rows ({} attested) after {spent} units",
                         at.rule, at.rows, at.attested
                     ),
-                    None => format!("foma phase of phonology rule {}: {why}", names()),
+                    None => format!(
+                        "foma phase of phonology rule {}: {why} after {spent} units",
+                        names()
+                    ),
                 };
                 return Err(budget_error(detail));
             }
@@ -379,6 +414,9 @@ pub fn compile_nets(
         }
     };
     if parts.rules.len() != list.len() {
+        if let Some(m) = build_meter {
+            m.record_steps(meter.units());
+        }
         return Err(BuildError::Accounting(format!(
             "phonology rules {}: {} of {} built",
             names(),
@@ -398,6 +436,10 @@ pub fn compile_nets(
                 .flatten()
         })
         .collect();
+    let spent = meter.units().saturating_add(site_meter.units());
+    if let Some(m) = build_meter {
+        m.record_steps(spent);
+    }
     if let Some(reason) = site_meter.interrupted() {
         return Err(BuildError::Budget(Interrupt::refusal(
             reason,
@@ -414,6 +456,7 @@ pub fn compile_nets(
         private,
         sites,
         widened: widened_flags,
+        foma_units: spent,
     }))
 }
 
@@ -665,7 +708,9 @@ pub fn strata_with_rules(g: &Grammar) -> BTreeSet<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cascade_intersect::build_cascade;
+    use crate::cascade_intersect::{
+        build_cascade, build_cascade_capped, build_cascade_within, BuildError,
+    };
     use pg_cascade::layer::ReduceCaps;
     use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 
@@ -990,5 +1035,96 @@ mod tests {
         assert!(accepts("b", &mut screen));
         assert!(accepts("θ", &mut screen));
         assert!(!accepts("ι", &mut screen));
+    }
+
+    #[test]
+    fn foma_budget_refusal_reports_spent_units_and_records_them_in_meter() {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>TwoRules</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="pr1"><Name>r1</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="s_a" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s_b" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="pr2"><Name>r2</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="s_b" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s_c" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr1 pr2" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="le" partOfSpeech="posN"><Allomorphs><Allomorph id="al"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId><Gloss>a</Gloss></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#,
+            seg_defs("abc")
+        );
+        let g = pg_grammar::load(&xml).expect("grammar loads");
+        let mut full_meter = BuildMeter::default_limits();
+        let (_, acct) = build_cascade(&g, false, &mut full_meter).expect("cascade builds");
+        assert!(acct.foma_units > 0);
+        assert!(full_meter.steps() >= acct.foma_units);
+
+        let mut tight_meter = BuildMeter::default_limits();
+        let refused = match build_cascade_within(&g, false, &mut tight_meter, acct.foma_units - 1) {
+            Err(BuildError::Budget(b)) => b,
+            Err(other) => panic!("{}", other.text()),
+            Ok(_) => panic!("expected refusal under tight budget"),
+        };
+        let spent = tight_meter.steps();
+        assert!(spent > 0, "expected spent units on refusal: {refused:?}");
+        assert!(
+            spent <= acct.foma_units,
+            "spent {spent} exceeded full build {}",
+            acct.foma_units
+        );
+        assert!(
+            refused.what.ends_with(&format!(" after {spent} units")),
+            "expected trailing spent units in detail: {refused:?}"
+        );
+    }
+
+    #[test]
+    fn foma_arc_cap_refusal_reports_spent_units_and_records_them_in_meter() {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>ArcCap</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="pr1"><Name>r1</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="s_a" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s_b" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr1" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="le" partOfSpeech="posN"><Allomorphs><Allomorph id="al"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId><Gloss>a</Gloss></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#,
+            seg_defs("abc")
+        );
+        let g = pg_grammar::load(&xml).expect("grammar loads");
+        let mut meter = BuildMeter::default_limits();
+        let caps = OpCaps {
+            op_units: u64::MAX,
+            arcs: 1,
+        };
+        let refused = match build_cascade_capped(&g, false, &mut meter, u64::MAX, caps) {
+            Err(BuildError::Budget(b)) => b,
+            Err(other) => panic!("{}", other.text()),
+            Ok(_) => panic!("expected refusal under arc cap"),
+        };
+        let spent = meter.steps();
+        assert!(spent > 0, "expected spent units on refusal: {refused:?}");
+        assert!(
+            refused.what.contains("over the cap of 1 arcs"),
+            "{refused:?}"
+        );
+        assert!(
+            refused.what.ends_with(&format!(" after {spent} units")),
+            "expected trailing spent units in detail: {refused:?}"
+        );
     }
 }

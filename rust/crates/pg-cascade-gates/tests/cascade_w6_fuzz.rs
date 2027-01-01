@@ -324,6 +324,12 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
                         rewrite_count(grammar),
                         "seed {seed} units {units}: fewer layers than rules"
                     );
+                    assert!(
+                        a.foma_units > 0 && meter.steps() >= a.foma_units,
+                        "seed {seed} units {units}: foma_units={}, steps={}",
+                        a.foma_units,
+                        meter.steps()
+                    );
                 }
                 Err(BuildError::Budget(b)) => {
                     refused += 1;
@@ -334,6 +340,10 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
                     assert!(
                         b.what.contains("construction units"),
                         "seed {seed}: the detail names what tripped: {b:?}"
+                    );
+                    assert!(
+                        b.what.ends_with(&format!(" after {} units", meter.steps())),
+                        "seed {seed}: the refusal reports the accounted units: {b:?}"
                     );
                 }
                 Err(other) => panic!("seed {seed} units {units}: {}", other.text()),
@@ -399,17 +409,15 @@ fn a_blown_up_alphabet_is_refused_fast_naming_the_rule_the_cause_and_the_alphabe
         refused.what.contains("over the per-operation cap of"),
         "the cap, not the unit budget, stopped it: {refused:?}"
     );
-    // The work bound: the operation is refused on its charge, before any net is built, so the charge is all it costs.
-    let charged: u64 = refused
-        .what
-        .split("is charged ")
-        .nth(1)
-        .and_then(|t| t.split(' ').next())
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("the refusal names the charge: {refused:?}"));
+    // Total work bound: checked via the caller's meter and confirmed against the refusal detail.
+    let spent = meter.steps();
     assert!(
-        charged < 10_000_000,
-        "the refused operation was charged {charged} units: {refused:?}"
+        refused.what.ends_with(&format!(" after {spent} units")),
+        "the refusal reports the accounted units: {refused:?}"
+    );
+    assert!(
+        spent < 10_000_000,
+        "the refused build spent {spent} units: {refused:?}"
     );
 }
 

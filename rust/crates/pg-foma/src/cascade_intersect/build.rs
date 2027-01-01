@@ -46,6 +46,8 @@ pub struct Accounting {
     pub placed_subrules: usize,
     /// The foma units this build's phonology nets were limited to.
     pub foma_budget: u64,
+    /// The foma construction units spent building this build's phonology nets.
+    pub foma_units: u64,
     /// Phonology layers that needed the identity widening.
     pub wrapped_phonology: usize,
     /// Phonology layers widened by the per-rule subrule complexity ladder.
@@ -504,6 +506,18 @@ pub fn compile_phon_nets(
     phon::compile_nets(g, foma_units, caps, interrupt)
 }
 
+fn compile_phon_nets_metered(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+    foma_units: u64,
+    caps: OpCaps,
+) -> Result<Option<phon::PhonNets>, BuildError> {
+    check(g, supplied_roots)?;
+    let interrupt = meter.interrupt().clone();
+    phon::compile_nets_metered(g, foma_units, caps, &interrupt, meter)
+}
+
 /// Compiles both the plain and template-staged cascades while compiling phonological nets once.
 #[doc(hidden)]
 pub fn build_cascade_pair(
@@ -514,7 +528,7 @@ pub fn build_cascade_pair(
     caps: OpCaps,
     stage: TemplateStage,
 ) -> Result<(BuiltCascade, BuiltCascade), BuildError> {
-    let nets = compile_phon_nets(g, supplied_roots, foma_units, caps, meter.interrupt())?;
+    let nets = compile_phon_nets_metered(g, supplied_roots, meter, foma_units, caps)?;
     let plain = build_cascade_inner(g, supplied_roots, meter, foma_units, None, nets.as_ref())?;
     let staged = build_cascade_inner(
         g,
@@ -551,7 +565,7 @@ pub fn build_cascade_staged(
     caps: OpCaps,
     stage: Option<TemplateStage>,
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
-    let nets = compile_phon_nets(g, supplied_roots, foma_units, caps, meter.interrupt())?;
+    let nets = compile_phon_nets_metered(g, supplied_roots, meter, foma_units, caps)?;
     build_cascade_inner(g, supplied_roots, meter, foma_units, stage, nets.as_ref())
 }
 
@@ -592,6 +606,7 @@ fn build_cascade_inner(
     let mut acct = Accounting {
         epsilon_only_tokens: spelling.epsilon_only,
         foma_budget: foma_units,
+        foma_units: nets.map_or(0, phon::PhonNets::foma_units),
         ..Accounting::default()
     };
     // The unit tokens a free copy may write: table rows, plus private rows once a rule can write them (phonology of an earlier stratum, or a Modify or InsertContext).

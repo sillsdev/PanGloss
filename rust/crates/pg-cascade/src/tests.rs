@@ -1317,6 +1317,15 @@ fn identity_gate_and_wrap_c60_c70_c76() {
     assert!(prepare_layer(net(2), false, &mut tiny).is_err());
 }
 
+#[test]
+fn record_steps_counts_past_step_limit() {
+    let mut meter = BuildMeter::new(u64::MAX, 10);
+    meter.record_steps(25);
+    assert_eq!(meter.steps(), 25);
+    meter.record_steps(u64::MAX);
+    assert_eq!(meter.steps(), u64::MAX);
+}
+
 /// The lazy-layer scratch: a layer that interns its states per word, behind the same interface.
 pub(super) struct Lazy<'a>(pub(super) &'a NfaLayer);
 impl Layer for Lazy<'_> {
