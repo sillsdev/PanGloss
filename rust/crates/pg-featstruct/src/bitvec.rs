@@ -220,15 +220,30 @@ impl SymbolBits {
 /// instead. Callers must not pass a non-flat constraint here.
 #[inline]
 pub fn flat_unifiable(seg: &[u64], constraint: &[u64]) -> bool {
-    let n = seg.len().max(constraint.len());
-    for i in 0..n {
-        let av = seg.get(i).copied().unwrap_or(u64::MAX);
-        let bv = constraint.get(i).copied().unwrap_or(u64::MAX);
-        if (av & bv) == 0 {
-            return false; // a feature has no common symbol ⇒ not unifiable
+    let m = seg.len().min(constraint.len());
+    // Split at the shared prefix so the hot loop drops per-lane bounds checks.
+    let (seg_head, seg_tail) = seg.split_at(m);
+    let (con_head, con_tail) = constraint.split_at(m);
+    let (seg_chunks, seg_rem) = seg_head.as_chunks::<4>();
+    let (con_chunks, con_rem) = con_head.as_chunks::<4>();
+    for (a, b) in seg_chunks.iter().zip(con_chunks) {
+        if ((a[0] & b[0]) == 0) | ((a[1] & b[1]) == 0) | ((a[2] & b[2]) == 0) | ((a[3] & b[3]) == 0)
+        {
+            return false;
         }
     }
-    true
+    for (&a, &b) in seg_rem.iter().zip(con_rem) {
+        if (a & b) == 0 {
+            return false;
+        }
+    }
+    // Absent lanes are unconstrained (u64::MAX), so the longer tail conflicts iff it holds 0.
+    let tail = if seg_tail.is_empty() {
+        con_tail
+    } else {
+        seg_tail
+    };
+    !tail.contains(&0)
 }
 
 #[cfg(test)]
