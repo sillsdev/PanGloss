@@ -159,7 +159,8 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("keyboard-cost-table", "--out") => with_schema(by_name(flag)?, f::COST_TABLE),
         (
             "speller-bench",
-            "--grammar" | "--corpus" | "--never-forms" | "--dictionary" | "--contextual",
+            "--grammar" | "--corpus" | "--never-forms" | "--dictionary" | "--contextual"
+            | "--dump-cases",
         ) => PATH,
         ("speller-bench", "--lm-units-per-nat") => typed("number"),
         ("speller-bench", "--output") => with_schema(PATH, f::SPELLER_BENCH),

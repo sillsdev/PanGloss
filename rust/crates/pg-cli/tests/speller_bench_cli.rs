@@ -192,6 +192,7 @@ fn speller_bench_help_lists_flags() {
         "--corpus",
         "--never-forms",
         "--dictionary",
+        "--dump-cases",
         "--lang",
         "--seed",
         "--max-candidates",
@@ -200,5 +201,136 @@ fn speller_bench_help_lists_flags() {
         "--output",
     ] {
         assert!(text.contains(flag), "help missing {flag}: {text}");
+    }
+}
+
+#[test]
+fn speller_bench_dump_cases_matches_report_counts_and_is_deterministic() {
+    use std::collections::BTreeMap;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (grammar, corpus) = fixture_paths();
+    let never = dir.path().join("never.txt");
+    std::fs::write(&never, "zzz\nqqq\nkat\n").expect("write never forms");
+
+    let dict_dic = dir.path().join("syn_XX.dic");
+    let dict_aff = dir.path().join("syn_XX.aff");
+    std::fs::write(&dict_aff, "SET UTF-8\nTRY atk\n").expect("write aff");
+    std::fs::write(&dict_dic, "2\nkat\ntak\n").expect("write dic");
+
+    let cases1 = dir.path().join("cases1.jsonl");
+    let cases2 = dir.path().join("cases2.jsonl");
+
+    let run = |dump_path: &Path| {
+        let out = Command::new(BIN)
+            .args([
+                "speller-bench",
+                "--grammar",
+                &grammar.display().to_string(),
+                "--corpus",
+                &corpus.display().to_string(),
+                "--never-forms",
+                &never.display().to_string(),
+                "--dictionary",
+                &dict_dic.display().to_string(),
+                "--lang",
+                "und",
+                "--seed",
+                "42",
+                "--sample-size",
+                "10",
+                "--dump-cases",
+                &dump_path.display().to_string(),
+            ])
+            .output()
+            .expect("run speller-bench --dump-cases");
+        assert!(
+            out.status.success(),
+            "speller-bench --dump-cases failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("report JSON");
+        let text = std::fs::read_to_string(dump_path).expect("read dumped cases");
+        (doc, text)
+    };
+
+    let (doc1, text1) = run(&cases1);
+    let (_doc2, text2) = run(&cases2);
+    assert_eq!(
+        text1, text2,
+        "--dump-cases must be byte-identical for the same seed"
+    );
+
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for (idx, line) in text1.lines().enumerate() {
+        let row: Value = serde_json::from_str(line)
+            .unwrap_or_else(|e| panic!("line {} is not valid JSON: {e}: {line}", idx + 1));
+        let bucket = row["bucket"].as_str().expect("bucket string").to_string();
+        *counts.entry(bucket.clone()).or_insert(0) += 1;
+        if bucket == "far" {
+            assert!(row["word"].is_string(), "far row missing word: {row}");
+            assert_eq!(row["expected_valid"], Value::Bool(false), "far row: {row}");
+        } else {
+            assert!(row["typo"].is_string(), "suggest row missing typo: {row}");
+            assert!(row["gold"].is_string(), "suggest row missing gold: {row}");
+            assert!(
+                row["freq"].as_u64().is_some(),
+                "suggest row missing freq: {row}"
+            );
+            let expected_ed = match bucket.as_str() {
+                "tier0" => 0,
+                "d1_kbd" | "d1_rand" | "rare_inflected_d1" => 1,
+                "d2" => 2,
+                other => panic!("unexpected bucket `{other}`"),
+            };
+            assert_eq!(
+                row["edit_distance"].as_u64(),
+                Some(expected_ed),
+                "unexpected edit_distance on row: {row}"
+            );
+        }
+    }
+
+    let far_expected = doc1["grammar"]["far"]["total"].as_u64().expect("far.total") as usize;
+    assert!(far_expected > 0);
+    assert_eq!(counts.get("far").copied().unwrap_or(0), far_expected);
+
+    for tier in ["tier0", "d1_kbd", "d1_rand", "d2", "rare_inflected_d1"] {
+        let expected = doc1["grammar"]["suggest"][tier]["count"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("missing suggest.{tier}.count"))
+            as usize;
+        assert!(expected > 0, "expected non-empty tier {tier}");
+        assert_eq!(
+            counts.get(tier).copied().unwrap_or(0),
+            expected,
+            "count mismatch for bucket {tier}"
+        );
+    }
+}
+
+#[test]
+fn speller_bench_dump_cases_fails_on_unwritable_path() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (grammar, corpus) = fixture_paths();
+    let missing_parent = dir.path().join("no_such_dir").join("cases.jsonl");
+    for bad_path in [missing_parent.as_path(), dir.path()] {
+        let out = Command::new(BIN)
+            .args([
+                "speller-bench",
+                "--grammar",
+                &grammar.display().to_string(),
+                "--corpus",
+                &corpus.display().to_string(),
+                "--dump-cases",
+                &bad_path.display().to_string(),
+                "--json",
+            ])
+            .output()
+            .expect("run speller-bench with unwritable --dump-cases");
+        assert_eq!(out.status.code(), Some(1));
+        let err: Value = serde_json::from_slice(&out.stdout).expect("pangloss.error JSON");
+        assert_eq!(err["schema"], "pangloss.error");
+        assert_eq!(err["code"], "output_unwritable");
     }
 }

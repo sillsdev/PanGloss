@@ -35,6 +35,11 @@ pub(crate) const FLAGS: &[FlagSpec] = &[
         summary: "optional JSONL file of {sentence, target_idx, typo, gold} contextual suggest cases",
     },
     FlagSpec {
+        name: "--dump-cases",
+        takes_value: true,
+        summary: "optional path to write evaluated isolated-word test cases (far, tier0, d1_kbd, d1_rand, d2, rare_inflected_d1) as JSONL",
+    },
+    FlagSpec {
         name: "--lm-units-per-nat",
         takes_value: true,
         summary: "optional Morph-LM penalty weight in edit units per nat (>= 0.0)",
@@ -191,6 +196,7 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         never_forms_path: parsed.value("--never-forms").map(str::to_owned),
         dictionary_path: parsed.value("--dictionary").map(str::to_owned),
         contextual_path: parsed.value("--contextual").map(str::to_owned),
+        dump_cases_path: parsed.value("--dump-cases").map(str::to_owned),
         lm_units_per_nat,
         lang,
         seed,
@@ -223,6 +229,9 @@ fn map_bench_error(err: SpellerBenchError) -> String {
         SpellerBenchError::GrammarLoadFailed(msg) => crate::cli_error::grammar_load_failed(msg),
         SpellerBenchError::Internal(msg) => {
             crate::cli_error::typed(crate::cli_error::INTERNAL, msg)
+        }
+        SpellerBenchError::OutputUnwritable(msg) => {
+            crate::cli_error::typed("output_unwritable", msg)
         }
     }
 }

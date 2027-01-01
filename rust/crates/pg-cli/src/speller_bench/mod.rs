@@ -6,6 +6,7 @@
 
 mod corrupt;
 mod dictionary;
+mod dump;
 mod fuzz;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,14 +54,16 @@ pub enum SpellerBenchError {
     BadRequest(String),
     GrammarLoadFailed(String),
     Internal(String),
+    OutputUnwritable(String),
 }
 
 impl std::fmt::Display for SpellerBenchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::BadRequest(msg) | Self::GrammarLoadFailed(msg) | Self::Internal(msg) => {
-                f.write_str(msg)
-            }
+            Self::BadRequest(msg)
+            | Self::GrammarLoadFailed(msg)
+            | Self::Internal(msg)
+            | Self::OutputUnwritable(msg) => f.write_str(msg),
         }
     }
 }
@@ -115,6 +118,7 @@ pub struct SpellerBenchConfig {
     pub never_forms_path: Option<String>,
     pub dictionary_path: Option<String>,
     pub contextual_path: Option<String>,
+    pub dump_cases_path: Option<String>,
     pub lm_units_per_nat: Option<f64>,
     pub lang: String,
     pub seed: u64,
@@ -831,6 +835,9 @@ pub fn run_speller_bench(
     config: &SpellerBenchConfig,
 ) -> Result<SpellerBenchReport, SpellerBenchError> {
     validate_config(config)?;
+    if let Some(path) = config.dump_cases_path.as_deref() {
+        dump::check_target_writable(path).map_err(SpellerBenchError::OutputUnwritable)?;
+    }
     let corpus_text = std::fs::read_to_string(&config.corpus_path).map_err(|e| {
         SpellerBenchError::BadRequest(format!("read corpus {}: {e}", config.corpus_path))
     })?;
@@ -903,6 +910,10 @@ pub fn run_speller_bench(
         config.sample_size,
         config.seed,
     );
+    if let Some(path) = config.dump_cases_path.as_deref() {
+        dump::write_cases_jsonl(path, &never_forms, &corpus, &tiers)
+            .map_err(SpellerBenchError::OutputUnwritable)?;
+    }
 
     let mut screen_states_set = BTreeSet::new();
     let grammar_suggest = evaluate_suggest_tiers(&tiers, |typo| {
@@ -1147,6 +1158,7 @@ mod tests {
             never_forms_path: Some(never_path.display().to_string()),
             dictionary_path: None,
             contextual_path: None,
+            dump_cases_path: None,
             lm_units_per_nat: None,
             lang: "und".to_string(),
             seed: 42,
@@ -1186,6 +1198,7 @@ mod tests {
             never_forms_path: None,
             dictionary_path: None,
             contextual_path: None,
+            dump_cases_path: None,
             lm_units_per_nat: None,
             lang: "und".to_string(),
             seed: 42,
@@ -1276,6 +1289,7 @@ mod tests {
             never_forms_path: None,
             dictionary_path: None,
             contextual_path: Some(ctx_path.display().to_string()),
+            dump_cases_path: None,
             lm_units_per_nat: Some(0.0),
             lang: "und".to_string(),
             seed: 42,
