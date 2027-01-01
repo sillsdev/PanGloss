@@ -227,24 +227,16 @@ impl ScreenSession {
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
         let mut answers = match guard.screen_mut() {
-            Some(primary)
-                if !cfg!(target_arch = "wasm32") && threads > 1 && words.len() > BLOCK =>
-            {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    self.answer_in_parallel(
-                        primary,
-                        words,
-                        added_stems,
-                        nh_witness,
-                        mem_bytes,
-                        threads,
-                        interrupt,
-                    )
-                }
-                #[cfg(target_arch = "wasm32")]
-                unreachable!("wasm32 runs serial")
-            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(primary) if threads > 1 && words.len() > BLOCK => self.answer_in_parallel(
+                primary,
+                words,
+                added_stems,
+                nh_witness,
+                mem_bytes,
+                threads,
+                interrupt,
+            ),
             primary => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let witness = nh_witness;
