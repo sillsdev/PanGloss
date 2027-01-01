@@ -1142,6 +1142,34 @@ fn pack_word_counts_trng_v2_lifts_attested_candidates_only_when_weighted() {
     assert!(attached_env["wordCountsSha256"].is_string());
 }
 
+fn minimal_pgmlm1_bytes(grammar_hash: [u8; 32], vocab_hash: [u8; 32]) -> Vec<u8> {
+    let cfg = pg_morphlm::ModelConfig {
+        d_model: 32,
+        n_layers: 1,
+        n_heads: 2,
+        d_ff: 64,
+        max_seq_len: 16,
+        n_roots: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_morph: 0,
+        n_slot: 0,
+        n_ord: 0,
+        n_excl_logits: 2,
+        n_rep: 2,
+        qk_norm: true,
+        attn_gate: false,
+        diff_attn: false,
+        tie_root_out: true,
+        rope_base: 10000.0,
+        norm_eps: 1e-6,
+    };
+    let mut model = pg_morphlm::MorphLm::synthetic(cfg, 7, pg_morphlm::Precision::I8);
+    model.grammar_hash = grammar_hash;
+    model.vocab_hash = vocab_hash;
+    model.to_bytes(true).expect("serialize PGMLM1")
+}
+
 #[test]
 fn attach_mlm_and_mlv_preserves_signature_and_fingerprint() {
     let dir = tempfile::tempdir().unwrap();
@@ -1164,9 +1192,16 @@ fn attach_mlm_and_mlv_preserves_signature_and_fingerprint() {
         .unwrap();
     assert!(status.success());
 
-    let mlm_path = dir.path().join("dummy.pgmlm1");
-    let mlm_bytes = b"PGMLM1-test-placeholder-bytes";
-    std::fs::write(&mlm_path, mlm_bytes).unwrap();
+    let limits = pg_pack::PackLimits::untrusted_native().with_require_valid_signature(true);
+    let base_read = pg_pack::read_pack_with_limits(&std::fs::read(&base_pack).unwrap(), limits)
+        .expect("read base pack");
+    let bundle = pg_service::decode_pack_bundle(&base_read, &limits).expect("decode base bundle");
+    let g_hash = pg_service::morphlm_grammar_hash(&bundle.source.semantic_hash);
+    let v_hash = pg_service::morphlm_vocab_hash(&bundle.grammar).expect("vocab hash");
+
+    let mlm_path = dir.path().join("valid.pgmlm1");
+    let mlm_bytes = minimal_pgmlm1_bytes(g_hash, v_hash);
+    std::fs::write(&mlm_path, &mlm_bytes).unwrap();
 
     let mlv_path = dir.path().join("vocab.mlv1.json");
     let mlv_json = serde_json::to_vec(&json!({
@@ -1206,11 +1241,108 @@ fn attach_mlm_and_mlv_preserves_signature_and_fingerprint() {
         json!(mlv_json.len())
     );
 
-    let limits = pg_pack::PackLimits::untrusted_native().with_require_valid_signature(true);
-    let base_read = pg_pack::read_pack_with_limits(&std::fs::read(&base_pack).unwrap(), limits)
-        .expect("read base pack");
     let out_read = pg_pack::read_pack_with_limits(&std::fs::read(&out_pack).unwrap(), limits)
         .expect("read attached pack");
+    assert_eq!(out_read.signature_state, pg_pack::SignatureState::Valid);
+    assert_eq!(
+        out_read.manifest.package_fingerprint,
+        base_read.manifest.package_fingerprint
+    );
+    assert_eq!(
+        out_read.morphlm_payload.as_deref(),
+        Some(mlm_bytes.as_slice())
+    );
+    assert_eq!(
+        out_read.morphlm_vocab_payload.as_deref(),
+        Some(mlv_json.as_slice())
+    );
+
+    // Fresh pack from snapshot with matching PGMLM1 also succeeds.
+    let fresh_pack = dir.path().join("fresh-with-mlm.pgpack");
+    let fresh_out = Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap_path)
+        .args(["--out"])
+        .arg(&fresh_pack)
+        .args(["--attach-mlm"])
+        .arg(&mlm_path)
+        .args(["--no-screen"])
+        .output()
+        .unwrap();
+    assert!(
+        fresh_out.status.success(),
+        "fresh pack --attach-mlm failed: stderr={}",
+        String::from_utf8_lossy(&fresh_out.stderr)
+    );
+
+    // Wrong grammar_hash must fail fast (exit 2) on both existing .pgpack and fresh pack.
+    let wrong_g_hash = [0x99u8; 32];
+    let bad_g_mlm = dir.path().join("bad-grammar.pgmlm1");
+    std::fs::write(&bad_g_mlm, minimal_pgmlm1_bytes(wrong_g_hash, v_hash)).unwrap();
+    for (input, label) in [(&base_pack, "repack"), (&snap_path, "fresh")] {
+        let out = Command::new(BIN)
+            .args(["pack"])
+            .arg(input)
+            .args(["--out"])
+            .arg(dir.path().join(format!("bad-g-{label}.pgpack")))
+            .args(["--attach-mlm"])
+            .arg(&bad_g_mlm)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{label} exit code");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("grammar_hash mismatch"),
+            "{label}: {stderr}"
+        );
+        assert!(
+            stderr.contains(&"99".repeat(32)),
+            "{label} missing actual hash: {stderr}"
+        );
+        assert!(
+            stderr.contains(&bundle.source.semantic_hash),
+            "{label} missing expected hash: {stderr}"
+        );
+        assert!(
+            stderr.contains("semanticHash"),
+            "{label} missing semanticHash hint: {stderr}"
+        );
+    }
+
+    // Wrong vocab_hash must fail fast (exit 2).
+    let wrong_v_hash = [0x88u8; 32];
+    let bad_v_mlm = dir.path().join("bad-vocab.pgmlm1");
+    std::fs::write(&bad_v_mlm, minimal_pgmlm1_bytes(g_hash, wrong_v_hash)).unwrap();
+    let bad_v_out = Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(dir.path().join("bad-v.pgpack"))
+        .args(["--attach-mlm"])
+        .arg(&bad_v_mlm)
+        .output()
+        .unwrap();
+    assert_eq!(bad_v_out.status.code(), Some(1));
+    let bad_v_stderr = String::from_utf8_lossy(&bad_v_out.stderr);
+    assert!(
+        bad_v_stderr.contains("vocab_hash mismatch"),
+        "{bad_v_stderr}"
+    );
+    assert!(bad_v_stderr.contains(&"88".repeat(32)), "{bad_v_stderr}");
+
+    // Corrupt / non-PGMLM1 bytes must fail fast (exit 2).
+    let corrupt_mlm = dir.path().join("corrupt.pgmlm1");
+    std::fs::write(&corrupt_mlm, b"PGMLM1-test-placeholder-bytes").unwrap();
+    let corrupt_out = Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(dir.path().join("corrupt.pgpack"))
+        .args(["--attach-mlm"])
+        .arg(&corrupt_mlm)
+        .output()
+        .unwrap();
+    assert_eq!(corrupt_out.status.code(), Some(1));
     assert_eq!(out_read.signature_state, pg_pack::SignatureState::Valid);
     assert_eq!(
         out_read.manifest.package_fingerprint,

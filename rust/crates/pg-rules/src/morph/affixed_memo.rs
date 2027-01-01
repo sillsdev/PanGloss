@@ -14,7 +14,7 @@ use crate::word::Word;
 
 /// Non-head specification determining a compounding rule's affixed prefix ends within one stratum.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct NonHeadSpec {
+pub struct NonHeadSpec {
     non_head_required_syn_fs: FsId,
     non_head_prod_restrictions_mpr: MprSet,
     inflect_before_compounding: bool,
@@ -23,7 +23,7 @@ pub(super) struct NonHeadSpec {
 }
 
 impl NonHeadSpec {
-    pub(super) fn from_rule(rule: &CompoundingRuleDef) -> Self {
+    pub fn from_rule(rule: &CompoundingRuleDef) -> Self {
         Self {
             non_head_required_syn_fs: rule.non_head_required_syn_fs,
             non_head_prod_restrictions_mpr: rule.non_head_prod_restrictions_mpr.clone(),

@@ -77,6 +77,38 @@ pub fn morphlm_vocab_hash(grammar: &Grammar) -> Result<[u8; 32], String> {
         .ok_or_else(|| format!("inventory digest is not a valid SHA-256 hex string: {digest:?}"))
 }
 
+/// Validates a `PGMLM1` archive against `semantic_hash` (`Snapshot::grammar_hash()`) and `grammar`.
+pub fn verify_morphlm_bytes(
+    bytes: &[u8],
+    semantic_hash: &str,
+    grammar: &Grammar,
+) -> Result<(), String> {
+    let expected_grammar = morphlm_grammar_hash(semantic_hash);
+    let expected_vocab = morphlm_vocab_hash(grammar)?;
+    match MorphLmRuntime::from_bytes_verified(bytes, &expected_grammar, &expected_vocab) {
+        Ok(_) => Ok(()),
+        Err(FormatError::StampMismatch {
+            field: "grammar_hash",
+            expected,
+            got,
+        }) => Err(format!(
+            "MLM1 grammar_hash mismatch: expected {}, got {} (PGMLM1 binds to Snapshot::grammar_hash() / semanticHash, not `pangloss import --digest`)",
+            encode_hex_32(&expected),
+            encode_hex_32(&got)
+        )),
+        Err(FormatError::StampMismatch {
+            field,
+            expected,
+            got,
+        }) => Err(format!(
+            "MLM1 {field} mismatch: expected {}, got {}",
+            encode_hex_32(&expected),
+            encode_hex_32(&got)
+        )),
+        Err(err) => Err(format!("invalid PGMLM1 archive: {err}")),
+    }
+}
+
 /// Maximum pooled `Workspace` count retained per `MorphLmRuntime`.
 const MAX_POOLED_WORKSPACES: usize = 2;
 /// Maximum total retained bytes across pooled `Workspace` buffers per `MorphLmRuntime` (16 MiB).
