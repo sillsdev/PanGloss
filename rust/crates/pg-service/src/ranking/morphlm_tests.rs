@@ -1372,6 +1372,40 @@ fn mlv1_slot_guid_precedence_contiguous_ord_and_attached_punct_context() {
     let single_prefix = analysis(&[affix_id, root_id], 1, 0);
     assert_eq!(rt_fallback.affixes_of(&single_prefix), vec![(5, 4, 1)]);
 
+    // Whitespace-only `source_guid` must be ignored and fall back to `<name>|<side>`.
+    let mut blank_guid_grammar = pg_grammar::load(&xml).expect("load fixture grammar");
+    blank_guid_grammar.templates[0].slots[0].source_guid = Some("   ".to_string());
+    let mut blank_model = MorphLm::synthetic(cfg.clone(), 73, Precision::I8);
+    blank_model.grammar_hash = expected_grammar;
+    blank_model.vocab_hash = morphlm_vocab_hash(&blank_guid_grammar).expect("blank vocab hash");
+    let blank_mlm_bytes = blank_model.to_bytes(true).expect("serialize blank PGMLM1");
+    let mlv_blank_guid = serde_json::to_vec(&json!({
+        "version": 1,
+        "morph_to_id": {},
+        "slot_to_id": {
+            format!("   |{side}"): 7,
+            format!("{slot_name}|{side}"): 4,
+            "<unslotted:prefix>": 2,
+            "<unslotted:suffix>": 3
+        }
+    }))
+    .unwrap();
+    let (rt_blank, rep_blank) = crate::ranking::load_verified_morphlm_with_vocab(
+        &blank_mlm_bytes,
+        blank_mlm_bytes.len(),
+        Some(&mlv_blank_guid),
+        mlv_blank_guid.len(),
+        &semantic_hash,
+        &blank_guid_grammar,
+    );
+    assert_eq!(rep_blank.status, MorphLmStatus::Loaded, "{rep_blank:?}");
+    assert_eq!(
+        rt_blank
+            .expect("blank guid runtime")
+            .affixes_of(&single_prefix),
+        vec![(1, 4, 1)]
+    );
+
     // Attached prose punctuation ("„kib", "zod.") scores identically to bare ("kib", "zod") and differs from unparsed.
     let (tf_grammar, tf_source, tf_session) =
         load_fixture_session("../pg-parse/tests/data/trace-family.xml");

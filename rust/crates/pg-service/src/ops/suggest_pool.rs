@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 use web_time::Instant;
 
@@ -67,6 +68,12 @@ fn token_is_punct(word: &str) -> bool {
     !word.is_empty() && !word.chars().any(char::is_alphanumeric)
 }
 
+#[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
+fn trim_outer_punct(word: &str) -> &str {
+    // Keep Mn/Mc/Me combining marks so Indic viramas/matras (e.g. "மரம்.") and NFD accents survive trimming.
+    word.trim_matches(|c: char| !c.is_alphanumeric() && !is_combining_mark(c))
+}
+
 pub(super) fn prepare_morphlm_context(
     session: &Session,
     slot_idx: usize,
@@ -102,8 +109,7 @@ pub(super) fn prepare_morphlm_context(
             if verdict.status == crate::verdict::Status::Accepted {
                 return Some((Some(verdict), false));
             }
-            // Retry with outer punctuation stripped so prose tokens like "Lazaro." or "„Hafið" still parse.
-            let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
+            let trimmed = trim_outer_punct(word);
             if !trimmed.is_empty() && trimmed.len() != word.len() {
                 let trimmed_nfd: String = trimmed.nfd().collect();
                 let retry = session.check_word_bounded_of(slot_idx, &trimmed_nfd, bounds);
@@ -536,4 +542,20 @@ fn run_pooled_with_doc(
         results,
         stage: request.first_answer_ms.map(|_| 2),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trim_outer_punct;
+
+    #[test]
+    fn trim_outer_punct_preserves_combining_marks_for_morphlm() {
+        assert_eq!(trim_outer_punct("மரம்."), "மரம்");
+        assert_eq!(trim_outer_punct("கா,"), "கா");
+        assert_eq!(trim_outer_punct("a\u{0301}."), "a\u{0301}");
+        assert_eq!(trim_outer_punct("„Hafið"), "Hafið");
+        assert_eq!(trim_outer_punct("Lazaro."), "Lazaro");
+        assert_eq!(trim_outer_punct("(ng'ombe),"), "ng'ombe");
+        assert_eq!(trim_outer_punct("mwana-ume!"), "mwana-ume");
+    }
 }

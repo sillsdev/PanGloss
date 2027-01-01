@@ -203,10 +203,12 @@ impl MorphVocabTables {
             let mapped = slot
                 .source_guid
                 .as_deref()
+                .filter(|guid| !guid.trim().is_empty())
                 .and_then(|guid| vocab.slot_to_id.get(&format!("{guid}|{side}")))
                 .or_else(|| {
                     slot.name
                         .as_deref()
+                        .filter(|name| !name.trim().is_empty())
                         .and_then(|name| vocab.slot_to_id.get(&format!("{name}|{side}")))
                 })
                 .copied()
