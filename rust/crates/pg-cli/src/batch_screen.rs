@@ -107,6 +107,15 @@ pub(crate) fn mode(parsed: &Parsed) -> Result<Option<Mode>, String> {
     Ok(Some(mode))
 }
 
+/// Outcome of attempting to prepare the screen for `batch --screen-first`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum ScreenStatus {
+    #[default]
+    None,
+    Built,
+    SkippedZeroReject,
+}
+
 /// The screen's answer for each word of the list; empty when the flag is absent or the screen could not be built.
 #[derive(Default)]
 pub(crate) struct Prescreen {
@@ -119,6 +128,7 @@ pub(crate) struct Prescreen {
     rejected: Vec<bool>,
     /// Which stage the screen used and why; `None` when no screen was built.
     stage: Option<String>,
+    status: ScreenStatus,
     wrong: Mutex<Vec<(usize, String)>>,
 }
 
@@ -175,6 +185,12 @@ impl Prescreen {
         let words = self.words;
         let stage = self.stage.as_deref().unwrap_or("no screen");
         if mode == Mode::Skip {
+            if self.status == ScreenStatus::SkippedZeroReject {
+                crate::grammar_health::echo_note(&format!(
+                    "SCREENFIRST\tmode=skip\twords={words}\tscreened=0\tstatus=skippedZeroReject\ttemplate_stage=none"
+                ));
+                return Ok(());
+            }
             crate::grammar_health::echo_note(&format!(
                 "SCREENFIRST\tmode=skip\twords={words}\tscreened={rejected}\ttemplate_stage={stage}"
             ));
@@ -210,6 +226,34 @@ pub(crate) struct Build<'a> {
     pub(crate) threads: usize,
 }
 
+/// True when a plain screen verdict counts toward `words_screened` for zero-reject caching.
+fn counts_toward_plain_screen_stats(
+    outcome: pg_service::screen::Verdict,
+    reason: Option<&str>,
+) -> bool {
+    use pg_service::screen::Verdict;
+    matches!(outcome, Verdict::Yes) || (outcome == Verdict::No && reason != Some("shape.invalid"))
+}
+
+fn should_skip_zero_reject(build: &Build<'_>, to_parse: usize) -> bool {
+    let Some((dir, Some(before))) = &build.cache else {
+        return false;
+    };
+    if crate::screen_cmd::grammar_file_digest(build.grammar_path).as_ref() != Some(before) {
+        return false;
+    }
+    let config = pg_service::screen::CascadeCacheConfig::new(dir.to_path_buf(), before.clone());
+    let build_limits = pg_cascade::BuildMeter::default_limits().limits();
+    let skip_record = pg_service::screen::load_plain_screen_stats(&config, build_limits)
+        .is_some_and(pg_service::screen::PlainScreenStats::should_skip);
+    if !skip_record {
+        return false;
+    }
+    // A plain-only `.pgss` must not suppress a run where the template stage would build.
+    !(to_parse >= pg_service::screen::STAGE_PAYS_WORDS
+        && pg_foma::cascade_intersect::template_stage_applies(build.grammar))
+}
+
 /// Screens `words[start..]`; a screen that cannot be built or run warns once and settles no word. With a `limit` it screens in blocks from the first word of the list and stops once `limit` words wait to be parsed.
 pub(crate) fn prescreen(
     mode: Mode,
@@ -218,8 +262,21 @@ pub(crate) fn prescreen(
     start: usize,
     limit: Option<usize>,
 ) -> Prescreen {
-    let (mut rejected, cut, stage) = match screen_words(build, words, start, limit) {
-        Ok(screened) => screened,
+    let to_parse = limit.map_or(words.len(), |n| n.min(words.len()));
+    if mode == Mode::Skip && should_skip_zero_reject(&build, to_parse) {
+        let cut = Prescreen::unscreened(words.len(), limit).cut;
+        return Prescreen {
+            mode: Some(mode),
+            words: cut.saturating_sub(start),
+            cut,
+            rejected: Vec::new(),
+            stage: None,
+            status: ScreenStatus::SkippedZeroReject,
+            wrong: Mutex::default(),
+        };
+    }
+    let (mut rejected, cut, stage, status) = match screen_words(build, words, start, limit) {
+        Ok((rejected, cut, stage)) => (rejected, cut, stage, ScreenStatus::Built),
         Err(why) => {
             crate::grammar_health::echo_note(&format!(
                 "warning: --screen-first: the screen could not be built ({why}); every word is parsed"
@@ -228,6 +285,7 @@ pub(crate) fn prescreen(
                 Vec::new(),
                 Prescreen::unscreened(words.len(), limit).cut,
                 None,
+                ScreenStatus::None,
             )
         }
     };
@@ -239,6 +297,7 @@ pub(crate) fn prescreen(
         cut,
         rejected,
         stage,
+        status,
         wrong: Mutex::default(),
     }
 }
@@ -253,7 +312,7 @@ fn screen_words(
     start: usize,
     limit: Option<usize>,
 ) -> Result<(Vec<bool>, usize, Option<String>), String> {
-    use pg_service::screen::{StageChoice, Verdict, Word};
+    use pg_service::screen::{StageChoice, StageStatus, Verdict, Word};
     use pg_service::{GrammarSource, LoadReport, Session};
 
     let session = Session::open(
@@ -265,12 +324,17 @@ fn screen_words(
         pg_parse::EngineConfig::cli(),
         LoadReport::default(),
     );
+    let mut cache_config = None;
     if let Some((dir, Some(before))) = build.cache {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("create --cache-dir {}: {e}", dir.display()))?;
         // A grammar file that changed during the load must not be cached under the old bytes.
         if crate::screen_cmd::grammar_file_digest(build.grammar_path).as_ref() == Some(&before) {
-            crate::screen_cmd::use_screen_cache(&session, dir, before);
+            crate::screen_cmd::use_screen_cache(&session, dir, before.clone());
+            cache_config = Some(pg_service::screen::CascadeCacheConfig::new(
+                dir.to_path_buf(),
+                before,
+            ));
         }
     }
     // From the first word of the list, not `start`, so a resumed run uses the screen of the run it resumes.
@@ -285,8 +349,11 @@ fn screen_words(
     }
     let stage = Some(screen.template_stage().code());
     let mut rejected = vec![false; words.len()];
+    let mut words_screened: u64 = 0;
+    let mut words_rejected: u64 = 0;
     let mut from = if limit.is_some() { 0 } else { start };
     let mut waiting = 0;
+    let mut cut = words.len();
     // Each block starts new screen workers, so later blocks double.
     let mut least = SCREEN_BLOCK;
     while from < words.len() {
@@ -308,22 +375,45 @@ fn screen_words(
             |row| {
                 #[cfg(test)]
                 let row = tests::planted(row);
-                // A `no` with a reason is an unsegmentable word, which the parser reports as SKIPPED at no cost.
-                rejected[row.index] = row.outcome == Verdict::No && row.reason.is_none();
+                // Only `yes` and non-`shape.invalid` `no` count; `undecided` and unsegmentable words do not.
+                if counts_toward_plain_screen_stats(row.outcome, row.reason.as_deref()) {
+                    words_screened = words_screened.saturating_add(1);
+                }
+                let is_rejected = row.outcome == Verdict::No && row.reason.is_none();
+                if is_rejected {
+                    words_rejected = words_rejected.saturating_add(1);
+                }
+                rejected[row.index] = is_rejected;
                 Ok(())
             },
         )?;
         if let Some(limit) = limit {
+            let mut reached = None;
             for (index, no) in rejected.iter().enumerate().take(to).skip(from) {
                 waiting += usize::from(!no);
                 if waiting == limit {
-                    return Ok((rejected, index + 1, stage));
+                    reached = Some(index + 1);
+                    break;
                 }
+            }
+            if let Some(index) = reached {
+                cut = index;
+                break;
             }
         }
         from = to;
     }
-    Ok((rejected, words.len(), stage))
+    if let Some(cache) = cache_config.as_ref() {
+        if screen.template_stage() != &StageStatus::Built && !screen.uses_guess_overlay() {
+            pg_service::screen::record_plain_screen_stats(
+                cache,
+                screen.build_limits(),
+                words_screened,
+                words_rejected,
+            );
+        }
+    }
+    Ok((rejected, cut, stage))
 }
 
 #[cfg(test)]
@@ -452,5 +542,29 @@ mod tests {
             screened_under_a_limit(3 * block, &(block + 7).to_string()),
             block + 7
         );
+    }
+
+    #[test]
+    fn plain_screen_stats_count_only_yes_and_non_invalid_no() {
+        use super::counts_toward_plain_screen_stats;
+
+        assert!(counts_toward_plain_screen_stats(Verdict::Yes, None));
+        assert!(counts_toward_plain_screen_stats(Verdict::No, None));
+        assert!(!counts_toward_plain_screen_stats(
+            Verdict::No,
+            Some("shape.invalid")
+        ));
+        assert!(!counts_toward_plain_screen_stats(
+            Verdict::Undecided,
+            Some("token.outside-alphabet")
+        ));
+        assert!(!counts_toward_plain_screen_stats(
+            Verdict::Undecided,
+            Some("budget.screen-steps")
+        ));
+        assert!(!counts_toward_plain_screen_stats(
+            Verdict::Undecided,
+            Some("screen.no-layers")
+        ));
     }
 }

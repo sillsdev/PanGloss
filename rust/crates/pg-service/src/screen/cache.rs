@@ -17,14 +17,14 @@ use sha2::{Digest, Sha256};
 /// Default disk budget for `--cache-dir`: 256 MiB, matching `batch --result-cache`.
 pub const DEFAULT_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 
-const ROOT_MARKER: &str = ".pangloss-screen-cache";
+pub(super) const ROOT_MARKER: &str = ".pangloss-screen-cache";
 const ENTRY_EXT: &str = ".pgcl";
 const SCREEN_ENTRY_EXT: &str = ".pgsr";
 const SCREEN_ENVELOPE_MAGIC: [u8; 4] = *b"PGSE";
 const SCREEN_ENVELOPE_VERSION: u32 = 1;
 const STALE_TMP_AGE: Duration = Duration::from_secs(3600);
 
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(super) static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Configuration for explicit opt-in disk caching of compiled `CascadeLayers`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +63,7 @@ pub(crate) fn decode_limits_for(build_bytes: u64) -> DecodeLimits {
 }
 
 /// Computes the hex cache key over every parameter that affects the compiled `CascadeLayers`; `None` when the engine cannot be told from another.
-pub(crate) fn cache_key(
+pub(super) fn cache_key(
     grammar_sha256: &str,
     build_limits: (u64, u64),
     template_stage: Option<TemplateStage>,
@@ -259,11 +259,11 @@ fn entry_path(dir: &Path, key: &str) -> PathBuf {
     entry_path_for(dir, key, ENTRY_EXT)
 }
 
-fn entry_path_for(dir: &Path, key: &str, ext: &str) -> PathBuf {
+pub(super) fn entry_path_for(dir: &Path, key: &str, ext: &str) -> PathBuf {
     dir.join(format!("{key}{ext}"))
 }
 
-fn is_hex64(s: &str) -> bool {
+pub(super) fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -271,6 +271,7 @@ fn is_cache_entry_name(name: &str) -> bool {
     name.strip_suffix(ENTRY_EXT)
         .or_else(|| name.strip_suffix(SCREEN_ENTRY_EXT))
         .is_some_and(is_hex64)
+        || super::cache_stats::is_stats_entry_name(name)
 }
 
 fn is_cache_tmp_name(name: &str) -> bool {
@@ -279,10 +280,10 @@ fn is_cache_tmp_name(name: &str) -> bool {
     };
     stem.split_once('.').is_some_and(|(key, rest)| {
         is_hex64(key) && (rest.starts_with("pgcl.") || rest.starts_with("pgsr."))
-    })
+    }) || super::cache_stats::is_stats_tmp_name(name)
 }
 
-fn touch_mtime(path: &Path) {
+pub(super) fn touch_mtime(path: &Path) {
     if let Ok(file) = OpenOptions::new().write(true).open(path) {
         let _ = file.set_modified(SystemTime::now());
     }
@@ -491,7 +492,7 @@ fn write_atomic(config: &CascadeCacheConfig, key: &str, ext: &str, mut bytes: Ve
     evict_lru(&config.dir, &dest, config.max_bytes);
 }
 
-fn sweep_stale_tmp(dir: &Path) {
+pub(super) fn sweep_stale_tmp(dir: &Path) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
@@ -512,7 +513,7 @@ fn sweep_stale_tmp(dir: &Path) {
     }
 }
 
-fn evict_lru(dir: &Path, keep: &Path, max_bytes: u64) {
+pub(super) fn evict_lru(dir: &Path, keep: &Path, max_bytes: u64) {
     let mut entries: Vec<(SystemTime, u64, PathBuf)> = fs::read_dir(dir)
         .into_iter()
         .flatten()

@@ -1201,3 +1201,84 @@ fn guess_flag_activates_the_guess_overlay_on_a_pattern_root_grammar() {
     );
     assert_eq!(outcomes(on.path()), ["yes", "yes"]);
 }
+
+fn pgss_entries(cache_dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(cache_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "pgss"))
+        .collect();
+    entries.sort();
+    entries
+}
+
+#[test]
+fn screen_command_and_query_ignore_zero_reject_skip_record_and_record_plain_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cache_arg = cache.to_string_lossy().into_owned();
+
+    // A plain screen run over 1000 accepted words writes a zero-reject stats record.
+    let accepted = "kat\t1\n".repeat(1000);
+    let first = run(dir.path(), GRAMMAR, &accepted, &["--cache-dir", &cache_arg]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let pgss = pgss_entries(&cache);
+    assert_eq!(pgss.len(), 1);
+    let record: Value = serde_json::from_slice(&std::fs::read(&pgss[0]).unwrap()).unwrap();
+    assert_eq!(
+        record,
+        serde_json::json!({"version": 1, "words_screened": 1000, "words_rejected": 0})
+    );
+
+    // Explicit `pangloss screen --query` ignores the skip record and answers normally.
+    let qpath = dir.path().join("queries.json");
+    std::fs::write(
+        &qpath,
+        r#"{"schema":"pangloss.screen-queries","schemaVersion":1,"queries":[{"name":"r","objects":[{"kind":"root","id":"le1"}]}]}"#,
+    )
+    .unwrap();
+    let qrun = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\t1\ntak\t1\n",
+        &[
+            "--cache-dir",
+            &cache_arg,
+            "--query",
+            qpath.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        qrun.status.success(),
+        "{}",
+        String::from_utf8_lossy(&qrun.stderr)
+    );
+    let qsummary = summary(dir.path());
+    assert_eq!(qsummary["build"]["status"], "built");
+    assert_eq!(qsummary["queries"]["r"]["status"], "followed");
+    assert_eq!(qsummary["queries"]["r"]["counts"]["maybe"], 1);
+    assert_eq!(qsummary["queries"]["r"]["counts"]["no"], 1);
+    let after_query: Value = serde_json::from_slice(&std::fs::read(&pgss[0]).unwrap()).unwrap();
+    assert_eq!(after_query["words_rejected"], 0);
+
+    // Plain screen runs ignore the skip record, reject tak, and clear the stale skip record.
+    let explicit = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\t1\ntak\t1\n",
+        &["--cache-dir", &cache_arg],
+    );
+    assert!(
+        explicit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+    assert_eq!(outcomes(dir.path()), ["yes", "no"]);
+    let cleared: Value = serde_json::from_slice(&std::fs::read(&pgss[0]).unwrap()).unwrap();
+    assert_eq!(cleared["words_rejected"], 1);
+}
