@@ -342,6 +342,26 @@ pub(super) fn insert_synthesis_word(
     }
 }
 
+/// Whether two of `templates` list the affix rule `w` expects next; with fewer, a cell would copy a result nothing reads.
+pub(super) fn templates_share_pending_rule(
+    g: &Grammar,
+    templates: &[TemplateId],
+    w: &Word,
+) -> bool {
+    let pending = usize::try_from(w.mrule_app_index)
+        .ok()
+        .and_then(|at| w.trail.rule(at))
+        .flatten();
+    let Some(rid) = pending.filter(|&rid| is_pending_affix(g, rid, w)) else {
+        return false;
+    };
+    let lists = |tid: &&TemplateId| {
+        let slots = &g.templates[tid.0 as usize].slots;
+        slots.iter().any(|slot| slot.rules.contains(&rid))
+    };
+    templates.iter().filter(lists).nth(1).is_some()
+}
+
 /// Whether `rid` is the affix rule `w` expects next. A compounding rule is not: its non-head search keeps its own tables.
 fn is_pending_affix(g: &Grammar, rid: MRuleId, w: &Word) -> bool {
     usize::try_from(w.mrule_app_index).is_ok_and(|at| w.trail.rule(at) == Some(Some(rid)))

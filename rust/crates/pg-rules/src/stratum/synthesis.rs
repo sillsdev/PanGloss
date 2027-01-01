@@ -1,7 +1,7 @@
 //! Stratum synthesis: the morphological rules and templates a stratum applies to a word, and the checks that decide whether a word still owes the stratum a rule.
 
 use super::synthesis_slots::{cut_synthesis, guided_template_apply, PendingRuleCell};
-use super::synthesis_slots::{guided_synth, insert_synthesis_word};
+use super::synthesis_slots::{guided_synth, insert_synthesis_word, templates_share_pending_rule};
 use crate::cache::RuleCache;
 use crate::cascade::Cascade;
 use crate::observations::{Decision, Recorder, TemplateClause};
@@ -265,8 +265,11 @@ pub(super) fn synth_apply_templates(
     let mut applicable = false;
     let mut unique_applicable = None;
     // An observer or a statistics run sees every application, so neither shares one.
-    let pending_cell = (!trace.is_tracing() && recorder.is_none() && stats.is_none())
-        .then(PendingRuleCell::default);
+    let pending_cell = (!trace.is_tracing()
+        && recorder.is_none()
+        && stats.is_none()
+        && templates_share_pending_rule(g, &sd.templates, input))
+    .then(PendingRuleCell::default);
     for &tid in &sd.templates {
         if !pg_fst::work::consume() {
             cut_synthesis(trace, budget, input);
