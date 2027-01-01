@@ -18,11 +18,13 @@ namespace XampleProjector
 	{
 		internal const string Flag = "--engine-only";
 
-		/// <summary>Reads every <c>--expect</c> and the two budget options, writing the refusal (prefixed with the command name) itself; false means exit Usage.</summary>
-		internal static bool TryParseOptions(string[] args, string command, out List<(string Word, int Count)> expectations, out int? wordTimeoutSeconds, out int? maxMemoryMb)
+		/// <summary>Reads every <c>--expect</c> and the budget options, writing the refusal (prefixed with the command name) itself; false means exit Usage.</summary>
+		internal static bool TryParseOptions(string[] args, string command, out List<(string Word, int Count)> expectations,
+			out int? wordTimeoutSeconds, out int? wordCpuSeconds, out int? maxMemoryMb)
 		{
 			expectations = new List<(string Word, int Count)>();
 			wordTimeoutSeconds = null;
+			wordCpuSeconds = null;
 			maxMemoryMb = null;
 			// The HC-engine check has nothing to check without at least one expectation --
 			// silently running it with zero words would look like a pass while proving nothing.
@@ -38,11 +40,13 @@ namespace XampleProjector
 				expectations.Add((raw.Substring(0, eq),
 					raw.Substring(eq + 1) == EngineWordCheck.SkippedCount ? EngineWordCheck.SkippedExpected : raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount ? EngineWordCheck.ResourceLimitExpected : raw.Substring(eq + 1) == EngineWordCheck.InfiniteLoopCount ? EngineWordCheck.InfiniteLoopMarker : count));
 			}
-			if (!TryGetPositiveInt(args, "--word-timeout-seconds", command, out wordTimeoutSeconds) || !TryGetPositiveInt(args, "--max-memory-mb", command, out maxMemoryMb))
+			if (!TryGetPositiveInt(args, "--word-timeout-seconds", command, out wordTimeoutSeconds) ||
+				!TryGetPositiveInt(args, "--word-cpu-seconds", command, out wordCpuSeconds) ||
+				!TryGetPositiveInt(args, "--max-memory-mb", command, out maxMemoryMb))
 				return false;
-			if (expectations.Any(e => e.Count == EngineWordCheck.ResourceLimitExpected) && wordTimeoutSeconds == null && maxMemoryMb == null)
+			if (expectations.Any(e => e.Count == EngineWordCheck.ResourceLimitExpected) && wordTimeoutSeconds == null && wordCpuSeconds == null && maxMemoryMb == null)
 			{
-				Console.Error.WriteLine("{0}: --expect WORD=resource-limit needs --word-timeout-seconds or --max-memory-mb (without a limit the word could never hit one).", command);
+				Console.Error.WriteLine("{0}: --expect WORD=resource-limit needs --word-timeout-seconds, --word-cpu-seconds, or --max-memory-mb (without a limit the word could never hit one).", command);
 				return false;
 			}
 			if (expectations.Count == 0)
@@ -89,7 +93,7 @@ namespace XampleProjector
 				Console.Error.WriteLine("{0}: --hc-xml <projected.hc.xml> is required.", command);
 				return ExitCodes.Usage;
 			}
-			if (!TryParseOptions(args, command, out var expectations, out var wordTimeoutSeconds, out var maxMemoryMb))
+			if (!TryParseOptions(args, command, out var expectations, out var wordTimeoutSeconds, out var wordCpuSeconds, out var maxMemoryMb))
 				return ExitCodes.Usage;
 			if (!File.Exists(hcXmlPath))
 			{
@@ -100,7 +104,7 @@ namespace XampleProjector
 			var report = new JObject();
 			try
 			{
-				Check(hcXmlPath, expectations, wordTimeoutSeconds, maxMemoryMb, report);
+				Check(hcXmlPath, expectations, wordTimeoutSeconds, wordCpuSeconds, maxMemoryMb, report);
 			}
 			catch (ParityMismatchException ex)
 			{
@@ -118,7 +122,8 @@ namespace XampleProjector
 			return ExitCodes.Ok;
 		}
 
-		internal static void Check(string hcXmlPath, IReadOnlyList<(string Word, int Count)> expectations, int? wordTimeoutSeconds, int? maxMemoryMb, JObject report)
+		internal static void Check(string hcXmlPath, IReadOnlyList<(string Word, int Count)> expectations,
+			int? wordTimeoutSeconds, int? wordCpuSeconds, int? maxMemoryMb, JObject report)
 		{
 			var language = XmlLanguageLoader.Load(hcXmlPath);
 			// Never assign any Morpher property beyond the constructor -- every expected.tsv in
@@ -150,7 +155,7 @@ namespace XampleProjector
 					return EngineWordCheck.InfiniteLoopMarker;
 				}
 			}
-			var outcome = EngineWordCheck.Run(expectations, OutsideTable, ParseOrLoop, wordTimeoutSeconds, maxMemoryMb);
+			var outcome = EngineWordCheck.Run(expectations, OutsideTable, ParseOrLoop, wordTimeoutSeconds, wordCpuSeconds, maxMemoryMb);
 			var counts = new JObject();
 			foreach (var word in outcome.Words)
 			{
@@ -161,6 +166,8 @@ namespace XampleProjector
 			}
 			report["engineAnalysisCounts"] = counts;
 			report["engineSummary"] = outcome.Summary;
+			report["engineBudgetMode"] = outcome.BudgetMode;
+			report["engineWordCpuSeconds"] = JObject.FromObject(outcome.WordCpuSeconds);
 		}
 
 		private static bool IsInfiniteLoop(Exception ex) => EngineWordCheck.IsOnly(ex, inner => inner is InfiniteLoopException);

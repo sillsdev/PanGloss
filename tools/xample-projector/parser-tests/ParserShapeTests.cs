@@ -24,6 +24,7 @@ namespace XampleProjector
 			VerifyParityAndEncliticTests.Run();
 			CopyFlagGuardTests.Run();
 			EngineOnlyVerifyTests.Run();
+			WordCpuBudgetTests.Run();
 			PhonologicalFeatureTests.Run();
 			PhonologicalRuleTests.Run();
 			MprGroupAndLoopTests.Run();
