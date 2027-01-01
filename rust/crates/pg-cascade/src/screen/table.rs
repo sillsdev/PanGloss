@@ -152,6 +152,7 @@ impl Table {
     }
 
     /// Calls `f(input token or EPS, to)` for every move of `q` that writes nothing, one call per token of a set.
+    #[cfg(test)]
     pub(super) fn each_quiet(&self, q: u32, mut f: impl FnMut(u32, u32)) {
         for &(inp, to) in &self.quiet[q as usize] {
             self.each_input(inp, |x| f(x, to));
@@ -159,6 +160,7 @@ impl Table {
     }
 
     /// Calls `f(input token or EPS, to)` for every move of `q` that writes token `o`, one call per token of a set.
+    #[cfg(test)]
     pub(super) fn each_writing(&self, q: u32, o: u32, mut f: impl FnMut(u32, u32)) {
         let row = &self.narrow[q as usize];
         let lo = row.partition_point(|&(k, _, _)| k < o);
@@ -184,6 +186,7 @@ impl Table {
         }
     }
 
+    #[cfg(test)]
     fn each_input(&self, inp: u32, mut f: impl FnMut(u32)) {
         if inp == EPS {
             f(EPS);
@@ -196,31 +199,31 @@ impl Table {
 }
 
 impl Table {
-    /// Calls `f(to)` for every move of `q` that writes some token of `label`, returning arcs visited plus one per missing set probe.
-    pub(super) fn each_target(
+    /// Calls `f(output, input_or_eps, to)` for every narrow arc of `q` whose output is in `word`'s `label`, returning arcs visited plus one per missing set probe.
+    pub(super) fn each_narrow_matching(
         &self,
         q: u32,
         word: &LabelTable,
         label: u32,
-        mut f: impl FnMut(u32),
+        mut f: impl FnMut(u32, u32, u32),
     ) -> u64 {
         let row = &self.narrow[q as usize];
         let mut visited = 0;
         if !word.is_set(label) {
             let lo = row.partition_point(|&(k, _, _)| k < label);
-            for &(k, _, to) in &row[lo..] {
+            for &(k, inp, to) in &row[lo..] {
                 if k != label {
                     break;
                 }
                 visited += 1;
-                f(to);
+                f(k, inp, to);
             }
         } else if !row.is_empty() {
             if row.len() <= word.len_of(label) as usize {
-                for &(k, _, to) in row {
+                for &(k, inp, to) in row {
                     visited += 1;
                     if word.contains(label, k) {
-                        f(to);
+                        f(k, inp, to);
                     }
                 }
             } else {
@@ -231,7 +234,7 @@ impl Table {
                     let mut end = 0;
                     while end < rest.len() && rest[end].0 == o {
                         visited += 1;
-                        f(rest[end].2);
+                        f(rest[end].0, rest[end].1, rest[end].2);
                         end += 1;
                     }
                     if end == 0 {
@@ -244,6 +247,18 @@ impl Table {
                 }
             }
         }
+        visited
+    }
+
+    /// Calls `f(to)` for every move of `q` that writes some token of `label`, returning arcs visited plus one per missing set probe.
+    pub(super) fn each_target(
+        &self,
+        q: u32,
+        word: &LabelTable,
+        label: u32,
+        mut f: impl FnMut(u32),
+    ) -> u64 {
+        let mut visited = self.each_narrow_matching(q, word, label, |_, _, to| f(to));
         for a in &self.wide[q as usize] {
             visited += 1;
             let reaches = match a.out {

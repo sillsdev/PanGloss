@@ -566,3 +566,562 @@ fn off_alphabet_query_units_match_edit_closure_and_surface_nfa() {
     .expect("over-budget off-alphabet ball builds empty");
     assert!(strings_of(&b).is_empty());
 }
+
+mod image_tests {
+    use std::collections::{BTreeSet, VecDeque};
+
+    use rustc_hash::FxHashMap;
+
+    use super::super::ball_run::{Halt, F_INDEX_MIN_ROW};
+    use super::super::set_arc_tests::shape_layer;
+    use super::super::*;
+    use crate::layer::{Input, Layer, NfaBuilder, NfaLayer, Output};
+    use crate::tests::Rng;
+    use crate::TokenSet;
+
+    fn make_label(labels: &mut LabelTable, members: &[u32]) -> u32 {
+        labels.acc_clear();
+        for &m in members {
+            labels.acc_add(m);
+        }
+        labels.acc_finish()
+    }
+
+    fn build_nfa(finals: Vec<bool>, rows: Vec<Vec<(u32, u32)>>) -> TokenNfa {
+        let mut off = Vec::with_capacity(rows.len() + 1);
+        let mut arcs = Vec::new();
+        off.push(0);
+        for row in rows {
+            arcs.extend(row);
+            off.push(arcs.len() as u32);
+        }
+        TokenNfa { finals, off, arcs }
+    }
+
+    /// Reference pre-vectorization `image()` expanding every set token-by-token.
+    fn image_reference(
+        tables: &[&Table],
+        f: &TokenNfa,
+        b: &TokenNfa,
+        labels: &mut LabelTable,
+        caps: ScreenCaps,
+    ) -> TokenNfa {
+        if f.is_empty() || b.is_empty() {
+            return TokenNfa::empty();
+        }
+        let mut reduce = crate::layer::ReduceScratch::default();
+        type Node = (u32, u32, u32, u32);
+        const FORK: u32 = u32::MAX;
+        let mut ids: FxHashMap<Node, u32> = FxHashMap::default();
+        let start = |i: usize| (i as u32, tables[i].start, 0, 0);
+        let first = if tables.len() == 1 {
+            start(0)
+        } else {
+            (FORK, 0, 0, 0)
+        };
+        let mut nodes: Vec<Node> = vec![first];
+        ids.insert(first, 0);
+        reduce.begin();
+        let mut i = 0;
+        let mut ev: Vec<u32> = Vec::new();
+        let mut av: Vec<(u32, u32)> = Vec::new();
+        while i < nodes.len() {
+            let (ti, q, fs, bq) = nodes[i];
+            i += 1;
+            ev.clear();
+            av.clear();
+            let mut intern = |n: Node, nodes: &mut Vec<Node>| -> u32 {
+                let len = nodes.len() as u32;
+                *ids.entry(n).or_insert_with(|| {
+                    nodes.push(n);
+                    len
+                })
+            };
+            if ti == FORK {
+                for at in 0..tables.len() {
+                    ev.push(intern(start(at), &mut nodes));
+                }
+                let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
+                reduce.eps.extend(ev.iter().copied());
+                reduce.close_node(false, eps_from, arcs_from);
+                continue;
+            }
+            let t = tables[ti as usize];
+            let frow = f.row(fs);
+            let lab: &LabelTable = labels;
+            let reads = |inp: u32| {
+                frow.iter()
+                    .filter(move |&&(label, _)| lab.contains(label, inp))
+            };
+            t.each_quiet(q, |inp, to| {
+                if inp == EPS {
+                    ev.push(intern((ti, to, fs, bq), &mut nodes));
+                } else {
+                    for &(_, f2) in reads(inp) {
+                        ev.push(intern((ti, to, f2, bq), &mut nodes));
+                    }
+                }
+            });
+            for &(blabel, b2) in b.row(bq) {
+                for o in labels.members(blabel) {
+                    t.each_writing(q, o, |inp, to| {
+                        if inp == EPS {
+                            av.push((o, intern((ti, to, fs, b2), &mut nodes)));
+                        } else {
+                            for &(_, f2) in reads(inp) {
+                                av.push((o, intern((ti, to, f2, b2), &mut nodes)));
+                            }
+                        }
+                    });
+                }
+            }
+            let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
+            reduce.eps.extend(ev.iter().copied());
+            av.sort_unstable_by_key(|&(o, id)| (id, o));
+            av.dedup();
+            let mut k = 0;
+            while k < av.len() {
+                let id = av[k].1;
+                let mut e = k + 1;
+                while e < av.len() && av[e].1 == id {
+                    e += 1;
+                }
+                let label = if e == k + 1 {
+                    av[k].0
+                } else {
+                    labels.acc_clear();
+                    for &(o, _) in &av[k..e] {
+                        labels.acc_add(o);
+                    }
+                    labels.acc_finish()
+                };
+                reduce.arcs.push((label, id));
+                k = e;
+            }
+            let fin = t.finals[q as usize] && f.finals[fs as usize] && b.finals[bq as usize];
+            reduce.close_node(fin, eps_from, arcs_from);
+        }
+        let mut steps = 0;
+        reduce
+            .reduce_with_stop(
+                &mut steps,
+                (caps.max_steps, caps.max_bytes),
+                None,
+                labels,
+                None,
+            )
+            .expect("reference reduce succeeds")
+    }
+
+    /// Strings accepted by `nfa` up to `max_len`, capped so wide alphabets stay fast.
+    fn accepted_strings(
+        nfa: &TokenNfa,
+        labels: &LabelTable,
+        max_len: usize,
+        limit: usize,
+    ) -> Option<BTreeSet<Vec<u32>>> {
+        if nfa.is_empty() {
+            return Some(BTreeSet::new());
+        }
+        let mut out = BTreeSet::new();
+        let mut seen: FxHashMap<(u32, Vec<u32>), ()> = FxHashMap::default();
+        let mut q = VecDeque::new();
+        q.push_back((0u32, Vec::new()));
+        seen.insert((0, Vec::new()), ());
+        while let Some((s, w)) = q.pop_front() {
+            if nfa.finals[s as usize] {
+                out.insert(w.clone());
+                if out.len() > limit {
+                    return None;
+                }
+            }
+            if w.len() == max_len {
+                continue;
+            }
+            for &(label, to) in nfa.row(s) {
+                for tok in labels.members(label) {
+                    let mut nw = w.clone();
+                    nw.push(tok);
+                    if nw.len() <= max_len && seen.insert((to, nw.clone()), ()).is_none() {
+                        q.push_back((to, nw));
+                        if seen.len() > limit * 4 {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether `nfa` accepts `word`.
+    fn accepts(nfa: &TokenNfa, labels: &LabelTable, word: &[u32]) -> bool {
+        if nfa.is_empty() {
+            return false;
+        }
+        let mut cur: BTreeSet<u32> = [0].into_iter().collect();
+        for &tok in word {
+            let mut next = BTreeSet::new();
+            for s in cur {
+                for &(label, to) in nfa.row(s) {
+                    if labels.contains(label, tok) {
+                        next.insert(to);
+                    }
+                }
+            }
+            if next.is_empty() {
+                return false;
+            }
+            cur = next;
+        }
+        cur.into_iter().any(|s| nfa.finals[s as usize])
+    }
+
+    /// Builds a random `TokenNfa` over `uni`, optionally forcing dense rows to exercise `FIndex`.
+    fn random_nfa(
+        rng: &mut Rng,
+        labels: &mut LabelTable,
+        uni: u32,
+        states: u32,
+        force_dense_row: bool,
+    ) -> TokenNfa {
+        let finals: Vec<bool> = (0..states).map(|_| rng.chance(40)).collect();
+        let mut rows: Vec<Vec<(u32, u32)>> = vec![Vec::new(); states as usize];
+        for (s, row) in rows.iter_mut().enumerate() {
+            let extra = if force_dense_row && s == 0 {
+                6 + rng.below(4) as usize
+            } else {
+                rng.below(5) as usize
+            };
+            for _ in 0..extra {
+                let to = rng.below(u64::from(states)) as u32;
+                let label = if rng.chance(55) {
+                    rng.below(u64::from(uni)) as u32
+                } else {
+                    let members: Vec<u32> = (0..uni)
+                        .filter(|_| rng.chance(if uni > 64 { 20 } else { 55 }))
+                        .collect();
+                    if members.is_empty() {
+                        rng.below(u64::from(uni)) as u32
+                    } else {
+                        make_label(labels, &members)
+                    }
+                };
+                row.push((label, to));
+            }
+        }
+        build_nfa(finals, rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assert_images_equal(
+        layers: &[&dyn Layer],
+        tables: &[Table],
+        f: &TokenNfa,
+        b: &TokenNfa,
+        labels: &LabelTable,
+        uni: u32,
+        rng: &mut Rng,
+        ctx: &str,
+    ) {
+        let mut screen = Screen::new(layers, ScreenCaps::default());
+        screen.scratch.labels = labels.clone();
+        let mut ref_labels = labels.clone();
+        let refs: Vec<&Table> = tables.iter().collect();
+        let mut steps = 0u64;
+        let got = screen
+            .image(&refs, f, b, 0, &mut steps, &mut |_| false)
+            .ok()
+            .expect("vectorized image succeeds");
+        let want = image_reference(&refs, f, b, &mut ref_labels, ScreenCaps::default());
+        assert_eq!(got.is_empty(), want.is_empty(), "{ctx}: emptiness mismatch");
+        if uni <= 6 {
+            let gs = accepted_strings(&got, &screen.scratch.labels, 4, 2000).unwrap();
+            let ws = accepted_strings(&want, &ref_labels, 4, 2000).unwrap();
+            assert_eq!(gs, ws, "{ctx}: exact language mismatch");
+        } else {
+            // Check exact acceptance on sampled words including empty and single-token words.
+            assert_eq!(
+                accepts(&got, &screen.scratch.labels, &[]),
+                accepts(&want, &ref_labels, &[]),
+                "{ctx}: empty word mismatch"
+            );
+            let mut probes = Vec::new();
+            let mut q: VecDeque<(u32, u32, Vec<u32>)> = VecDeque::new();
+            if !got.is_empty() {
+                q.push_back((0, 0, Vec::new()));
+            }
+            while let Some((s, depth, w)) = q.pop_front() {
+                if got.finals[s as usize] {
+                    probes.push(w.clone());
+                }
+                if depth < 3 && probes.len() < 40 {
+                    for &(label, to) in got.row(s) {
+                        if let Some(tok) = screen.scratch.labels.members(label).next() {
+                            let mut nw = w.clone();
+                            nw.push(tok);
+                            q.push_back((to, depth + 1, nw));
+                        }
+                    }
+                }
+            }
+            for _ in 0..80 {
+                let len = rng.below(5) as usize;
+                let w: Vec<u32> = (0..len).map(|_| rng.below(u64::from(uni)) as u32).collect();
+                probes.push(w);
+            }
+            for w in probes {
+                assert_eq!(
+                    accepts(&got, &screen.scratch.labels, &w),
+                    accepts(&want, &ref_labels, &w),
+                    "{ctx}: word {w:?} mismatch"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vectorized_image_matches_reference_on_all_label_kinds_and_indexed_f() {
+        let uni = 130u32;
+        let mut meter = crate::BuildMeter::default_limits();
+        let mut b1 = NfaBuilder::new("t1", uni, &mut meter);
+        let s0 = b1.add_state(false).unwrap();
+        let s1 = b1.add_state(true).unwrap();
+        let s2 = b1.add_state(true).unwrap();
+        let c_in = b1
+            .add_set(TokenSet::from_tokens(uni, &[0, 1, 2, 64, 65, 128, 129]))
+            .unwrap();
+        let c_same = b1
+            .add_set(TokenSet::from_tokens(uni, &[1, 3, 64, 66, 129]))
+            .unwrap();
+        let c_quiet = b1
+            .add_set(TokenSet::from_tokens(uni, &[4, 67, 127]))
+            .unwrap();
+        // EPS->EPS self-loop, set->EPS, EPS->Tok, Set->Same, Class->Image (SetOut::Any set), Tok->Tok.
+        b1.add_arc(s0, Input::Eps, Output::Eps, s0, &[], 0, 0)
+            .unwrap();
+        b1.add_arc(s0, Input::Class(c_quiet), Output::Eps, s1, &[], 0, 0)
+            .unwrap();
+        b1.add_arc(s0, Input::Eps, Output::Tok(5), s1, &[], 0, 0)
+            .unwrap();
+        b1.add_arc(s0, Input::Class(c_same), Output::Same, s1, &[], 0, 0)
+            .unwrap();
+        b1.add_arc(s0, Input::Class(c_in), Output::Tok(10), s2, &[], 0, 0)
+            .unwrap();
+        b1.add_arc(s0, Input::Class(c_in), Output::Tok(70), s2, &[], 0, 0)
+            .unwrap();
+        b1.add_arc(s0, Input::Tok(2), Output::Tok(128), s1, &[], 0, 0)
+            .unwrap();
+        b1.add_arc(s1, Input::Class(c_same), Output::Same, s1, &[], 0, 0)
+            .unwrap();
+        b1.add_arc(s1, Input::Tok(10), Output::Eps, s2, &[], 0, 0)
+            .unwrap();
+        let l1 = b1.finish();
+
+        let mut b2 = NfaBuilder::new("t2", uni, &mut meter);
+        let p0 = b2.add_state(true).unwrap();
+        let p1 = b2.add_state(true).unwrap();
+        let pset = b2
+            .add_set(TokenSet::from_tokens(uni, &[0, 5, 64, 70, 128]))
+            .unwrap();
+        b2.add_arc(p0, Input::Class(pset), Output::Same, p1, &[], 0, 0)
+            .unwrap();
+        b2.add_arc(p1, Input::Class(pset), Output::Tok(64), p0, &[], 0, 0)
+            .unwrap();
+        let l2 = b2.finish();
+
+        let t1 = Table::read(&l1, u64::MAX).unwrap();
+        let t2 = Table::read(&l2, u64::MAX).unwrap();
+        let mut labels = LabelTable::default();
+        labels.begin_word(uni, None);
+        let f_set = make_label(&mut labels, &[0, 2, 4, 64, 65, 67, 128, 129]);
+        let b_set = make_label(&mut labels, &[1, 5, 10, 64, 70, 128, 129]);
+        // State 0 has >= 5 arcs mixing single tokens (with NFA duplicate token 2) and sets to exercise FIndex.
+        let f = build_nfa(
+            vec![false, true, true],
+            vec![
+                vec![(1, 1), (2, 1), (2, 2), (3, 1), (10, 2), (f_set, 1)],
+                vec![(f_set, 1), (64, 2)],
+                vec![(66, 2)],
+            ],
+        );
+        let b = build_nfa(
+            vec![true, true],
+            vec![vec![(b_set, 1), (128, 0)], vec![(b_set, 1), (5, 0)]],
+        );
+        let mut rng = Rng(0x1a6e_0001);
+        assert_images_equal(&[&l1], &[t1], &f, &b, &labels, uni, &mut rng, "single");
+        let t1 = Table::read(&l1, u64::MAX).unwrap();
+        assert_images_equal(
+            &[&l1, &l2],
+            &[t1, t2],
+            &f,
+            &b,
+            &labels,
+            uni,
+            &mut rng,
+            "fork",
+        );
+        // Empty `f` and empty `b` fast paths.
+        let empty_nfa = TokenNfa::empty();
+        let t1 = Table::read(&l1, u64::MAX).unwrap();
+        assert_images_equal(
+            &[&l1],
+            &[t1],
+            &empty_nfa,
+            &b,
+            &labels,
+            uni,
+            &mut rng,
+            "empty_f",
+        );
+        let t1 = Table::read(&l1, u64::MAX).unwrap();
+        assert_images_equal(
+            &[&l1],
+            &[t1],
+            &f,
+            &empty_nfa,
+            &labels,
+            uni,
+            &mut rng,
+            "empty_b",
+        );
+    }
+
+    #[test]
+    fn vectorized_image_differential_small_and_wide_alphabets() {
+        let mut rng = Rng(0x1a6e_d1ff);
+        let mut saw_same = 0u64;
+        let mut saw_any_set = 0u64;
+        let mut saw_indexed_f = 0u64;
+        let mut saw_fork = 0u64;
+        for inst in 0..80u32 {
+            let uni = if inst < 55 {
+                2 + inst % 5
+            } else {
+                65 + (inst - 55) * 3
+            };
+            let fork = inst % 4 == 0;
+            let l1 = shape_layer(&mut rng, uni, inst % 3 == 0);
+            let t1 = Table::read(&l1, u64::MAX).unwrap();
+            let (l2_opt, tables) = if fork {
+                saw_fork += 1;
+                let l2 = shape_layer(&mut rng, uni, inst % 2 == 0);
+                let t2 = Table::read(&l2, u64::MAX).unwrap();
+                (Some(l2), vec![t1, t2])
+            } else {
+                (None, vec![t1])
+            };
+            for t in &tables {
+                for w in t.wide.iter().flatten() {
+                    match w.out {
+                        SetOut::Same => saw_same += 1,
+                        SetOut::Any(r) if t.labels.is_set(r) => saw_any_set += 1,
+                        _ => {}
+                    }
+                }
+            }
+            let mut labels = LabelTable::default();
+            labels.begin_word(uni, None);
+            let force_dense = inst % 2 == 0;
+            let f_states = 3 + rng.below(3) as u32;
+            let f = random_nfa(&mut rng, &mut labels, uni, f_states, force_dense);
+            if f.row(0).len() >= F_INDEX_MIN_ROW {
+                saw_indexed_f += 1;
+            }
+            let b_states = 2 + rng.below(3) as u32;
+            let b = random_nfa(&mut rng, &mut labels, uni, b_states, false);
+            let layer_refs: Vec<&dyn Layer> = match &l2_opt {
+                Some(l2) => vec![&l1 as &dyn Layer, l2 as &dyn Layer],
+                None => vec![&l1 as &dyn Layer],
+            };
+            assert_images_equal(
+                &layer_refs,
+                &tables,
+                &f,
+                &b,
+                &labels,
+                uni,
+                &mut rng,
+                &format!("inst={inst} uni={uni} fork={fork}"),
+            );
+        }
+        assert!(
+            saw_same > 0 && saw_any_set > 0 && saw_indexed_f > 0 && saw_fork > 0,
+            "missing coverage: same={saw_same} any_set={saw_any_set} indexed_f={saw_indexed_f} fork={saw_fork}"
+        );
+    }
+
+    #[test]
+    fn vectorized_image_respects_stop_and_state_cap() {
+        let uni = 8u32;
+        let mut rng = Rng(0x1a6e_ca90);
+        let l1: NfaLayer = shape_layer(&mut rng, uni, false);
+        let t1 = Table::read(&l1, u64::MAX).unwrap();
+        let mut labels = LabelTable::default();
+        labels.begin_word(uni, None);
+        let f = random_nfa(&mut rng, &mut labels, uni, 5, true);
+        let b = random_nfa(&mut rng, &mut labels, uni, 5, true);
+
+        let mut stopped_screen = Screen::new(&[&l1 as &dyn Layer], ScreenCaps::default());
+        stopped_screen.scratch.labels = labels.clone();
+        let mut steps = 0;
+        let stop_res = stopped_screen.image(&[&t1], &f, &b, 0, &mut steps, &mut |_| true);
+        assert!(matches!(stop_res, Err(Halt::Stopped)));
+
+        let cap_caps = ScreenCaps {
+            max_states: 1,
+            max_bytes: u64::MAX,
+            max_steps: u64::MAX,
+        };
+        let mut capped_screen = Screen::new(&[&l1 as &dyn Layer], cap_caps);
+        capped_screen.scratch.labels = labels;
+        let cap_res = capped_screen.image(&[&t1], &f, &b, 0, &mut steps, &mut |_| false);
+        assert!(matches!(cap_res, Err(Halt::Reason(ScreenReason::StateCap))));
+    }
+
+    #[test]
+    fn vectorized_image_meet_fast_heap_fallback() {
+        // uni = 260 gives stride = 5 (> 4), exercising meet_fast's heap fallback.
+        let uni = 260u32;
+        let mut meter = crate::BuildMeter::default_limits();
+        let mut b1 = NfaBuilder::new("wide", uni, &mut meter);
+        let s0 = b1.add_state(false).unwrap();
+        let s1 = b1.add_state(true).unwrap();
+        let c_same = b1
+            .add_set(TokenSet::from_tokens(uni, &[0, 64, 128, 192, 256, 259]))
+            .unwrap();
+        b1.add_arc(s0, Input::Class(c_same), Output::Same, s1, &[], 0, 0)
+            .unwrap();
+        let l1 = b1.finish();
+        let t1 = Table::read(&l1, u64::MAX).unwrap();
+        let mut labels = LabelTable::default();
+        labels.begin_word(uni, None);
+        let f_set = make_label(&mut labels, &[0, 64, 192, 256, 258, 259]);
+        let b_set = make_label(&mut labels, &[0, 2, 64, 128, 256, 257, 259]);
+        let f = build_nfa(vec![false, true], vec![vec![(f_set, 1)], vec![]]);
+        let b = build_nfa(vec![false, true], vec![vec![(b_set, 1)], vec![]]);
+        let mut rng = Rng(0x1a6e_0260);
+        assert_images_equal(&[&l1], &[t1], &f, &b, &labels, uni, &mut rng, "uni260");
+        let t1 = Table::read(&l1, u64::MAX).unwrap();
+        let mut screen = Screen::new(&[&l1 as &dyn Layer], ScreenCaps::default());
+        screen.scratch.labels = labels;
+        let mut steps = 0u64;
+        let got = screen
+            .image(&[&t1], &f, &b, 0, &mut steps, &mut |_| false)
+            .ok()
+            .expect("uni260 image succeeds");
+        for tok in [0u32, 64, 256, 259] {
+            assert!(
+                accepts(&got, &screen.scratch.labels, &[tok]),
+                "missing [{tok}]"
+            );
+        }
+        for tok in [2u32, 128, 192, 257, 258] {
+            assert!(
+                !accepts(&got, &screen.scratch.labels, &[tok]),
+                "unexpected [{tok}]"
+            );
+        }
+    }
+}
