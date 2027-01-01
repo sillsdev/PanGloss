@@ -899,7 +899,7 @@ fn deadline_or_cancelled(bounds: &crate::bounds::Bounds) -> bool {
     matches!(
         bounds.stop_now(0),
         Some(crate::StopReason::Cancelled | crate::StopReason::Deadline)
-    )
+    ) || bounds.remaining_time().is_some_and(|r| r.is_zero())
 }
 
 /// Reranks Phase-1 grammar suggestions with a single masked-context backbone pass (when context is set); returns `false` if skipped.
@@ -956,8 +956,10 @@ pub(crate) fn rerank_morphlm_suggestions(
             out
         }
     };
+    let mut any_scored = false;
     for (idx, nll) in eligible.into_iter().zip(nlls) {
         let Some(nll) = nll else { continue };
+        any_scored = true;
         let lm_penalty = (nll * lm_units_per_nat * (UNIT as f64))
             .round()
             .min(f64::from(u32::MAX)) as u64;
@@ -982,8 +984,10 @@ pub(crate) fn rerank_morphlm_suggestions(
         s.cost_units = rescored.cost_units;
         s.penalty_units = rescored.penalty_units;
     }
-    base.sort_suggest(suggestions);
-    true
+    if any_scored {
+        base.sort_suggest(suggestions);
+    }
+    any_scored
 }
 
 /// Loads and verifies optional `MLM1` bytes (without `MLV1`); mismatches and corrupt payloads degrade to `None`.

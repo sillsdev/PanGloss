@@ -1796,3 +1796,112 @@ fn suggest_skips_uncontextual_phase2_when_budget_expired() {
     let ans = crate::ops::suggest::run(&session, &req_noctx, &zero_bounds).expect("zero bound");
     assert!(!ans.results[0].scoring_basis.morph_lm);
 }
+
+#[test]
+fn rerank_morphlm_suggestions_respects_server_time_and_all_none_scores() {
+    let (grammar, source, session) =
+        load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let cancel = CancelToken::new();
+    let req_limits = crate::envelope::Limits {
+        time_ms: Some(0),
+        ..Default::default()
+    };
+    let server_ceilings = crate::envelope::Limits {
+        time_ms: Some(0),
+        ..Default::default()
+    };
+    let server_zero_bounds = Bounds::new(Some(&req_limits), &server_ceilings, None, &cancel)
+        .expect("bounds with server_time=0 and request timeout_ms=0");
+    assert_eq!(server_zero_bounds.requested_time(), None);
+    assert_eq!(
+        server_zero_bounds.remaining_time(),
+        Some(std::time::Duration::ZERO)
+    );
+
+    let cfg = ModelConfig {
+        max_seq_len: 16,
+        n_roots: grammar.morphemes.len().max(16),
+        n_pos: 12,
+        n_root_pos: 12,
+        n_morph: 16,
+        n_slot: 12,
+        n_ord: 17,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 113, Precision::I8);
+    model.grammar_hash = morphlm_grammar_hash(&source.semantic_hash);
+    model.vocab_hash = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let rt = Arc::new(
+        MorphLmRuntime::from_model(Arc::new(model))
+            .expect("runtime")
+            .with_lexicon(&grammar),
+    );
+    let scorer = WeightedLinearScorer::new(Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = SignalStore::empty();
+    let unbounded = Bounds::unbounded(&cancel);
+    let v = session.check_word_bounded_of(0, "kib", &unbounded);
+    assert_eq!(v.status, crate::verdict::Status::Accepted);
+    let base_suggestions = vec![Suggestion {
+        word: "kib".to_string(),
+        kind: crate::ops::suggest::SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 100,
+        base_cost_units: 100,
+        penalty_units: 0,
+        search_index: 0,
+        from_grammar: true,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: true,
+    }];
+    let readings: Vec<&[WordAnalysis]> = vec![v.structured.as_slice()];
+
+    let mut sugg = base_suggestions.clone();
+    assert!(!rerank_morphlm_suggestions(
+        &mut sugg,
+        &readings,
+        &scorer,
+        &rt,
+        30.0,
+        &signals,
+        &server_zero_bounds,
+    ));
+    assert_eq!(sugg, base_suggestions);
+
+    // When every score_readings_* call returns None, reranking returns false without sorting.
+    let mut oob = v.structured[0].clone();
+    oob.morpheme_ids = vec![999_999];
+    oob.pos_id = Some(999_999);
+    let oob_slice = [oob];
+    let oob_readings: Vec<&[WordAnalysis]> = vec![oob_slice.as_slice(), oob_slice.as_slice()];
+    let mut unsorted = vec![
+        Suggestion {
+            cost_units: 200,
+            base_cost_units: 200,
+            word: "zzz".to_string(),
+            ..base_suggestions[0].clone()
+        },
+        Suggestion {
+            cost_units: 100,
+            base_cost_units: 100,
+            word: "aaa".to_string(),
+            ..base_suggestions[0].clone()
+        },
+    ];
+    let before = unsorted.clone();
+    assert!(!rerank_morphlm_suggestions(
+        &mut unsorted,
+        &oob_readings,
+        &scorer,
+        &rt,
+        30.0,
+        &signals,
+        &unbounded,
+    ));
+    assert_eq!(unsorted, before);
+}
