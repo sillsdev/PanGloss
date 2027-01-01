@@ -1820,6 +1820,250 @@ finally {
 	Remove-Item -Path $strataTempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# Refuse omitted --variant-of, --msa-copies, or --env-copies before creating a project.
+$copyFlagTempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("xample-projector-copy-flags-" + [System.Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $copyFlagTempRoot -Force | Out-Null
+try {
+	$copyFlagHeader = @'
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>CopyFlagProbe</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech>
+      <PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+      <SegmentNaturalClass id="ncC"><Name>C</Name><Segment segment="cK"/></SegmentNaturalClass>
+    </NaturalClasses>
+'@
+	$stemVariantXml = $copyFlagHeader + @'
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrTa" requiredPartsOfSpeech="posV">
+            <Name>mrTa</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subTa">
+                <MorphologicalInput><PhoneticSequence id="sTa"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>ta</PhoneticShape></InsertSegments><CopyFromInput index="sTa"/></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>TA</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate requiredPartsOfSpeech="posV"><Name>tpl</Name><Slot optional="true" morphologicalRules="mrTa"><Name>slot1</Name></Slot></AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="eKaV" partOfSpeech="posV"><Allomorphs><Allomorph id="aKaV"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KAV</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eKaN" partOfSpeech="posN"><Allomorphs><Allomorph id="aKaN"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KAN</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eKiV" partOfSpeech="posV"><Allomorphs><Allomorph id="aKiV"><PhoneticShape>ki</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KAV</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eKiN" partOfSpeech="posN"><Allomorphs><Allomorph id="aKiN"><PhoneticShape>ki</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KAN</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+    <AllomorphCoOccurrenceRules>
+      <AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="subTa" otherAllomorphs="aKaV" adjacency="anywhere"/>
+      <AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="subTa" otherAllomorphs="aKaN" adjacency="anywhere"/>
+    </AllomorphCoOccurrenceRules>
+  </Language>
+</HermitCrabInput>
+'@
+	$affixEnvXml = $copyFlagHeader + @'
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrTa1" requiredPartsOfSpeech="posV">
+            <Name>mrTa1</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subTa1a">
+                <MorphologicalInput><PhoneticSequence id="s1a"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>ta</PhoneticShape></InsertSegments><CopyFromInput index="s1a"/></MorphologicalOutput>
+                <RequiredEnvironments><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="cA"/></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></RequiredEnvironments>
+              </MorphologicalSubrule>
+              <MorphologicalSubrule id="subTa1b">
+                <MorphologicalInput><PhoneticSequence id="s1b"><SimpleContext naturalClass="ncC"/><OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>ta</PhoneticShape></InsertSegments><CopyFromInput index="s1b"/></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>TA1</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrTa2" requiredPartsOfSpeech="posV">
+            <Name>mrTa2</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subTa2a">
+                <MorphologicalInput><PhoneticSequence id="s2a"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>ta</PhoneticShape></InsertSegments><CopyFromInput index="s2a"/></MorphologicalOutput>
+                <RequiredEnvironments><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="cA"/></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></RequiredEnvironments>
+              </MorphologicalSubrule>
+              <MorphologicalSubrule id="subTa2b">
+                <MorphologicalInput><PhoneticSequence id="s2b"><SimpleContext naturalClass="ncC"/><OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>ta</PhoneticShape></InsertSegments><CopyFromInput index="s2b"/></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>TA2</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate requiredPartsOfSpeech="posV"><Name>tpl</Name><Slot optional="true" morphologicalRules="mrTa1 mrTa2"><Name>slot1</Name></Slot></AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="eKa" partOfSpeech="posV"><Allomorphs><Allomorph id="aKa"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KA</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+    <AllomorphCoOccurrenceRules>
+      <AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="subTa1a" otherAllomorphs="aKa" adjacency="anywhere"/>
+      <AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="subTa1b" otherAllomorphs="aKa" adjacency="anywhere"/>
+      <AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="subTa2a" otherAllomorphs="aKa" adjacency="anywhere"/>
+      <AllomorphCoOccurrenceRule type="exclude" primaryAllomorph="subTa2b" otherAllomorphs="aKa" adjacency="anywhere"/>
+    </AllomorphCoOccurrenceRules>
+  </Language>
+</HermitCrabInput>
+'@
+	$stemVariantPath = Join-Path $copyFlagTempRoot 'stem-variant.grammar.xml'
+	$affixEnvPath = Join-Path $copyFlagTempRoot 'affix-env.grammar.xml'
+	Set-Content -LiteralPath $stemVariantPath -Value $stemVariantXml -Encoding utf8
+	Set-Content -LiteralPath $affixEnvPath -Value $affixEnvXml -Encoding utf8
+
+	$copyFlagRefusals = @(
+		@{ Label = 'Missing --variant-of refusal probe'; Grammar = $stemVariantPath; Name = 'MissVar'; Args = @(); Expect = @('--variant-of', 'eKaV', 'eKiV', 'KAV') },
+		@{ Label = 'Missing stem --msa-copies refusal probe'; Grammar = $stemVariantPath; Name = 'MissStemMsa'; Args = @('--variant-of', 'eKiV=eKaV', '--variant-of', 'eKiN=eKaN'); Expect = @('--msa-copies', 'eKaV', 'eKaN') },
+		@{ Label = 'Missing affix --msa-copies refusal probe'; Grammar = $affixEnvPath; Name = 'MissAffixMsa'; Args = @(); Expect = @('--msa-copies', 'mrTa1', 'mrTa2') },
+		@{ Label = 'Missing --env-copies refusal probe'; Grammar = $affixEnvPath; Name = 'MissEnv'; Args = @('--msa-copies', 'mrTa1,mrTa2'); Expect = @('--env-copies', 'subTa1a', 'subTa1b') }
+	)
+	foreach ($probe in $copyFlagRefusals) {
+		$probeOut = Join-Path $copyFlagTempRoot $probe.Name
+		Assert-ProjectorExit -ExePath $exePath -Label $probe.Label -ExpectedExitCode 7 -ExpectedSubstrings $probe.Expect -Arguments (@('author', '--grammar', $probe.Grammar, '--out-dir', $probeOut, '--name', $probe.Name) + $probe.Args) | Out-Null
+		if (Test-Path $probeOut) {
+			Write-Error "$($probe.Label): exit was 7 but left a directory at $probeOut."
+			exit 1
+		}
+	}
+
+	# Positive controls: single-quote comma-separated args so PowerShell passes one argv token.
+	$stemVariantOkOut = Join-Path $copyFlagTempRoot 'StemVariantOk'
+	& $exePath author --grammar $stemVariantPath --out-dir $stemVariantOkOut --name StemVariantOk --msa-copies 'eKaV,eKaN' --variant-of 'eKiV=eKaV' --variant-of 'eKiN=eKaN'
+	if ($LASTEXITCODE -ne 0) { throw "Copy-flag positive probe (stem+variant) failed (exit $LASTEXITCODE)." }
+	$affixEnvOkOut = Join-Path $copyFlagTempRoot 'AffixEnvOk'
+	& $exePath author --grammar $affixEnvPath --out-dir $affixEnvOkOut --name AffixEnvOk --msa-copies 'mrTa1,mrTa2' --env-copies 'subTa1a,subTa1b' --env-copies 'subTa2a,subTa2b'
+	if ($LASTEXITCODE -ne 0) { throw "Copy-flag positive probe (affix+env) failed (exit $LASTEXITCODE)." }
+
+	# Inline valid variant+enclitic grammar (bare clitic shape so GrammarParser reaches CopyFlagGuards).
+	$variantEncliticXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>CopyFlagVariantEncliticProbe</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech>
+      <PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eLaV" partOfSpeech="posV"><Allomorphs><Allomorph id="aLaV"><PhoneticShape>la</PhoneticShape></Allomorph></Allomorphs><MorphemeId>LAV</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eLaN" partOfSpeech="posN"><Allomorphs><Allomorph id="aLaN"><PhoneticShape>la</PhoneticShape></Allomorph></Allomorphs><MorphemeId>LAN</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eLiV" partOfSpeech="posV"><Allomorphs><Allomorph id="aLiV"><PhoneticShape>li</PhoneticShape></Allomorph></Allomorphs><MorphemeId>LAV</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eLiN" partOfSpeech="posN"><Allomorphs><Allomorph id="aLiN"><PhoneticShape>li</PhoneticShape></Allomorph></Allomorphs><MorphemeId>LAN</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrPa">
+        <Name>Clitics</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrPa">
+            <Name>mrPa</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subPa">
+                <MorphologicalInput><PhoneticSequence id="sPa"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="sPa"/><InsertSegments><PhoneticShape>pa</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>PA</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="ePa" partOfSpeech="posV"><Allomorphs><Allomorph id="aPa"><PhoneticShape>pa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>PA</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+    <MorphemeCoOccurrenceRules>
+      <MorphemeCoOccurrenceRule type="exclude" primaryMorpheme="mrPa" otherMorphemes="eLaV" adjacency="anywhere"/>
+      <MorphemeCoOccurrenceRule type="exclude" primaryMorpheme="mrPa" otherMorphemes="eLaN" adjacency="anywhere"/>
+      <MorphemeCoOccurrenceRule type="exclude" primaryMorpheme="mrPa" otherMorphemes="eLiV" adjacency="anywhere"/>
+      <MorphemeCoOccurrenceRule type="exclude" primaryMorpheme="mrPa" otherMorphemes="eLiN" adjacency="anywhere"/>
+    </MorphemeCoOccurrenceRules>
+  </Language>
+</HermitCrabInput>
+'@
+	$variantEncliticPath = Join-Path $copyFlagTempRoot 'variant-enclitic.grammar.xml'
+	Set-Content -LiteralPath $variantEncliticPath -Value $variantEncliticXml -Encoding utf8
+	$varEncNoVarOut = Join-Path $copyFlagTempRoot 'VarEncNoVar'
+	Assert-ProjectorExit -ExePath $exePath -Label 'Variant+enclitic missing --variant-of refusal probe' -ExpectedExitCode 7 -ExpectedSubstrings @('--variant-of', 'eLaV', 'eLiV') -Arguments @(
+		'author', '--grammar', $variantEncliticPath, '--out-dir', $varEncNoVarOut, '--name', 'VarEncNoVar') | Out-Null
+	if (Test-Path $varEncNoVarOut) {
+		Write-Error "Variant+enclitic missing --variant-of refusal probe: exit was 7 but left a directory at $varEncNoVarOut."
+		exit 1
+	}
+	$varEncNoMsaOut = Join-Path $copyFlagTempRoot 'VarEncNoMsa'
+	Assert-ProjectorExit -ExePath $exePath -Label 'Variant+enclitic missing --msa-copies refusal probe' -ExpectedExitCode 7 -ExpectedSubstrings @('--msa-copies', 'eLaV,eLaN') -Arguments @(
+		'author', '--grammar', $variantEncliticPath, '--out-dir', $varEncNoMsaOut, '--name', 'VarEncNoMsa', '--variant-of', 'eLiV=eLaV', '--variant-of', 'eLiN=eLaN') | Out-Null
+	if (Test-Path $varEncNoMsaOut) {
+		Write-Error "Variant+enclitic missing --msa-copies refusal probe: exit was 7 but left a directory at $varEncNoMsaOut."
+		exit 1
+	}
+	& $exePath author --grammar $variantEncliticPath --out-dir (Join-Path $copyFlagTempRoot 'VarEncOk') --name VarEncOk --msa-copies 'eLaV,eLaN' --variant-of 'eLiV=eLaV' --variant-of 'eLiN=eLaN'
+	if ($LASTEXITCODE -ne 0) { throw "Copy-flag positive probe (variant+enclitic) failed (exit $LASTEXITCODE)." }
+
+	# Real conformance witnesses that pass GrammarParser and stop at CopyFlagGuards.
+	foreach ($witness in @(
+		@{ Id = 'adhoc-prohibition-variant-msa-copies'; Expect = @('--variant-of', 'eDaV_variant-msa', 'eDiV_variant-msa') },
+		@{ Id = 'adhoc-prohibition-affix-environment-copies'; Expect = @('--msa-copies', 'mrTa1_affix-environment', 'mrTa2_affix-environment') }
+	)) {
+		$witnessGrammar = Join-Path $conformanceRoot "edge-cases\$($witness.Id)\grammar.xml"
+		if (-not (Test-Path $witnessGrammar)) { continue }
+		$witnessOut = Join-Path $copyFlagTempRoot $witness.Id
+		Assert-ProjectorExit -ExePath $exePath -Label "Flagless witness refusal ($($witness.Id))" -ExpectedExitCode 7 -ExpectedSubstrings $witness.Expect -Arguments @(
+			'author', '--grammar', $witnessGrammar, '--out-dir', $witnessOut, '--name', 'WitnessRefused') | Out-Null
+		if (Test-Path $witnessOut) {
+			Write-Error "Flagless witness refusal ($($witness.Id)): exit was 7 but left a directory at $witnessOut."
+			exit 1
+		}
+	}
+	Write-Host 'Copy/variant flag probes OK: omitted --variant-of, --msa-copies, and --env-copies exit 7 before writing a project, and succeed when supplied.'
+}
+finally {
+	Remove-Item -Path $copyFlagTempRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if (-not (Test-Path $pilotGrammar)) {
 	Write-Host "SKIPPED (author/verify-parity live tests): conformance suite fixture not found at $pilotGrammar"
 	exit 0
