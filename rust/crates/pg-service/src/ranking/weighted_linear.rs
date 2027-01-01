@@ -115,6 +115,27 @@ impl WeightedLinearScorer {
             .unwrap_or(self.weights.frequency.document_weight)
     }
 
+    /// Re-scores a cached `suggest` candidate with TRNG `penalty_units` clamped to `max_cost` and `lm_penalty_units` added unclamped.
+    #[cfg(feature = "morphlm")]
+    pub(crate) fn rerank_cached_with_lm_penalty(
+        &self,
+        cached: &CachedSuggestFeatures<'_>,
+        trng_penalty_units: u64,
+        lm_penalty_units: u64,
+        signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        let base = self.rerank_cached_with_penalty(cached, trng_penalty_units, signals);
+        if lm_penalty_units == 0 || cached.kind == SuggestionKind::Script {
+            return base;
+        }
+        SuggestScore {
+            cost_units: base.cost_units.saturating_add(lm_penalty_units),
+            base_cost_units: base.base_cost_units,
+            penalty_units: base.penalty_units.saturating_add(lm_penalty_units),
+            log_prob: base.log_prob,
+        }
+    }
+
     /// Re-scores a cached `suggest` candidate with an explicit `penalty_units` and identical clamping.
     #[cfg(feature = "morphlm")]
     pub(crate) fn rerank_cached_with_penalty(

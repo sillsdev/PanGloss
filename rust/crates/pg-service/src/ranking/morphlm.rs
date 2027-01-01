@@ -8,13 +8,13 @@ use pg_grammar::model::{Grammar, MorphRuleDef, SynFeatureKind, TemplateSlotZone}
 use pg_morphlm::{Backend, FormatError, ModelConfig, MorphLm, ReadingInput, Workspace};
 use pg_parse::WordAnalysis;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
+use super::morphlm_load::encode_hex_32;
 use super::scorer::{
     CachedSuggestFeatures, CandidateScorer, PredictFeatures, StemScorer, SuggestFeatures,
     SuggestScore, SuggestSearchPolicy,
 };
-use super::{MorphLmReport, MorphLmStatus, MorphLmToken, SignalStore, WeightedLinearScorer};
+use super::{MorphLmToken, SignalStore, WeightedLinearScorer};
 use crate::cost_table::UNIT;
 use crate::ops::suggest::ScoringBasis;
 use crate::ops::suggest::{SuggestWeightsUsed, Suggestion};
@@ -28,84 +28,6 @@ impl crate::Session {
     /// Returns the hash-verified `MorphLmRuntime` loaded on slot `slot_idx`, if any.
     pub fn morphlm_of(&self, slot_idx: usize) -> Option<&Arc<MorphLmRuntime>> {
         self.grammars[slot_idx].morphlm.get()
-    }
-}
-
-/// Converts a hex SHA-256 string (with optional `"sha256:"` prefix) into 32 raw bytes.
-fn decode_hex_32(text: &str) -> Option<[u8; 32]> {
-    let hex = text.strip_prefix("sha256:").unwrap_or(text);
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    let bytes = hex.as_bytes();
-    for (i, slot) in out.iter_mut().enumerate() {
-        let hi = hex_nibble(bytes[2 * i])?;
-        let lo = hex_nibble(bytes[2 * i + 1])?;
-        *slot = (hi << 4) | lo;
-    }
-    Some(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn encode_hex_32(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Derives the 32-byte `grammar_hash` for `PGMLM1` from `semantic_hash` (raw hex when 64 chars, else SHA-256).
-pub fn morphlm_grammar_hash(semantic_hash: &str) -> [u8; 32] {
-    decode_hex_32(semantic_hash).unwrap_or_else(|| {
-        let digest = Sha256::digest(semantic_hash.as_bytes());
-        let mut out = [0u8; 32];
-        out.copy_from_slice(&digest);
-        out
-    })
-}
-
-/// Derives the 32-byte `vocab_hash` bound into `PGMLM1` headers from `inventory_digest_of(grammar)`.
-pub fn morphlm_vocab_hash(grammar: &Grammar) -> Result<[u8; 32], String> {
-    let digest = crate::morpheme_stats::inventory_digest_of(grammar)?;
-    decode_hex_32(&digest)
-        .ok_or_else(|| format!("inventory digest is not a valid SHA-256 hex string: {digest:?}"))
-}
-
-/// Validates a `PGMLM1` archive against `semantic_hash` (`Snapshot::grammar_hash()`) and `grammar`.
-pub fn verify_morphlm_bytes(
-    bytes: &[u8],
-    semantic_hash: &str,
-    grammar: &Grammar,
-) -> Result<(), String> {
-    let expected_grammar = morphlm_grammar_hash(semantic_hash);
-    let expected_vocab = morphlm_vocab_hash(grammar)?;
-    match MorphLmRuntime::from_bytes_verified(bytes, &expected_grammar, &expected_vocab) {
-        Ok(_) => Ok(()),
-        Err(FormatError::StampMismatch {
-            field: "grammar_hash",
-            expected,
-            got,
-        }) => Err(format!(
-            "MLM1 grammar_hash mismatch: expected {}, got {} (PGMLM1 binds to Snapshot::grammar_hash() / semanticHash, not `pangloss import --digest`)",
-            encode_hex_32(&expected),
-            encode_hex_32(&got)
-        )),
-        Err(FormatError::StampMismatch {
-            field,
-            expected,
-            got,
-        }) => Err(format!(
-            "MLM1 {field} mismatch: expected {}, got {}",
-            encode_hex_32(&expected),
-            encode_hex_32(&got)
-        )),
-        Err(err) => Err(format!("invalid PGMLM1 archive: {err}")),
     }
 }
 
@@ -123,6 +45,17 @@ const FIRST_SUFFIX_ORD: usize = 9;
 // Slot ids 0 and 1 are padding and unslotted; template slots follow.
 const UNSLOTTED: usize = 1;
 const FIRST_SLOT: usize = 2;
+/// Cap on individual candidate LM NLLs (nats) so `max_frequency_swing()` is finite and exact.
+pub(super) const MAX_LM_NATS: f64 = 20.0;
+/// Fallback OOV root NLL (nats) when `root_logits` is empty or degenerate.
+const MAX_OOV_ROOT_NLL: f64 = 12.0;
+
+/// Candidate reading for scoring: in-vocab `pos_id` and `Some(root_id)` or `None` (OOV/added root).
+#[derive(Clone, Copy, Debug)]
+struct CandidateReading {
+    pos_id: usize,
+    root_id: Option<usize>,
+}
 
 /// What the grammar says about one morpheme id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -450,14 +383,15 @@ impl MorphLmRuntime {
         &self.model
     }
 
-    /// Scores one candidate's readings via `-ln P(pos) - ln P(root | pos)` (`None` if empty, OOB, or non-finite).
+    /// Scores one candidate's readings via `-ln P(pos) - ln P(root | pos)` (`None` if empty, OOB POS, or non-finite).
     pub fn score_readings_nll(&self, readings: &[WordAnalysis]) -> Option<f64> {
-        let valid = self.valid_readings(readings);
-        if valid.is_empty() {
+        let cands = self.candidate_readings(readings);
+        if cands.is_empty() {
             return None;
         }
-        let q = 1.0f32 / (valid.len() as f32);
-        let inputs: Vec<ReadingInput<'_>> = valid
+        let valid_ctx = self.valid_readings(readings);
+        let q = 1.0f32 / (valid_ctx.len().max(1) as f32);
+        let inputs: Vec<ReadingInput<'_>> = valid_ctx
             .iter()
             .map(|&(_, pos_id, root_id, root_pos_id)| ReadingInput {
                 root_id,
@@ -467,8 +401,8 @@ impl MorphLmRuntime {
                 weight: q,
             })
             .collect();
-        // Single-token unmasked pass evaluates the candidate without surrounding sentence context.
-        self.nll_after_pass(&[&inputs], &[false], 0, &valid)
+        // Mask when no in-vocab root exists (e.g., Added stem) so the backbone uses the mask embedding.
+        self.nll_after_pass(&[&inputs], &[inputs.is_empty()], 0, &cands)
     }
 
     /// Scores one candidate's readings as a masked cloze at `target_idx` of the sentence (`None` also if `target_idx` is outside it).
@@ -478,18 +412,17 @@ impl MorphLmRuntime {
         target_idx: usize,
         readings: &[WordAnalysis],
     ) -> Option<f64> {
-        let len = sentence_tokens.len();
-        if target_idx >= len {
+        if target_idx >= sentence_tokens.len() {
             return None;
         }
-        let valid = self.valid_readings(readings);
-        if valid.is_empty() {
+        let cands = self.candidate_readings(readings);
+        if cands.is_empty() {
             return None;
         }
         let (encoded, masked, target) = self.encode_context_window(sentence_tokens, target_idx);
         let inputs = build_reading_inputs(&encoded);
         let slices: Vec<&[ReadingInput<'_>]> = inputs.iter().map(Vec::as_slice).collect();
-        self.nll_after_pass(&slices, &masked, target, &valid)
+        self.nll_after_pass(&slices, &masked, target, &cands)
     }
 
     /// Scores every candidate's readings with a single unmasked pass per candidate using only the POS and root heads.
@@ -511,11 +444,11 @@ impl MorphLmRuntime {
         if target_idx >= len || candidates.is_empty() {
             return vec![None; candidates.len()];
         }
-        let per_cand_valid: Vec<Vec<(usize, usize, usize, usize)>> = candidates
+        let per_cand: Vec<Vec<CandidateReading>> = candidates
             .iter()
-            .map(|readings| self.valid_readings(readings))
+            .map(|readings| self.candidate_readings(readings))
             .collect();
-        if per_cand_valid.iter().all(Vec::is_empty) {
+        if per_cand.iter().all(Vec::is_empty) {
             return vec![None; candidates.len()];
         }
         let (encoded, masked, target) = self.encode_context_window(sentence_tokens, target_idx);
@@ -536,11 +469,15 @@ impl MorphLmRuntime {
         };
 
         let mut distinct_pos: Vec<usize> = Vec::new();
-        let mut offsets = Vec::with_capacity(per_cand_valid.len() + 1);
+        let mut offsets = Vec::with_capacity(per_cand.len() + 1);
         offsets.push(0usize);
-        for valid in &per_cand_valid {
-            push_distinct_pos(&mut distinct_pos, valid, cfg.n_pos);
-            offsets.push(offsets.last().copied().unwrap_or(0) + valid.len());
+        for cands in &per_cand {
+            for r in cands {
+                if r.pos_id < cfg.n_pos && !distinct_pos.contains(&r.pos_id) {
+                    distinct_pos.push(r.pos_id);
+                }
+            }
+            offsets.push(offsets.last().copied().unwrap_or(0) + cands.len());
         }
         let total_readings = offsets.last().copied().unwrap_or(0);
         let mut reading_nlls: Vec<Option<f64>> = vec![None; total_readings];
@@ -555,16 +492,22 @@ impl MorphLmRuntime {
                 let Some((pos_nll, root_logits, root_log_z)) = entry else {
                     return true;
                 };
-                for (ci, valid) in per_cand_valid.iter().enumerate() {
+                let mut oov_root_nll: Option<f64> = None;
+                for (ci, cands) in per_cand.iter().enumerate() {
                     let base = offsets[ci];
-                    for (ri, &(_, p, root_id, _)) in valid.iter().enumerate() {
-                        if p != pos_id {
+                    for (ri, r) in cands.iter().enumerate() {
+                        if r.pos_id != pos_id {
                             continue;
                         }
-                        if let Some(root_nll) =
-                            logit_nll_from_log_z(root_logits, root_log_z, root_id)
-                        {
-                            let sum = pos_nll + root_nll;
+                        let root_nll =
+                            match r.root_id {
+                                Some(id) => logit_nll_from_log_z(root_logits, root_log_z, id),
+                                None => Some(*oov_root_nll.get_or_insert_with(|| {
+                                    median_root_nll(root_logits, root_log_z)
+                                })),
+                            };
+                        if let Some(rn) = root_nll {
+                            let sum = pos_nll + rn;
                             if sum.is_finite() {
                                 reading_nlls[base + ri] = Some(sum);
                             }
@@ -580,15 +523,8 @@ impl MorphLmRuntime {
             .windows(2)
             .map(|w| {
                 let vals = &reading_nlls[w[0]..w[1]];
-                if vals.is_empty() {
-                    return None;
-                }
-                let mut total = 0.0f64;
-                for v in vals {
-                    total += (*v)?;
-                }
-                let mean = total / (vals.len() as f64);
-                mean.is_finite().then_some(mean.max(0.0))
+                let resolved: Option<Vec<f64>> = vals.iter().copied().collect();
+                resolved.and_then(|v| combine_reading_nlls(&v))
             })
             .collect()
     }
@@ -642,6 +578,53 @@ impl MorphLmRuntime {
                 pool.push(ws);
             }
         }
+    }
+
+    // `(pos_id, root_id)` for candidate scoring; keeps OOV/added roots (`u32::MAX`) with `root_id = None`.
+    fn candidate_readings(&self, readings: &[WordAnalysis]) -> Vec<CandidateReading> {
+        let cfg = &self.model.config;
+        let unk_root = if ID_UNK < cfg.n_roots { ID_UNK } else { 0 };
+        let unk_pos = if ID_UNK < cfg.n_pos { ID_UNK } else { 0 };
+        readings
+            .iter()
+            .filter_map(|reading| {
+                let raw_root = usize::try_from(reading.root_morpheme_index)
+                    .ok()
+                    .and_then(|idx| reading.morpheme_ids.get(idx).copied());
+                let (pos_id, root_id) = if let Some(tables) = &self.vocab {
+                    let pos = reading
+                        .pos_id
+                        .and_then(|id| tables.pos_by_id.get(id as usize).copied())
+                        .unwrap_or(unk_pos);
+                    if pos >= cfg.n_pos {
+                        return None;
+                    }
+                    let root = match raw_root {
+                        Some(u32::MAX) | None => None,
+                        Some(id) => {
+                            let m = tables
+                                .root_by_morpheme
+                                .get(id as usize)
+                                .copied()
+                                .unwrap_or(unk_root);
+                            Some((m < cfg.n_roots).then_some(m)?)
+                        }
+                    };
+                    (pos, root)
+                } else {
+                    let pos = reading
+                        .pos_id
+                        .map(|id| id as usize)
+                        .filter(|&id| id < cfg.n_pos)?;
+                    let root = match raw_root {
+                        Some(u32::MAX) | None => None,
+                        Some(id) => Some(Some(id as usize).filter(|&id| id < cfg.n_roots)?),
+                    };
+                    (pos, root)
+                };
+                Some(CandidateReading { pos_id, root_id })
+            })
+            .collect()
     }
 
     // `(reading index, pos_id, root_id, root_pos_id)` for each reading whose ids the model holds.
@@ -846,9 +829,9 @@ impl MorphLmRuntime {
         tokens: &[&[ReadingInput<'_>]],
         masked: &[bool],
         target: usize,
-        valid: &[(usize, usize, usize, usize)],
+        cands: &[CandidateReading],
     ) -> Option<f64> {
-        if valid.is_empty() {
+        if cands.is_empty() {
             return None;
         }
         let cfg = &self.model.config;
@@ -863,33 +846,15 @@ impl MorphLmRuntime {
             return None;
         };
 
-        let mut total_nll = 0.0f64;
-        let mut scored = 0usize;
-        if let &[(_, pos_id, root_id, _)] = valid {
-            if pos_id < cfg.n_pos {
-                self.visit_root_logits_for_pos(
-                    &state.hidden,
-                    pos_logits,
-                    pos_log_z,
-                    &[pos_id],
-                    &mut ws,
-                    |_, entry| {
-                        let Some((pos_nll, root_logits, root_log_z)) = entry else {
-                            return false;
-                        };
-                        let Some(root_nll) = logit_nll_from_log_z(root_logits, root_log_z, root_id)
-                        else {
-                            return false;
-                        };
-                        total_nll += pos_nll + root_nll;
-                        scored = 1;
-                        true
-                    },
-                );
+        let mut distinct_pos = Vec::new();
+        for r in cands {
+            if r.pos_id < cfg.n_pos && !distinct_pos.contains(&r.pos_id) {
+                distinct_pos.push(r.pos_id);
             }
-        } else {
-            let mut distinct_pos = Vec::new();
-            push_distinct_pos(&mut distinct_pos, valid, cfg.n_pos);
+        }
+        let mut reading_nlls: Vec<f64> = Vec::with_capacity(cands.len());
+        let mut failed = distinct_pos.is_empty();
+        if !failed {
             // Condition `root_logits` once per distinct `pos_id` rather than `argmax(pos_logits)`.
             self.visit_root_logits_for_pos(
                 &state.hidden,
@@ -899,18 +864,26 @@ impl MorphLmRuntime {
                 &mut ws,
                 |pos_id, entry| {
                     let Some((pos_nll, root_logits, root_log_z)) = entry else {
+                        failed = true;
                         return false;
                     };
-                    for &(_, p, root_id, _) in valid {
-                        if p != pos_id {
+                    let mut oov_root_nll: Option<f64> = None;
+                    for r in cands {
+                        if r.pos_id != pos_id {
                             continue;
                         }
-                        let Some(root_nll) = logit_nll_from_log_z(root_logits, root_log_z, root_id)
-                        else {
+                        let root_nll =
+                            match r.root_id {
+                                Some(id) => logit_nll_from_log_z(root_logits, root_log_z, id),
+                                None => Some(*oov_root_nll.get_or_insert_with(|| {
+                                    median_root_nll(root_logits, root_log_z)
+                                })),
+                            };
+                        let Some(rn) = root_nll else {
+                            failed = true;
                             return false;
                         };
-                        total_nll += pos_nll + root_nll;
-                        scored += 1;
+                        reading_nlls.push(pos_nll + rn);
                     }
                     true
                 },
@@ -918,14 +891,69 @@ impl MorphLmRuntime {
         }
 
         self.return_workspace(ws);
-        if scored != valid.len() {
+        if failed || reading_nlls.len() != cands.len() {
             return None;
         }
-        let mean_nll = total_nll / (valid.len() as f64);
-        mean_nll.is_finite().then_some(mean_nll.max(0.0))
+        combine_reading_nlls(&reading_nlls)
     }
 }
 
+pub(super) fn median_of_sorted(sorted: &[f64]) -> Option<f64> {
+    let n = sorted.len();
+    if n == 0 {
+        return None;
+    }
+    let m = if n % 2 == 1 {
+        sorted[n / 2]
+    } else {
+        0.5 * (sorted[n / 2 - 1] + sorted[n / 2])
+    };
+    m.is_finite().then_some(m)
+}
+
+pub(super) fn median_root_nll(root_logits: &[f32], root_log_z: f64) -> f64 {
+    if !root_log_z.is_finite() || root_logits.is_empty() {
+        return MAX_OOV_ROOT_NLL;
+    }
+    let mut finite: Vec<f64> = root_logits
+        .iter()
+        .map(|&v| f64::from(v))
+        .filter(|v| v.is_finite())
+        .collect();
+    finite.sort_by(f64::total_cmp);
+    median_of_sorted(&finite)
+        .map(|med| (root_log_z - med).max(0.0))
+        .filter(|v| v.is_finite())
+        .unwrap_or(MAX_OOV_ROOT_NLL)
+}
+
+/// Marginal word NLL `-logsumexp_r(-nll_r)`, clamped to `[0.0, MAX_LM_NATS]`.
+pub(super) fn combine_reading_nlls(nlls: &[f64]) -> Option<f64> {
+    if nlls.is_empty() {
+        return None;
+    }
+    if nlls.len() == 1 {
+        let v = nlls[0];
+        return v.is_finite().then_some(v.clamp(0.0, MAX_LM_NATS));
+    }
+    let mut max_lp = f64::NEG_INFINITY;
+    for &nll in nlls {
+        if !nll.is_finite() {
+            return None;
+        }
+        max_lp = max_lp.max(-nll);
+    }
+    let sum_exp: f64 = nlls.iter().map(|&nll| (-nll - max_lp).exp()).sum();
+    if !sum_exp.is_finite() || sum_exp <= 0.0 {
+        return None;
+    }
+    let combined = -(max_lp + sum_exp.ln());
+    combined
+        .is_finite()
+        .then_some(combined.clamp(0.0, MAX_LM_NATS))
+}
+
+#[cfg(test)]
 pub(super) fn push_distinct_pos(
     distinct_pos: &mut Vec<usize>,
     valid: &[(usize, usize, usize, usize)],
@@ -1045,19 +1073,35 @@ pub(crate) fn rerank_morphlm_suggestions(
             out
         }
     };
-    let mut any_scored = false;
+    let mut finite_nlls: Vec<f64> = nlls
+        .iter()
+        .filter_map(|opt| {
+            opt.filter(|v| v.is_finite())
+                .map(|v| v.clamp(0.0, MAX_LM_NATS))
+        })
+        .collect();
+    if finite_nlls.is_empty() {
+        return false;
+    }
+    finite_nlls.sort_by(f64::total_cmp);
+    let min_nll = finite_nlls[0];
+    let fallback_nll = median_of_sorted(&finite_nlls)
+        .unwrap_or(MAX_OOV_ROOT_NLL)
+        .clamp(0.0, MAX_LM_NATS);
     for (idx, nll) in eligible.into_iter().zip(nlls) {
-        let Some(nll) = nll else { continue };
-        any_scored = true;
-        let lm_penalty = (nll * lm_units_per_nat * (UNIT as f64))
+        let eff_nll = nll
+            .filter(|v| v.is_finite())
+            .map_or(fallback_nll, |v| v.clamp(0.0, MAX_LM_NATS));
+        // Subtract cohort min NLL so best-LM stays at 0 and edit-1 isn't pushed past edit2_offset.
+        let delta_nll = (eff_nll - min_nll).max(0.0);
+        let lm_penalty = (delta_nll * lm_units_per_nat * (UNIT as f64))
             .round()
             .min(f64::from(u32::MAX)) as u64;
         if lm_penalty == 0 {
             continue;
         }
         let s = &mut suggestions[idx];
-        let total_penalty = s.penalty_units.saturating_add(lm_penalty);
-        let rescored = base.rerank_cached_with_penalty(
+        let rescored = base.rerank_cached_with_lm_penalty(
             &CachedSuggestFeatures {
                 word: &s.word,
                 kind: s.kind,
@@ -1067,156 +1111,15 @@ pub(crate) fn rerank_morphlm_suggestions(
                 from_grammar: s.from_grammar,
                 readings: readings_by_idx[idx],
             },
-            total_penalty,
+            s.penalty_units,
+            lm_penalty,
             signals,
         );
         s.cost_units = rescored.cost_units;
         s.penalty_units = rescored.penalty_units;
     }
-    if any_scored {
-        base.sort_suggest(suggestions);
-    }
-    any_scored
-}
-
-/// Loads and verifies optional `MLM1` bytes (without `MLV1`); mismatches and corrupt payloads degrade to `None`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn load_verified_morphlm(
-    bytes: &[u8],
-    max_bytes: usize,
-    semantic_hash: &str,
-    grammar: &Grammar,
-) -> (Option<Arc<MorphLmRuntime>>, MorphLmReport) {
-    load_verified_morphlm_with_vocab(bytes, max_bytes, None, 0, semantic_hash, grammar)
-}
-
-/// Loads and verifies optional `MLM1` and optional `MLV1` bytes; mismatches and corrupt payloads degrade to `None`.
-pub(crate) fn load_verified_morphlm_with_vocab(
-    bytes: &[u8],
-    max_bytes: usize,
-    vocab_bytes: Option<&[u8]>,
-    max_vocab_bytes: usize,
-    semantic_hash: &str,
-    grammar: &Grammar,
-) -> (Option<Arc<MorphLmRuntime>>, MorphLmReport) {
-    let expected_grammar = morphlm_grammar_hash(semantic_hash);
-    if bytes.len() > max_bytes {
-        return (
-            None,
-            MorphLmReport {
-                status: MorphLmStatus::Ignored,
-                grammar_hash: Some(encode_hex_32(&expected_grammar)),
-                vocab_hash: None,
-                reason: Some("too_large".to_string()),
-                message: Some(format!(
-                    "MLM1 payload length {} exceeds limit of {max_bytes} byte(s)",
-                    bytes.len()
-                )),
-            },
-        );
-    }
-    let vocab = match vocab_bytes {
-        None => None,
-        Some(vb) if vb.len() > max_vocab_bytes => {
-            return (
-                None,
-                MorphLmReport {
-                    status: MorphLmStatus::Ignored,
-                    grammar_hash: Some(encode_hex_32(&expected_grammar)),
-                    vocab_hash: None,
-                    reason: Some("vocab_too_large".to_string()),
-                    message: Some(format!(
-                        "MLV1 payload length {} exceeds limit of {max_vocab_bytes} byte(s)",
-                        vb.len()
-                    )),
-                },
-            );
-        }
-        Some(vb) => match MorphLmVocab::from_json_bytes(vb) {
-            Ok(v) => Some(v),
-            Err(err) => {
-                return (
-                    None,
-                    MorphLmReport {
-                        status: MorphLmStatus::Ignored,
-                        grammar_hash: Some(encode_hex_32(&expected_grammar)),
-                        vocab_hash: None,
-                        reason: Some("vocab_format".to_string()),
-                        message: Some(err),
-                    },
-                );
-            }
-        },
-    };
-    let expected_vocab = match morphlm_vocab_hash(grammar) {
-        Ok(hash) => hash,
-        Err(err) => {
-            return (
-                None,
-                MorphLmReport {
-                    status: MorphLmStatus::Ignored,
-                    grammar_hash: Some(encode_hex_32(&expected_grammar)),
-                    vocab_hash: None,
-                    reason: Some("vocab_hash_unavailable".to_string()),
-                    message: Some(err),
-                },
-            );
-        }
-    };
-    match MorphLmRuntime::from_bytes_verified(bytes, &expected_grammar, &expected_vocab) {
-        Ok(runtime) => {
-            let runtime = match vocab.as_ref() {
-                Some(v) => runtime.with_lexicon(grammar).with_vocab(grammar, v),
-                None => runtime.with_lexicon(grammar),
-            };
-            (
-                Some(Arc::new(runtime)),
-                MorphLmReport {
-                    status: MorphLmStatus::Loaded,
-                    grammar_hash: Some(encode_hex_32(&expected_grammar)),
-                    vocab_hash: Some(encode_hex_32(&expected_vocab)),
-                    reason: None,
-                    message: None,
-                },
-            )
-        }
-        Err(FormatError::StampMismatch {
-            field,
-            expected,
-            got,
-        }) => (
-            None,
-            MorphLmReport {
-                status: MorphLmStatus::Mismatch,
-                grammar_hash: Some(encode_hex_32(&if field == "grammar_hash" {
-                    got
-                } else {
-                    expected_grammar
-                })),
-                vocab_hash: Some(encode_hex_32(&if field == "vocab_hash" {
-                    got
-                } else {
-                    expected_vocab
-                })),
-                reason: Some(field.to_string()),
-                message: Some(format!(
-                    "MLM1 {field} mismatch: expected {}, got {}",
-                    encode_hex_32(&expected),
-                    encode_hex_32(&got)
-                )),
-            },
-        ),
-        Err(err) => (
-            None,
-            MorphLmReport {
-                status: MorphLmStatus::Ignored,
-                grammar_hash: Some(encode_hex_32(&expected_grammar)),
-                vocab_hash: Some(encode_hex_32(&expected_vocab)),
-                reason: Some("format".to_string()),
-                message: Some(err.to_string()),
-            },
-        ),
-    }
+    base.sort_suggest(suggestions);
+    true
 }
 
 /// `CandidateScorer` layering an optional `MorphLmRuntime` on `WeightedLinearScorer` (no-op at `lm_units_per_nat == 0.0`).
@@ -1267,6 +1170,16 @@ impl MorphLmScorer {
         &self.runtime
     }
 
+    fn max_lm_penalty_swing(&self) -> f64 {
+        if self.lm_units_per_nat > 0.0 && self.lm_units_per_nat.is_finite() {
+            (MAX_LM_NATS * self.lm_units_per_nat * (UNIT as f64))
+                .ceil()
+                .min(f64::from(u32::MAX))
+        } else {
+            0.0
+        }
+    }
+
     fn lm_penalty_units(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> u64 {
         if self.lm_units_per_nat <= 0.0 || readings.is_empty() {
             return 0;
@@ -1281,7 +1194,7 @@ impl MorphLmScorer {
         let Some(nll) = nll else {
             return 0;
         };
-        (nll * self.lm_units_per_nat * (UNIT as f64))
+        (nll.clamp(0.0, MAX_LM_NATS) * self.lm_units_per_nat * (UNIT as f64))
             .round()
             .min(f64::from(u32::MAX)) as u64
     }
@@ -1321,18 +1234,16 @@ impl CandidateScorer for MorphLmScorer {
     }
 
     fn max_prior_bonus(&self, signals: &SignalStore<'_>) -> f64 {
-        if self.lm_units_per_nat > 0.0 {
-            f64::INFINITY
-        } else {
-            self.base.max_prior_bonus(signals)
-        }
+        self.base.max_prior_bonus(signals)
     }
 
     fn max_frequency_swing(&self, signals: &SignalStore<'_>) -> f64 {
-        if self.lm_units_per_nat > 0.0 {
-            f64::INFINITY
+        let base_swing = self.base.max_frequency_swing(signals);
+        let lm_swing = self.max_lm_penalty_swing();
+        if lm_swing == 0.0 {
+            base_swing
         } else {
-            self.base.max_frequency_swing(signals)
+            base_swing + lm_swing
         }
     }
 
@@ -1360,12 +1271,11 @@ impl CandidateScorer for MorphLmScorer {
         if lm_penalty == 0 {
             return base_score;
         }
-        let total_penalty = base_score.penalty_units.saturating_add(lm_penalty);
         SuggestScore {
+            cost_units: base_score.cost_units.saturating_add(lm_penalty),
+            base_cost_units: base_score.base_cost_units,
+            penalty_units: base_score.penalty_units.saturating_add(lm_penalty),
             log_prob: base_score.log_prob,
-            ..self
-                .base
-                .rescore_suggest_with_penalty(features, total_penalty, signals)
         }
     }
 
@@ -1375,6 +1285,12 @@ impl CandidateScorer for MorphLmScorer {
         penalty_units: u64,
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
+        if self.lm_units_per_nat > 0.0 && signals.max_cost_units().is_some() {
+            let unclamped = signals.clone().with_max_cost_units(None);
+            return self
+                .base
+                .rescore_suggest_with_penalty(features, penalty_units, &unclamped);
+        }
         self.base
             .rescore_suggest_with_penalty(features, penalty_units, signals)
     }
@@ -1392,12 +1308,11 @@ impl CandidateScorer for MorphLmScorer {
         if lm_penalty == 0 {
             return base_score;
         }
-        let total_penalty = base_score.penalty_units.saturating_add(lm_penalty);
         SuggestScore {
+            cost_units: base_score.cost_units.saturating_add(lm_penalty),
+            base_cost_units: base_score.base_cost_units,
+            penalty_units: base_score.penalty_units.saturating_add(lm_penalty),
             log_prob: base_score.log_prob,
-            ..self
-                .base
-                .rerank_cached_with_penalty(cached, total_penalty, signals)
         }
     }
 
