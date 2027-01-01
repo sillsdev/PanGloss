@@ -204,7 +204,7 @@ impl ScreenSession {
         &self,
         words: &[Word],
         supplied: &SuppliedOverlay,
-        threads: usize,
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] threads: usize,
         mem_bytes: Option<u64>,
         interrupt: &Interrupt,
         mut stop: impl FnMut(u64) -> bool,

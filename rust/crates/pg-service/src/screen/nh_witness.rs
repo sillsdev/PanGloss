@@ -257,8 +257,8 @@ impl NonHeadWitness {
         for mutex in &self.screens {
             let mut screen = mutex.lock().unwrap_or_else(PoisonError::into_inner);
             screen.begin_run(mem_bytes);
-            let strings = if let Some(res) =
-                screen.surface_survivors_stoppable(ball, max_survivors, max_tokens, stop_now)
+            let strings = if let Some((res, _phase)) = screen
+                .surface_survivors_stoppable_with_phase(ball, max_survivors, max_tokens, stop_now)
             {
                 res.map_err(|e| match e {
                     SurfaceBallStop::Stopped => WitnessBallError::Stopped,
