@@ -19,6 +19,8 @@ mod ball_tests;
 pub(crate) mod builds;
 #[cfg(not(target_arch = "wasm32"))]
 mod cache;
+#[cfg(not(target_arch = "wasm32"))]
+mod cache_stats;
 mod guess;
 #[cfg(not(target_arch = "wasm32"))]
 mod nh_witness;
@@ -72,6 +74,11 @@ use serde_json::{json, Value};
 pub use builds::ScreenWaitError;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cache::{CascadeCacheConfig, DEFAULT_CACHE_MAX_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+pub use cache_stats::{
+    load_plain_screen_stats, plain_screen_stats_key, record_plain_screen_stats, PlainScreenStats,
+    ZERO_REJECT_MIN_WORDS,
+};
 pub use outcome::Verdict;
 #[cfg(test)]
 pub(crate) use outcome::ANSWERED;
@@ -1208,6 +1215,11 @@ impl ScreenSession {
     /// Did the build find a damaged or outdated `--cache-dir` entry and replace it? A host says so once.
     pub fn rebuilt_damaged_cache(&self) -> bool {
         self.rebuilt_damaged_cache
+    }
+
+    /// True when this screen admits every string as a head root because guessing is enabled with a pattern root.
+    pub fn uses_guess_overlay(&self) -> bool {
+        self.guess_overlay
     }
 
     /// The build meter's byte and step ceilings.

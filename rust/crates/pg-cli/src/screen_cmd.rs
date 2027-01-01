@@ -408,11 +408,13 @@ fn screen_inner(
     if template_stage {
         session.use_template_stage(pg_service::screen::StageChoice::On);
     }
+    let mut cache_config = None;
     if let (Some(dir), Some(before)) = (cache_dir, before_cache_digest) {
         let current = fs::read(grammar_path)
             .map_err(|e| cli_error::grammar_load_failed(format!("read {grammar_path}: {e}")))?;
         if cache_grammar_digest(grammar_path, &current).as_ref() == Some(&before) {
-            use_screen_cache(&session, dir.as_ref(), before);
+            use_screen_cache(&session, dir.as_ref(), before.clone());
+            cache_config = Some(pg_service::screen::CascadeCacheConfig::new(dir, before));
         }
     }
     let load_seconds = load_started.elapsed().as_secs_f64();
@@ -488,6 +490,30 @@ fn screen_inner(
     };
 
     let tally = &run.tally;
+    if let (Some(cache), Some(screen), None) = (cache_config.as_ref(), screen_session, stop_reason)
+    {
+        // Only plain, complete, non-query, non-guessed runs record counts for skip-zero-reject caching.
+        if !run.stopped
+            && specs.is_empty()
+            && guess_arg != Some(true)
+            && screen.refusal().is_none()
+            && !screen.uses_guess_overlay()
+            && screen.template_stage() != &pg_service::screen::StageStatus::Built
+        {
+            let invalid = tally
+                .no_reasons
+                .get("shape.invalid")
+                .map_or(0, |(rows, _)| *rows);
+            let words_rejected = tally.rows[1].saturating_sub(invalid);
+            let words_screened = tally.rows[0].saturating_add(words_rejected);
+            pg_service::screen::record_plain_screen_stats(
+                cache,
+                screen.build_limits(),
+                words_screened,
+                words_rejected,
+            );
+        }
+    }
     let by_code = |map: &std::collections::BTreeMap<String, (u64, u64)>, tokens: bool| {
         map.iter()
             .map(|(code, (rows, count))| (code.clone(), json!(if tokens { *count } else { *rows })))

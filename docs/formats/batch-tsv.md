@@ -86,7 +86,9 @@ fails to build writes one `warning: --screen-first: ...` line on stderr and ever
   [ADR 0017](../adr/0017-screen-never-loses-an-hc-reading.md)): a word that has no reading at depth 2
   but trips the unscreened parser's depth-3 probe (`CAP` with `depthCapped: true`) can still be `SCREENED`
   with `capped: false` and `depthCapped` absent without losing any reading. stderr ends with
-  `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=S<TAB>template_stage=T`.
+  `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=S<TAB>template_stage=T` (or
+  `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=0<TAB>status=skippedZeroReject<TAB>template_stage=none`
+  when `--cache-dir` skips the plain screen on a zero-reject `.pgss` record; see below).
 - `check`: every word is parsed and the output files are those of a run without the flag. stderr reports
   `SCREENFIRST<TAB>mode=check<TAB>words=N<TAB>rejected=R<TAB>wrong=W<TAB>template_stage=T`, then one
   `SCREENFIRST_WRONG_NO<TAB>idx<TAB>word` line for each rejected word that has an analysis. When `W` is
@@ -98,7 +100,12 @@ fails to build writes one `warning: --screen-first: ...` line on stderr and ever
 stage, or `no screen` after the warning above.
 
 `--cache-dir <dir>` (only with `--screen-first`) is the layer cache of `screen --cache-dir`, shared with it
-([screen.md](screen.md)).
+([screen.md](screen.md)). When the plain layer cache key has a `.pgss` summary recording at least `1,000`
+screened words with `0` rejected, and the template stage would not build for the run, `--screen-first skip`
+skips building and loading the plain screen, sends every word directly to the parser, and reports
+`SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=0<TAB>status=skippedZeroReject<TAB>template_stage=none`.
+`--screen-first check` ignores the skip record and always builds and runs the screen (updating the record
+for plain runs).
 With `--max-words N` the screen does not cover the whole list: see [Word limit](#word-limit).
 
 `--threads` threads both the screen and the parse. The screen uses the same default budgets as

@@ -1042,3 +1042,123 @@ fn omitted_max_words_stays_all_for_full_list_flags() {
     );
     assert!(!err.contains("MAXWORDS"), "{cache_flags:?}: {err}");
 }
+
+fn cache_entries_with_ext(cache_dir: &Path, ext: &str) -> Vec<std::path::PathBuf> {
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(cache_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == ext))
+        .collect();
+    entries.sort();
+    entries
+}
+
+#[test]
+fn zero_reject_skip_requires_1000_screened_words_and_zero_rejections() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let skip_flags = [
+        "--screen-first",
+        "skip",
+        "--cache-dir",
+        cache.to_str().unwrap(),
+    ];
+
+    // 999 accepted words stay below the threshold and write no stats record.
+    let (_, err) = ok(dir.path(), GRAMMAR, &"kat\n".repeat(999), &skip_flags);
+    assert!(!err.contains("status=skippedZeroReject"), "{err}");
+    assert!(cache_entries_with_ext(&cache, "pgss").is_empty());
+
+    // 1000 unsegmentable (shape.invalid) words are excluded from words_screened and write no stats record.
+    let (_, err) = ok(dir.path(), GRAMMAR, &"kax\n".repeat(1000), &skip_flags);
+    assert!(!err.contains("status=skippedZeroReject"), "{err}");
+    assert!(cache_entries_with_ext(&cache, "pgss").is_empty());
+    let (rows_after_999, err) = ok(dir.path(), GRAMMAR, "kat\ntak\n", &skip_flags);
+    assert_eq!(statuses(&rows_after_999), ["ok", "SCREENED"], "{err}");
+    assert!(!err.contains("status=skippedZeroReject"), "{err}");
+
+    // 1000 words with 1 rejection write a non-skipping stats record.
+    let mut with_reject = "kat\n".repeat(999);
+    with_reject.push_str("tak\n");
+    let (rows_with_reject, err) = ok(dir.path(), GRAMMAR, &with_reject, &skip_flags);
+    assert_eq!(rows_with_reject[999][3], "SCREENED", "{err}");
+    assert_eq!(cache_entries_with_ext(&cache, "pgss").len(), 1);
+    let (after_reject, err) = ok(dir.path(), GRAMMAR, "kat\ntak\n", &skip_flags);
+    assert_eq!(statuses(&after_reject), ["ok", "SCREENED"], "{err}");
+    assert!(!err.contains("status=skippedZeroReject"), "{err}");
+
+    // 1000 accepted words with 0 rejections trigger skipping on the next skip run.
+    let (_, err) = ok(dir.path(), GRAMMAR, &"kat\n".repeat(1000), &skip_flags);
+    assert!(!err.contains("status=skippedZeroReject"), "{err}");
+    let pgss = cache_entries_with_ext(&cache, "pgss");
+    assert_eq!(pgss.len(), 1);
+    let stats_json: Value = serde_json::from_slice(&std::fs::read(&pgss[0]).unwrap()).unwrap();
+    assert_eq!(
+        stats_json,
+        serde_json::json!({"version": 1, "words_screened": 1000, "words_rejected": 0})
+    );
+
+    // Delete .pgcl and .pgsr to prove the next skip run neither loads nor rebuilds the screen.
+    for ext in ["pgcl", "pgsr"] {
+        for path in cache_entries_with_ext(&cache, ext) {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    let (plain_rows, _) = ok(dir.path(), GRAMMAR, "kat\ntak\n", &[]);
+    let (skipped_rows, err) = ok(dir.path(), GRAMMAR, "kat\ntak\n", &skip_flags);
+    assert!(
+        err.contains("SCREENFIRST\tmode=skip\twords=2\tscreened=0\tstatus=skippedZeroReject\ttemplate_stage=none"),
+        "{err}"
+    );
+    assert!(cache_entries_with_ext(&cache, "pgcl").is_empty());
+    assert!(cache_entries_with_ext(&cache, "pgsr").is_empty());
+    assert_eq!(statuses(&skipped_rows), ["ok", "ok"], "{err}");
+    assert_eq!(skipped_rows, plain_rows, "{err}");
+}
+
+#[test]
+fn zero_reject_skip_is_ignored_by_check_mode_corrupt_stats_and_changed_grammar() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let skip_flags = [
+        "--screen-first",
+        "skip",
+        "--cache-dir",
+        cache.to_str().unwrap(),
+    ];
+    let check_flags = [
+        "--screen-first",
+        "check",
+        "--cache-dir",
+        cache.to_str().unwrap(),
+    ];
+
+    ok(dir.path(), GRAMMAR, &"kat\n".repeat(1000), &skip_flags);
+    let pgss_path = cache_entries_with_ext(&cache, "pgss")[0].clone();
+
+    // Changed grammar bytes invalidate the key so the old record is ignored.
+    let changed = GRAMMAR.replace("ScreenFirstTest", "ScreenFirstTestChanged");
+    let (changed_rows, err) = ok(dir.path(), &changed, "kat\ntak\n", &skip_flags);
+    assert_eq!(statuses(&changed_rows), ["ok", "SCREENED"], "{err}");
+    assert!(!err.contains("status=skippedZeroReject"), "{err}");
+
+    // Explicit --screen-first check ignores the skip record and updates it on rejection.
+    let (plain_rows, _) = ok(dir.path(), GRAMMAR, "kat\ntak\n", &[]);
+    let (checked_rows, err) = ok(dir.path(), GRAMMAR, "kat\ntak\n", &check_flags);
+    assert_eq!(statuses(&checked_rows), ["ok", "ok"], "{err}");
+    assert_eq!(checked_rows, plain_rows, "{err}");
+    assert!(
+        err.contains("SCREENFIRST\tmode=check\twords=2\trejected=1\twrong=0"),
+        "{err}"
+    );
+    let (after_check, err) = ok(dir.path(), GRAMMAR, "kat\ntak\n", &skip_flags);
+    assert_eq!(statuses(&after_check), ["ok", "SCREENED"], "{err}");
+    assert!(!err.contains("status=skippedZeroReject"), "{err}");
+
+    // Corrupt stats record falls back cleanly and builds normally.
+    std::fs::write(&pgss_path, b"{not valid json").unwrap();
+    let (after_corrupt, err) = ok(dir.path(), GRAMMAR, "kat\ntak\n", &skip_flags);
+    assert_eq!(statuses(&after_corrupt), ["ok", "SCREENED"], "{err}");
+    assert!(!err.contains("status=skippedZeroReject"), "{err}");
+}
