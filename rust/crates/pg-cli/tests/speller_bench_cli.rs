@@ -366,7 +366,6 @@ fn speller_bench_dump_cases_fails_on_unwritable_path() {
 
 #[test]
 fn speller_bench_added_word_stress_reports_four_buckets_without_changing_legacy_output() {
-    let dir = tempfile::tempdir().expect("tempdir");
     let (grammar, corpus) = fixture_paths();
     let base_args = [
         "speller-bench",
@@ -437,8 +436,8 @@ fn speller_bench_added_word_stress_reports_four_buckets_without_changing_legacy_
             "addedWordStress leaked corpus word `{word}`: {block_str}"
         );
     }
-    assert!(!raw_stress.contains(&dir.path().display().to_string()));
-    assert!(!block_str.contains(&grammar.display().to_string()));
+    assert!(!raw_stress.contains(&grammar.display().to_string()));
+    assert!(!raw_stress.contains(&corpus.display().to_string()));
 
     // Legacy output stays bit-for-bit equal once addedWordStress and wall-clock fields are removed.
     stress.as_object_mut().unwrap().remove("addedWordStress");

@@ -12,6 +12,7 @@ use pg_service::ops::suggest::MAX_WORD_CHARS;
 use pg_service::ops::word_lists::{WordListsMode, WordListsRequest};
 use pg_service::{CallCtx, CancelToken, Op, Request, Response, Session, Status, WordListsDocument};
 use serde::Serialize;
+use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 use super::corrupt::Rng;
@@ -118,6 +119,10 @@ fn delete_char(chars: &[char], idx: usize) -> String {
     out.nfc().collect()
 }
 
+fn eq_case_folded_nfc(a: &str, b: &str) -> bool {
+    a.to_lowercase().nfc().eq(b.to_lowercase().nfc())
+}
+
 /// Generates `(decoy, shared_typo)` pairs with edit distance 1 between all three of `gold`, `decoy`, and `shared_typo`.
 fn candidate_decoy_pairs(
     gold: &str,
@@ -125,22 +130,30 @@ fn candidate_decoy_pairs(
     rng: &mut Rng,
 ) -> Vec<(String, String, usize)> {
     let chars: Vec<char> = gold.nfc().collect();
-    if chars.len() < 2 || alphabet.len() < 2 {
+    let base_alpha: Vec<char> = alphabet
+        .iter()
+        .copied()
+        .filter(|ch| !ch.is_whitespace() && !is_combining_mark(*ch))
+        .collect();
+    if chars.len() < 2 || base_alpha.len() < 2 {
         return Vec::new();
     }
     let start_pos = rng.gen_range(chars.len());
-    let start_alpha = rng.gen_range(alphabet.len());
+    let start_alpha = rng.gen_range(base_alpha.len());
     let mut out = Vec::new();
 
-    // Primary: substitution-substitution at position `i` (`c -> a` for decoy, `c -> b` for typo).
-    if alphabet.len() >= 3 {
+    // Primary: substitution-substitution at a non-combining position (`c -> a` for decoy, `c -> b` for typo).
+    if base_alpha.len() >= 3 {
         for pos_off in 0..chars.len() {
             let idx = (start_pos + pos_off) % chars.len();
             let orig = chars[idx];
+            if is_combining_mark(orig) {
+                continue;
+            }
             let mut choices = Vec::with_capacity(2);
-            for a_off in 0..alphabet.len() {
-                let ch = alphabet[(start_alpha + a_off) % alphabet.len()];
-                if ch != orig && !ch.is_whitespace() {
+            for a_off in 0..base_alpha.len() {
+                let ch = base_alpha[(start_alpha + a_off) % base_alpha.len()];
+                if ch != orig && !eq_case_folded_nfc(&ch.to_string(), &orig.to_string()) {
                     choices.push(ch);
                     if choices.len() == 2 {
                         break;
@@ -150,7 +163,12 @@ fn candidate_decoy_pairs(
             if choices.len() == 2 {
                 let decoy = replace_char(&chars, idx, choices[0]);
                 let typo = replace_char(&chars, idx, choices[1]);
-                if decoy != gold && typo != gold && decoy != typo {
+                if decoy.chars().count() == chars.len()
+                    && typo.chars().count() == chars.len()
+                    && !eq_case_folded_nfc(&decoy, gold)
+                    && !eq_case_folded_nfc(&typo, gold)
+                    && !eq_case_folded_nfc(&decoy, &typo)
+                {
                     out.push((decoy, typo, idx));
                     if out.len() >= MAX_DECOY_PROBES {
                         return out;
@@ -164,15 +182,24 @@ fn candidate_decoy_pairs(
     for pos_off in 0..chars.len() {
         let idx = (start_pos + pos_off) % chars.len();
         let orig = chars[idx];
-        let Some(rep) = (0..alphabet.len())
-            .map(|a_off| alphabet[(start_alpha + a_off) % alphabet.len()])
-            .find(|&ch| ch != orig && !ch.is_whitespace())
+        if is_combining_mark(orig) {
+            continue;
+        }
+        let Some(rep) = (0..base_alpha.len())
+            .map(|a_off| base_alpha[(start_alpha + a_off) % base_alpha.len()])
+            .find(|&ch| ch != orig && !eq_case_folded_nfc(&ch.to_string(), &orig.to_string()))
         else {
             continue;
         };
         let decoy = replace_char(&chars, idx, rep);
         let typo = delete_char(&chars, idx);
-        if decoy != gold && typo != gold && decoy != typo && !typo.is_empty() {
+        if decoy.chars().count() == chars.len()
+            && typo.chars().count() + 1 == chars.len()
+            && !typo.is_empty()
+            && !eq_case_folded_nfc(&decoy, gold)
+            && !eq_case_folded_nfc(&typo, gold)
+            && !eq_case_folded_nfc(&decoy, &typo)
+        {
             out.push((decoy, typo, idx));
             if out.len() >= MAX_DECOY_PROBES {
                 break;
@@ -192,22 +219,34 @@ fn candidate_decoy_typos(
     rng: &mut Rng,
 ) -> Vec<String> {
     let chars: Vec<char> = decoy.nfc().collect();
-    if chars.len() < 2 || alphabet.is_empty() {
+    let base_alpha: Vec<char> = alphabet
+        .iter()
+        .copied()
+        .filter(|ch| !ch.is_whitespace() && !is_combining_mark(*ch))
+        .collect();
+    if chars.len() < 2 || base_alpha.is_empty() {
         return Vec::new();
     }
-    let start_alpha = rng.gen_range(alphabet.len());
+    let start_alpha = rng.gen_range(base_alpha.len());
     let mut out = Vec::new();
 
     for offset in 1..=chars.len() {
         let idx = (avoid_idx + offset) % chars.len();
         let orig = chars[idx];
-        for a_off in 0..alphabet.len() {
-            let ch = alphabet[(start_alpha + a_off) % alphabet.len()];
-            if ch == orig || ch.is_whitespace() {
+        if is_combining_mark(orig) {
+            continue;
+        }
+        for a_off in 0..base_alpha.len() {
+            let ch = base_alpha[(start_alpha + a_off) % base_alpha.len()];
+            if ch == orig || eq_case_folded_nfc(&ch.to_string(), &orig.to_string()) {
                 continue;
             }
             let cand = replace_char(&chars, idx, ch);
-            if cand != gold && cand != decoy && cand != shared_typo {
+            if cand.chars().count() == chars.len()
+                && !eq_case_folded_nfc(&cand, gold)
+                && !eq_case_folded_nfc(&cand, decoy)
+                && !eq_case_folded_nfc(&cand, shared_typo)
+            {
                 out.push(cand);
                 if out.len() >= MAX_TYPO_PROBES {
                     return out;
@@ -218,9 +257,16 @@ fn candidate_decoy_typos(
     }
     if chars.len() >= 3 {
         let del_idx = (avoid_idx + 1) % chars.len();
-        let cand = delete_char(&chars, del_idx);
-        if !cand.is_empty() && cand != gold && cand != decoy && cand != shared_typo {
-            out.push(cand);
+        if !is_combining_mark(chars[del_idx]) {
+            let cand = delete_char(&chars, del_idx);
+            if !cand.is_empty()
+                && cand.chars().count() + 1 == chars.len()
+                && !eq_case_folded_nfc(&cand, gold)
+                && !eq_case_folded_nfc(&cand, decoy)
+                && !eq_case_folded_nfc(&cand, shared_typo)
+            {
+                out.push(cand);
+            }
         }
     }
     out
@@ -262,8 +308,8 @@ fn build_stress_cases(
                 }
                 let statuses = check_grammar_words(session, &[decoy.clone(), shared_typo.clone()])?;
                 if statuses.len() == 2
-                    && statuses[0].0 != Status::Accepted
-                    && statuses[1].0 != Status::Accepted
+                    && statuses[0].0 == Status::Misspelled
+                    && statuses[1].0 == Status::Misspelled
                 {
                     chosen = Some((decoy.clone(), shared_typo.clone(), *idx));
                     break;
@@ -282,7 +328,7 @@ fn build_stress_cases(
         if !typo_cands.is_empty() {
             let statuses = check_grammar_words(session, &typo_cands)?;
             for (cand, (status, _)) in typo_cands.into_iter().zip(statuses) {
-                if status != Status::Accepted {
+                if status == Status::Misspelled {
                     decoy_typo = Some(cand);
                     break;
                 }
@@ -424,6 +470,7 @@ fn evaluate_vouched_buckets(
         ));
     }
 
+    let mut h_cases = 0usize;
     let mut h_gold_t1 = 0usize;
     let mut h_gold_tk = 0usize;
     let mut h_hijack_t1 = 0usize;
@@ -439,44 +486,65 @@ fn evaluate_vouched_buckets(
         if idx > 0 {
             replace_vouched_word(session, &config.lang, Some(&case.decoy))?;
         }
-        let started = Instant::now();
-        let outcome =
-            suggest_grammar_word(session, &case.shared_typo, config, cost_table, &[], &[])?;
-        h_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
-        if let Some(pos) = outcome.words.iter().position(|w| w == &case.gold) {
-            if pos == 0 {
-                h_gold_t1 += 1;
-            }
-            h_gold_tk += 1;
+        // Re-check after vouching so a newly accepted typo never counts as a false miss.
+        let mut to_check = vec![case.shared_typo.clone()];
+        if let Some(dt) = &case.decoy_typo {
+            to_check.push(dt.clone());
         }
-        if let Some(pos) = outcome.words.iter().position(|w| w == &case.decoy) {
-            if pos == 0 {
-                h_hijack_t1 += 1;
+        let recheck = check_grammar_words(session, &to_check)?;
+        if recheck
+            .first()
+            .is_some_and(|(s, _)| *s == Status::Misspelled)
+        {
+            h_cases += 1;
+            let started = Instant::now();
+            let outcome =
+                suggest_grammar_word(session, &case.shared_typo, config, cost_table, &[], &[])?;
+            h_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+            if let Some(pos) = outcome.words.iter().position(|w| w == &case.gold) {
+                if pos == 0 {
+                    h_gold_t1 += 1;
+                }
+                h_gold_tk += 1;
             }
-            h_hijack_tk += 1;
+            if let Some(pos) = outcome.words.iter().position(|w| w == &case.decoy) {
+                if pos == 0 {
+                    h_hijack_t1 += 1;
+                }
+                h_hijack_tk += 1;
+            }
         }
         if let Some(decoy_typo) = case.decoy_typo.as_deref() {
-            r_cases += 1;
-            let started = Instant::now();
-            let recall_out =
-                suggest_grammar_word(session, decoy_typo, config, cost_table, &[], &[])?;
-            r_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
-            if let Some(pos) = recall_out.words.iter().position(|w| w == &case.decoy) {
-                if pos == 0 {
-                    r_t1 += 1;
+            if recheck
+                .get(1)
+                .is_some_and(|(s, _)| *s == Status::Misspelled)
+            {
+                r_cases += 1;
+                let started = Instant::now();
+                let recall_out =
+                    suggest_grammar_word(session, decoy_typo, config, cost_table, &[], &[])?;
+                r_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+                if let Some(pos) = recall_out.words.iter().position(|w| w == &case.decoy) {
+                    if pos == 0 {
+                        r_t1 += 1;
+                    }
+                    r_tk += 1;
                 }
-                r_tk += 1;
             }
         }
     }
-    let hijack = HijackBucketReport {
-        cases: cases.len(),
-        gold_top1: h_gold_t1,
-        gold_top_k: h_gold_tk,
-        hijack_top1: h_hijack_t1,
-        hijack_top_k: h_hijack_tk,
-        median_ms: percentile_ms(&mut h_latencies, 0.50),
-        skipped_reason: None,
+    let hijack = if h_cases == 0 {
+        HijackBucketReport::skipped("no_eligible_word_pairs")
+    } else {
+        HijackBucketReport {
+            cases: h_cases,
+            gold_top1: h_gold_t1,
+            gold_top_k: h_gold_tk,
+            hijack_top1: h_hijack_t1,
+            hijack_top_k: h_hijack_tk,
+            median_ms: percentile_ms(&mut h_latencies, 0.50),
+            skipped_reason: None,
+        }
     };
     let recall = if r_cases == 0 {
         RecallBucketReport::skipped("no_eligible_typo_pairs")
@@ -586,34 +654,50 @@ fn evaluate_added_stem_buckets(
             continue;
         }
 
-        h_cases += 1;
-        let started = Instant::now();
-        let outcome =
-            suggest_grammar_word(session, &case.shared_typo, config, cost_table, &[], &[])?;
-        h_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
-        if let Some(pos) = outcome.words.iter().position(|w| w == &case.gold) {
-            if pos == 0 {
-                h_gold_t1 += 1;
-            }
-            h_gold_tk += 1;
+        // Re-check after adding the stem so a stem that causes a typo to parse is skipped.
+        let mut to_check = vec![case.shared_typo.clone()];
+        if let Some(dt) = &case.decoy_typo {
+            to_check.push(dt.clone());
         }
-        if let Some(pos) = outcome.words.iter().position(|w| w == &case.decoy) {
-            if pos == 0 {
-                h_hijack_t1 += 1;
+        let recheck = check_grammar_words(session, &to_check)?;
+        if recheck
+            .first()
+            .is_some_and(|(s, _)| *s == Status::Misspelled)
+        {
+            h_cases += 1;
+            let started = Instant::now();
+            let outcome =
+                suggest_grammar_word(session, &case.shared_typo, config, cost_table, &[], &[])?;
+            h_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+            if let Some(pos) = outcome.words.iter().position(|w| w == &case.gold) {
+                if pos == 0 {
+                    h_gold_t1 += 1;
+                }
+                h_gold_tk += 1;
             }
-            h_hijack_tk += 1;
+            if let Some(pos) = outcome.words.iter().position(|w| w == &case.decoy) {
+                if pos == 0 {
+                    h_hijack_t1 += 1;
+                }
+                h_hijack_tk += 1;
+            }
         }
         if let Some(decoy_typo) = case.decoy_typo.as_deref() {
-            r_cases += 1;
-            let started = Instant::now();
-            let recall_out =
-                suggest_grammar_word(session, decoy_typo, config, cost_table, &[], &[])?;
-            r_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
-            if let Some(pos) = recall_out.words.iter().position(|w| w == &case.decoy) {
-                if pos == 0 {
-                    r_t1 += 1;
+            if recheck
+                .get(1)
+                .is_some_and(|(s, _)| *s == Status::Misspelled)
+            {
+                r_cases += 1;
+                let started = Instant::now();
+                let recall_out =
+                    suggest_grammar_word(session, decoy_typo, config, cost_table, &[], &[])?;
+                r_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+                if let Some(pos) = recall_out.words.iter().position(|w| w == &case.decoy) {
+                    if pos == 0 {
+                        r_t1 += 1;
+                    }
+                    r_tk += 1;
                 }
-                r_tk += 1;
             }
         }
     }
@@ -621,6 +705,8 @@ fn evaluate_added_stem_buckets(
     if h_cases == 0 {
         let reason = if saw_lexicon_error && !saw_accepted_attempt {
             "lexicon_rejected"
+        } else if saw_accepted_attempt {
+            "no_eligible_word_pairs"
         } else {
             "no_free_stem_class_signature"
         };
@@ -677,10 +763,20 @@ pub(super) fn run_added_word_stress(
         config.seed,
     )?;
 
+    if cases.is_empty() {
+        return Ok(AddedWordStressReport {
+            vouched_hijack: HijackBucketReport::skipped("no_eligible_word_pairs"),
+            vouched_typo_recall: RecallBucketReport::skipped("no_eligible_word_pairs"),
+            added_stem_hijack: HijackBucketReport::skipped("no_eligible_word_pairs"),
+            added_stem_typo_recall: RecallBucketReport::skipped("no_eligible_word_pairs"),
+        });
+    }
+
     let vouched_session = super::open_grammar_session(&config.grammar_path, grammar_sha)?;
     vouched_session.build_screens();
     let (vouched_hijack, vouched_typo_recall) =
         evaluate_vouched_buckets(&vouched_session, &cases, config, cost_table)?;
+    drop(vouched_session);
 
     let lex_session = super::open_grammar_session(&config.grammar_path, grammar_sha)?;
     lex_session.build_screens();
@@ -760,6 +856,30 @@ mod tests {
             assert_eq!(damerau_lev("aba", decoy), 1);
             assert_eq!(damerau_lev("aba", typo), 1);
             assert_eq!(damerau_lev(decoy, typo), 1);
+        }
+
+        // Excludes combining marks and case-equivalent replacements.
+        let combining_and_case = vec!['\u{0301}', 'K', 'a', 't'];
+        let pairs_filtered = candidate_decoy_pairs("kat", &combining_and_case, &mut rng);
+        assert!(!pairs_filtered.is_empty());
+        for (decoy, typo, _) in &pairs_filtered {
+            assert!(!decoy.nfd().any(is_combining_mark));
+            assert!(!typo.nfd().any(is_combining_mark));
+            assert!(!eq_case_folded_nfc(decoy, "kat"));
+            assert!(!eq_case_folded_nfc(typo, "kat"));
+            assert!(!eq_case_folded_nfc(decoy, typo));
+            assert_eq!(damerau_lev("kat", decoy), 1);
+            assert_eq!(damerau_lev("kat", typo), 1);
+            assert_eq!(damerau_lev(decoy, typo), 1);
+        }
+        let typos_filtered =
+            candidate_decoy_typos("kat", "aat", "tat", 0, &combining_and_case, &mut rng);
+        assert!(!typos_filtered.is_empty());
+        for cand in &typos_filtered {
+            assert!(!cand.nfd().any(is_combining_mark));
+            assert!(!eq_case_folded_nfc(cand, "aat"));
+            assert!(!eq_case_folded_nfc(cand, "kat"));
+            assert!(!eq_case_folded_nfc(cand, "tat"));
         }
     }
 
