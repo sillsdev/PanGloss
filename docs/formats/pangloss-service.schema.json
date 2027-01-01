@@ -9662,6 +9662,14 @@
                 "null"
               ]
             },
+            "sentences": {
+              "default": null,
+              "description": "`words` only. When `true`, emit `sentences` spans and a 0-based `sentence` index on each word using FieldWorks `SegmentBreaker` rules. Absent or `false` omits both.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "spans": {
               "description": "Decoded UTF-16 ranges of `text` to segment, in order, not overlapping. Absent means all of `text`.",
               "items": {
@@ -13409,6 +13417,16 @@
             "null"
           ]
         },
+        "sentences": {
+          "description": "The sentences of the spans, in text order; absent unless the request set `sentences: true`.",
+          "items": {
+            "$ref": "#/definitions/SentenceSpan"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "stopReason": {
           "anyOf": [
             {
@@ -14164,6 +14182,27 @@
       "required": [
         "assumed",
         "totalWords"
+      ],
+      "type": "object"
+    },
+    "SentenceSpan": {
+      "description": "One sentence, in the coordinates the request asked for.",
+      "properties": {
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "description": "UTF-16 start; raw when the request had an `offsetMap`, decoded otherwise.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
       ],
       "type": "object"
     },
@@ -17461,6 +17500,15 @@
           "description": "The writing system of the span the word is in; absent for a grammar with no writing systems.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "sentence": {
+          "description": "Zero-based index into `sentences`; absent unless the request set `sentences: true`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
