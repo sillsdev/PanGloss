@@ -25,6 +25,8 @@ mod dependency_graph;
 mod dictionaries;
 #[path = "../document_stats.rs"]
 mod document_stats;
+#[path = "../find.rs"]
+mod find;
 #[path = "../generate_clitic.rs"]
 mod generate_clitic;
 #[path = "../handle.rs"]

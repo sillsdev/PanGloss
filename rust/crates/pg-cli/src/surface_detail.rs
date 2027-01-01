@@ -219,6 +219,19 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("translate-diff", "--json") => with_schema(by_name(flag)?, f::TRANSLATE_DIFF),
         ("screen", "--out") => with_schema(by_name(flag)?, f::SCREEN_ROWS),
         ("screen", "--summary-out") => with_schema(by_name(flag)?, f::SCREEN),
+        ("find", "--text") => TEXT,
+        ("find", "--file" | "--queries-file") => PATH,
+        ("find", "--query" | "--wordform") => repeated(TEXT),
+        ("find", "--context-unit") => with_default(choice(&["words", "sentence"]), "words"),
+        ("find", "--before" | "--after" | "--max-per-wordform" | "--limit") => INT,
+        ("find", "--case-policy") => with_default(
+            choice(&["written-then-lower", "exact"]),
+            "written-then-lower",
+        ),
+        ("find", "--hyphens") => with_default(choice(&["end", "join"]), "end"),
+        ("find", "--no-confirm" | "--no-screen") => NONE,
+        ("find", "--out") => PATH,
+        ("find", "--json") => with_schema(NONE, f::FIND_ROWS),
         _ => return None,
     };
     Some(d)
@@ -371,6 +384,7 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         | "pack"
         | "readings-histogram"
         | "rule-diagnostics"
+        | "find"
         | "screen"
         | "speller-bench"
         | "translate-diff" => Experimental,
@@ -602,6 +616,12 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             OK_OR_FAIL,
             &["usage", "grammar_load_failed", "bad_request", "not_implemented", "output_unwritable", "internal"],
             Some("pangloss screen grammar.xml wordforms.tsv --out rows.jsonl --summary-out summary.json"),
+        ),
+        "find" => row(
+            &[f::FIND_ROWS],
+            OK_OR_FAIL,
+            &["usage", "grammar_load_failed", "bad_request", "output_unwritable", "internal"],
+            Some("pangloss find grammar.xml --file text.txt --query affix:abc --json"),
         ),
         "keyboard-cost-table" => row(
             &[f::COST_TABLE],

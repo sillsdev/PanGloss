@@ -375,6 +375,74 @@ export type Request =
     }
   | {
       /**
+       * Case policy matching `check`; absent inherits the active text policy (or `written-then-lower` by default).
+       */
+      casePolicy?: CasePolicy | null;
+      /**
+       * Confirm candidate occurrences via parse (default `true`). When `false`, returns screen `maybe`/`undecided` without parsing.
+       */
+      confirm?: boolean;
+      /**
+       * Context window around each occurrence. Absent defaults to `{unit: "words", before: 5, after: 5}`.
+       */
+      context?: FindContext | null;
+      /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.
+       */
+      grammarId?: string | null;
+      /**
+       * Hyphen rule passed to `segment` (`end` default or `join`).
+       */
+      hyphens?: HyphenMode | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.
+       */
+      language?: string | null;
+      /**
+       * Optional cap on total emitted rows; sets `truncated: true` when cut off.
+       */
+      limit?: number | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Optional cap on emitted rows per distinct wordform per query.
+       */
+      maxPerWordform?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "find";
+      /**
+       * One or more named queries (grammar `objects` or literal `wordform`).
+       */
+      queries: FindQuery[];
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Optional decoded UTF-16 ranges of `text` to search (same shape as `segment`).
+       */
+      spans?: SpanRequest[] | null;
+      /**
+       * Decoded UTF-8 text to search (at most 1,048,576 UTF-8 bytes).
+       */
+      text: string;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * How case is treated; absent inherits the active text policy (or `written-then-lower` by default).
        */
       casePolicy?: CasePolicy | null;
@@ -1744,6 +1812,10 @@ export type HyphenMode = "end" | "join";
  */
 export type SegmentMode = "isWordForming" | "joinsWords" | "words";
 /**
+ * Unit for surrounding context in `find`.
+ */
+export type ContextUnit = "words" | "sentence";
+/**
  * One token sent to `intake`: a bare word string or a word carrying optional caller offsets.
  */
 export type IntakeWord = string | IntakeTokenInput;
@@ -1942,6 +2014,9 @@ export type Answer1 =
     })
   | (SegmentAnswer & {
       op: "segment";
+    })
+  | (FindAnswer & {
+      op: "find";
     })
   | (CheckAnswer & {
       op: "check";
@@ -2643,6 +2718,10 @@ export type WordStatus = "ok" | "unsegmentable" | "incomplete";
  */
 export type MayApply = "unknown" | "notOnForm";
 /**
+ * Confirmation outcome for one `find` row.
+ */
+export type FindOutcome = "confirmed" | "maybe" | "undecided";
+/**
  * What makes a character in a checked word an encoding defect rather than ordinary text.
  */
 export type EncodingDefectKind = "compatibility-ligature" | "replacement-char" | "control-char";
@@ -3212,6 +3291,45 @@ export interface SpanRequest {
    * Start, in UTF-16 code units of the decoded text.
    */
   start: number;
+}
+/**
+ * Surrounding context window requested for each emitted `find` row.
+ */
+export interface FindContext {
+  after?: number;
+  before?: number;
+  unit: ContextUnit;
+}
+/**
+ * One `find` query: either grammar `objects` (`screen` query shape) or a literal `wordform`.
+ */
+export interface FindQuery {
+  /**
+   * Unique among the request's queries; echoed on each matching row's `query`.
+   */
+  name: string;
+  /**
+   * Grammar objects (`docs/formats/screen.md`). Exclusive with `wordform`.
+   */
+  objects?: ScreenQueryObject[] | null;
+  /**
+   * Literal wordform to match in the text. Exclusive with `objects`.
+   */
+  wordform?: string | null;
+}
+/**
+ * One grammar object of a query, as `docs/formats/screen.md` lists the kinds.
+ */
+export interface ScreenQueryObject {
+  /**
+   * The object's id; required for the kinds that name one.
+   */
+  id?: string | null;
+  kind: string;
+  /**
+   * The word may leave the object out and still be `maybe`.
+   */
+  mayBeAbsent?: boolean | null;
 }
 /**
  * One check: a word, or the runs of one word that are in different languages.
@@ -3821,20 +3939,6 @@ export interface ScreenQuery {
    * The objects the word is asked to use: at least one.
    */
   objects: ScreenQueryObject[];
-}
-/**
- * One grammar object of a query, as `docs/formats/screen.md` lists the kinds.
- */
-export interface ScreenQueryObject {
-  /**
-   * The object's id; required for the kinds that name one.
-   */
-  id?: string | null;
-  kind: string;
-  /**
-   * The word may leave the object out and still be `maybe`.
-   */
-  mayBeAbsent?: boolean | null;
 }
 /**
  * A `parse` answer.
@@ -4761,6 +4865,54 @@ export interface Word {
    * The word as it is in the decoded text, not normalized.
    */
   text: string;
+}
+/**
+ * The answer to `find`.
+ */
+export interface FindAnswer {
+  counts: FindCounts;
+  rows: FindRow[];
+  /**
+   * Screen prefilter status when grammar queries ran: `built`, `refused`, `disabled`, or `not_needed`.
+   */
+  screenStatus?: string | null;
+  /**
+   * Present when a bound or cancellation ended the search before completion.
+   */
+  stopReason?: StopReason | null;
+  truncated: boolean;
+}
+/**
+ * Returned row counts by outcome.
+ */
+export interface FindCounts {
+  confirmed: number;
+  maybe: number;
+  undecided: number;
+}
+/**
+ * One `pangloss.find-row` v1 row.
+ */
+export interface FindRow {
+  left: string[];
+  outcome: FindOutcome;
+  query: string;
+  range: FindRange;
+  right: string[];
+  sentence: number;
+  /**
+   * Canonical parse signature of matching analyses when confirmed by parse; omitted otherwise.
+   */
+  signature?: string | null;
+  type: string;
+  wordform: string;
+}
+/**
+ * UTF-16 half-open range of an occurrence in `text`.
+ */
+export interface FindRange {
+  end: number;
+  start: number;
 }
 /**
  * The answer to `check`.

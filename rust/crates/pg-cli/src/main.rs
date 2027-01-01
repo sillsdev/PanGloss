@@ -133,6 +133,7 @@ mod export_fwmd_cmd;
 mod export_fwmd_project;
 mod export_hc_xml_cmd;
 mod facts_cmd;
+mod find_cmd;
 mod generate_batch;
 mod generate_target;
 pub mod grammar_health;

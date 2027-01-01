@@ -9,6 +9,8 @@ pub mod document_stats;
 pub mod effects;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod export_fwmd;
+pub mod find;
+mod find_match;
 pub mod generate;
 pub mod intake;
 pub mod inventory;
@@ -26,6 +28,7 @@ pub mod query_words;
 pub mod registry;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screen;
+pub mod screen_query;
 pub mod segment;
 pub mod stems;
 pub mod stems_detail;
