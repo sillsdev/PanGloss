@@ -499,3 +499,70 @@ fn batch_prints_its_failure_document_under_json_and_stays_silent_without_it() {
     assert_eq!(without.status.code(), Some(1));
     assert!(stdout(&without).is_empty());
 }
+
+#[test]
+fn unknown_command_prints_a_usage_document_under_json() {
+    let out = run(&["no-such-cmd", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    let doc = error_document(&out, "no-such-cmd");
+    assert_eq!(doc["code"], "usage");
+    assert_eq!(doc["message"], "unknown command `no-such-cmd`");
+    assert_eq!(doc["hint"], "run `pangloss --help` for usage");
+    assert!(stderr(&out).contains("unknown command `no-such-cmd`"));
+
+    let plain = run(&["no-such-cmd"]);
+    assert_eq!(plain.status.code(), Some(2));
+    assert!(stdout(&plain).is_empty());
+    assert!(stderr(&plain).contains("unknown command `no-such-cmd`"));
+
+    let after_sep = run(&["no-such-cmd", "--", "--json"]);
+    assert_eq!(after_sep.status.code(), Some(2));
+    assert!(stdout(&after_sep).is_empty());
+
+    let removed = run(&["describe", "--json"]);
+    assert_eq!(removed.status.code(), Some(2));
+    let doc = error_document(&removed, "describe");
+    assert_eq!(doc["code"], "usage");
+    assert_eq!(doc["hint"], "run `pangloss --help` for usage");
+}
+
+#[test]
+fn failure_json_commands_emit_error_documents_on_runtime_failure() {
+    let cases: &[(&str, &[&str], &str)] = &[
+        (
+            "generate",
+            &["generate", "no-such-grammar.xml", "ROOT"],
+            "grammar_load_failed",
+        ),
+        (
+            "grammar-health",
+            &["grammar-health", "no-such-grammar.xml"],
+            "grammar_load_failed",
+        ),
+        ("import", &["import", "no-such-project.fwdata"], "internal"),
+        (
+            "analyze-text",
+            &["analyze-text", "--profile", "no-such.json", "no-such.txt"],
+            "internal",
+        ),
+        (
+            "phonology-examples",
+            &["phonology-examples", "no-such.xml", "no-such.json"],
+            "internal",
+        ),
+        (
+            "stats-cache",
+            &["stats-cache", "unpack", "--cache", "no-such.db"],
+            "internal",
+        ),
+    ];
+    for (command, argv, expected_code) in cases {
+        let with = run(&[*argv, &["--json"]].concat());
+        assert_eq!(with.status.code(), Some(1), "{command}: {}", stderr(&with));
+        let doc = error_document(&with, command);
+        assert_eq!(doc["code"], *expected_code, "{command}: {doc}");
+        let without = run(argv);
+        assert_eq!(without.status.code(), Some(1), "{command}");
+        assert!(stdout(&without).is_empty(), "{command}");
+    }
+}

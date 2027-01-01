@@ -140,7 +140,7 @@ pub(crate) fn run_grammar_health_with_limits(
         }
         Err(error) => {
             artifacts.write(&capture, None);
-            return Err(error.to_string());
+            return Err(error.into_command_error());
         }
     };
     let (report, json) = render_report(diagnostics, shadowed_report, stored_words, project)?;

@@ -198,7 +198,11 @@ pub(crate) fn notice(message: &str) {
 /// Prints `COMMANDS` as JSON, hidden rows marked `"hidden": true` rather than omitted.
 pub(crate) fn run_describe(args: &[String]) -> ExitCode {
     if let Some(extra) = args.first() {
-        return top_usage_error(&format!("--describe takes no arguments, got `{extra}`"));
+        return top_usage_error_for(
+            "--describe",
+            &format!("--describe takes no arguments, got `{extra}`"),
+            args,
+        );
     }
     match serde_json::to_string_pretty(&describe_doc()) {
         Ok(json) => {
@@ -1320,7 +1324,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
 mod describe;
 use describe::{command_out, describe_doc, CommandOut, FlagOut};
 mod help;
-pub(crate) use help::{run_command_help, run_top_help, top_usage_error};
+pub(crate) use help::{run_command_help, run_top_help, top_usage_error, top_usage_error_for};
 
 #[cfg(test)]
 mod tests;

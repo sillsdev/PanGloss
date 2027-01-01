@@ -143,3 +143,18 @@ pub(crate) fn top_usage_error(message: &str) -> ExitCode {
     eprintln!("pangloss: {message}\n\n{}", render_top());
     ExitCode::from(2)
 }
+
+/// [`top_usage_error`], emitting one `pangloss.error` document on stdout when `--json` precedes `--` in `args`.
+pub(crate) fn top_usage_error_for(command: &str, message: &str, args: &[String]) -> ExitCode {
+    let json = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json");
+    if json {
+        let mut doc =
+            crate::cli_error::CliError::new(crate::cli_error::USAGE, message).document(command);
+        doc["hint"] = serde_json::Value::String("run `pangloss --help` for usage".to_string());
+        println!("{doc}");
+    }
+    top_usage_error(message)
+}
