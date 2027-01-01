@@ -207,6 +207,12 @@ jobs:
             exit 1
           fi
 
+          client_version="$(jq -r '.version // empty' packages/client/package.json)"
+          if [[ "$client_version" != "$RELEASE_VERSION" ]]; then
+            echo "::error::packages/client/package.json version is '$client_version'; expected $RELEASE_VERSION from the release ref"
+            exit 1
+          fi
+
           if [[ "$REQUIRE_ANNOTATED_TAG" == true ]]; then
             if [[ -z "$SOURCE_TAG" || "$SOURCE_TAG" != "v$RELEASE_VERSION" ]]; then
               echo "::error::release tag must be v$RELEASE_VERSION"
@@ -526,7 +532,7 @@ jobs:
           overwrite: true
 
   build-wasm:
-    name: pangloss-wasm-web.tar.gz (wasm32-unknown-unknown, pack-gzip)
+    name: pangloss-wasm-web.tar.gz + pangloss-client.tgz
     needs: [resolve, preflight]
     if: ${{ !failure() && !cancelled() && (inputs.assets_only || needs.preflight.result == 'success') }}
     runs-on: ubuntu-24.04
@@ -567,6 +573,25 @@ jobs:
           mkdir -p "$dist"
           tar -C "$out" -czf "$dist/pangloss-wasm-web.tar.gz" web
           shasum -a 256 "$dist/pangloss-wasm-web.tar.gz" | awk '{print $1}' > "$dist/pangloss-wasm-web.tar.gz.sha256"
+      - name: Build, test, and pack @pangloss/client
+        working-directory: packages/client
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm run build
+          npm test
+          dist="$RUNNER_TEMP/release-assets"
+          mkdir -p "$dist"
+          packed="$(npm pack --silent --pack-destination "$dist")"
+          expected="pangloss-client-${RELEASE_VERSION}.tgz"
+          if [[ "$packed" != "$expected" ]]; then
+            echo "::error::expected packed client tarball '$expected', got '$packed'"
+            exit 1
+          fi
+          mv "$dist/$packed" "$dist/pangloss-client.tgz"
+          shasum -a 256 "$dist/pangloss-client.tgz" | awk '{print $1}' > "$dist/pangloss-client.tgz.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: pangloss-wasm-web
@@ -610,7 +635,7 @@ jobs:
 
           # Each build job sends a .sha256 beside its binary. They check the copy between jobs and are not published
           # (GitHub shows a digest for every asset).
-          programs=(pangloss-win-x64.exe pangloss-win-arm64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-x64 pangloss-osx-arm64 pangloss-wasm-web.tar.gz)
+          programs=(pangloss-win-x64.exe pangloss-win-arm64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-x64 pangloss-osx-arm64 pangloss-wasm-web.tar.gz pangloss-client.tgz)
           for asset in "${programs[@]}"; do
             actual_hash="$(sha256sum "release-assets/$asset" | cut -d ' ' -f 1)"
             recorded_hash="$(cat "release-assets/$asset.sha256")"
@@ -648,7 +673,7 @@ jobs:
 
           cat >> release-notes.md <<'EOF'
 
-          Coverage: Rust CI (fmt, clippy, comment hygiene, rustdoc, cargo test), release gates (WordMaker parity, conformance: all-synthetic fixtures diffed against committed ground truth), and smoke-checked Windows x64, Windows arm64, Linux x64, Linux arm64, macOS arm64, macOS x64, and wasm32-unknown-unknown (pack-gzip) builds.
+          Coverage: Rust CI (fmt, clippy, comment hygiene, rustdoc, cargo test), release gates (WordMaker parity, conformance: all-synthetic fixtures diffed against committed ground truth), and smoke-checked Windows x64, Windows arm64, Linux x64, Linux arm64, macOS arm64, macOS x64, wasm32-unknown-unknown (pack-gzip), and @pangloss/client builds.
 
           Real-language corpora (Sena, Amharic, Aweti, Indonesian) are gitignored local files and are deliberately absent from release gates.
           EOF
@@ -692,6 +717,7 @@ jobs:
               "pangloss-linux-x64", "pangloss-linux-arm64",
               "pangloss-osx-x64", "pangloss-osx-arm64",
               "pangloss-wasm-web.tar.gz",
+              "pangloss-client.tgz",
               "THIRD_PARTY_NOTICES.md",
               "pangloss-service.schema.json",
               "pangloss-service-types.d.ts",

@@ -57,6 +57,7 @@ $toolRoot = $PSScriptRoot
 $repoRoot = (Resolve-Path (Join-Path $toolRoot '..\..')).Path
 $cargoToml = Join-Path $repoRoot 'rust\Cargo.toml'
 $cargoLock = Join-Path $repoRoot 'rust\Cargo.lock'
+$clientPkg = Join-Path $repoRoot 'packages\client\package.json'
 $changelog = Join-Path $repoRoot 'CHANGELOG.md'
 $releaseTag = "v$Version"
 $releaseBranch = "release/$releaseTag"
@@ -179,6 +180,12 @@ function Get-WorkspaceVersionFromToml([string]$Text) {
     if (-not $section.Success) { return $null }
     $found = [regex]::Match($section.Groups['body'].Value, '(?m)^version\s*=\s*"(?<v>[^"]+)"')
     if ($found.Success) { return $found.Groups['v'].Value }
+    return $null
+}
+
+function Get-PackageJsonVersion([string]$Text) {
+    $m = [regex]::Match($Text, '(?m)^\s*"version"\s*:\s*"(?<v>[^"]+)"')
+    if ($m.Success) { return $m.Groups['v'].Value }
     return $null
 }
 
@@ -354,6 +361,11 @@ function Invoke-TagPhase {
     if ($null -eq $notes -or -not (Test-ChangelogSection $notes $Version)) {
         Write-Refusal 'changelog' "the release commit $release has no '## $Version' CHANGELOG.md section" 33
     }
+    $pkgJson = Get-CommitFile $release 'packages/client/package.json'
+    $pkgVersion = if ($null -ne $pkgJson) { Get-PackageJsonVersion $pkgJson } else { $null }
+    if ($pkgVersion -cne $Version) {
+        Write-Refusal 'version' "the release commit $release has packages/client/package.json version '$pkgVersion', not $Version" 33
+    }
     $receipt = Get-CommitFile $release 'docs/development/release-receipt.txt'
     if ($null -eq $receipt -or $receipt -notmatch "(?m)^version: $([regex]::Escape($Version))\s*$" -or $receipt -notmatch '(?m)^corpus-check: (?<r>.+?)\s*$') {
         Write-Refusal 'corpus-check' "the release commit $release has no lane-corpus check result for $Version (docs/development/release-receipt.txt); cut the release with -Prepare so the check runs or is recorded as skipped" 33
@@ -409,6 +421,8 @@ if ($null -eq $baseVersion) { Write-Refusal 'version' 'rust/Cargo.toml has no wo
 if ($baseVersion -ceq $Version) {
     Write-Refusal 'version' "workspace version is already $Version; refusing to cut the same version again" 33
 }
+$basePkg = Get-CommitFile $remoteMain 'packages/client/package.json'
+if ($null -eq $basePkg -or $null -eq (Get-PackageJsonVersion $basePkg)) { Write-Refusal 'version' 'origin/main has no valid packages/client/package.json version' 33 }
 $baseChangelog = Get-CommitFile $remoteMain 'CHANGELOG.md'
 if ($null -eq $baseChangelog) { Write-Refusal 'changelog' 'CHANGELOG.md is missing' 33 }
 $hasSection = Test-ChangelogSection $baseChangelog $Version
@@ -491,6 +505,10 @@ $updatedBody = $versionLine.Replace($body, ('$1"' + $Version + '"'), 1)
 if ($updatedBody -ceq $body) { Write-Refusal 'version' 'workspace version stamp changed nothing' 33 }
 $stampedToml = $tomlText.Substring(0, $bodyGroup.Index) + $updatedBody + $tomlText.Substring($bodyGroup.Index + $bodyGroup.Length)
 [System.IO.File]::WriteAllText($cargoToml, $stampedToml, [System.Text.UTF8Encoding]::new($false))
+$pkgText = Get-Content -LiteralPath $clientPkg -Raw
+if ($null -eq (Get-PackageJsonVersion $pkgText)) { Write-Refusal 'version' 'packages/client/package.json has no version field' 33 }
+$updatedPkg = [regex]::new('(?m)^(\s*"version"\s*:\s*)"[^"]+"').Replace($pkgText, ('$1"' + $Version + '"'), 1)
+[System.IO.File]::WriteAllText($clientPkg, $updatedPkg, [System.Text.UTF8Encoding]::new($false))
 
 $workspacePackages = @()
 try { $workspacePackages = @(Get-WorkspacePackageDefinitions) }
@@ -550,9 +568,9 @@ if ($laneExit -ne 0) {
 }
 $postCheckDirty = @(git -C $repoRoot status --porcelain --untracked-files=all --ignore-submodules=all)
 if ($LASTEXITCODE -ne 0) { Write-Host '[release] could not verify the managed check left only release files changed' -ForegroundColor Red; exit 32 }
-$unexpectedChanges = @($postCheckDirty | Where-Object { $_ -notmatch '^\s*[MD]\s+(rust[/\\]Cargo\.(toml|lock)|CHANGELOG\.md|docs[/\\]development[/\\]release-receipt\.txt|changes[/\\]unreleased[/\\][^/\\]+\.md)$' })
+$unexpectedChanges = @($postCheckDirty | Where-Object { $_ -notmatch '^\s*[MD]\s+(rust[/\\]Cargo\.(toml|lock)|packages[/\\]client[/\\]package\.json|CHANGELOG\.md|docs[/\\]development[/\\]release-receipt\.txt|changes[/\\]unreleased[/\\][^/\\]+\.md)$' })
 if ($unexpectedChanges.Count -gt 0) {
-    Write-Host '[release] managed check changed files outside rust/Cargo.toml, rust/Cargo.lock, CHANGELOG.md, and changes/unreleased; inspect the tree before retrying' -ForegroundColor Red
+    Write-Host '[release] managed check changed files outside rust/Cargo.toml, rust/Cargo.lock, packages/client/package.json, CHANGELOG.md, and changes/unreleased; inspect the tree before retrying' -ForegroundColor Red
     $unexpectedChanges | ForEach-Object { Write-Host "    $_" }
     exit 32
 }
@@ -560,7 +578,7 @@ if ($unexpectedChanges.Count -gt 0) {
 $receiptPath = 'docs/development/release-receipt.txt'
 New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $repoRoot $receiptPath) -Parent) | Out-Null
 [System.IO.File]::WriteAllText((Join-Path $repoRoot $receiptPath), "version: $Version`ncorpus-check: $script:LaneReceipt`n", [System.Text.UTF8Encoding]::new($false))
-$stagePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'CHANGELOG.md', $receiptPath)
+$stagePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'packages/client/package.json', 'CHANGELOG.md', $receiptPath)
 if ($fragmentFiles.Count -gt 0) { $stagePaths += 'changes/unreleased' }
 git -C $repoRoot add -A -- @stagePaths
 if ($LASTEXITCODE -ne 0) { Write-Host '[release] git add failed; version stamp is left in the tree' -ForegroundColor Red; exit 32 }

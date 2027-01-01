@@ -21,3 +21,6 @@ pwsh -NoProfile -File tools/oversized-gate.ps1
 
 # The TypeScript types are generated from the checked-in service schema (a Rust test pins the schema to the types).
 bash tools/gen-service-types.sh --check
+
+# The zero-dependency JS/TS client package builds cleanly and passes its node:test suite against the generated types.
+(cd ../packages/client && npm test)

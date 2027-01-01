@@ -111,4 +111,19 @@ Test-Case 'tag is refused when the walk reaches a commit with an unreadable work
     } finally { Remove-ReleaseFixture $fixture }
 }
 
+Test-Case 'tag is refused when packages/client/package.json version does not match' {
+    $fixture = New-ReleaseFixture
+    try {
+        Assert-Equal 0 (Invoke-ReleaseScript -Repository $fixture.Repository).ExitCode
+        $pkgPath = Join-Path $fixture.Repository 'packages\client\package.json'
+        [System.IO.File]::WriteAllText($pkgPath, ((Get-Content $pkgPath -Raw) -replace '0\.7\.0', '0.6.2'), [System.Text.UTF8Encoding]::new($false))
+        Invoke-TestGit -Repository $fixture.Repository -Arguments @('commit', '-a', '-m', 'drift client version') | Out-Null
+        Merge-ReleaseBranch -Fixture $fixture | Out-Null
+        $result = Invoke-ReleaseScript -Repository $fixture.Repository -Mode Tag
+        Assert-Equal 33 $result.ExitCode $result.Output
+        Assert-True ($result.Output -match 'packages/client/package\.json version') 'refusal must name the client package version mismatch'
+        Assert-Equal '' (Invoke-TestGit -Repository $fixture.Repository -Arguments @('tag', '--list'))
+    } finally { Remove-ReleaseFixture $fixture }
+}
+
 Write-TestSummary

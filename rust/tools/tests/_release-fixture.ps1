@@ -52,6 +52,9 @@ version = "0.6.2"
     if ($ChangelogText) { $changelog = $ChangelogText }
     [System.IO.File]::WriteAllText((Join-Path $repository 'rust\Cargo.toml'), $manifest, [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Join-Path $repository 'rust\Cargo.lock'), $lock, [System.Text.UTF8Encoding]::new($false))
+    $clientDir = Join-Path $repository 'packages\client'
+    New-Item -ItemType Directory -Force -Path $clientDir | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $clientDir 'package.json'), "{`n  `"name`": `"@pangloss/client`",`n  `"version`": `"0.6.2`"`n}`n", [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Join-Path $repository 'CHANGELOG.md'), $changelog, [System.Text.UTF8Encoding]::new($false))
     $packageRoot = Join-Path $repository 'rust\crates\pg-cli'
     New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
@@ -113,7 +116,7 @@ exit 0
 '@
     [System.IO.File]::WriteAllText((Join-Path $repository 'rust\tools\pg.ps1'), $managedStub, [System.Text.UTF8Encoding]::new($false))
 
-    $fixturePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'CHANGELOG.md', 'rust/tools/release.ps1', 'rust/tools/_common.ps1', 'rust/tools/_slots.ps1', 'rust/tools/_test-tmp.ps1', 'rust/tools/_conformance-driver.ps1', 'rust/tools/_platform_linux.ps1', 'rust/tools/_linux_gc.ps1', 'rust/tools/pg.ps1')
+    $fixturePaths = @('rust/Cargo.toml', 'rust/Cargo.lock', 'packages/client/package.json', 'CHANGELOG.md', 'rust/tools/release.ps1', 'rust/tools/_common.ps1', 'rust/tools/_slots.ps1', 'rust/tools/_test-tmp.ps1', 'rust/tools/_conformance-driver.ps1', 'rust/tools/_platform_linux.ps1', 'rust/tools/_linux_gc.ps1', 'rust/tools/pg.ps1')
     $fixturePaths += 'rust/crates/pg-cli/Cargo.toml'
     foreach ($name in $Fragments.Keys) {
         New-Item -ItemType Directory -Force -Path (Join-Path $repository 'changes\unreleased') | Out-Null

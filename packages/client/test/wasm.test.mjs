@@ -44,6 +44,8 @@ describe("createWasmTransport", () => {
         const req = JSON.parse(requestJson);
         cancelUsed = view;
         onPartial?.("not-json");
+        onPartial?.(JSON.stringify({ type: "partial", id: req.id, op: "parse", stage: 1 }));
+        onPartial?.(JSON.stringify({ type: "partial", id: "other", op: "suggest", stage: 1 }));
         onPartial?.(
           JSON.stringify({
             type: "partial",
@@ -93,7 +95,8 @@ describe("createWasmTransport", () => {
     assert.equal(res.word, "kato");
     assert.equal(cancelUsed, cancelView);
     assert.equal(partials.length, 1);
-    assert.equal(logs.length, 1);
+    assert.equal(logs.length, 3);
+    assert.ok(logs.slice(1).every((l) => l.includes("Ignored mismatched partial frame")));
 
     const controller = new AbortController();
     controller.abort();

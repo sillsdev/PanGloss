@@ -27,6 +27,7 @@ Test-Case 'dry run checks preconditions and changes no files, commit, or tag' {
         Assert-Equal '' (Invoke-TestGit -Repository $fixture.Repository -Arguments @('branch', '--list', 'release/*')) 'dry run must not create the branch'
         Assert-Equal $fixture.Base (Invoke-TestGit -Repository $fixture.Repository -Arguments @('rev-parse', 'HEAD'))
         Assert-Equal '0.6.2' ([regex]::Match((Get-Content (Join-Path $fixture.Repository 'rust\Cargo.toml') -Raw), '(?m)^version\s*=\s*"(?<v>[^"]+)"').Groups['v'].Value)
+        Assert-Equal '0.6.2' ([regex]::Match((Get-Content (Join-Path $fixture.Repository 'packages\client\package.json') -Raw), '(?m)^\s*"version"\s*:\s*"(?<v>[^"]+)"').Groups['v'].Value)
         Assert-Equal '' (Invoke-TestGit -Repository $fixture.Repository -Arguments @('tag', '--list', 'v0.7.0'))
         Assert-Equal '' (Invoke-TestGit -Repository $fixture.Repository -Arguments @('status', '--porcelain'))
     } finally { Remove-ReleaseFixture $fixture }
