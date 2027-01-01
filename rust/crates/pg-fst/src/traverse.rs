@@ -431,7 +431,7 @@ impl<'f> Transduce<'f> {
         let start_ann = inst.ann_index;
         let next_index = start_ann + 1; // GetNextNonoverlappingAnnotationIndex, linear
         let end = self.ann_end(start_ann);
-        // Borrowed straight from the CSR pool; most arcs have an EMPTY command range, so `Rc::make_mut` deep-copies the shared register scaffold only when an arc genuinely writes.
+        // Borrowed straight from the CSR pool; most arcs have an EMPTY command range, so `Regs::writable` deep-copies a shared register scaffold only when an arc genuinely writes (inline files write in place).
         // See `docs/research/pg-fst-traverse-design-notes.md` for why finisher command ranges are unaffected.
         let arc_cmds = &self.fst.commands[arc.cmd_lo as usize..arc.cmd_hi as usize];
 
