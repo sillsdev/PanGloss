@@ -188,7 +188,8 @@ fn describe_json_publishes_the_why_not_capability_and_its_answered_kinds() {
             "feature_clash",
             "adhoc_prohibition",
             "other_gate",
-            "required_co_occurrence"
+            "required_co_occurrence",
+            "listed_stem_guess_refused"
         ])
     );
 }

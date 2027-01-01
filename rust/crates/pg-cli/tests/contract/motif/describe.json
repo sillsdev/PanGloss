@@ -730,6 +730,14 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--guess",
+                  "takes_value": true
+                },
+                {
+                  "name": "--refuse-listed-stem-guesses",
+                  "takes_value": false
+                },
+                {
                   "name": "--work-cap",
                   "takes_value": true
                 },
@@ -1102,6 +1110,14 @@
                 {
                   "name": "--resource-profile",
                   "takes_value": true
+                },
+                {
+                  "name": "--guess",
+                  "takes_value": true
+                },
+                {
+                  "name": "--refuse-listed-stem-guesses",
+                  "takes_value": false
                 },
                 {
                   "name": "--json",
@@ -4002,7 +4018,8 @@
                 "feature_clash",
                 "adhoc_prohibition",
                 "other_gate",
-                "required_co_occurrence"
+                "required_co_occurrence",
+                "listed_stem_guess_refused"
               ],
               "schema": "pangloss.whynot",
               "suiteRows": true

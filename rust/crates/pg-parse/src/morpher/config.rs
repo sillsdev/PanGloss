@@ -38,6 +38,7 @@ impl Morpher {
         if let Some(guess) = config.guess {
             self.guess_roots = guess;
         }
+        self.refuse_listed_stem_guesses = config.refuse_listed_stem_guesses;
         if let Some(on) = config.redundant_deletions {
             self.remove_redundant_deletion_unapplications = on;
         }
@@ -85,7 +86,9 @@ impl Morpher {
 
     /// The per-call options the project's own host passes, as FieldWorks `HCParser` passes `guessRoot` to `Morpher.ParseWord`.
     pub fn project_parse_options(&self) -> ParseOptions {
-        ParseOptions::default().with_guess_root(self.guess_roots)
+        ParseOptions::default()
+            .with_guess_root(self.guess_roots)
+            .with_refuse_listed_stem_guesses(self.refuse_listed_stem_guesses)
     }
 
     /// Whether this parser prunes redundant deletion unapplications.

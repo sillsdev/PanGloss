@@ -43,7 +43,7 @@ A grammar, or a wordform in it, that uses a construct the cascade has no layer f
 `undecided(construct.<name>)`. It never answers `no`, and it never answers `yes` from a partial model.
 This is ADR 0001's fail-closed boundary applied per wordform: the capability envelope decides, and a
 grammar the cascade cannot model answers `undecided` with a typed reason. A grammar refused wholesale still
-emits one `undecided(construct.*)` row per wordform; an absent row is not an `undecided` and counts as a loss. Constructs move from `undecided` to decided one at a time, each with its conformance coverage. A `no` holds with `GuessRoots` on or off: HermitCrab guesses a root only through a lexical-pattern allomorph, and the cascade build refuses a grammar that has one, so a cascade that builds gains no reading from guessing.
+emits one `undecided(construct.*)` row per wordform; an absent row is not an `undecided` and counts as a loss. Constructs move from `undecided` to decided one at a time, each with its conformance coverage. A `no` holds with `GuessRoots` on or off: HermitCrab guesses a root only through a lexical-pattern allomorph, and when `GuessRoots` is on the plain screen admits every string as a head root via the `Σ*` `GuessTop` overlay (PR #2152; `docs/formats/screen.md`). It stays sound but decides less, refuses `--query` cascade queries and the template stage with `construct.pattern-root-allomorph`, and leaves a supplied stem set undecided (`lexicon.supplied-roots`).
 
 ### The conformance grammars are the contract and the completeness gate
 

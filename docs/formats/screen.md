@@ -1,6 +1,6 @@
 # `pangloss screen`, rows version 2, summary version 2
 
-`pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--deadline-ms N] [--query <queries.json>] [--template-stage on|off] [--cache-dir <dir>] [--resource-profile low-memory|balanced|throughput]`
+`pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--deadline-ms N] [--query <queries.json>] [--template-stage on|off] [--guess[=true|false]] [--refuse-listed-stem-guesses] [--cache-dir <dir>] [--resource-profile low-memory|balanced|throughput]`
 answers, for each wordform, whether the grammar's FST (the cascade, edit distance 0, no HermitCrab
 confirm) accepts it. Every native build has it.
 The contract is ADR 0017: a `no` is never a wordform HermitCrab parses, and anything the FST cannot
@@ -35,7 +35,7 @@ rejects it; the row carries `reason: "shape.invalid"` and `unsegmentableAt` (`ch
 `undecided` row per wordform and never `no`. Reason codes follow ADR 0017: `construct.<name>` for a
 construct the cascade has no layer for (for example `construct.phonology-rules`) and `budget.<name>`
 for a spent budget (for example `budget.construction`). The screen engine's own reasons pass through
-unchanged (`ScreenReason::code` in `pg-cascade`, for example `construct.unknown-character` for a character outside the cascade alphabet and `budget.screen-states` for the cap on the states of one pre-image automaton). HermitCrab guesses roots only through lexical-pattern allomorphs. The cascade leaves such an allomorph out of its root lexicon, as HermitCrab's root trie does, so a grammar that has one builds a screen. With `GuessRoots` off, the screen answers as usual and a word that only a pattern root accepts is `no`. With `GuessRoots` on, the screen also admits every string as a head root: it stays sound but decides less, and the screen refuses `--query` cascade queries and the template stage (`construct.pattern-root-allomorph`) and leaves a supplied stem set undecided (`lexicon.supplied-roots`).
+unchanged (`ScreenReason::code` in `pg-cascade`, for example `construct.unknown-character` for a character outside the cascade alphabet and `budget.screen-states` for the cap on the states of one pre-image automaton). HermitCrab guesses roots only through lexical-pattern allomorphs. The cascade leaves such an allomorph out of its root lexicon, as HermitCrab's root trie does, so a grammar that has one builds a screen. With `GuessRoots` off, the screen answers as usual and a word that only a pattern root accepts is `no`. With `GuessRoots` on (or `--guess`), the screen also admits every string as a head root: it stays sound but decides less, and the screen refuses `--query` cascade queries and the template stage (`construct.pattern-root-allomorph`) and leaves a supplied stem set undecided (`lexicon.supplied-roots`). `--refuse-listed-stem-guesses` requires guessing to be enabled (exit 2 otherwise); because refusing listed-stem guesses strictly shrinks the accepted language, the plain screen stays ADR 0017 sound with no FST changes, and `--query` remains conservatively `undecided` (`construct.pattern-root-allomorph`) whenever the guess overlay is active.
 
 ### Rows of a `--query` run: `screen.not-asked`
 

@@ -22,8 +22,12 @@ pub(crate) struct FlagSpec {
     pub(crate) summary: &'static str,
 }
 
-/// Shared summary for `--refuse-listed-stem-guesses` on `parse`, `batch`, and `serve`.
-const REFUSE_LISTED_STEM_GUESSES_SUMMARY: &str = "refuse guessed roots matching a listed stem case-sensitively in NFD per the grammar's character table (e.g. \"Güneş\" is not refused when only \"güneş\" is listed); requires guessing on";
+/// Shared summary for `--refuse-listed-stem-guesses` on `parse`, `batch`, `serve`, `why-not`, and `screen`.
+pub(crate) const REFUSE_LISTED_STEM_GUESSES_SUMMARY: &str = "refuse guessed roots matching a listed stem case-sensitively in NFD per the grammar's character table (e.g. \"Güneş\" is not refused when only \"güneş\" is listed); requires guessing on";
+
+/// Shared summary for `--guess` on `why-not` and `screen`, matching `parse`.
+pub(crate) const GUESS_SUMMARY: &str =
+    "force the root guesser on, or off with =false, as `parse --guess`";
 
 /// The shared `--out <path>` row: a command's main output, stdout when absent.
 pub(crate) const fn out(summary: &'static str) -> FlagSpec {
@@ -488,6 +492,16 @@ const WHY_NOT_FLAGS: &[FlagSpec] = &[
         name: "--json",
         takes_value: false,
         summary: "write the pangloss.whynot report (docs/formats/why-not.md)",
+    },
+    FlagSpec {
+        name: "--guess",
+        takes_value: true,
+        summary: GUESS_SUMMARY,
+    },
+    FlagSpec {
+        name: "--refuse-listed-stem-guesses",
+        takes_value: false,
+        summary: REFUSE_LISTED_STEM_GUESSES_SUMMARY,
     },
     FlagSpec {
         name: "--work-cap",

@@ -105,6 +105,8 @@ pub struct Morpher {
     merge_equivalent_analyses: bool,
     /// The host's `guessRoot` argument, starting from `Grammar::guess_roots`; read only by `Self::project_parse_options`.
     guess_roots: bool,
+    /// Host flag passed to `ParseOptions::refuse_listed_stem_guesses` via `Self::project_parse_options`.
+    refuse_listed_stem_guesses: bool,
 }
 
 /// Per stratum, the part-of-speech reach of its partial rules where the partial-aware final-template refusal applies, else `None`. It applies to the first stratum with a partial rule when default pruning is off only for that reason: the stratum's rules are unordered, no slot rule is an ordinary rule, and no lexical entry is partial.
@@ -216,6 +218,7 @@ impl Morpher {
             remove_redundant_deletion_unapplications: true,
             merge_equivalent_analyses,
             guess_roots,
+            refuse_listed_stem_guesses: false,
         }
     }
 

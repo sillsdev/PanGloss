@@ -11,7 +11,7 @@ use pg_parse::why_not::{
 use pg_parse::Morpher;
 use pg_stats::WorkCap;
 
-pub(crate) const USAGE: &str = "usage: why-not <grammar> <word> (--expect <spec> | --expect-guid <spec> | --expect-json <file|->)... [--allomorphs <spec>] [--json] [--work-cap N|unbounded] [--word-timeout-ms N]\n       why-not <grammar> <queries.jsonl> [--out <output.jsonl>] [--work-cap N|unbounded] [--word-timeout-ms N]  (no --expect flags: the suite form)";
+pub(crate) const USAGE: &str = "usage: why-not <grammar> <word> (--expect <spec> | --expect-guid <spec> | --expect-json <file|->)... [--allomorphs <spec>] [--json] [--guess[=true|false]] [--refuse-listed-stem-guesses] [--work-cap N|unbounded] [--word-timeout-ms N]\n       why-not <grammar> <queries.jsonl> [--out <output.jsonl>] [--guess[=true|false]] [--refuse-listed-stem-guesses] [--work-cap N|unbounded] [--word-timeout-ms N]  (no --expect flags: the suite form)";
 
 /// One candidate before its ids are resolved against a grammar.
 enum Spec {
@@ -37,6 +37,8 @@ struct Parsed {
     suite: bool,
     out: Option<String>,
     json: bool,
+    guess_arg: Option<bool>,
+    refuse_listed_stem_guesses: bool,
     work_cap: WorkCap,
     word_timeout: Option<Duration>,
 }
@@ -169,12 +171,16 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let mut expect_count = 0usize;
     let mut json_sources: Vec<String> = Vec::new();
     let mut json = false;
+    let mut guess_arg: Option<bool> = None;
+    let mut refuse_listed_stem_guesses = false;
     let mut work_cap = crate::DEFAULT_WORK_CAP;
     let mut word_timeout: Option<Duration> = None;
     for flag in cli.flags() {
         let value = flag.value.as_deref().unwrap_or_default();
         match flag.name {
             "--json" => json = true,
+            "--guess" => guess_arg = cli.boolean("--guess"),
+            "--refuse-listed-stem-guesses" => refuse_listed_stem_guesses = true,
             "--expect" => {
                 specs.push(Spec::Ids(parse_expect(value)?));
                 expect_count += 1;
@@ -226,6 +232,11 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
             "--out is for the suite form, which takes no --expect flags\n{USAGE}"
         )));
     }
+    if refuse_listed_stem_guesses && guess_arg == Some(false) {
+        return Err(crate::cli_error::usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (remove --guess=false)",
+        ));
+    }
     Ok(Parsed {
         grammar: grammar.to_string(),
         word: word.to_string(),
@@ -233,6 +244,8 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
         suite,
         out,
         json,
+        guess_arg,
+        refuse_listed_stem_guesses,
         work_cap,
         word_timeout,
     })
@@ -289,10 +302,14 @@ pub(crate) fn why_not_morpher(
     grammar: &std::sync::Arc<pg_grammar::model::Grammar>,
     work_cap: WorkCap,
     word_timeout: Option<Duration>,
+    guess_arg: Option<bool>,
+    refuse_listed_stem_guesses: bool,
 ) -> Morpher {
     pg_parse::EngineConfig::cli()
         .with_work_cap(work_cap.as_morpher_cap())
         .with_word_timeout(word_timeout)
+        .with_guess(guess_arg)
+        .with_refuse_listed_stem_guesses(refuse_listed_stem_guesses)
         .build(std::sync::Arc::clone(grammar))
 }
 
@@ -300,7 +317,18 @@ pub(crate) fn run_why_not(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
     let (grammar, warnings) = crate::load_grammar(&parsed.grammar)?;
     crate::grammar_health::echo_load_warnings(&warnings);
-    let morpher = why_not_morpher(&grammar, parsed.work_cap, parsed.word_timeout);
+    if parsed.refuse_listed_stem_guesses && !parsed.guess_arg.unwrap_or(grammar.guess_roots) {
+        return Err(crate::cli_error::usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (pass --guess)",
+        ));
+    }
+    let morpher = why_not_morpher(
+        &grammar,
+        parsed.work_cap,
+        parsed.word_timeout,
+        parsed.guess_arg,
+        parsed.refuse_listed_stem_guesses,
+    );
     if parsed.suite {
         return crate::why_not_suite::run_suite(
             &grammar,
