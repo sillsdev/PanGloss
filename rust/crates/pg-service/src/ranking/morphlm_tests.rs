@@ -1224,3 +1224,188 @@ fn suggest_request_validates_lm_units_per_nat_and_isolates_cache_keys() {
     assert_ne!(k_a.context_hash, k_b.context_hash);
     assert_ne!(k_a.morphlm, k_0.morphlm);
 }
+
+#[test]
+fn mlv1_slot_guid_precedence_contiguous_ord_and_attached_punct_context() {
+    use pg_grammar_model::model::TemplateSlotZone;
+
+    let xml = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/screen-template-stage-grammar.xml"),
+    )
+    .expect("read fixture xml");
+    let mut grammar = pg_grammar::load(&xml).expect("load fixture grammar");
+    let semantic_hash = "ab".repeat(32);
+    let slot = &mut grammar.templates[0].slots[0];
+    let slot_name = slot.name.clone().expect("slot has name");
+    slot.source_guid = Some("slot-guid-1".to_string());
+    let side = match slot.zone {
+        TemplateSlotZone::Prefix => "pre",
+        TemplateSlotZone::Suffix => "suf",
+        TemplateSlotZone::LegacyUnspecified => "other",
+    };
+    let affix_id = grammar
+        .mrules
+        .get(slot.rules[0].0 as usize)
+        .and_then(|r| r.morpheme())
+        .expect("slot rule has morpheme")
+        .0;
+    let info = &grammar.morphemes[affix_id as usize];
+    let affix_key = format!(
+        "{}:{}",
+        info.owner
+            .as_ref()
+            .map_or("-", |owner| owner.entry_guid.as_str()),
+        info.source_msa_guid.as_deref().unwrap_or("-")
+    );
+    let root_id = grammar.entries[0].morpheme.0;
+    let unslotted_id = grammar.morphemes.len() as u32;
+    let grammar = Arc::new(grammar);
+
+    let cfg = ModelConfig {
+        max_seq_len: 16,
+        n_roots: 16,
+        n_pos: 12,
+        n_root_pos: 12,
+        n_morph: 16,
+        n_slot: 12,
+        n_ord: 17,
+        ..tiny_config()
+    };
+    let expected_grammar = morphlm_grammar_hash(&semantic_hash);
+    let expected_vocab = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let mut model = MorphLm::synthetic(cfg.clone(), 73, Precision::I8);
+    model.grammar_hash = expected_grammar;
+    model.vocab_hash = expected_vocab;
+    let mlm_bytes = model.to_bytes(true).expect("serialize PGMLM1");
+
+    // Both `source_guid|side` (id 6) and `name|side` (id 4) present: `source_guid` wins.
+    let mlv_guid_wins = serde_json::to_vec(&json!({
+        "version": 1,
+        "morph_to_id": { affix_key.clone(): 5 },
+        "slot_to_id": {
+            format!("slot-guid-1|{side}"): 6,
+            format!("{slot_name}|{side}"): 4,
+            "<unslotted:prefix>": 2,
+            "<unslotted:suffix>": 3
+        }
+    }))
+    .unwrap();
+    let (rt_guid, rep_guid) = crate::ranking::load_verified_morphlm_with_vocab(
+        &mlm_bytes,
+        mlm_bytes.len(),
+        Some(&mlv_guid_wins),
+        mlv_guid_wins.len(),
+        &semantic_hash,
+        &grammar,
+    );
+    assert_eq!(rep_guid.status, MorphLmStatus::Loaded);
+    let rt_guid = rt_guid.expect("runtime loaded");
+
+    // Skipped `u32::MAX` and root entries must not leave gaps in `aff_ord`.
+    let reading_with_skips = analysis(
+        &[
+            unslotted_id,
+            root_id,
+            u32::MAX,
+            affix_id,
+            root_id,
+            u32::MAX,
+            affix_id,
+        ],
+        4,
+        0,
+    );
+    assert_eq!(
+        rt_guid.affixes_of(&reading_with_skips),
+        vec![(5, 6, 1), (1, 2, 2), (5, 6, 9)]
+    );
+
+    // Without MLV1, skipped `u32::MAX` and root entries must also leave no gaps in `aff_ord`.
+    let raw_affix_id = grammar
+        .mrules
+        .iter()
+        .filter_map(|r| r.morpheme())
+        .map(|m| m.0)
+        .find(|&m| m != 0 && m != root_id)
+        .expect("non-zero affix morpheme");
+    let raw_reading_with_skips = analysis(
+        &[
+            root_id,
+            u32::MAX,
+            raw_affix_id,
+            root_id,
+            u32::MAX,
+            raw_affix_id,
+        ],
+        3,
+        0,
+    );
+    let rt_raw = MorphLmRuntime::from_model(Arc::new(model))
+        .expect("raw runtime")
+        .with_lexicon(&grammar);
+    let raw_affixes = rt_raw.affixes_of(&raw_reading_with_skips);
+    assert_eq!(raw_affixes.len(), 2);
+    assert_eq!(raw_affixes[0].2, 1);
+    assert_eq!(raw_affixes[1].2, 9);
+
+    // When `source_guid|side` is absent, fallback matches `name|side` (id 4).
+    let mlv_name_fallback = serde_json::to_vec(&json!({
+        "version": 1,
+        "morph_to_id": { affix_key: 5 },
+        "slot_to_id": {
+            format!("{slot_name}|{side}"): 4,
+            "<unslotted:prefix>": 2,
+            "<unslotted:suffix>": 3
+        }
+    }))
+    .unwrap();
+    let (rt_fallback, _) = crate::ranking::load_verified_morphlm_with_vocab(
+        &mlm_bytes,
+        mlm_bytes.len(),
+        Some(&mlv_name_fallback),
+        mlv_name_fallback.len(),
+        &semantic_hash,
+        &grammar,
+    );
+    let rt_fallback = rt_fallback.expect("fallback runtime");
+    let single_prefix = analysis(&[affix_id, root_id], 1, 0);
+    assert_eq!(rt_fallback.affixes_of(&single_prefix), vec![(5, 4, 1)]);
+
+    // Attached prose punctuation ("„kib", "zod.") scores identically to bare ("kib", "zod") and differs from unparsed.
+    let (tf_grammar, tf_source, tf_session) =
+        load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let mut tf_model = MorphLm::synthetic(cfg, 79, Precision::I8);
+    tf_model.grammar_hash = morphlm_grammar_hash(&tf_source.semantic_hash);
+    tf_model.vocab_hash = morphlm_vocab_hash(&tf_grammar).expect("tf vocab hash");
+    let tf_rt = Arc::new(
+        MorphLmRuntime::from_model(Arc::new(tf_model))
+            .expect("tf runtime")
+            .with_lexicon(&tf_grammar),
+    );
+    tf_session.set_morphlm_of(0, tf_rt);
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let run_costs = |left: &[&str], right: &[&str]| -> Vec<(String, u64)> {
+        let req: SuggestRequest = serde_json::from_value(json!({
+            "word": "vxm",
+            "maxEdits": 1,
+            "lmUnitsPerNat": 10.0,
+            "contextLeft": left,
+            "contextRight": right
+        }))
+        .unwrap();
+        let ans = crate::ops::suggest::run(&tf_session, &req, &bounds).expect("suggest::run");
+        ans.results[0]
+            .suggestions
+            .iter()
+            .map(|s| (s.word.clone(), s.cost_units))
+            .collect()
+    };
+    let costs_bare = run_costs(&["kib"], &["zod"]);
+    let costs_punct = run_costs(&["„kib"], &["zod."]);
+    let costs_unparsed = run_costs(&["zzzzz"], &["zzzzz"]);
+    assert!(!costs_bare.is_empty());
+    assert_eq!(costs_punct, costs_bare);
+    assert_ne!(costs_punct, costs_unparsed);
+}

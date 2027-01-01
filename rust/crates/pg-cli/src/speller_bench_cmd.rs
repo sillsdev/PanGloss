@@ -231,6 +231,24 @@ fn map_bench_error(err: SpellerBenchError) -> String {
 pub(crate) fn run_speller_bench_cli(args: &[String]) -> Result<(), String> {
     let (config, output_path) = parse_args(args)?;
     let report = run_speller_bench(&config).map_err(map_bench_error)?;
+    #[allow(clippy::print_stderr)]
+    if config.lm_units_per_nat.is_some_and(|w| w > 0.0) || config.contextual_path.is_some() {
+        match &report.morphlm {
+            Some(m) => {
+                let status = match m.status {
+                    pg_service::ranking::MorphLmStatus::Loaded => "loaded",
+                    pg_service::ranking::MorphLmStatus::Mismatch => "mismatch",
+                    pg_service::ranking::MorphLmStatus::Ignored => "ignored",
+                };
+                eprintln!(
+                    "morphlm: status={status} reason={} message={}",
+                    m.reason.as_deref().unwrap_or("-"),
+                    m.message.as_deref().unwrap_or("-")
+                );
+            }
+            None => eprintln!("morphlm: status=absent"),
+        }
+    }
     let json =
         serde_json::to_string_pretty(&report).map_err(|e| format!("serialize report: {e}"))?;
     match &output_path {

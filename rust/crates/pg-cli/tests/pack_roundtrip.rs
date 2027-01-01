@@ -1238,4 +1238,22 @@ fn attach_mlm_and_mlv_preserves_signature_and_fingerprint() {
         .status()
         .unwrap();
     assert!(!bad_status.success());
+
+    // Malformed MLV1 map value type must also be refused before writing.
+    let bad_type_mlv = dir.path().join("bad-type-mlv.json");
+    std::fs::write(
+        &bad_type_mlv,
+        r#"{"version": 1, "root_to_id": {"x": "not-int"}}"#,
+    )
+    .unwrap();
+    let bad_type_status = Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(dir.path().join("bad-type.pgpack"))
+        .args(["--attach-mlv"])
+        .arg(&bad_type_mlv)
+        .status()
+        .unwrap();
+    assert!(!bad_type_status.success());
 }

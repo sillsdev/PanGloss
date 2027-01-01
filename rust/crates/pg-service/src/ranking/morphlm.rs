@@ -199,15 +199,16 @@ impl MorphVocabTables {
                 TemplateSlotZone::Suffix => "suf",
                 TemplateSlotZone::LegacyUnspecified => "other",
             };
-            let name = slot
-                .name
+            // MLV1 keys slots by `<source_guid>|<side>`; fall back to `<name>|<side>` only when absent or unmatched.
+            let mapped = slot
+                .source_guid
                 .as_deref()
-                .or(slot.source_guid.as_deref())
-                .unwrap_or("");
-            let key = format!("{name}|{side}");
-            let mapped = vocab
-                .slot_to_id
-                .get(&key)
+                .and_then(|guid| vocab.slot_to_id.get(&format!("{guid}|{side}")))
+                .or_else(|| {
+                    slot.name
+                        .as_deref()
+                        .and_then(|name| vocab.slot_to_id.get(&format!("{name}|{side}")))
+                })
                 .copied()
                 .map_or_else(|| clamp(ID_UNK, cfg.n_slot), |id| clamp(id, cfg.n_slot));
             for rule in &slot.rules {
@@ -573,62 +574,61 @@ impl MorphLmRuntime {
             return Vec::new();
         };
         let ids = &reading.morpheme_ids;
-        let prefixes = ids
-            .iter()
-            .take(root)
-            .rev()
-            .enumerate()
-            .map(|(dist, &id)| (id, 1 + dist.min(MAX_AFFIXES - 1), true));
-        let suffixes = ids
-            .iter()
-            .skip(root + 1)
-            .enumerate()
-            .map(|(dist, &id)| (id, FIRST_SUFFIX_ORD + dist.min(MAX_AFFIXES - 1), false));
-        if let Some(tables) = &self.vocab {
-            let unk_morph = if ID_UNK < cfg.n_morph { ID_UNK } else { 0 };
-            return prefixes
-                .chain(suffixes)
-                .filter_map(|(id, ord, is_prefix)| {
-                    if id == u32::MAX {
-                        return None;
+        let prefixes = ids.iter().take(root).rev().copied().map(|id| (id, true));
+        let suffixes = ids.iter().skip(root + 1).copied().map(|id| (id, false));
+        let mut pre_dist = 0usize;
+        let mut suf_dist = 0usize;
+        let mut out = Vec::new();
+        let unk_morph = if ID_UNK < cfg.n_morph { ID_UNK } else { 0 };
+        for (id, is_prefix) in prefixes.chain(suffixes) {
+            if out.len() >= MAX_AFFIXES {
+                break;
+            }
+            if id == u32::MAX {
+                continue;
+            }
+            let raw = id as usize;
+            let (morph, slot) = if let Some(tables) = &self.vocab {
+                if tables.is_root.get(raw).copied().unwrap_or(false) {
+                    continue;
+                }
+                let morph = tables
+                    .morph_by_morpheme
+                    .get(raw)
+                    .copied()
+                    .unwrap_or(unk_morph);
+                let slot = match tables.slot_by_morpheme.get(raw).copied().flatten() {
+                    Some(s) => s,
+                    None if tables.is_clitic.get(raw).copied().unwrap_or(false) => {
+                        tables.unslotted_clitic_slot
                     }
-                    let raw = id as usize;
-                    if tables.is_root.get(raw).copied().unwrap_or(false) {
-                        return None;
-                    }
-                    let morph = tables
-                        .morph_by_morpheme
-                        .get(raw)
-                        .copied()
-                        .unwrap_or(unk_morph);
-                    let slot = match tables.slot_by_morpheme.get(raw).copied().flatten() {
-                        Some(s) => s,
-                        None if tables.is_clitic.get(raw).copied().unwrap_or(false) => {
-                            tables.unslotted_clitic_slot
-                        }
-                        None if is_prefix => tables.unslotted_prefix_slot,
-                        None => tables.unslotted_suffix_slot,
-                    };
-                    (morph != 0 && morph < cfg.n_morph && slot < cfg.n_slot && ord < cfg.n_ord)
-                        .then_some((morph, slot, ord))
-                })
-                .take(MAX_AFFIXES)
-                .collect();
-        }
-        prefixes
-            .chain(suffixes)
-            .filter_map(|(id, ord, _)| {
-                let morph = id as usize;
-                let slot = match self.morphemes.get(morph) {
-                    Some(Morpheme::Root { .. }) => return None,
+                    None if is_prefix => tables.unslotted_prefix_slot,
+                    None => tables.unslotted_suffix_slot,
+                };
+                (morph, slot)
+            } else {
+                let slot = match self.morphemes.get(raw) {
+                    Some(Morpheme::Root { .. }) => continue,
                     Some(&Morpheme::Affix { slot }) => slot,
                     None => UNSLOTTED,
                 };
-                (morph != 0 && morph < cfg.n_morph && slot < cfg.n_slot && ord < cfg.n_ord)
-                    .then_some((morph, slot, ord))
-            })
-            .take(MAX_AFFIXES)
-            .collect()
+                (raw, slot)
+            };
+            let ord = if is_prefix {
+                1 + pre_dist.min(MAX_AFFIXES - 1)
+            } else {
+                FIRST_SUFFIX_ORD + suf_dist.min(MAX_AFFIXES - 1)
+            };
+            if morph != 0 && morph < cfg.n_morph && slot < cfg.n_slot && ord < cfg.n_ord {
+                if is_prefix {
+                    pre_dist += 1;
+                } else {
+                    suf_dist += 1;
+                }
+                out.push((morph, slot, ord));
+            }
+        }
+        out
     }
 
     // Runs the backbone once, then scores every reading from the hidden vector at `target`.

@@ -98,10 +98,20 @@ pub(super) fn prepare_morphlm_context(
                 return Some((None, is_punct));
             }
             let nfd: String = word.nfd().collect();
-            Some((
-                Some(session.check_word_bounded_of(slot_idx, &nfd, bounds)),
-                false,
-            ))
+            let verdict = session.check_word_bounded_of(slot_idx, &nfd, bounds);
+            if verdict.status == crate::verdict::Status::Accepted {
+                return Some((Some(verdict), false));
+            }
+            // Retry with outer punctuation stripped so prose tokens like "Lazaro." or "„Hafið" still parse.
+            let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
+            if !trimmed.is_empty() && trimmed.len() != word.len() {
+                let trimmed_nfd: String = trimmed.nfd().collect();
+                let retry = session.check_word_bounded_of(slot_idx, &trimmed_nfd, bounds);
+                if retry.status == crate::verdict::Status::Accepted {
+                    return Some((Some(retry), false));
+                }
+            }
+            Some((Some(verdict), false))
         };
 
         let mut slots = Vec::with_capacity(left_slice.len() + 1 + right_slice.len());

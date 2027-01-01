@@ -703,13 +703,8 @@ fn read_bounded_file(flag: &str, path: &str, max_bytes: u64) -> Result<Vec<u8>, 
 
 fn read_mlv_bytes(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     let bytes = read_bounded_file("--attach-mlv", path, max_bytes)?;
-    let parsed: serde_json::Value = serde_json::from_slice(&bytes)
+    pg_service::ranking::MorphLmVocab::from_json_bytes(&bytes)
         .map_err(|e| cli_error::bad_request(format!("invalid --attach-mlv {path}: {e}")))?;
-    if parsed.get("version").and_then(serde_json::Value::as_u64) != Some(1) {
-        return Err(cli_error::bad_request(format!(
-            "invalid --attach-mlv {path}: expected JSON object with \"version\": 1"
-        )));
-    }
     Ok(bytes)
 }
 

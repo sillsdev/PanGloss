@@ -219,13 +219,32 @@ pub struct SpellerBenchReport {
     pub lm_units_per_nat: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contextual: Option<BTreeMap<String, SuggestTierReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub morphlm: Option<pg_service::ranking::MorphLmReport>,
+}
+
+/// Sentence field in `--contextual` JSONL: either pre-tokenized words or whitespace-delimited text.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum SentenceTokens {
+    Words(Vec<String>),
+    Text(String),
+}
+
+impl SentenceTokens {
+    fn into_tokens(self) -> Vec<String> {
+        match self {
+            Self::Words(words) => words,
+            Self::Text(text) => text.split_whitespace().map(str::to_owned).collect(),
+        }
+    }
 }
 
 /// One row from a `--contextual <jsonl>` evaluation file.
 #[derive(Debug, Clone, Deserialize)]
 struct ContextualRowRaw {
     #[serde(default)]
-    sentence: Option<Vec<String>>,
+    sentence: Option<SentenceTokens>,
     #[serde(default)]
     target_idx: Option<usize>,
     #[serde(default)]
@@ -257,17 +276,18 @@ fn load_contextual_cases(text: &str) -> Result<Vec<ContextualCase>, String> {
             .map_err(|e| format!("contextual line {}: invalid JSON: {e}", idx + 1))?;
         let (left, right) = match (row.sentence, row.target_idx, row.left, row.right) {
             (Some(sentence), Some(target_idx), _, _) => {
-                if target_idx >= sentence.len() {
+                let tokens = sentence.into_tokens();
+                if target_idx >= tokens.len() {
                     return Err(format!(
                         "contextual line {}: target_idx {} out of bounds for sentence len {}",
                         idx + 1,
                         target_idx,
-                        sentence.len()
+                        tokens.len()
                     ));
                 }
                 (
-                    sentence[..target_idx].to_vec(),
-                    sentence[target_idx + 1..].to_vec(),
+                    tokens[..target_idx].to_vec(),
+                    tokens[target_idx + 1..].to_vec(),
                 )
             }
             (None, None, left, right) => (left.unwrap_or_default(), right.unwrap_or_default()),
@@ -1002,6 +1022,7 @@ pub fn run_speller_bench(
         incumbent_results,
         lm_units_per_nat: config.lm_units_per_nat,
         contextual,
+        morphlm: session.morphlm_report_of(0).cloned(),
     })
 }
 
@@ -1144,15 +1165,26 @@ mod tests {
     fn contextual_loader_and_bench_smoke_test() {
         let jsonl = "\
 {\"sentence\": [\"kat\", \"tak\", \"kat\"], \"target_idx\": 1, \"typo\": \"tok\", \"gold\": \"tak\"}\n\
+{\"sentence\": \"Yesu alimpedna Martha na dada yake na Lazaro.\", \"target_idx\": 1, \"typo\": \"alimpedna\", \"gold\": \"alimpenda\"}\n\
 {\"left\": [\"kat\"], \"right\": [\"tak\"], \"typo\": \"kot\", \"gold\": \"kat\", \"bucket\": \"d1\"}\n";
         let cases = load_contextual_cases(jsonl).expect("contextual cases parse");
-        assert_eq!(cases.len(), 2);
+        assert_eq!(cases.len(), 3);
         assert_eq!(cases[0].bucket, "contextual");
         assert_eq!(cases[0].left, vec!["kat"]);
         assert_eq!(cases[0].right, vec!["kat"]);
-        assert_eq!(cases[1].bucket, "d1");
+        assert_eq!(cases[1].bucket, "contextual");
+        assert_eq!(cases[1].left, vec!["Yesu"]);
+        assert_eq!(
+            cases[1].right,
+            vec!["Martha", "na", "dada", "yake", "na", "Lazaro."]
+        );
+        assert_eq!(cases[2].bucket, "d1");
         assert!(load_contextual_cases(
             r#"{"sentence": ["kat"], "target_idx": 1, "typo": "k", "gold": "kat"}"#
+        )
+        .is_err());
+        assert!(load_contextual_cases(
+            r#"{"sentence": "kat", "target_idx": 1, "typo": "k", "gold": "kat"}"#
         )
         .is_err());
 
@@ -1188,8 +1220,9 @@ mod tests {
         };
         let report = run_speller_bench(&cfg).expect("contextual bench run");
         assert_eq!(report.lm_units_per_nat, Some(0.0));
+        assert!(report.morphlm.is_none());
         let ctx = report.contextual.expect("contextual report present");
-        assert_eq!(ctx.get("contextual").expect("default bucket").count, 1);
+        assert_eq!(ctx.get("contextual").expect("default bucket").count, 2);
         assert_eq!(ctx.get("d1").expect("named bucket").count, 1);
     }
 

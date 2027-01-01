@@ -277,14 +277,16 @@ fn casing_key(session: &Session, request: &SuggestRequest, bounds: &Bounds) -> O
     }
 }
 
+const MAX_CONTEXT_SIDE_KEY: usize = 16;
+
 fn context_cache_key(left: &[String], right: &[String]) -> u64 {
     if left.is_empty() && right.is_empty() {
         return 0;
     }
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
-    left.hash(&mut h);
-    right.hash(&mut h);
+    left[left.len().saturating_sub(MAX_CONTEXT_SIDE_KEY)..].hash(&mut h);
+    right[..right.len().min(MAX_CONTEXT_SIDE_KEY)].hash(&mut h);
     h.finish()
 }
 
