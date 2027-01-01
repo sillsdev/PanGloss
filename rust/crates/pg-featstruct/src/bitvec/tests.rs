@@ -123,7 +123,25 @@ fn flat_unify_wide_chunks_remainder_and_tail_zero() {
         );
     }
 
+    // Exact chunk boundaries (4, 4) and (8, 8).
+    let four = [0b11u64; 4];
+    let eight = [0b11u64; 8];
+    assert!(flat_unifiable(&four, &four));
+    assert!(flat_unifiable(&eight, &eight));
+    for idx in 0..8 {
+        let mut con = eight;
+        con[idx] = 0b100;
+        assert!(!flat_unifiable(&eight, &con), "8-lane conflict at {idx}");
+        if idx < 4 {
+            let mut con4 = four;
+            con4[idx] = 0b100;
+            assert!(!flat_unifiable(&four, &con4), "4-lane conflict at {idx}");
+        }
+    }
+
     // Absent lanes are unconstrained (u64::MAX), so a zero lane in the longer tail still conflicts.
+    assert!(!flat_unifiable(&[0], &[]));
+    assert!(!flat_unifiable(&[], &[0]));
     let short = [0b1u64; 5];
     let mut with_tail_zero = [0b1u64; 10];
     assert!(flat_unifiable(&with_tail_zero, &short));
