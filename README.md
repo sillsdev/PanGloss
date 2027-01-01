@@ -34,15 +34,16 @@ HermitCrab runs inside FieldWorks on .NET. PanGloss compiles to WebAssembly and 
 
 A word-list speller like Hunspell rejects any valid inflected form it has not seen before. PanGloss checks words directly against your language's morphology and verifies every suggested fix through the grammar before showing it.
 
-In a 6-grammar comparison between PanGloss v0.58.0 and Hunspell (`spellbook` 0.4.2; [scoreboard and caveats](docs/benchmarks/speller-vs-hunspell.md))[^speller]:
+In a 6-grammar comparison between PanGloss `0.67.0` (`2865302f3`) and Hunspell (`spellbook` 0.4.2; [scoreboard and caveats](docs/benchmarks/speller-vs-hunspell.md))[^speller]:
 
-- **Morphological coverage:** 96.9% type / 98.9% token coverage on Tamil compared with Hunspell's 61.9% / 68.8% (+35 points), and 99.0% type / 99.7% token on Swahili compared with Hunspell's 89.8% / 96.1% (+9.2 points), each measured on that grammar's own working corpus.
-- **Suggestions for rare inflected words:** 27% to 77% Top-1 accuracy (73% Swahili, 77% Icelandic, 27% Tamil, 38% Cebuano) on inflected forms absent from Hunspell's word list.
-- **Grammar-gated acceptance:** Grammar-based checking rejects ungrammatical combinations by construction rather than relying on a static word list.
+- **Morphological coverage:** 96.41% type / 99.46% token on Swahili (vs. Hunspell 60.94% / 93.49%), 75.26% / 89.17% on Tamil (vs. 21.24% / 49.83%), 99.72% / 99.97% on Icelandic (vs. 89.76% / 98.37%), and 99.90% / 99.98% on Turkish (vs. 93.78% / 93.46%), each measured on that grammar's own working corpus.
+- **Rare inflected words (`rare_inflected_d1`):** 88.5%–90.5% Top-1 (93.0%–98.0% Top-5) across all 4 languages with Hunspell dictionaries (`swh`, `tam`, `isl`, `tur`), where Hunspell scores 0.0% / 0.0% by construction (forms absent from Hunspell's word list).
+- **Keyboard typos (`d1_kbd`):** +31.5 to +49.5pp Top-1 ahead of Hunspell on every compared language (71.0%–81.5% vs. 24.5%–46.5%; Turkish at 3.2 ms p50, 11.9× faster than Hunspell; Icelandic at 26.0 ms p50, 2.0× faster).
+- **Two-edit recovery (`d2`) and contextual `PGMLM1` reranking:** Beats Hunspell on `d2` Top-5 across all 4 compared languages (21.0%–31.0% vs. 13.5%–23.5%), and optional `PGMLM1` reranking lifts contextual Top-1 by +11.0 to +27.0pp across all 6 grammars (`base`, 200 cases/language, sub-second p50).
 
 PanGloss also flags and fixes lookalike letters from the wrong script (such as a Cyrillic `а` inside a Latin word), treats composed and decomposed Unicode identically, honours words marked correct or incorrect in FieldWorks, weighs typing slips by your CLDR or Keyman keyboard layout, handles mixed-language documents alongside Hunspell dictionaries for contact languages, and proposes candidate roots and word classes so you can add unrecognized stems without editing FieldWorks. See [Speller 1.0 design](docs/design/speller-1.0.md).
 
-[^speller]: On v0.58.0, Hunspell was faster across `tier0`/`d1`/`d2` (26–118 ms vs. 589–2,009 ms; PanGloss `0.0%` `complete%`) and higher on `d2` recall (18–35% vs. 0–3% on `swh`/`tam`/`tur`/`ceb`, 17% on `isl`). Cebuano had no Hunspell row in [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947). On North Sámi, the screen left 2,500 of 4,080 impossible forms incomplete due to cost limits (`tooCostly`). Full caveats and active fixes are in [docs/benchmarks/speller-vs-hunspell.md](docs/benchmarks/speller-vs-hunspell.md) and [issue #1947](https://github.com/sillsdev/PanGloss/issues/1947).
+[^speller]: Cebuano (`ceb`) and North Sámi (`sme`) have no Hunspell dictionary in this harness (measured standalone in [docs/benchmarks/speller-vs-hunspell.md](docs/benchmarks/speller-vs-hunspell.md); non-Hunspell incumbent comparisons tracked separately). On single random edits without keyboard weighting (`d1_rand`), Hunspell leads on `swh`, `isl`, and `tur` while PanGloss leads on `tam`. On `d2`, Hunspell remains faster on `swh`/`tam`/`isl` and higher on Top-1 for `swh` and `isl`, while `tam` and `sme` hit the 2,000 ms p50 budget cap. Full tables, latency, methodology, and caveats are in [docs/benchmarks/speller-vs-hunspell.md](docs/benchmarks/speller-vs-hunspell.md).
 
 ### Word-level translation (preview)
 
