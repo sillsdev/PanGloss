@@ -117,8 +117,8 @@ pub fn environments_ok(
 fn env_side_ok(
     g: &Grammar,
     env: &EnvironmentDef,
-    left: &Option<EnvFst>,
-    right: &Option<EnvFst>,
+    left: Option<&EnvFst>,
+    right: Option<&EnvFst>,
     segs: &[pg_fst::Segment],
     start: u32,
     end: u32,
@@ -201,17 +201,19 @@ impl EnvCheck<'_> {
     fn eval_one_env(
         g: &Grammar,
         env: &EnvironmentDef,
-        cached: Option<&(Option<EnvFst>, Option<EnvFst>)>,
+        cached: Option<&crate::cache::EnvPair>,
         segs: &[pg_fst::Segment],
         start: u32,
         end: u32,
     ) -> bool {
         match cached {
-            Some((left, right)) => env_side_ok(g, env, left, right, segs, start, end),
+            Some((left, right)) => {
+                env_side_ok(g, env, left.as_deref(), right.as_deref(), segs, start, end)
+            }
             None => {
                 let left = compile_env_allomorph(g, TABLE, env.left.as_ref());
                 let right = compile_env_allomorph(g, TABLE, env.right.as_ref());
-                env_side_ok(g, env, &left, &right, segs, start, end)
+                env_side_ok(g, env, left.as_ref(), right.as_ref(), segs, start, end)
             }
         }
     }
@@ -292,7 +294,7 @@ impl EnvCheck<'_> {
                         }
                     });
                     {
-                        let sides = |left: &Option<EnvFst>, right: &Option<EnvFst>| {
+                        let sides = |left: Option<&EnvFst>, right: Option<&EnvFst>| {
                             let left_ok = independent_env_ok(g, left, &segs, start as usize, true);
                             let right_ok =
                                 independent_env_ok(g, right, &segs, end as usize + 1, false);
@@ -304,10 +306,12 @@ impl EnvCheck<'_> {
                             }
                         };
                         match cached {
-                            Some(cache) => sides(&cache[index].0, &cache[index].1),
+                            Some(cache) => {
+                                sides(cache[index].0.as_deref(), cache[index].1.as_deref())
+                            }
                             None => sides(
-                                &compile_env_allomorph(g, TABLE, env.left.as_ref()),
-                                &compile_env_allomorph(g, TABLE, env.right.as_ref()),
+                                compile_env_allomorph(g, TABLE, env.left.as_ref()).as_ref(),
+                                compile_env_allomorph(g, TABLE, env.right.as_ref()).as_ref(),
                             ),
                         }
                     }

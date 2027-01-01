@@ -27,12 +27,17 @@ mod analysis_gates;
 
 pub use analysis_gates::CacheSwitches;
 
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
 use crate::rewrite::deletion::{DeletionPlan, StarSets};
 use pg_fst::Fst;
 use pg_grammar_model::model::{
-    AllomorphId, AllomorphOwner, CompoundingRuleDef, Grammar, MRuleId, MetathesisRuleDef,
-    MorphRuleDef, MorphemeId, PRuleId, PhonRuleDef, TableId,
+    AllomorphId, AllomorphOwner, AnchorSide, CompoundingRuleDef, Grammar, MRuleId,
+    MetathesisRuleDef, MorphRuleDef, MorphemeId, PRuleId, Pattern, PatternNode, PhonRuleDef,
+    TableId,
 };
+use rustc_hash::FxHashMap;
 
 use crate::metathesis::{self, MetaCache};
 use crate::morph;
@@ -161,8 +166,10 @@ pub(crate) fn owning_table_for_compounding_rule(
 /// `AffixAllomorphDef`-only (a root allomorph has no `MorphologicalInput`/RHS to compile, so both
 /// stay `None` for a `AllomorphOwner::Root` entry). Boxing the optional matchers keeps those
 /// numerous empty root slots small; populated matchers retain the same owned values.
+pub(crate) type EnvPair = (Option<Arc<EnvFst>>, Option<Arc<EnvFst>>);
+
 pub(crate) struct AllomorphCache {
-    pub(crate) envs: Vec<(Option<EnvFst>, Option<EnvFst>)>,
+    pub(crate) envs: Vec<EnvPair>,
     pub(crate) synth_lhs: Option<Box<(Fst, Vec<String>)>>,
     pub(crate) ana_lhs: Option<Box<(Fst, AnalysisLhs)>>,
 }
@@ -226,11 +233,13 @@ impl RuleCache {
     /// the full per-site rationale.
     pub fn build(g: &Grammar) -> RuleCache {
         let tables = OwningTables::build(g);
+        let mut env_cache: FxHashMap<EnvPatternKey<'_>, Option<Arc<EnvFst>>> = FxHashMap::default();
         let allomorphs = g
             .allomorph_owners
             .iter()
-            .map(|owner| build_allomorph_cache(g, &tables, owner))
+            .map(|owner| build_allomorph_cache(g, &tables, owner, &mut env_cache))
             .collect::<Vec<_>>();
+        drop(env_cache);
         let facts = crate::grammar_facts::GrammarFacts::build(g, &allomorphs);
         let (prules, deletion) = DeletionPlan::build(g, &facts, |star_facts| {
             g.prules
@@ -296,7 +305,7 @@ impl RuleCache {
         };
         cache.gates.required_slots = RequiredSlotTables::build(g, Some(&cache));
         cache.gates.edge_index = EdgeIndex::build(g, &cache);
-        cache.gates.rule_reachability = RuleReachability::build(g, &cache.allomorphs);
+        cache.gates.rule_reachability = RuleReachability::build(g, &cache.allomorphs, &tables);
         cache
     }
 
@@ -429,6 +438,11 @@ impl RuleCache {
         &self.allomorphs[id.0 as usize]
     }
 
+    #[cfg(test)]
+    pub(crate) fn allomorphs(&self) -> &[AllomorphCache] {
+        &self.allomorphs
+    }
+
     pub(crate) fn compound(&self, mrid: MRuleId) -> &CompoundCache {
         self.compounds[mrid.0 as usize]
             .as_ref()
@@ -436,13 +450,13 @@ impl RuleCache {
     }
 }
 
-struct OwningTables {
+pub(crate) struct OwningTables {
     prules: Vec<Option<TableId>>,
     mrules: Vec<Option<TableId>>,
 }
 
 impl OwningTables {
-    fn build(g: &Grammar) -> Self {
+    pub(crate) fn build(g: &Grammar) -> Self {
         let mut prules = vec![None; g.prules.len()];
         let mut mrules = vec![None; g.mrules.len()];
         // One forward pass keeps first-stratum-wins semantics matching `owning_table_for_*`.
@@ -469,7 +483,7 @@ impl OwningTables {
         self.prules.get(pid.0 as usize).copied().flatten()
     }
 
-    fn mrule(&self, mrid: MRuleId) -> Option<TableId> {
+    pub(crate) fn mrule(&self, mrid: MRuleId) -> Option<TableId> {
         self.mrules.get(mrid.0 as usize).copied().flatten()
     }
 
@@ -478,10 +492,65 @@ impl OwningTables {
     }
 }
 
-fn build_allomorph_cache(
-    g: &Grammar,
+#[derive(Debug, PartialEq, Eq)]
+struct EnvPatternKey<'a>(TableId, &'a Pattern);
+
+impl Hash for EnvPatternKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0 .0.hash(state);
+        self.1.nodes.len().hash(state);
+        for node in &self.1.nodes {
+            hash_pattern_node(node, state);
+        }
+    }
+}
+
+fn hash_pattern_node<H: Hasher>(node: &PatternNode, state: &mut H) {
+    match node {
+        PatternNode::Context(ctx) => {
+            0u8.hash(state);
+            ctx.nat_class.0.hash(state);
+            ctx.vars.len().hash(state);
+            for v in &ctx.vars {
+                v.feature.0.hash(state);
+                v.var.0.hash(state);
+                v.plus.hash(state);
+            }
+        }
+        PatternNode::CharDef(cd) => {
+            1u8.hash(state);
+            cd.0.hash(state);
+        }
+        PatternNode::Quantifier { min, max, children } => {
+            2u8.hash(state);
+            min.hash(state);
+            max.hash(state);
+            children.len().hash(state);
+            for child in children {
+                hash_pattern_node(child, state);
+            }
+        }
+        PatternNode::Segments { table, shape } => {
+            3u8.hash(state);
+            table.0.hash(state);
+            shape.text.hash(state);
+            shape.shape.hash(state);
+        }
+        PatternNode::Anchor(side) => {
+            4u8.hash(state);
+            match side {
+                AnchorSide::Left => 0u8.hash(state),
+                AnchorSide::Right => 1u8.hash(state),
+            }
+        }
+    }
+}
+
+fn build_allomorph_cache<'a>(
+    g: &'a Grammar,
     tables: &OwningTables,
     owner: &AllomorphOwner,
+    env_cache: &mut FxHashMap<EnvPatternKey<'a>, Option<Arc<EnvFst>>>,
 ) -> AllomorphCache {
     // An allomorph's environments are compiled against its own owning stratum's table, never an implicit table-zero default.
     let table = tables.allomorph(g, *owner).unwrap_or(TableId(0));
@@ -489,7 +558,7 @@ fn build_allomorph_cache(
         AllomorphOwner::Root(le, idx) => {
             let def = &g.entries[le.0 as usize].allomorphs[idx as usize];
             AllomorphCache {
-                envs: build_env_cache(g, table, &def.environments),
+                envs: build_env_cache(g, table, &def.environments, env_cache),
                 synth_lhs: None,
                 ana_lhs: None,
             }
@@ -502,7 +571,7 @@ fn build_allomorph_cache(
             let def = &allos[idx as usize];
             let lhs = morph::analysis_affix::build_allomorph_lhs_cache(g, table, def);
             AllomorphCache {
-                envs: build_env_cache(g, table, &def.environments),
+                envs: build_env_cache(g, table, &def.environments, env_cache),
                 synth_lhs: lhs.synth_lhs.map(Box::new),
                 ana_lhs: lhs.ana_lhs.map(Box::new),
             }
@@ -510,16 +579,33 @@ fn build_allomorph_cache(
     }
 }
 
-fn build_env_cache(
+fn compile_env_side<'a>(
     g: &Grammar,
     table: TableId,
-    envs: &[pg_grammar_model::model::EnvironmentDef],
-) -> Vec<(Option<EnvFst>, Option<EnvFst>)> {
+    pattern: Option<&'a Pattern>,
+    env_cache: &mut FxHashMap<EnvPatternKey<'a>, Option<Arc<EnvFst>>>,
+) -> Option<Arc<EnvFst>> {
+    let pat = pattern.filter(|p| !p.nodes.is_empty())?;
+    let key = EnvPatternKey(table, pat);
+    if let Some(cached) = env_cache.get(&key) {
+        return cached.clone();
+    }
+    let compiled = rewrite::env::compile_env_allomorph(g, table, Some(pat)).map(Arc::new);
+    env_cache.insert(key, compiled.clone());
+    compiled
+}
+
+fn build_env_cache<'a>(
+    g: &Grammar,
+    table: TableId,
+    envs: &'a [pg_grammar_model::model::EnvironmentDef],
+    env_cache: &mut FxHashMap<EnvPatternKey<'a>, Option<Arc<EnvFst>>>,
+) -> Vec<EnvPair> {
     envs.iter()
         .map(|env| {
             (
-                rewrite::env::compile_env_allomorph(g, table, env.left.as_ref()),
-                rewrite::env::compile_env_allomorph(g, table, env.right.as_ref()),
+                compile_env_side(g, table, env.left.as_ref(), env_cache),
+                compile_env_side(g, table, env.right.as_ref(), env_cache),
             )
         })
         .collect()

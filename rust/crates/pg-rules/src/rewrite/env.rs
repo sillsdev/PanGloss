@@ -521,6 +521,14 @@ pub(crate) fn left_env_match(
     left_end: usize,
 ) -> Option<Option<Vec<FstResult>>> {
     let Some(env) = env else { return Some(None) };
+    left_env_match_ref(env, segs, left_end)
+}
+
+fn left_env_match_ref(
+    env: &EnvFst,
+    segs: &[Segment],
+    left_end: usize,
+) -> Option<Option<Vec<FstResult>>> {
     if env.only_anchor {
         // C#'s anchored traversal skips Optional annotations, so only optional segments may precede the target.
         return segs[..left_end].iter().all(|s| s.optional).then_some(None);
@@ -553,6 +561,14 @@ pub(crate) fn right_env_match(
     right_start: usize,
 ) -> Option<Option<Vec<FstResult>>> {
     let Some(env) = env else { return Some(None) };
+    right_env_match_ref(env, segs, right_start)
+}
+
+fn right_env_match_ref(
+    env: &EnvFst,
+    segs: &[Segment],
+    right_start: usize,
+) -> Option<Option<Vec<FstResult>>> {
     if env.only_anchor {
         // Mirror of `left_env_match`: a re-inserted Optional segment after the target must not hide the word end.
         return segs[right_start.min(segs.len())..]
@@ -622,7 +638,7 @@ pub(super) fn right_env_match_for_binding(
 
 pub(crate) fn independent_env_ok(
     g: &Grammar,
-    env: &Option<EnvFst>,
+    env: Option<&EnvFst>,
     segs: &[Segment],
     boundary: usize,
     reverse: bool,
@@ -648,9 +664,9 @@ pub(crate) fn independent_env_ok(
         )
         .is_some()
     } else if reverse {
-        left_env_ok(env, segs, boundary)
+        left_env_match_ref(compiled, segs, boundary).is_some()
     } else {
-        right_env_ok(env, segs, boundary)
+        right_env_match_ref(compiled, segs, boundary).is_some()
     }
 }
 
