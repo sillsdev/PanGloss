@@ -1321,6 +1321,7 @@ name = "pg-train"
 version = "0.67.0"
 dependencies = [
  "pg-health",
+ "pg-morphlm",
  "pg-pack",
  "pg-test-features",
  "serde",
@@ -1328,6 +1329,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]

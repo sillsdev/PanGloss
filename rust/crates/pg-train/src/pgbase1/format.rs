@@ -709,7 +709,7 @@ fn read_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, PgBaseError
     Ok(bytes)
 }
 
-fn validate_metadata(
+pub(crate) fn validate_metadata(
     meta: &PgBaseMetadata,
     header_digest: &[u8; 32],
     config: &PgBaseConfig,

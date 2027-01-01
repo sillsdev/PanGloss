@@ -1,0 +1,1 @@
+- Added pure-Rust `leipzig-uv2-v1` Tier-1 bridge, algebraic `PGBASE1 -> TargetC43` collapse (`ADR 0002` / `ADR 0003`), and `PGMLM1` v1 binary exporter (`F32` and symmetric per-row `I8PerRow`) to `pg-train`.
