@@ -344,3 +344,335 @@ fn owning_tables_match_linear_lookup_with_first_stratum_wins() {
     assert_eq!(tables.mrule(mr), owning_table_for_mrule(&g, mr));
     assert_eq!(tables.mrule(mr), Some(TableId(0)));
 }
+
+#[test]
+fn build_env_cache_deduplicates_identical_patterns_and_isolates_tables() {
+    use pg_grammar_model::chardef::CharDefId;
+    use pg_grammar_model::featsys::FlatIndex;
+    use pg_grammar_model::model::{
+        AffixAllomorphDef, AffixProcessRuleDef, AllomorphOwner, AlphaVar, EnvironmentDef,
+        EnvironmentSource, LexEntryDef, MRuleId, MorphemeId, MorphemeInfo, NatClassId,
+        ReduplicationHint, RootAllomorphDef, SegmentedText, SimpleContext, StratumId, VarId,
+        VarTable,
+    };
+
+    let mut g = load();
+    let s0 = StratumId(0);
+    let s1 = StratumId(1);
+    let mk_morph = |key: &str, stratum: StratumId| MorphemeInfo {
+        xml_key: key.into(),
+        source_msa_guid: None,
+        source_msa_class: None,
+        source_infl_type_guid: None,
+        owner: None,
+        morph_id: None,
+        gloss: None,
+        stratum,
+        properties: Vec::new(),
+        co_occurrence: Vec::new(),
+    };
+    g.morphemes.push(mk_morph("m0", s0));
+    g.morphemes.push(mk_morph("m1", s1));
+    g.morphemes.push(mk_morph("m_aff", s1));
+    let m0 = MorphemeId(0);
+    let m1 = MorphemeId(1);
+    let m_aff = MorphemeId(2);
+
+    let pat_cd0 = Pattern {
+        nodes: vec![PatternNode::CharDef(CharDefId(0))],
+    };
+    let pat_cd1 = Pattern {
+        nodes: vec![PatternNode::CharDef(CharDefId(1))],
+    };
+    let pat_left_anchor = Pattern {
+        nodes: vec![PatternNode::Anchor(AnchorSide::Left)],
+    };
+    let pat_right_anchor = Pattern {
+        nodes: vec![PatternNode::Anchor(AnchorSide::Right)],
+    };
+    let pat_ctx_nc0 = Pattern {
+        nodes: vec![PatternNode::Context(SimpleContext {
+            nat_class: NatClassId(0),
+            vars: Vec::new(),
+        })],
+    };
+    let pat_quant_q = Pattern {
+        nodes: vec![PatternNode::Quantifier {
+            min: 0,
+            max: Some(2),
+            children: vec![PatternNode::CharDef(CharDefId(0))],
+        }],
+    };
+    let pat_empty = Pattern { nodes: Vec::new() };
+
+    let env_t0 = EnvironmentDef {
+        require: true,
+        left: Some(pat_cd0.clone()),
+        right: Some(pat_empty.clone()),
+        source: Some(EnvironmentSource {
+            id: Some("env_a".into()),
+            guid: None,
+            text: Some("z _".into()),
+        }),
+    };
+    let env_t1_a = EnvironmentDef {
+        require: true,
+        left: Some(pat_cd0.clone()),
+        right: Some(pat_cd0.clone()),
+        source: Some(EnvironmentSource {
+            id: Some("env_b".into()),
+            guid: None,
+            text: Some("q _ q".into()),
+        }),
+    };
+    let env_t1_b = EnvironmentDef {
+        require: false,
+        left: Some(pat_cd0.clone()),
+        right: Some(pat_cd1.clone()),
+        source: Some(EnvironmentSource {
+            id: Some("env_c".into()),
+            guid: None,
+            text: Some("q _ p".into()),
+        }),
+    };
+    let env_anchors = EnvironmentDef {
+        require: true,
+        left: Some(pat_left_anchor.clone()),
+        right: Some(pat_right_anchor.clone()),
+        source: None,
+    };
+    let env_ctx_quant = EnvironmentDef {
+        require: true,
+        left: Some(pat_ctx_nc0.clone()),
+        right: Some(pat_quant_q.clone()),
+        source: None,
+    };
+
+    let mk_entry = |id: &str, m: MorphemeId, allo_id: u32, envs: Vec<EnvironmentDef>| LexEntryDef {
+        authored_id: id.into(),
+        source_guid: None,
+        morpheme: m,
+        syn_fs: pg_featstruct::FsId(0),
+        mpr: MprSet::default(),
+        partial_reason: None,
+        family: None,
+        lexeme_morph_type: None,
+        allomorphs: vec![RootAllomorphDef {
+            id: AllomorphId(allo_id),
+            xml_key: format!("allo_{allo_id}"),
+            shape: SegmentedText {
+                text: String::new(),
+                shape: pg_shape::Shape::default(),
+            },
+            is_bound: false,
+            environments: envs,
+            co_occurrence: Vec::new(),
+            properties: Vec::new(),
+            stem_name: None,
+            is_pattern: false,
+        }],
+    };
+
+    g.entries.extend([
+        mk_entry("e0", m0, 0, vec![env_t0]),
+        mk_entry(
+            "e1",
+            m1,
+            1,
+            vec![env_t1_a.clone(), env_anchors.clone(), env_ctx_quant.clone()],
+        ),
+        mk_entry("e2", m1, 2, vec![env_t1_b, env_anchors, env_ctx_quant]),
+    ]);
+    g.allomorph_owners.extend([
+        AllomorphOwner::Root(pg_grammar_model::model::LexEntryId(0), 0),
+        AllomorphOwner::Root(pg_grammar_model::model::LexEntryId(1), 0),
+        AllomorphOwner::Root(pg_grammar_model::model::LexEntryId(2), 0),
+    ]);
+
+    g.mrules
+        .push(MorphRuleDef::AffixProcess(AffixProcessRuleDef {
+            morpheme: m_aff,
+            name: Some("aff_dedup".into()),
+            blockable: false,
+            partial_reason: None,
+            max_apps: 1,
+            required_syn_fs: pg_featstruct::FsId(0),
+            out_syn_fs: pg_featstruct::FsId(0),
+            obligatory_features: Vec::new(),
+            required_stem_name: None,
+            is_template_rule: false,
+            is_clitic_rule: None,
+            allomorphs: vec![AffixAllomorphDef {
+                id: AllomorphId(3),
+                xml_key: "aff_allo_3".into(),
+                environments: vec![env_t1_a],
+                env_guids: Vec::new(),
+                co_occurrence: Vec::new(),
+                required_syn_fs: pg_featstruct::FsId(0),
+                vars: VarTable::default(),
+                required_mpr: MprSet::default(),
+                excluded_mpr: MprSet::default(),
+                out_mpr: MprSet::default(),
+                redup_hint: ReduplicationHint::Implicit,
+                lhs: Vec::new(),
+                rhs: Vec::new(),
+                properties: Vec::new(),
+            }],
+        }));
+    g.allomorph_owners
+        .push(AllomorphOwner::Affix(MRuleId(0), 0));
+
+    let cache = RuleCache::build(&g);
+
+    let t0_left = cache.allomorph(AllomorphId(0)).envs[0].0.as_ref().unwrap();
+    let t0_right_empty = &cache.allomorph(AllomorphId(0)).envs[0].1;
+    let t1_e1_left = cache.allomorph(AllomorphId(1)).envs[0].0.as_ref().unwrap();
+    let t1_e1_right = cache.allomorph(AllomorphId(1)).envs[0].1.as_ref().unwrap();
+    let t1_e1_anchor_l = cache.allomorph(AllomorphId(1)).envs[1].0.as_ref().unwrap();
+    let t1_e1_anchor_r = cache.allomorph(AllomorphId(1)).envs[1].1.as_ref().unwrap();
+    let t1_e1_ctx = cache.allomorph(AllomorphId(1)).envs[2].0.as_ref().unwrap();
+    let t1_e1_quant = cache.allomorph(AllomorphId(1)).envs[2].1.as_ref().unwrap();
+    let t1_e2_left = cache.allomorph(AllomorphId(2)).envs[0].0.as_ref().unwrap();
+    let t1_e2_right = cache.allomorph(AllomorphId(2)).envs[0].1.as_ref().unwrap();
+    let t1_e2_anchor_l = cache.allomorph(AllomorphId(2)).envs[1].0.as_ref().unwrap();
+    let t1_e2_anchor_r = cache.allomorph(AllomorphId(2)).envs[1].1.as_ref().unwrap();
+    let t1_e2_ctx = cache.allomorph(AllomorphId(2)).envs[2].0.as_ref().unwrap();
+    let t1_e2_quant = cache.allomorph(AllomorphId(2)).envs[2].1.as_ref().unwrap();
+    let t1_aff_left = cache.allomorph(AllomorphId(3)).envs[0].0.as_ref().unwrap();
+    let t1_aff_right = cache.allomorph(AllomorphId(3)).envs[0].1.as_ref().unwrap();
+
+    // Empty pattern compiles to None.
+    assert!(t0_right_empty.is_none());
+    // Same table + same pattern shares the exact Arc across left/right, root/root, and root/affix, even when `require` and `source` differ.
+    assert!(Arc::ptr_eq(t1_e1_left, t1_e1_right));
+    assert!(Arc::ptr_eq(t1_e1_left, t1_e2_left));
+    assert!(Arc::ptr_eq(t1_e1_left, t1_aff_left));
+    assert!(Arc::ptr_eq(t1_e1_left, t1_aff_right));
+    assert!(Arc::ptr_eq(t1_e1_anchor_l, t1_e2_anchor_l));
+    assert!(Arc::ptr_eq(t1_e1_anchor_r, t1_e2_anchor_r));
+    assert!(Arc::ptr_eq(t1_e1_ctx, t1_e2_ctx));
+    assert!(Arc::ptr_eq(t1_e1_quant, t1_e2_quant));
+    // Different tables or different patterns do NOT alias.
+    assert!(!Arc::ptr_eq(t0_left, t1_e1_left));
+    assert!(!Arc::ptr_eq(t1_e1_left, t1_e2_right));
+    assert!(!Arc::ptr_eq(t1_e1_anchor_l, t1_e1_anchor_r));
+    assert!(!Arc::ptr_eq(t1_e1_ctx, t1_e1_quant));
+
+    // Cached EnvFsts match freshly compiled EnvFsts on concrete segment inputs (including Anchor, Context, and Quantifier).
+    let shape_q = pg_grammar_model::segment::segment(&g.char_tables[1], "q").unwrap();
+    let shape_p = pg_grammar_model::segment::segment(&g.char_tables[1], "p").unwrap();
+    let shape_qq = pg_grammar_model::segment::segment(&g.char_tables[1], "qq").unwrap();
+    let (segs_q, _) = morph::transfer::segs_of(&g, TableId(1), &shape_q, true);
+    let (segs_p, _) = morph::transfer::segs_of(&g, TableId(1), &shape_p, true);
+    let (segs_qq, _) = morph::transfer::segs_of(&g, TableId(1), &shape_qq, true);
+    let segs_empty: Vec<pg_fst::Segment> = Vec::new();
+    let fresh_cd0 = rewrite::env::compile_env_allomorph(&g, TableId(1), Some(&pat_cd0));
+    let fresh_cd1 = rewrite::env::compile_env_allomorph(&g, TableId(1), Some(&pat_cd1));
+    let fresh_anchor_l =
+        rewrite::env::compile_env_allomorph(&g, TableId(1), Some(&pat_left_anchor));
+    let fresh_anchor_r =
+        rewrite::env::compile_env_allomorph(&g, TableId(1), Some(&pat_right_anchor));
+    let fresh_ctx = rewrite::env::compile_env_allomorph(&g, TableId(1), Some(&pat_ctx_nc0));
+    let fresh_quant = rewrite::env::compile_env_allomorph(&g, TableId(1), Some(&pat_quant_q));
+    for segs in [&segs_q, &segs_p, &segs_qq, &segs_empty] {
+        for reverse in [true, false] {
+            let boundary = if reverse { segs.len() } else { 0 };
+            for (cached, fresh) in [
+                (t1_e1_left, fresh_cd0.as_ref()),
+                (t1_e2_right, fresh_cd1.as_ref()),
+                (t1_e1_anchor_l, fresh_anchor_l.as_ref()),
+                (t1_e1_anchor_r, fresh_anchor_r.as_ref()),
+                (t1_e1_ctx, fresh_ctx.as_ref()),
+                (t1_e1_quant, fresh_quant.as_ref()),
+            ] {
+                assert_eq!(
+                    rewrite::env::independent_env_ok(&g, Some(cached), segs, boundary, reverse),
+                    rewrite::env::independent_env_ok(&g, fresh, segs, boundary, reverse),
+                );
+            }
+        }
+    }
+
+    // Verify EnvPatternKey distinguishes Context vars, Quantifier bounds, Segments, and Anchors.
+    let hash_of = |k: EnvPatternKey<'_>| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        k.hash(&mut h);
+        h.finish()
+    };
+    let ctx_plus = Pattern {
+        nodes: vec![PatternNode::Context(SimpleContext {
+            nat_class: NatClassId(0),
+            vars: vec![AlphaVar {
+                feature: FlatIndex(0),
+                var: VarId(0),
+                plus: true,
+            }],
+        })],
+    };
+    let ctx_minus = Pattern {
+        nodes: vec![PatternNode::Context(SimpleContext {
+            nat_class: NatClassId(0),
+            vars: vec![AlphaVar {
+                feature: FlatIndex(0),
+                var: VarId(0),
+                plus: false,
+            }],
+        })],
+    };
+    let quant_0_2 = pat_quant_q.clone();
+    let quant_0_3 = Pattern {
+        nodes: vec![PatternNode::Quantifier {
+            min: 0,
+            max: Some(3),
+            children: vec![PatternNode::CharDef(CharDefId(0))],
+        }],
+    };
+    let quant_1_2 = Pattern {
+        nodes: vec![PatternNode::Quantifier {
+            min: 1,
+            max: Some(2),
+            children: vec![PatternNode::CharDef(CharDefId(0))],
+        }],
+    };
+    let segs_t1_q = Pattern {
+        nodes: vec![PatternNode::Segments {
+            table: TableId(1),
+            shape: SegmentedText {
+                text: "q".into(),
+                shape: shape_q.clone(),
+            },
+        }],
+    };
+    let segs_t0_q = Pattern {
+        nodes: vec![PatternNode::Segments {
+            table: TableId(0),
+            shape: SegmentedText {
+                text: "q".into(),
+                shape: shape_q.clone(),
+            },
+        }],
+    };
+    let segs_t1_p = Pattern {
+        nodes: vec![PatternNode::Segments {
+            table: TableId(1),
+            shape: SegmentedText {
+                text: "p".into(),
+                shape: shape_p,
+            },
+        }],
+    };
+    for (a, b) in [
+        (&ctx_plus, &ctx_minus),
+        (&quant_0_2, &quant_0_3),
+        (&quant_0_2, &quant_1_2),
+        (&segs_t1_q, &segs_t0_q),
+        (&segs_t1_q, &segs_t1_p),
+        (&pat_left_anchor, &pat_right_anchor),
+    ] {
+        assert_ne!(EnvPatternKey(TableId(0), a), EnvPatternKey(TableId(0), b));
+        assert_ne!(
+            hash_of(EnvPatternKey(TableId(0), a)),
+            hash_of(EnvPatternKey(TableId(0), b))
+        );
+    }
+}

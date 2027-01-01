@@ -19,7 +19,7 @@ use super::affixed_non_head::{allowed_rule_ids, rule_takes_affixed_non_head};
 use super::lanes::{cd_lanes, ctx_lanes, to_fst};
 use super::transfer::segs_of;
 use crate::bridge::{id_lane_width, push_id_lane, StrRepMatcher};
-use crate::cache::{owning_table_for_morpheme, owning_table_for_mrule, AllomorphCache};
+use crate::cache::{owning_table_for_morpheme, AllomorphCache, OwningTables};
 use crate::grammar_facts::{is_pure_allomorph, min_segments, restored_segments};
 
 /// Compact per-word set of dead rule IDs; empty when every rule stays live.
@@ -63,9 +63,9 @@ pub(crate) struct RuleReachability {
 }
 
 impl RuleReachability {
-    pub(crate) fn build(g: &Grammar, allomorphs: &[AllomorphCache]) -> Self {
+    pub(crate) fn build(g: &Grammar, allomorphs: &[AllomorphCache], tables: &OwningTables) -> Self {
         let strata = (0..g.strata.len())
-            .map(|s| StratumReachability::build(g, StratumId(s as u8), allomorphs))
+            .map(|s| StratumReachability::build(g, StratumId(s as u8), allomorphs, tables))
             .collect();
         Self { strata }
     }
@@ -125,7 +125,12 @@ struct StratumReachability {
 }
 
 impl StratumReachability {
-    fn build(g: &Grammar, stratum: StratumId, allomorphs: &[AllomorphCache]) -> Self {
+    fn build(
+        g: &Grammar,
+        stratum: StratumId,
+        allomorphs: &[AllomorphCache],
+        tables: &OwningTables,
+    ) -> Self {
         let sd = &g.strata[stratum.0 as usize];
         let table = sd.table;
         let mrule_words = g.mrules.len().div_ceil(64);
@@ -147,13 +152,18 @@ impl StratumReachability {
             }
         }
 
-        let mut index_of: FxHashMap<MRuleId, usize> = FxHashMap::default();
+        let mut index_of: FxHashMap<MRuleId, usize> =
+            FxHashMap::with_capacity_and_hasher(rule_ids.len(), Default::default());
         for (i, &id) in rule_ids.iter().enumerate() {
             index_of.insert(id, i);
         }
 
         let (root_fs_ids, root_mpr) = collect_roots_below(g, stratum);
         let earlier_rules = collect_earlier_rules(g, stratum);
+
+        let mut head_syn_cache: FxHashMap<FsId, (bool, SmallVec<[usize; 2]>)> =
+            FxHashMap::default();
+        let mut root_syn_cache: FxHashMap<FsId, bool> = FxHashMap::default();
 
         let mut constraints: Vec<Vec<u64>> = Vec::new();
         let mut constraint_ids: FxHashMap<Vec<u64>, u32> = FxHashMap::default();
@@ -175,7 +185,7 @@ impl StratumReachability {
         for &mrid in &rule_ids {
             let def = &g.mrules[mrid.0 as usize];
             let (seg_req, supply) =
-                build_seg_and_supply(g, mrid, table, def, allomorphs, &mut intern);
+                build_seg_and_supply(g, mrid, table, def, allomorphs, tables, &mut intern);
             if !matches!(seg_req, SegReq::Always) {
                 all_always_seg = false;
             }
@@ -199,15 +209,20 @@ impl StratumReachability {
             };
 
             let (syn_ok_by_root, syn_enablers) = match head_req_fs {
-                Some(fs_id) => syn_enablers_for(
-                    g,
-                    fs_id,
-                    &root_fs_ids,
-                    &earlier_rules,
-                    &rule_ids,
-                    &index_of,
-                    None,
-                ),
+                Some(fs_id) => head_syn_cache
+                    .entry(fs_id)
+                    .or_insert_with(|| {
+                        syn_enablers_for(
+                            g,
+                            fs_id,
+                            &root_fs_ids,
+                            &earlier_rules,
+                            &rule_ids,
+                            &index_of,
+                            None,
+                        )
+                    })
+                    .clone(),
                 None => (true, SmallVec::new()),
             };
             let (mpr_ok_by_root, mpr_enablers) = match head_req_mpr {
@@ -225,7 +240,12 @@ impl StratumReachability {
             let (nh_syn_ok_by_root, nh_syn_enablers) = match nh_req_fs {
                 Some(fs_id) => match nh_allowed.as_deref() {
                     // Bare non-head compounding checks roots directly with no affix rules applied.
-                    None => (root_syn_satisfies(g, fs_id, &root_fs_ids), SmallVec::new()),
+                    None => (
+                        *root_syn_cache
+                            .entry(fs_id)
+                            .or_insert_with(|| root_syn_satisfies(g, fs_id, &root_fs_ids)),
+                        SmallVec::new(),
+                    ),
                     Some(allowed) => syn_enablers_for(
                         g,
                         fs_id,
@@ -476,9 +496,16 @@ fn syn_enablers_for(
     {
         return (true, SmallVec::new());
     }
+    let allowed_set = filter_allowed
+        .filter(|allowed| !stratum_rules.is_empty() && allowed.len() > 16)
+        .map(|allowed| allowed.iter().copied().collect::<FxHashSet<_>>());
     let mut enablers = SmallVec::new();
     for &id in stratum_rules {
-        if filter_allowed.is_some_and(|allowed| !allowed.contains(&id)) {
+        if let Some(set) = &allowed_set {
+            if !set.contains(&id) {
+                continue;
+            }
+        } else if filter_allowed.is_some_and(|allowed| !allowed.contains(&id)) {
             continue;
         }
         if rule_can_enable_syn(g, &g.mrules[id.0 as usize], req) {
@@ -506,9 +533,16 @@ fn mpr_enablers_for(
     {
         return (true, SmallVec::new());
     }
+    let allowed_set = filter_allowed
+        .filter(|allowed| !stratum_rules.is_empty() && allowed.len() > 16)
+        .map(|allowed| allowed.iter().copied().collect::<FxHashSet<_>>());
     let mut enablers = SmallVec::new();
     for &id in stratum_rules {
-        if filter_allowed.is_some_and(|allowed| !allowed.contains(&id)) {
+        if let Some(set) = &allowed_set {
+            if !set.contains(&id) {
+                continue;
+            }
+        } else if filter_allowed.is_some_and(|allowed| !allowed.contains(&id)) {
             continue;
         }
         if rule_outputs_mpr(&g.mrules[id.0 as usize], req_mpr) {
@@ -562,6 +596,7 @@ fn build_seg_and_supply(
     stratum_table: TableId,
     def: &MorphRuleDef,
     allomorphs: &[AllomorphCache],
+    tables: &OwningTables,
     intern: &mut impl FnMut(Vec<u64>) -> u32,
 ) -> (SegReq, Supply) {
     match def {
@@ -628,7 +663,7 @@ fn build_seg_and_supply(
             (SegReq::Always, supply)
         }
         MorphRuleDef::Compounding(rule) => {
-            let table = owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
+            let table = tables.mrule(mrid).unwrap_or(TableId(0));
             let pure = table == stratum_table && compound_is_pure(g, table, rule);
             let supply = if pure {
                 Supply::None
@@ -773,4 +808,302 @@ fn collect_pattern_supply(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_featstruct::{FeatureStructBuilder, FeatureValue, SymbolBits};
+    use pg_grammar_model::model::{
+        AffixProcessRuleDef, AffixTemplateDef, AllomorphId, AllomorphOwner, LexEntryDef,
+        MorphemeId, MorphemeInfo, MprId, PartRef, Pattern, ReduplicationHint, RootAllomorphDef,
+        SegmentedText, SlotDef, TemplateId, TemplateSlotZone, VarTable,
+    };
+
+    const REACH_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>ReachabilityTest</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech>
+      <PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="t0">
+      <Name>T0</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="c_a"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_b"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_c"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c_d"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t0" morphologicalRuleOrder="unordered">
+        <Name>S0</Name>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+
+    #[test]
+    fn reachability_dedups_many_constraints_and_matches_unfiltered_reference() {
+        let mut g = pg_grammar::load(REACH_XML).expect("fixture grammar loads");
+        let pos_feat = g.syn_features.pos;
+        let mut n_builder = FeatureStructBuilder::new();
+        n_builder.add(pos_feat, FeatureValue::Symbolic(SymbolBits(1)));
+        let n_fs = g.fs_interner.intern(n_builder.build());
+        let mut v_builder = FeatureStructBuilder::new();
+        v_builder.add(pos_feat, FeatureValue::Symbolic(SymbolBits(2)));
+        let v_fs = g.fs_interner.intern(v_builder.build());
+
+        let seg_shape = |txt: &str| {
+            let s = pg_grammar_model::segment::segment(&g.char_tables[0], txt).unwrap();
+            SegmentedText {
+                text: txt.into(),
+                shape: s,
+            }
+        };
+        let mk_morph = |key: &str| MorphemeInfo {
+            xml_key: key.into(),
+            source_msa_guid: None,
+            source_msa_class: None,
+            source_infl_type_guid: None,
+            owner: None,
+            morph_id: None,
+            gloss: None,
+            stratum: StratumId(0),
+            properties: Vec::new(),
+            co_occurrence: Vec::new(),
+        };
+
+        // Root with POS=N only (so POS=V affix rules are syntactically unreachable).
+        let root_m = MorphemeId(0);
+        g.morphemes.push(mk_morph("r0"));
+        g.entries.push(LexEntryDef {
+            authored_id: "r0".into(),
+            source_guid: None,
+            morpheme: root_m,
+            family: None,
+            syn_fs: n_fs,
+            mpr: MprSet::EMPTY,
+            partial_reason: None,
+            lexeme_morph_type: None,
+            allomorphs: vec![RootAllomorphDef {
+                id: AllomorphId(0),
+                xml_key: "r0_a".into(),
+                shape: seg_shape("a"),
+                is_bound: false,
+                environments: Vec::new(),
+                co_occurrence: Vec::new(),
+                properties: Vec::new(),
+                stem_name: None,
+                is_pattern: false,
+            }],
+        });
+        g.strata[0].entries.push(LexEntryId(0));
+        g.allomorph_owners
+            .push(AllomorphOwner::Root(LexEntryId(0), 0));
+
+        let mut target_mpr = MprSet::EMPTY;
+        target_mpr.insert(MprId(0));
+
+        // 24 affix rules with heavy constraint duplication (cycling across a, b, c, d) and shared required_syn_fs.
+        let segs = ["a", "b", "c", "d"];
+        for i in 0..24u32 {
+            let m = MorphemeId(i + 1);
+            g.morphemes.push(mk_morph(&format!("aff_{i}")));
+            let seg = segs[(i as usize) % segs.len()];
+            let req_fs = if i < 20 { n_fs } else { v_fs };
+            let out_mpr = if i == 2 || i == 18 {
+                target_mpr.clone()
+            } else {
+                MprSet::EMPTY
+            };
+            let aid = AllomorphId(i + 1);
+            let rule = AffixProcessRuleDef {
+                morpheme: m,
+                name: Some(format!("aff_{i}")),
+                blockable: false,
+                partial_reason: None,
+                max_apps: 1,
+                required_syn_fs: req_fs,
+                out_syn_fs: n_fs,
+                obligatory_features: Vec::new(),
+                required_stem_name: None,
+                is_template_rule: true,
+                is_clitic_rule: None,
+                allomorphs: vec![AffixAllomorphDef {
+                    id: aid,
+                    xml_key: format!("aff_{i}_0"),
+                    environments: Vec::new(),
+                    env_guids: Vec::new(),
+                    co_occurrence: Vec::new(),
+                    required_syn_fs: pg_featstruct::FsId(0),
+                    vars: VarTable::default(),
+                    required_mpr: MprSet::EMPTY,
+                    excluded_mpr: MprSet::EMPTY,
+                    out_mpr,
+                    redup_hint: ReduplicationHint::Implicit,
+                    lhs: vec![Pattern {
+                        nodes: vec![PatternNode::Quantifier {
+                            min: 0,
+                            max: None,
+                            children: Vec::new(),
+                        }],
+                    }],
+                    rhs: vec![
+                        OutputAction::Copy(PartRef::Input(0)),
+                        OutputAction::InsertSegments {
+                            table: TableId(0),
+                            shape: seg_shape(seg),
+                        },
+                    ],
+                    properties: Vec::new(),
+                }],
+            };
+            g.mrules.push(MorphRuleDef::AffixProcess(rule));
+            let mrid = MRuleId(i);
+            g.strata[0].mrules.push(mrid);
+            g.allomorph_owners.push(AllomorphOwner::Affix(mrid, 0));
+        }
+
+        // Non-final template holding all 24 affix rules so `allowed_rule_ids` genuinely exceeds 16.
+        g.templates.push(AffixTemplateDef {
+            source_guid: None,
+            name: Some("tmpl_non_final".into()),
+            is_final: false,
+            required_syn_fs: pg_featstruct::FsId(0),
+            slots: vec![SlotDef {
+                source_guid: None,
+                name: Some("slot0".into()),
+                optional: true,
+                zone: TemplateSlotZone::Suffix,
+                rules: (0..24u32).map(MRuleId).collect(),
+            }],
+        });
+        g.strata[0].templates.push(TemplateId(0));
+
+        // cmp0 uses > 16 allowed rules; cmp1..3 are bare non-heads exercising root_syn_cache.
+        let mk_compound =
+            |xml_id: &str, inflect_before: bool, nh_fs: FsId, nh_mpr: MprSet| CompoundingRuleDef {
+                xml_id: xml_id.into(),
+                source_guid: None,
+                name: Some(xml_id.into()),
+                blockable: false,
+                max_apps: 1,
+                inflect_before_compounding: inflect_before,
+                derive_before_compounding: false,
+                require_affixed_non_head: false,
+                head_required_syn_fs: n_fs,
+                non_head_required_syn_fs: nh_fs,
+                out_syn_fs: n_fs,
+                head_prod_restrictions_mpr: MprSet::EMPTY,
+                non_head_prod_restrictions_mpr: nh_mpr,
+                output_prod_restrictions_mpr: MprSet::EMPTY,
+                obligatory_features: Vec::new(),
+                subrules: Vec::new(),
+            };
+        let cmp0 = mk_compound("cmp0", true, v_fs, target_mpr.clone());
+        let cmp0_allowed = allowed_rule_ids(&g, &cmp0, StratumId(0));
+        assert!(
+            cmp0_allowed.len() > 16,
+            "expected > 16 allowed rules, got {}",
+            cmp0_allowed.len()
+        );
+        for (idx, def) in [
+            cmp0,
+            mk_compound("cmp1", false, v_fs, MprSet::EMPTY),
+            mk_compound("cmp2", false, n_fs, MprSet::EMPTY),
+            mk_compound("cmp3", false, v_fs, MprSet::EMPTY),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            g.mrules.push(MorphRuleDef::Compounding(def));
+            g.strata[0].mrules.push(MRuleId(24 + idx as u32));
+        }
+
+        let cache = crate::cache::RuleCache::build(&g);
+        let tables = OwningTables::build(&g);
+        let reach = RuleReachability::build(&g, cache.allomorphs(), &tables);
+        let sr = &reach.strata[0];
+
+        // Deduplicated constraints table has no duplicates (4 distinct segments at most).
+        let mut seen = FxHashSet::default();
+        for c in &sr.constraints {
+            assert!(seen.insert(c), "duplicate constraint lane found");
+        }
+        assert_eq!(sr.constraints.len(), 4);
+
+        // Verify cmp0's real `RuleReachability::build` result used > 16 allowed rules for both syn and mpr.
+        let cmp0_entry = &sr.rules[24];
+        assert!(!cmp0_entry.nh_syn_ok_by_root);
+        assert!(cmp0_entry.nh_syn_enablers.is_empty());
+        assert!(!cmp0_entry.nh_mpr_ok_by_root);
+        assert_eq!(cmp0_entry.nh_mpr_enablers.as_slice(), &[2, 18]);
+        // Verify bare non-head root_syn_cache entries (miss, hit, cached miss).
+        assert!(!sr.rules[25].nh_syn_ok_by_root);
+        assert!(sr.rules[26].nh_syn_ok_by_root);
+        assert!(!sr.rules[27].nh_syn_ok_by_root);
+
+        // Verify dead_rules for shape "ab" with allow_syn_mpr false vs true.
+        let shape_ab = pg_grammar_model::segment::segment(&g.char_tables[0], "ab").unwrap();
+        let dead_seg = reach.dead_rules(&g, StratumId(0), &shape_ab, false);
+        for i in 0..24u32 {
+            let expects_dead = (i as usize) % 4 >= 2; // 'c' and 'd' absent from "ab"
+            assert_eq!(dead_seg.is_dead(MRuleId(i)), expects_dead, "seg rule {i}");
+        }
+        let dead_syn = reach.dead_rules(&g, StratumId(0), &shape_ab, true);
+        for i in 0..24u32 {
+            let expects_dead = (i as usize) % 4 >= 2 || i >= 20; // rules 20..24 require unreachable POS=V
+            assert_eq!(dead_syn.is_dead(MRuleId(i)), expects_dead, "syn rule {i}");
+        }
+
+        // Verify order parity for > 16 allowed rules and empty-stratum handling.
+        let rule_ids: Vec<MRuleId> = (0..28u32).map(MRuleId).collect();
+        let index_of: FxHashMap<MRuleId, usize> = rule_ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (id, i))
+            .collect();
+        let allowed_20: Vec<MRuleId> = (0..20u32).rev().map(MRuleId).collect();
+        let (ok, enablers) =
+            syn_enablers_for(&g, n_fs, &[], &[], &rule_ids, &index_of, Some(&allowed_20));
+        assert!(!ok);
+        let expected: SmallVec<[usize; 2]> = rule_ids
+            .iter()
+            .filter(|id| allowed_20.contains(id))
+            .map(|id| index_of[id])
+            .collect();
+        assert_eq!(enablers, expected);
+
+        let (mpr_ok, mpr_enablers) = mpr_enablers_for(
+            &g,
+            &target_mpr,
+            &MprSet::EMPTY,
+            &[],
+            &rule_ids,
+            &index_of,
+            Some(&allowed_20),
+        );
+        assert!(!mpr_ok);
+        assert_eq!(mpr_enablers.as_slice(), &[2, 18]);
+
+        assert_eq!(
+            syn_enablers_for(&g, n_fs, &[], &[], &[], &index_of, Some(&allowed_20)),
+            (false, SmallVec::new())
+        );
+        assert_eq!(
+            mpr_enablers_for(
+                &g,
+                &target_mpr,
+                &MprSet::EMPTY,
+                &[],
+                &[],
+                &index_of,
+                Some(&allowed_20)
+            ),
+            (false, SmallVec::new())
+        );
+    }
 }
