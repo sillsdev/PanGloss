@@ -39,6 +39,7 @@
     <Compile Include="..\EngineParity.cs" />
     <Compile Include="..\ArgParser.cs" />
     <Compile Include="..\EncliticPairing.cs" />
+    <Compile Include="..\CopyFlagGuards.cs" />
     <Compile Include="..\FieldWorksEnvironmentSyntax.cs" />
     <Compile Include="..\PinSet.cs" />
     <Compile Include="..\StrataLayout.cs" />

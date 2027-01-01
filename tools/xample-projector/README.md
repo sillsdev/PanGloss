@@ -501,6 +501,19 @@ Supported:
   the fixture's own `MorphemeId` is used as the gloss instead -- this is also what lets
   `verify-parity` trace a produced rule back to its fixture origin (see above), since HCLoader never
   lets a fixture force its own `MorphemeId` onto the HC engine's internal id.
+- **Missing copy/variant flags (`CopyFlagGuards.cs`).** Before creating any project, `author`
+  refuses (exit 7, naming the missing flag and the HC XML ids) when the grammar carries unambiguous
+  evidence of a flag-only construct that was omitted: two or more non-clitic `LexicalEntry` records
+  sharing a `MorphemeId` and `partOfSpeech` without `--variant-of`; same-slot affix rules sharing POS,
+  subrule shapes, and identical non-empty `AllomorphCoOccurrenceRule` or `MorphemeCoOccurrenceRule`
+  bindings without `--msa-copies`; same-shape cross-POS stem entries (or variant entries whose owning
+  main entries exist and share one shape) sharing identical non-empty `AllomorphCoOccurrenceRule` or
+  `MorphemeCoOccurrenceRule` bindings without `--msa-copies`; cross-POS `--variant-of` main entries of
+  the same shape whose variants also share a shape without `--msa-copies` (which would create
+  separate `LexEntryRef`s instead of one); and environment-bearing subrules of one rule sharing shape
+  and identical non-empty `AllomorphCoOccurrenceRule` bindings without `--env-copies`.
+  Two limits remain because HC XML does not record them: `--half-prohib` (dropped by `HCLoader`) and
+  an unprohibited, variant-free stem MSA copy pair (structurally identical to two homophonous entries).
 
 Refused, always, naming the construct: `HeadFeatures`, `FootFeatures`,
 `StemNames`, `Families`, `PhonologicalRuleDefinitions`, `SyntacticRules`, `RealizationalRule`,

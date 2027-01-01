@@ -104,6 +104,7 @@ namespace XampleProjector
 				GrammarAuthor.ValidateEnvCopyGroups(grammar, envCopyGroups);
 				GrammarAuthor.ValidateCircumfixes(grammar);
 				GrammarAuthor.ValidateHalfProhibs(grammar, halfProhibs);
+				CopyFlagGuards.RefuseMissingFlags(grammar, msaCopyGroups, variantOf, envCopyGroups);
 			}
 			catch (GrammarAuthorException ex)
 			{
