@@ -174,6 +174,7 @@ pub struct MprFacts {
     checks_mpr: bool,
     realizational_out: MprSet,
     compounding_out: MprSet,
+    compounding_writes_syn: bool,
     overwrite_reachable: bool,
     trusted_overwrite_groups: Vec<usize>,
 }
@@ -185,6 +186,7 @@ impl MprFacts {
         let mut affix_out = MprSet::EMPTY;
         let mut realizational_out = MprSet::EMPTY;
         let mut compounding_out = MprSet::EMPTY;
+        let mut compounding_writes_syn = false;
         for rule in &g.mrules {
             match rule {
                 MorphRuleDef::AffixProcess(rule) => {
@@ -201,6 +203,9 @@ impl MprFacts {
                     }
                 }
                 MorphRuleDef::Compounding(rule) => {
+                    compounding_writes_syn |=
+                        !g.fs_interner.get(rule.head_required_syn_fs).is_empty()
+                            || !g.fs_interner.get(rule.out_syn_fs).is_empty();
                     compounding_out = compounding_out.union(&rule.output_prod_restrictions_mpr);
                     for sub in &rule.subrules {
                         compounding_out = compounding_out.union(&sub.out_mpr);
@@ -229,9 +234,16 @@ impl MprFacts {
             checks_mpr,
             realizational_out,
             compounding_out,
+            compounding_writes_syn,
             overwrite_reachable,
             trusted_overwrite_groups,
         }
+    }
+
+    /// True when any compounding rule reads or writes head syntactic features.
+    #[inline]
+    pub fn compounding_writes_syn(&self) -> bool {
+        self.compounding_writes_syn
     }
 
     /// True when any affix rule has a stem-name or MPR gate.

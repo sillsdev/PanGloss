@@ -37,6 +37,8 @@ pub(super) struct MorpherLookup<'m> {
     pub(super) gate_roots: bool,
     /// Whether root guessing is active for this parse.
     pub(super) guess_roots_active: bool,
+    /// Sound upper bound on non-empty surface segments for this parse word, when active.
+    pub(super) surface_max_segs: Option<usize>,
 }
 
 impl MorpherLookup<'_> {
@@ -148,6 +150,30 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
         }
         let lookup = annotations.non_head_eligible_batch(st, specs)?;
         timed_eligible_prefix(|| lookup.walk(g, index, st, shape))
+    }
+
+    fn exceeds_surface_len(
+        &self,
+        word: &pg_rules::word::Word,
+        candidate_nh: &pg_rules::word::Word,
+    ) -> bool {
+        let Some(cap) = self.surface_max_segs else {
+            return false;
+        };
+        if self.guess_roots_active {
+            return false;
+        }
+        let has_extra = self
+            .morpher
+            .overlay
+            .as_ref()
+            .is_some_and(|o| o.has_roots_in(word.stratum));
+        self.morpher.cache.min_surface_len().exceeds_compound_split(
+            word,
+            candidate_nh,
+            cap,
+            has_extra,
+        )
     }
 
     fn root_ends(

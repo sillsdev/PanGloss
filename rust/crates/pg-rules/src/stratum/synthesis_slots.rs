@@ -49,6 +49,7 @@ pub fn synthesize_template(g: &Grammar, tid: TemplateId, input: &Word, cap: usiz
         TraceHandle::DUMMY,
         &budget,
         None,
+        false,
     );
     out.into_vec()
 }
@@ -138,6 +139,7 @@ pub(super) fn guided_template_apply(
         parent,
         budget,
         (trace.is_tracing() && trace.captures_details()).then(Vec::new),
+        true,
     );
     out.into_vec()
 }
@@ -188,6 +190,7 @@ pub(super) fn synth_slots_generic<F>(
     parent: TraceHandle,
     budget: &WordBudget,
     mut slot_outcomes: Option<Vec<TemplateSlotOutcome>>,
+    guided: bool,
 ) where
     F: Fn(&Grammar, MRuleId, &Word) -> Vec<Word>,
 {
@@ -195,6 +198,11 @@ pub(super) fn synth_slots_generic<F>(
         cut_synthesis(trace, budget, input);
         return;
     }
+    let guided_pending = guided.then(|| {
+        usize::try_from(input.mrule_app_index)
+            .ok()
+            .and_then(|idx| input.trail.rule(idx))
+    });
     let mut i = index;
     while i < tmpl.slots.len() {
         if !pg_fst::work::consume() {
@@ -207,6 +215,16 @@ pub(super) fn synth_slots_generic<F>(
         let mut seen: HashMap<WordKey, ()> = HashMap::default();
         let mut observed = recorder.map(|recorder| (recorder, HashMap::default()));
         for &rid in &slot.rules {
+            if let Some(pending) = guided_pending {
+                let matches = match pending {
+                    Some(Some(cur)) => rid == cur,
+                    Some(None) => matches!(g.mrules[rid.0 as usize], MorphRuleDef::Compounding(_)),
+                    None => false,
+                };
+                if !matches {
+                    continue;
+                }
+            }
             if budget.synthesis_over_budget() {
                 cut_synthesis(trace, budget, input);
                 return;
@@ -254,6 +272,7 @@ pub(super) fn synth_slots_generic<F>(
                     parent,
                     budget,
                     applied_outcomes,
+                    guided,
                 );
             }
         }
