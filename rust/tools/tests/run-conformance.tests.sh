@@ -365,5 +365,54 @@ run_whynot_case \
   $'{"word":"wamwi","expect":[{"morpheme":"WAM","allomorph":"aWam"}],"result":"rejected","failure":{"kind":"feature_clash","hc_reason":"LexicalLookupFeatures","features":[{"path":"head/featNum","required":"pl","actual":"sg"}]}}' \
   "FAIL edge-cases/wn wamwi: failure mismatch"
 
+run_whynot_case \
+  "whynot rejects mismatch on extra asserted failure key" \
+  1 \
+  $'rows:\n  - word: kap\n    status: asserted\n    expect:\n      - { morpheme: ROOT, allomorph: aRestricted }\n    result: rejected\n    failure:\n      kind: stem_name\n      hc_reason: RequiredStemName\n      object: { type: stem_name, id: snP1 }' \
+  $'{"word":"kap","expect":[{"morpheme":"ROOT","allomorph":"aRestricted"}],"result":"rejected","failure":{"kind":"stem_name","hc_reason":"RequiredStemName","object":{"type":"stem_name","id":"snOther"}}}' \
+  "FAIL edge-cases/wn kap: failure mismatch"
+
+run_whynot_case \
+  "whynot preserves # inside words and handles YAML document markers and quoted keys" \
+  0 \
+  $'---\nrows:\n  - "word": a#b\n    status: asserted\n    expect:\n      - { morpheme: ROOT, allomorph: a1 }\n    result: rejected\n    failure:\n      kind: stem_name\n      hc_reason: BoundRoot' \
+  $'{"word":"a#b","expect":[{"morpheme":"ROOT","allomorph":"a1"}],"result":"rejected","failure":{"kind":"stem_name","hc_reason":"BoundRoot"}}' \
+  "why-not: 1 passed, 0 failed, 0 pending"
+
+run_whynot_case \
+  "whynot handles empty rows cleanly" \
+  0 \
+  $'---\nrows:\n' \
+  "" \
+  "why-not: 0 passed, 0 failed, 0 pending"
+
+run_whynot_case \
+  "whynot rejects unknown status with exit 2" \
+  2 \
+  $'rows:\n  - word: kap\n    status: asserteed\n    expect:\n      - { morpheme: ROOT, allomorph: a1 }\n    result: accepted' \
+  "" \
+  "invalid status"
+
+run_whynot_case \
+  "whynot rejects rejected row missing failure with exit 2" \
+  2 \
+  $'rows:\n  - word: kap\n    status: asserted\n    expect:\n      - { morpheme: ROOT, allomorph: a1 }\n    result: rejected' \
+  "" \
+  "without failure or failure_any_of"
+
+run_whynot_case \
+  "whynot rejects invalid JSONL with exit 2" \
+  2 \
+  $'rows:\n  - word: kap\n    status: asserted\n    expect:\n      - { morpheme: ROOT, allomorph: a1 }\n    result: accepted' \
+  $'not-json' \
+  "invalid JSONL"
+
+run_whynot_case \
+  "whynot rejects duplicate output row with exit 2" \
+  2 \
+  $'rows:\n  - word: kap\n    status: asserted\n    expect:\n      - { morpheme: ROOT, allomorph: a1 }\n    result: accepted' \
+  $'{"word":"kap","expect":[{"morpheme":"ROOT","allomorph":"a1"}],"result":"accepted"}\n{"word":"kap","expect":[{"morpheme":"ROOT","allomorph":"a1"}],"result":"accepted"}' \
+  "duplicate why-not output row"
+
 echo "run-conformance tests: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

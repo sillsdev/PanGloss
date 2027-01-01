@@ -153,6 +153,104 @@ impl Searcher<'_> {
         }
     }
 
+    /// A rule-level gate emitted during synthesis (`output: None`, `input: Some(word)`) for the pinned derivation.
+    pub(super) fn synthesis_gate_failure(
+        &self,
+        n: &TraceNode,
+        pins: &[Pin],
+        root_index: usize,
+    ) -> Option<FirstFailure> {
+        if n.output.is_some() {
+            return None;
+        }
+        let reason = n.failure_reason?;
+        if !matches!(
+            reason,
+            FailureReason::RequiredStemName
+                | FailureReason::RequiredSyntacticFeatureStruct
+                | FailureReason::RequiredMprFeatures
+                | FailureReason::ExcludedMprFeatures
+        ) {
+            return None;
+        }
+        let input = n.input.as_ref()?;
+        if !self.is_pinned_derivation(input, pins, root_index) {
+            return None;
+        }
+        let TraceSource::MorphRule(rule) = n.source else {
+            return None;
+        };
+        let rule_morpheme = self.morpheme_of_rule(rule)?;
+        let pin = pins.iter().find(|p| p.morpheme == rule_morpheme)?;
+        if let Some(sub) = n.subrule_index.and_then(|s| usize::try_from(s).ok()) {
+            if let Some(allo) = self
+                .g
+                .mrules
+                .get(rule.0 as usize)
+                .and_then(MorphRuleDef::affix_allomorphs)
+                .and_then(|allos| allos.get(sub))
+            {
+                if !pin.allows_allomorph(allo.id) {
+                    return None;
+                }
+            }
+        }
+        match reason {
+            FailureReason::RequiredStemName => {
+                self.rule_required_stem_name_failure(rule, pins, "RequiredStemName")
+            }
+            FailureReason::RequiredSyntacticFeatureStruct => {
+                self.rule_syn_feature_clash_failure(rule, input, pins)
+            }
+            FailureReason::RequiredMprFeatures | FailureReason::ExcludedMprFeatures => {
+                self.mpr_feature_clash_failure(input, reason, n.failure_context.as_ref(), pins)
+            }
+            _ => None,
+        }
+    }
+
+    /// A `feature_clash` answer for a synthesis-time rule-level `RequiredSyntacticFeatureStruct` failure.
+    fn rule_syn_feature_clash_failure(
+        &self,
+        rule: MRuleId,
+        input: &Word,
+        pins: &[Pin],
+    ) -> Option<FirstFailure> {
+        let required_id = match self.g.mrules.get(rule.0 as usize)? {
+            MorphRuleDef::AffixProcess(def) => def.required_syn_fs,
+            MorphRuleDef::Realizational(def) => def.required_syn_fs,
+            MorphRuleDef::Compounding(_) => return None,
+        };
+        let required = self.g.fs_interner.get(required_id);
+        let mut features = Vec::new();
+        self.feature_clashes(required, &input.syn_fs, "", &mut features);
+        let first = features.first()?.clone();
+        let (morph, failure_object, position, label) =
+            self.describe_trace_object(TraceObject::MorphRule(rule), input, pins)?;
+        let plain = format!(
+            "{label} requires {}={}, but the word has {}",
+            first.path, first.required, first.actual
+        );
+        Some(FirstFailure {
+            kind: FailureKind::FeatureClash,
+            plain,
+            position,
+            hc_reason: Some("RequiredSyntacticFeatureStruct".to_string()),
+            provenance: Provenance::HcReported,
+            object: failure_object,
+            morphs: vec![morph],
+            members: Vec::new(),
+            environments: Vec::new(),
+            context: None,
+            environment: None,
+            stem_name: None,
+            features,
+            alternatives: None,
+            gate: None,
+            slot: None,
+        })
+    }
+
     fn rule_required_stem_name_failure(
         &self,
         rule: MRuleId,
@@ -454,7 +552,9 @@ impl Searcher<'_> {
                     guid: self.form_guid(a),
                     name: None,
                 });
-                let position = self.position_of_allomorph(a, pins, word);
+                let position = self
+                    .position_of_allomorph(a, pins, word)
+                    .or_else(|| pins.iter().position(|p| p.morpheme == morpheme));
                 let label = self.label_with(morpheme, Some(a));
                 Some((morph, failure_object, position, label))
             }
@@ -842,5 +942,242 @@ mod tests {
     fn stem_name_is_answered() {
         assert!(FailureKind::StemName.is_answered());
         assert!(FailureKind::answered().contains(&"stem_name".to_string()));
+    }
+
+    #[test]
+    fn progress_ranks_feature_clash_by_position() {
+        let clash = |position| FirstFailure {
+            kind: FailureKind::FeatureClash,
+            plain: String::new(),
+            position,
+            hc_reason: Some("RequiredSyntacticFeatureStruct".to_string()),
+            provenance: Provenance::HcReported,
+            object: None,
+            morphs: Vec::new(),
+            members: Vec::new(),
+            environments: Vec::new(),
+            context: None,
+            environment: None,
+            stem_name: None,
+            features: Vec::new(),
+            alternatives: None,
+            gate: None,
+            slot: None,
+        };
+        assert!(Progress::of_failure(&clash(Some(2))) > Progress::of_failure(&clash(Some(1))));
+        assert!(Progress::of_failure(&clash(Some(0))) > Progress::of_failure(&clash(None)));
+    }
+
+    #[test]
+    fn real_parse_classifies_bound_root_stem_names_and_synthesis_rule_gates() {
+        use crate::why_not::{why_not, Candidate, ExpectedMorph, WhyNotRequest};
+
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>WhyNotRealGates</Name>
+    <PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+    <HeadFeatures>
+      <SymbolicFeature id="featPers"><Name>pers</Name>
+        <Symbols><Symbol id="symP1">1</Symbol><Symbol id="symP2">2</Symbol></Symbols>
+      </SymbolicFeature>
+      <SymbolicFeature id="featNum"><Name>num</Name>
+        <Symbols><Symbol id="symSg">sg</Symbol><Symbol id="symPl">pl</Symbol></Symbols>
+      </SymbolicFeature>
+    </HeadFeatures>
+    <MorphologicalPhonologicalRuleFeatures>
+      <MorphologicalPhonologicalRuleFeature id="mprReq">Req</MorphologicalPhonologicalRuleFeature>
+      <MorphologicalPhonologicalRuleFeature id="mprExcl">Excl</MorphologicalPhonologicalRuleFeature>
+    </MorphologicalPhonologicalRuleFeatures>
+    <StemNames>
+      <StemName id="snP1" partsOfSpeech="posV">
+        <Name>P1</Name>
+        <Regions>
+          <Region><AssignedHeadFeatures><FeatureValue feature="featPers" symbolValues="symP1"/></AssignedHeadFeatures></Region>
+        </Regions>
+      </StemName>
+    </StemNames>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cE"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cR"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cS"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrPers1 mrRuleSn mrMprReq mrMprExcl mrRealSyn">
+        <Name>S</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrPers1" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>pers1</Name><MorphemeId>PERS1</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subPers1">
+                <MorphologicalInput><PhoneticSequence id="s1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="s1"/><InsertSegments><PhoneticShape>om</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures><FeatureValue feature="featPers" symbolValues="symP1"/></OutputHeadFeatures>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrRuleSn" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV" requiredStemName="snP1">
+            <Name>ruleSn</Name><MorphemeId>RULESN</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subRuleSn">
+                <MorphologicalInput><PhoneticSequence id="s2"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="s2"/><InsertSegments><PhoneticShape>ek</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrMprReq" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>mprReq</Name><MorphemeId>MPRREQ</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subMprReq">
+                <MorphologicalInput requiredMPRFeatures="mprReq"><PhoneticSequence id="s3"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="s3"/><InsertSegments><PhoneticShape>er</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrMprExcl" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>mprExcl</Name><MorphemeId>MPREXCL</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subMprExcl">
+                <MorphologicalInput excludedMPRFeatures="mprExcl"><PhoneticSequence id="s4"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="s4"/><InsertSegments><PhoneticShape>en</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <RealizationalRule id="mrRealSyn">
+            <Name>realSyn</Name><MorphemeId>REALSYN</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subRealSyn">
+                <MorphologicalInput><PhoneticSequence id="s5"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="s5"/><InsertSegments><PhoneticShape>es</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <RealizationalFeatures><FeatureValue feature="featPers" symbolValues="symP1"/></RealizationalFeatures>
+            <RequiredHeadFeatures><FeatureValue feature="featNum" symbolValues="symSg"/></RequiredHeadFeatures>
+          </RealizationalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eRoot" partOfSpeech="posV" ruleFeatures="mprExcl">
+            <Allomorphs>
+              <Allomorph id="aDefault"><PhoneticShape>tam</PhoneticShape></Allomorph>
+              <Allomorph id="aRestricted" stemName="snP1"><PhoneticShape>kap</PhoneticShape></Allomorph>
+            </Allomorphs>
+            <MorphemeId>ROOT</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eBound" partOfSpeech="posV">
+            <Allomorphs>
+              <Allomorph id="aBound" isBound="true"><PhoneticShape>ben</PhoneticShape></Allomorph>
+            </Allomorphs>
+            <MorphemeId>BOUND</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="ePl" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aPl"><PhoneticShape>top</PhoneticShape></Allomorph></Allomorphs>
+            <AssignedHeadFeatures><FeatureValue feature="featNum" symbolValues="symPl"/></AssignedHeadFeatures>
+            <MorphemeId>PLROOT</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        let g = Arc::new(pg_grammar::load(xml).unwrap());
+        let morpher = Morpher::new(g, 1_000_000);
+        let run = |word: &str, specs: &[(&str, Option<&str>)]| {
+            let positions = specs
+                .iter()
+                .map(|(m, a)| {
+                    vec![ExpectedMorph {
+                        morpheme: (*m).to_string(),
+                        allomorph: a.map(str::to_string),
+                        guid: None,
+                    }]
+                })
+                .collect();
+            let report = why_not(
+                &morpher,
+                &WhyNotRequest {
+                    word,
+                    candidates: vec![Candidate { positions }],
+                    root_index: None,
+                },
+            )
+            .unwrap();
+            let WhyNotOutcome::Rejected(f) = report.results[0].outcome.clone() else {
+                panic!(
+                    "expected rejection for {word}: {:?}",
+                    report.results[0].outcome
+                )
+            };
+            *f
+        };
+
+        let bound = run("ben", &[("eBound", Some("aBound"))]);
+        assert_eq!(bound.kind, FailureKind::StemName);
+        assert_eq!(bound.hc_reason.as_deref(), Some("BoundRoot"));
+
+        let req_sn = run("kap", &[("eRoot", Some("aRestricted"))]);
+        assert_eq!(req_sn.kind, FailureKind::StemName);
+        assert_eq!(req_sn.hc_reason.as_deref(), Some("RequiredStemName"));
+        assert_eq!(req_sn.stem_name.as_deref(), Some("snP1"));
+
+        let excl_sn = run(
+            "tamom",
+            &[("eRoot", Some("aDefault")), ("mrPers1", Some("subPers1"))],
+        );
+        assert_eq!(excl_sn.kind, FailureKind::StemName);
+        assert_eq!(excl_sn.hc_reason.as_deref(), Some("ExcludedStemName"));
+        assert_eq!(excl_sn.stem_name.as_deref(), Some("snP1"));
+
+        let rule_sn = run(
+            "tamek",
+            &[("eRoot", Some("aDefault")), ("mrRuleSn", Some("subRuleSn"))],
+        );
+        assert_eq!(rule_sn.kind, FailureKind::StemName);
+        assert_eq!(rule_sn.hc_reason.as_deref(), Some("RequiredStemName"));
+        assert_eq!(rule_sn.stem_name.as_deref(), Some("snP1"));
+        assert_eq!(rule_sn.position, Some(1));
+
+        let mpr_req = run(
+            "tamer",
+            &[("eRoot", Some("aDefault")), ("mrMprReq", Some("subMprReq"))],
+        );
+        assert_eq!(mpr_req.kind, FailureKind::FeatureClash);
+        assert_eq!(mpr_req.hc_reason.as_deref(), Some("RequiredMprFeatures"));
+        assert_eq!(mpr_req.features[0].path, "mpr/mprReq");
+        assert_eq!(mpr_req.position, Some(1));
+
+        let mpr_excl = run(
+            "tamen",
+            &[
+                ("eRoot", Some("aDefault")),
+                ("mrMprExcl", Some("subMprExcl")),
+            ],
+        );
+        assert_eq!(mpr_excl.kind, FailureKind::FeatureClash);
+        assert_eq!(mpr_excl.hc_reason.as_deref(), Some("ExcludedMprFeatures"));
+        assert_eq!(mpr_excl.features[0].path, "mpr/mprExcl");
+        assert_eq!(mpr_excl.position, Some(1));
+
+        let real_syn = run(
+            "topes",
+            &[("ePl", Some("aPl")), ("mrRealSyn", Some("subRealSyn"))],
+        );
+        assert_eq!(real_syn.kind, FailureKind::FeatureClash);
+        assert_eq!(
+            real_syn.hc_reason.as_deref(),
+            Some("RequiredSyntacticFeatureStruct")
+        );
+        assert!(real_syn.features.iter().any(|d| d.path == "head/featNum"));
     }
 }

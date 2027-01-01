@@ -372,7 +372,7 @@ def strip_comment(line):
                 q = None
         elif ch in ('"', "'"):
             q = ch
-        elif ch == "#":
+        elif ch == "#" and (i == 0 or line[i - 1].isspace()):
             return line[:i]
     return line
 
@@ -410,6 +410,26 @@ def split_top(text, sep=","):
     return parts
 
 
+def split_mapping(text):
+    """Splits `key: value` at the first unquoted colon followed by whitespace or end-of-line."""
+    q = None
+    esc = False
+    for i, ch in enumerate(text):
+        if esc:
+            esc = False
+            continue
+        if q == '"' and ch == "\\":
+            esc = True
+        elif q:
+            if ch == q:
+                q = None
+        elif ch in ('"', "'"):
+            q = ch
+        elif ch == ":" and (i + 1 == len(text) or text[i + 1].isspace()):
+            return text[:i].strip(), text[i + 1 :].strip()
+    return None
+
+
 def parse_scalar(s):
     s = s.strip()
     if s in ("null", "~", ""):
@@ -427,8 +447,10 @@ def parse_scalar(s):
         inner = s[1:-1].strip()
         if inner:
             for item in split_top(inner):
-                k, v = split_top(item, ":")[0], item[len(split_top(item, ":")[0]) + 1 :]
-                out[parse_scalar(k)] = parse_scalar(v)
+                kv = split_mapping(item)
+                if kv is None:
+                    raise ValueError(f"invalid flow mapping entry: {item!r}")
+                out[parse_scalar(kv[0])] = parse_scalar(kv[1])
         return out
     if s.startswith("[") and s.endswith("]"):
         inner = s[1:-1].strip()
@@ -444,8 +466,15 @@ def parse_whynot_yaml(path):
     with open(path, encoding="utf-8") as f:
         for raw in f:
             cleaned = strip_comment(raw.rstrip("\r\n")).rstrip()
-            if cleaned.strip():
-                raw_lines.append((len(cleaned) - len(cleaned.lstrip(" ")), cleaned.lstrip(" ")))
+            if not cleaned.strip():
+                continue
+            indent = len(cleaned) - len(cleaned.lstrip(" "))
+            text = cleaned.lstrip(" ")
+            if indent == 0 and text in ("---", "..."):
+                continue
+            raw_lines.append((indent, text))
+    if not raw_lines:
+        return []
 
     def parse_block(idx, indent):
         if idx >= len(raw_lines) or raw_lines[idx][0] < indent:
@@ -457,16 +486,18 @@ def parse_whynot_yaml(path):
             ):
                 rest = raw_lines[idx][1][1:].lstrip(" ")
                 item_indent = raw_lines[idx][0] + 2
+                kv = None if not rest or rest.startswith(("{", "[")) else split_mapping(rest)
                 if not rest:
                     val, idx = parse_block(idx + 1, item_indent)
                     items.append(val)
-                elif ":" in rest and not rest.startswith(("{", "[", '"', "'")):
-                    key, val_str = rest.split(":", 1)
+                elif kv is not None:
                     obj = {}
-                    idx = assign_key(obj, key.strip(), val_str.strip(), idx + 1, item_indent)
+                    idx = assign_key(obj, parse_scalar(kv[0]), kv[1], idx + 1, item_indent)
                     while idx < len(raw_lines) and raw_lines[idx][0] >= item_indent and not raw_lines[idx][1].startswith("- "):
-                        k, v = raw_lines[idx][1].split(":", 1)
-                        idx = assign_key(obj, k.strip(), v.strip(), idx + 1, raw_lines[idx][0] + 1)
+                        sub_kv = split_mapping(raw_lines[idx][1])
+                        if sub_kv is None:
+                            raise ValueError(f"{path}: expected key: value, got {raw_lines[idx][1]!r}")
+                        idx = assign_key(obj, parse_scalar(sub_kv[0]), sub_kv[1], idx + 1, raw_lines[idx][0] + 1)
                     items.append(obj)
                 else:
                     items.append(parse_scalar(rest))
@@ -474,8 +505,10 @@ def parse_whynot_yaml(path):
             return items, idx
         obj = {}
         while idx < len(raw_lines) and raw_lines[idx][0] == indent:
-            k, v = raw_lines[idx][1].split(":", 1)
-            idx = assign_key(obj, k.strip(), v.strip(), idx + 1, indent + 1)
+            kv = split_mapping(raw_lines[idx][1])
+            if kv is None:
+                raise ValueError(f"{path}: expected key: value, got {raw_lines[idx][1]!r}")
+            idx = assign_key(obj, parse_scalar(kv[0]), kv[1], idx + 1, indent + 1)
         return obj, idx
 
     def assign_key(obj, key, val_str, next_idx, min_indent):
@@ -496,39 +529,45 @@ def parse_whynot_yaml(path):
         obj[key] = parse_scalar(val_str)
         return next_idx
 
-    data, _ = parse_block(0, 0)
-    return (data or {}).get("rows", [])
+    data, _ = parse_block(0, raw_lines[0][0])
+    if data is None:
+        return []
+    rows = data.get("rows")
+    if rows is None:
+        return []
+    if not isinstance(rows, list):
+        raise ValueError(f"{path}: rows must be a list")
+    return rows
 
 
-def subset_dict(want, got):
-    if not isinstance(got, dict):
+def features_subset(want, got):
+    if not isinstance(want, list) or not isinstance(got, list):
         return False
-    return all(k in got and got[k] == v for k, v in want.items())
+    return all(any(deep_subset(w, g, "features[]") for g in got) for w in want)
+
+
+def deep_subset(want, got, path=""):
+    if isinstance(want, dict):
+        if not isinstance(got, dict):
+            return False
+        for k, wv in want.items():
+            if k not in got:
+                return False
+            if k == "features" and path == "":
+                if not features_subset(wv, got[k]):
+                    return False
+            elif not deep_subset(wv, got[k], f"{path}.{k}" if path else k):
+                return False
+        return True
+    if isinstance(want, list):
+        if not isinstance(got, list) or len(got) != len(want):
+            return False
+        return all(deep_subset(wv, gv, f"{path}[]") for wv, gv in zip(want, got))
+    return type(want) is type(got) and want == got
 
 
 def failure_matches(want, got):
-    if not isinstance(got, dict) or got.get("kind") != want.get("kind"):
-        return False
-    for key in ("hc_reason", "stem_name"):
-        if key in want and got.get(key) != want[key]:
-            return False
-    if "environment" in want and not subset_dict(want["environment"], got.get("environment")):
-        return False
-    if "morphs" in want:
-        gm = got.get("morphs")
-        if not isinstance(gm, list) or len(gm) != len(want["morphs"]):
-            return False
-        if not all(subset_dict(w, g) for w, g in zip(want["morphs"], gm)):
-            return False
-    if "features" in want:
-        gf = got.get("features")
-        if not isinstance(gf, list):
-            return False
-        got_set = {(x.get("path"), x.get("required"), x.get("actual")) for x in gf if isinstance(x, dict)}
-        for w in want["features"]:
-            if (w.get("path"), w.get("required"), w.get("actual")) not in got_set:
-                return False
-    return True
+    return isinstance(want, dict) and isinstance(got, dict) and deep_subset(want, got)
 
 
 def row_key(word, expect):
@@ -547,9 +586,27 @@ for wf in sorted(whynot_files):
     case_dir = os.path.dirname(wf)
     case_id = os.path.relpath(case_dir, fixtures_dir)
     grammar = os.path.join(case_dir, "grammar.xml")
-    rows = parse_whynot_yaml(wf)
-    asserted = [r for r in rows if r.get("status") == "asserted"]
-    pending += len(rows) - len(asserted)
+    try:
+        rows = parse_whynot_yaml(wf)
+    except ValueError as e:
+        print(f"[run-conformance] error: malformed {wf}: {e}", file=sys.stderr)
+        sys.exit(2)
+    asserted = []
+    for i, r in enumerate(rows):
+        if not isinstance(r, dict):
+            print(f"[run-conformance] error: {wf} row {i} is not a mapping", file=sys.stderr)
+            sys.exit(2)
+        status = r.get("status")
+        if status == "pending":
+            pending += 1
+        elif status == "asserted":
+            if r.get("result") == "rejected" and "failure" not in r and "failure_any_of" not in r:
+                print(f"[run-conformance] error: {wf} row {i} ({r.get('word')}) rejected without failure or failure_any_of", file=sys.stderr)
+                sys.exit(2)
+            asserted.append(r)
+        else:
+            print(f"[run-conformance] error: {wf} row {i} has invalid status {status!r} (expected 'asserted' or 'pending')", file=sys.stderr)
+            sys.exit(2)
     if not asserted:
         continue
     if not os.path.isfile(grammar):
@@ -561,21 +618,50 @@ for wf in sorted(whynot_files):
         with open(qpath, "w", encoding="utf-8") as qf:
             for r in asserted:
                 qf.write(json.dumps({"word": r["word"], "expect": r["expect"]}) + "\n")
-        res = subprocess.run([pangloss_bin, "why-not", grammar, qpath, opath], capture_output=True, text=True)
+        res = subprocess.run(
+            [pangloss_bin, "why-not", grammar, qpath, opath],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
         if res.returncode != 0:
             print(f"[run-conformance] error: why-not exited {res.returncode} on {case_id}: {res.stderr.strip()}", file=sys.stderr)
             sys.exit(2)
-        with open(opath, encoding="utf-8") as of:
-            got_rows = [json.loads(line) for line in of if line.strip()]
+        got_rows = []
+        with open(opath, encoding="utf-8", errors="replace") as of:
+            for lineno, line in enumerate(of, 1):
+                if not line.strip():
+                    continue
+                try:
+                    got_rows.append(json.loads(line))
+                except json.JSONDecodeError as e:
+                    print(f"[run-conformance] error: invalid JSONL from why-not on {case_id} line {lineno}: {e}", file=sys.stderr)
+                    sys.exit(2)
     by_key = {}
     for g in got_rows:
-        by_key[row_key(g.get("word"), g.get("expect", []))] = g
+        if not isinstance(g, dict):
+            print(f"[run-conformance] error: non-object JSONL row from why-not on {case_id}", file=sys.stderr)
+            sys.exit(2)
+        k = row_key(g.get("word"), g.get("expect", []))
+        if k in by_key:
+            print(f"[run-conformance] error: duplicate why-not output row on {case_id} for {k[0]!r}", file=sys.stderr)
+            sys.exit(2)
+        by_key[k] = g
     for r in asserted:
         key = row_key(r["word"], r["expect"])
         got = by_key.get(key)
         if got is None:
             failed += 1
-            problems.append(f"  MISSING {case_id} {r['word']}: no output row")
+            empty_unknown = [
+                g for g in got_rows
+                if g.get("result") == "unknown" and not g.get("word") and not g.get("expect")
+            ]
+            if empty_unknown:
+                stop = empty_unknown[0].get("stop") or {}
+                problems.append(f"  UNKNOWN {case_id} {r['word']}: {stop.get('reason')} ({stop.get('note', '')})")
+            else:
+                problems.append(f"  MISSING {case_id} {r['word']}: no output row")
         elif got.get("result") == "unknown":
             failed += 1
             stop = got.get("stop") or {}

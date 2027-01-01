@@ -521,9 +521,19 @@ impl<'a> Searcher<'a> {
     fn failure_position(&self, node: &TraceNode, root_index: usize, pins: &[Pin]) -> Option<usize> {
         let word = node.output.as_ref()?;
         match node.failure_reason? {
-            FailureReason::BoundRoot
-            | FailureReason::RequiredStemName
-            | FailureReason::ExcludedStemName => Some(root_index),
+            FailureReason::RequiredStemName => {
+                if node.failed_allomorph.is_none() {
+                    if let TraceSource::MorphRule(rule) = node.source {
+                        if let Some(m) = self.morpheme_of_rule(rule) {
+                            if let Some(pos) = pins.iter().position(|p| p.morpheme == m) {
+                                return Some(pos);
+                            }
+                        }
+                    }
+                }
+                Some(root_index)
+            }
+            FailureReason::BoundRoot | FailureReason::ExcludedStemName => Some(root_index),
             _ => {
                 let from_evidence = node
                     .failure_context

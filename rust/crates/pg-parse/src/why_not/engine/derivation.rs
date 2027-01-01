@@ -27,12 +27,26 @@ impl Searcher<'_> {
             return false;
         }
         for (rule, allomorph) in rules.into_iter().zip(allomorphs) {
-            let Some(morpheme) = rule.and_then(|r| self.morpheme_of_rule(r)) else {
+            let Some(rule_id) = rule else {
+                return false;
+            };
+            let Some(morpheme) = self.morpheme_of_rule(rule_id) else {
                 return false;
             };
             let Some(at) = want.iter().position(|p| {
                 p.morpheme == morpheme
-                    && allomorph.map_or(p.allomorphs.is_empty(), |a| p.allows_allomorph(a))
+                    && match allomorph {
+                        Some(a) => p.allows_allomorph(a),
+                        None => {
+                            p.allomorphs.is_empty()
+                                || matches!(
+                                    self.g.mrules.get(rule_id.0 as usize),
+                                    Some(MorphRuleDef::Realizational(def))
+                                        if def.allomorphs.len() == 1
+                                            && p.allows_allomorph(def.allomorphs[0].id)
+                                )
+                        }
+                    }
             }) else {
                 return false;
             };
@@ -55,6 +69,7 @@ impl Searcher<'_> {
         let mut block = None;
         let mut slot = None;
         let mut clash = None;
+        let mut synth_gate = None;
         for n in &nodes {
             if block.is_none() && n.type_ == TraceType::Blocked {
                 block = self.family_block_failure(n, pins, root_index);
@@ -66,9 +81,11 @@ impl Searcher<'_> {
                 && n.failure_reason == Some(FailureReason::LexicalLookupFeatures)
             {
                 clash = self.stem_clash_failure(n, &nodes, pins, root_index);
+            } else if synth_gate.is_none() && n.type_ == TraceType::MorphologicalRuleSynthesis {
+                synth_gate = self.synthesis_gate_failure(n, pins, root_index);
             }
         }
-        block.or(slot).or(clash)
+        block.or(slot).or(clash).or(synth_gate)
     }
 
     /// The family entry that replaced the pinned derivation's output.

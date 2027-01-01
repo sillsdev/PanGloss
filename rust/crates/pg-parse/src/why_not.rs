@@ -228,7 +228,8 @@ impl Progress {
             _ => 0,
         };
         let slot = match reason {
-            FailureReason::PartialParse | FailureReason::ObligatorySyntacticFeatures => 0,
+            FailureReason::PartialParse => 0,
+            FailureReason::ObligatorySyntacticFeatures if position.is_none() => 0,
             FailureReason::SurfaceFormMismatch => u32::MAX,
             _ => position.map_or(0, |p| p as u32 + 1),
         };

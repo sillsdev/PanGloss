@@ -200,11 +200,7 @@ reason (it builds the word and rejects it on the surface), so `provenance` is `d
 * The `grammar.xml` id is the required identity everywhere. `entry_guid` and `msa_guid` (in a choice's `guid`) and
   `object.guid` are optional and are filled in when the caller has the FieldWorks model, as Motif does.
 
-`feature_clash` is answered for one cause: a pinned affix whose stem requirement refuses the root entry's
-features. `object` is that affix rule and `features` lists each mismatching path. It is named only when that affix is the
-derivation's only applied rule and the lexical lookup's input features are exactly its requirement. A clash between two rules, or in
-a derivation with several rules, stays `unknown`, because the features a rule demands of its stem are the result of earlier rules
-removing and overriding features, and the trace cannot prove which object caused the mismatch.
+`feature_clash` is answered for `RequiredSyntacticFeatureStruct` (both a single-rule stem requirement during lexical lookup and rule/allomorph syntactic feature gates during synthesis and validation), `RequiredMprFeatures`, `ExcludedMprFeatures`, and `ObligatorySyntacticFeatures`. Nested feature paths use `/` with `head`/`foot` segment names (e.g. `head/featNum`), and missing required symbolic features report `actual: "(unspecified)"`. In `pangloss.whynot`, symbolic values use `grammar.xml` ids; in the conformance suite runner, they are translated to each symbol's authored name (`mpr/` paths stay verbatim). A lexical-lookup clash between two rules stays `unknown`, because the features a rule demands of its stem are the result of earlier rules removing and overriding features, and the trace cannot prove which object caused the mismatch.
 
 `required_slot_empty` is answered when HermitCrab's stratum reports a partial parse because an applicable template
 was not applied and exactly one template could apply. `object` is the template (`name`) and `slot` the empty required slot.
@@ -676,7 +672,7 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
         "stem_name": null,
         "features": [
           {
-            "path": "syn.tense",
+            "path": "head/tense",
             "required": "past",
             "actual": "future"
           }

@@ -75,8 +75,11 @@ fn suite_ref(g: &Grammar, m: &MorphRef) -> Value {
     Value::Object(o)
 }
 
-/// The suite's text for a feature-diff value: the symbol's authored name when the path identifies a symbolic syntactic feature, else the engine value verbatim.
+/// The suite's text for a feature-diff value: the symbol's authored name when the path identifies a symbolic syntactic feature (never `mpr/...`), else the engine value verbatim.
 fn suite_symbol(g: &Grammar, path: &str, value: &str) -> String {
+    if path.starts_with("mpr/") {
+        return value.to_string();
+    }
     let leaf = path.rsplit('/').next().unwrap_or(path);
     let Some(pg_grammar::model::SynFeatureKind::Symbolic { symbols, .. }) = g
         .syn_features
@@ -356,6 +359,34 @@ mod tests {
         assert_eq!(v["entry_guid"], "e");
         assert_eq!(v["form_guid"], "f");
         assert!(v.get("msa_guid").is_none() && v.get("guid").is_none());
+    }
+
+    #[test]
+    fn suite_symbol_maps_syntactic_symbols_and_leaves_mpr_paths_verbatim() {
+        let mut g = grammar();
+        g.syn_features.features.push(pg_grammar::model::SynFeature {
+            xml_id: "featNum".into(),
+            name: "num".into(),
+            kind: pg_grammar::model::SynFeatureKind::Symbolic {
+                symbols: vec![("symSg".into(), "sg".into()), ("symPl".into(), "pl".into())],
+                default_symbol: None,
+            },
+        });
+        g.syn_features.features.push(pg_grammar::model::SynFeature {
+            xml_id: "mprA".into(),
+            name: "mprA".into(),
+            kind: pg_grammar::model::SynFeatureKind::Symbolic {
+                symbols: vec![("present".into(), "YES".into())],
+                default_symbol: None,
+            },
+        });
+        assert_eq!(suite_symbol(&g, "head/featNum", "symPl"), "pl");
+        assert_eq!(suite_symbol(&g, "head/featNum", "symSg|symPl"), "sg|pl");
+        assert_eq!(
+            suite_symbol(&g, "head/featNum", "(unspecified)"),
+            "(unspecified)"
+        );
+        assert_eq!(suite_symbol(&g, "mpr/mprA", "present"), "present");
     }
 
     #[test]
