@@ -667,3 +667,107 @@ fn sentences_preserve_utf16_astral_offsets_and_offset_maps() {
         );
     });
 }
+
+#[test]
+fn sentences_treat_only_nd_digits_as_decimals_and_split_numbered_items() {
+    with_session(project(&[]), |s| {
+        for (text, expected) in [
+            ("Item \u{2460}.\u{2461}", vec!["Item \u{2460}.", "\u{2461}"]),
+            ("Part \u{2163}.\u{2164}", vec!["Part \u{2163}.", "\u{2164}"]),
+            ("Pi is 3.14 today.", vec!["Pi is 3.14 today."]),
+            (
+                "Arabic \u{0663}.\u{0661}\u{0664} end.",
+                vec!["Arabic \u{0663}.\u{0661}\u{0664} end."],
+            ),
+            ("1. This is a sentence.", vec!["1.", "This is a sentence."]),
+        ] {
+            let r = ask(s, json!({"mode":"words","text":text,"sentences":true}));
+            assert_sentence_invariants(&r);
+            assert_eq!(sentence_texts(text, &r), expected, "for {text:?}: {r}");
+        }
+    });
+}
+
+#[test]
+fn sentences_respect_text_policy_urls_and_custom_joiners_with_periods() {
+    with_session(project(&[]), |s| {
+        let policy = "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nurls = true\n[segmentation]\njoiners = [\".\"]\n";
+        let set = pg_service::handle(
+            s,
+            Request::from_value(json!({
+                "id": "p",
+                "op": "textPolicy",
+                "mode": "set",
+                "document": policy
+            }))
+            .unwrap(),
+            &CallCtx {
+                cancel: &CancelToken::new(),
+                marks: None,
+            },
+        );
+        assert_eq!(serde_json::to_value(set).unwrap()["type"], "result");
+
+        let text = "See https://example.com/a.b now. Also a.b stays. Next!";
+        let r = ask(s, json!({"mode":"words","text":text,"sentences":true}));
+        assert_sentence_invariants(&r);
+        assert_eq!(
+            sentence_texts(text, &r),
+            [
+                "See https://example.com/a.b now.",
+                "Also a.b stays.",
+                "Next!"
+            ]
+        );
+    });
+}
+
+#[test]
+fn sentences_work_with_hyphens_join_and_spans_plus_offset_map() {
+    with_session(project(&[]), |s| {
+        let text = "rata-rata. a-b-c!";
+        let r = ask(
+            s,
+            json!({"mode":"words","text":text,"hyphens":"join","sentences":true}),
+        );
+        assert_sentence_invariants(&r);
+        assert_eq!(sentence_texts(text, &r), ["rata-rata.", "a-b-c!"]);
+        assert_eq!(
+            words(&r),
+            [
+                (0, 9, "rata-rata".to_string()),
+                (11, 16, "a-b-c".to_string())
+            ]
+        );
+
+        // raw `foo.<b> bar<b> baz` with two host spans covering decoded `foo.` and `bar baz`
+        let text = "foo. bar baz";
+        let r = ask(
+            s,
+            json!({
+                "mode": "words",
+                "text": text,
+                "sentences": true,
+                "spans": [{"start": 0, "end": 4}, {"start": 5, "end": 12}],
+                "offsetMap": [[4, 7, 3], [8, 14, 3]]
+            }),
+        );
+        assert_sentence_invariants(&r);
+        assert_eq!(sentences_utf16(&r), [(0, 4), (8, 18)]);
+        assert_eq!(
+            words(&r),
+            [
+                (0, 3, "foo".to_string()),
+                (8, 11, "bar".to_string()),
+                (15, 18, "baz".to_string())
+            ]
+        );
+        let word_sents: Vec<u64> = r["words"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["sentence"].as_u64().unwrap())
+            .collect();
+        assert_eq!(word_sents, [0, 1, 1]);
+    });
+}
