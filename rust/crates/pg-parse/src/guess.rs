@@ -254,7 +254,7 @@ enum GuessSpellingMode<'a> {
 }
 
 /// How a guessed stem is spelled where a node matches multiple character definitions or spellings.
-/// Ordinary parses use [`GuessSpelling::recover_underspecified`] (or [`GuessSpelling::FIRST_REPRESENTATION`]
+/// Ordinary parses use `GuessSpelling::recover_underspecified` (or `GuessSpelling::FIRST_REPRESENTATION`
 /// for direct callers seeking C#'s exact `FirstOrDefault()` rule). Only a `stems` guess parse (an
 /// overlay with wildcard roots) spells as typed, and only this crate can build the non-default modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,7 +275,7 @@ impl<'a> GuessSpelling<'a> {
     /// Recover the input surface segment's matching `CharDef` **only** for underspecified nodes
     /// (those matching multiple distinct `CharDefId`s, e.g. left by vowel-harmony un-application),
     /// emitting that `CharDef`'s first authored representation. Single-`CharDef` nodes (including
-    /// multi-representation ones) keep [`GuessSpelling::FIRST_REPRESENTATION`].
+    /// multi-representation ones) keep `GuessSpelling::FIRST_REPRESENTATION`.
     pub(crate) fn recover_underspecified(word: &'a str) -> Self {
         GuessSpelling(GuessSpellingMode::RecoverUnderspecified(word))
     }
@@ -364,9 +364,8 @@ fn render_recover_underspecified(
     matched: &[GuessNode],
     word: &str,
 ) -> String {
-    let mut nodes: Vec<AlignNode<'_>> = Vec::with_capacity(matched.len());
-    let mut any_multi_cd = false;
-
+    let mut out = String::new();
+    let mut has_multi_cd = false;
     for node in matched {
         if node.kind == NodeKind::Boundary || node.deleted {
             continue;
@@ -385,7 +384,35 @@ fn render_recover_underspecified(
         let Some(first_rep) = first_authored_rep(table, first_cd) else {
             continue;
         };
-        any_multi_cd |= multi_cd;
+        if multi_cd {
+            has_multi_cd = true;
+            break;
+        }
+        out.push_str(first_rep);
+    }
+    if !has_multi_cd {
+        return out;
+    }
+
+    let mut nodes: Vec<AlignNode<'_>> = Vec::with_capacity(matched.len());
+    for node in matched {
+        if node.kind == NodeKind::Boundary || node.deleted {
+            continue;
+        }
+        let (nfd_pairs, multi_cd) = matching_cd_reps_for_node(
+            table,
+            node.kind,
+            node.char_def,
+            &node.cd_set,
+            &node.lanes,
+            true,
+        );
+        let Some(&(first_cd, _)) = nfd_pairs.first() else {
+            continue;
+        };
+        let Some(first_rep) = first_authored_rep(table, first_cd) else {
+            continue;
+        };
         let mut reps: Vec<AlignCandidate<'_>> = nfd_pairs
             .into_iter()
             .map(|(char_def, rep)| AlignCandidate {
@@ -403,18 +430,14 @@ fn render_recover_underspecified(
         });
     }
 
-    if !any_multi_cd {
-        let mut out = String::new();
-        for node in &nodes {
-            out.push_str(node.first_rep);
-        }
-        return out;
-    }
-
     let input: String = word.nfd().collect();
-    let aligned = align_exact(&input, &nodes).or_else(|| align_with_skips(&input, &nodes));
+    let aligned = match align_exact(&input, &nodes) {
+        ExactAlign::Matched(picks) => Some(picks),
+        ExactAlign::NoMatch => align_with_skips(&input, &nodes),
+        ExactAlign::Stopped => None,
+    };
 
-    let mut out = String::new();
+    out.clear();
     for (i, node) in nodes.iter().enumerate() {
         let rep = if node.multi_cd {
             aligned
@@ -430,15 +453,21 @@ fn render_recover_underspecified(
     out
 }
 
+enum ExactAlign {
+    Matched(Vec<Option<CharDefId>>),
+    NoMatch,
+    Stopped,
+}
+
 /// Exact contiguous substring alignment of `nodes` inside NFD `input`, memoizing failed `(ipos, npos)` states.
-fn align_exact(input: &str, nodes: &[AlignNode<'_>]) -> Option<Vec<Option<CharDefId>>> {
+fn align_exact(input: &str, nodes: &[AlignNode<'_>]) -> ExactAlign {
     let bytes = input.as_bytes();
     let mut failed: HashSet<(usize, usize)> = HashSet::default();
     let mut chosen: Vec<Option<CharDefId>> = Vec::with_capacity(nodes.len());
 
     for (start, _) in input.char_indices() {
         chosen.clear();
-        let mut exhausted = false;
+        let mut stopped = false;
         if match_exact_from(
             bytes,
             nodes,
@@ -446,15 +475,15 @@ fn align_exact(input: &str, nodes: &[AlignNode<'_>]) -> Option<Vec<Option<CharDe
             0,
             &mut failed,
             &mut chosen,
-            &mut exhausted,
+            &mut stopped,
         ) {
-            return Some(chosen);
+            return ExactAlign::Matched(chosen);
         }
-        if exhausted {
-            return None;
+        if stopped {
+            return ExactAlign::Stopped;
         }
     }
-    None
+    ExactAlign::NoMatch
 }
 
 fn match_exact_from(
@@ -464,10 +493,10 @@ fn match_exact_from(
     npos: usize,
     failed: &mut HashSet<(usize, usize)>,
     chosen: &mut Vec<Option<CharDefId>>,
-    exhausted: &mut bool,
+    stopped: &mut bool,
 ) -> bool {
     if !pg_fst::work::consume() {
-        *exhausted = true;
+        *stopped = true;
         return false;
     }
     if npos == nodes.len() {
@@ -487,15 +516,19 @@ fn match_exact_from(
                 npos + 1,
                 failed,
                 chosen,
-                exhausted,
+                stopped,
             ) {
                 return true;
             }
             chosen.pop();
-            if *exhausted {
+            if *stopped {
                 return false;
             }
         }
+    }
+    if failed.len() >= RECOVER_DP_CELL_LIMIT {
+        *stopped = true;
+        return false;
     }
     failed.insert((ipos, npos));
     false
@@ -526,14 +559,17 @@ fn align_with_skips(input: &str, nodes: &[AlignNode<'_>]) -> Option<Vec<Option<C
     let mut choice = vec![SkipStep::Done; size];
 
     for r in (0..m).rev() {
-        if !pg_fst::work::consume() {
-            return None;
-        }
         for k in (0..=c).rev() {
+            if !pg_fst::work::consume() {
+                return None;
+            }
             let mut best = (usize::MAX, usize::MAX);
             let mut step = SkipStep::SkipNode;
 
             for cand in &nodes[r].reps {
+                if !pg_fst::work::consume() {
+                    return None;
+                }
                 let next_ci = k + cand.rep_chars;
                 if next_ci <= c && bytes[bounds[k]..].starts_with(cand.rep.as_bytes()) {
                     let cost = started[(r + 1) * cols + next_ci];
@@ -571,11 +607,14 @@ fn align_with_skips(input: &str, nodes: &[AlignNode<'_>]) -> Option<Vec<Option<C
     let mut best = (m, 0usize);
     let mut best_entry: Option<(usize, CharDefId, usize)> = None;
     for r in 0..m {
-        if !pg_fst::work::consume() {
-            return None;
-        }
         for k in 0..c {
+            if !pg_fst::work::consume() {
+                return None;
+            }
             for cand in &nodes[r].reps {
+                if !pg_fst::work::consume() {
+                    return None;
+                }
                 let next_ci = k + cand.rep_chars;
                 if next_ci <= c && bytes[bounds[k]..].starts_with(cand.rep.as_bytes()) {
                     let tail = started[(r + 1) * cols + next_ci];
@@ -649,7 +688,8 @@ fn align_with_skips(input: &str, nodes: &[AlignNode<'_>]) -> Option<Vec<Option<C
 /// override — the real dedup is the per-pattern `shape_set` here); duplicates across different
 /// patterns are real and survive, matching C#.
 ///
-/// `spelling` is [`GuessSpelling::FIRST_REPRESENTATION`] in every ordinary parse, C#'s behaviour. In a `stems` guess
+/// `spelling` is `GuessSpelling::recover_underspecified` in ordinary parses (`GuessSpelling::FIRST_REPRESENTATION`
+/// remains available to direct callers seeking C#'s exact `FirstOrDefault()` rule). In a `stems` guess
 /// parse it is `GuessSpelling::as_typed`: the guess is spelled as typed and leaves out the analysis word's optional
 /// nodes, exactly as a wildcard stem does, so the authored and wildcard guesses of one parse agree on the stem.
 pub fn lexical_guess(

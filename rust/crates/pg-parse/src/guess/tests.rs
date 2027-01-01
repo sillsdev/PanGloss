@@ -773,3 +773,42 @@ fn recover_underspecified_falls_back_cleanly_on_mismatch_and_ambiguous_alignment
         "eaa"
     );
 }
+
+#[test]
+fn recover_underspecified_falls_back_on_work_cap_and_dp_cell_limit() {
+    let g = harmony_recovery_grammar();
+    let table = &g.char_tables[0];
+    let low_v = widened_low_vowel(table);
+
+    // Exhausted work budget stops exact alignment cleanly and falls back to `a` without running the DP.
+    let budget = pg_fst::work::WorkBudget::new(1);
+    let _scope = budget.enter();
+    assert_eq!(
+        render_match(
+            table,
+            &[low_v.clone(), low_v.clone()],
+            GuessSpelling::recover_underspecified("ee")
+        ),
+        "aa"
+    );
+    assert!(budget.capped());
+    drop(_scope);
+
+    // Inputs whose `nodes.len() * char_count` exceeds `RECOVER_DP_CELL_LIMIT` fall back without allocating the DP table.
+    let nodes = vec![low_v; 130];
+    let word = "e".repeat(130) + "z";
+    assert_eq!(
+        render_match(table, &nodes, GuessSpelling::recover_underspecified(&word)),
+        "e".repeat(130)
+    );
+    // Exact match succeeds on the first 130 `e`s; mismatching with `b` forces DP bail-out to `a`.
+    let mismatch = "b".repeat(130);
+    assert_eq!(
+        render_match(
+            table,
+            &nodes,
+            GuessSpelling::recover_underspecified(&mismatch)
+        ),
+        "a".repeat(130)
+    );
+}

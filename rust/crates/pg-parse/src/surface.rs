@@ -113,7 +113,7 @@ pub(crate) fn matching_reps_for_node<'t>(
     out
 }
 
-/// Like [`matching_reps_for_node`], returning `(CharDefId, rep)` pairs in table document order
+/// Like `matching_reps_for_node`, returning `(CharDefId, rep)` pairs in table document order
 /// (then representation order) together with whether more than one distinct `CharDefId` yielded
 /// a representation. On a feature-bearing table, matching compares features even when
 /// `char_def != NO_CHAR_DEF`, so callers distinguishing underspecified nodes from single-`CharDef`
