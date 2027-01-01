@@ -172,6 +172,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | far-side-env-merge | landed (PR #2063, merged 2026-12-31; fewer synthesis passes, not measured on the corpora) | one synthesis pass per far-side environment of one affix allomorph | PanGloss #1536, #2063 | [entry](#far-side-env-merge) |
 | bare-compound-prefix-bitmask | landed (PR #2086, merged 2026-12-31; one shared trie walk per shape, not measured on the corpora) | each bare compounding rule walks the non-head trie again | PanGloss #1878, #2086 | [entry](#bare-compound-prefix-bitmask) |
 | screen-coreach-and-warm-cache | landed (PR #2092, merged 2026-12-31; not measured here) | plain-screen backward reach, and `.pgcl` decode on a warm screen cache hit | PanGloss #1847, #1557, #2092 | [entry](#screen-coreach-and-warm-cache) |
+| screen-noredup-split | rejected: copy-witness on the pre-image rejects 0 of 654 `no` words on ceb (every pre-image is infinite, so a square always exists; harness for PanGloss #2111) | the plain screen says `yes` to words only a free reduplication copy lets through | PanGloss #2111, #2118 | [entry](#screen-noredup-split) |
 
 Do not re-propose without new evidence: machine#601 and PanGloss #103 list the dead ends.
 
@@ -1271,3 +1272,21 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Prior art:** `sillsdev/machine#678` (`25582ca3`, merged 2026-12-11); `docs/research/alt-yield.md`.
 - **Issues:** sillsdev/PanGloss#1953; sillsdev/machine#678.
 - **Next step:** none; reopen only with a grammar whose peak memory is mostly `Word::alternatives` on `s == 0`.
+
+### screen-noredup-split
+- **Status:** rejected: the second step (copy-witness or peeler on `A_phon = pre_{Phon∘Repr}({w})`) rejects 0 of 654 `no` words on ceb, because `A_phon` is infinite for every one (PanGloss #2111, `redup_gate` harness; measured 2026-12-31). History: 2026-12-31 measured, gate failed.
+- **Blowup it targets:** a reduplicating allomorph writes its copy as free emission (a `Piece::Free` loop in a zone), so the plain screen accepts any string there and says `yes` to words only the free copy lets through.
+- **Mechanism:** screen first with `C_noredup`, the cascade with every reduplicating allomorph removed; on its `no`, run a sound 2-way copy-witness (`x B* x`) over `A_phon` and reject when no copy exists.
+- **Where in PanGloss:** `pg-foma/src/cascade_intersect/{zone,recipe,mod}.rs`, `pg-cascade/src/screen/`. In C#: nothing to match.
+- **Measured** (ceb, 426 allomorphs of which 91 reduplicate in 27 rules; main at c566b0c8b; release, one thread; the harness removes the 91 allomorphs and the 27 rules they empty, then builds the same plain screen). Words: 3,010 that HermitCrab parses, 6,231 that it rejects, 386 real typos, 300 distance-1 edits (the typos are not checked against HermitCrab).
+  - Build and size: full 84 layers, 51 reduced, 1,667,923 table bytes, cascade 1.8 s plus screen 1.2 s; `C_noredup` 60 layers, 27 reduced, 1,418,750 table bytes, 1.1 s plus 0.6 s. Both decide every word (0 undecided in 9,927).
+  - Per word: parsed 1.09 ms full and 0.46 ms `C_noredup`; rejected 0.62 and 0.24; real typos 0.84 and 0.68; d1 0.73 and 0.36. The bar of under 0.5 ms per word holds on all but the typos.
+  - `no` counts, full against `C_noredup`: HermitCrab-parsed 1 of 3,010 against 58 (1.9%); HermitCrab-rejected 21 of 6,231 (0.3%) against 149 (2.4%); real typos 149 of 386 (39%) against 262 (68%); d1 69 of 300 (23%) against 185 (62%). `C_noredup` alone is unsound: its 58 parsed `no` words are reduplications and need rescue.
+  - Copy-witness: for all 654 `C_noredup` `no` words (58 parsed, 149 rejected, 262 typos, 185 d1) `A_phon` is infinite, at four cuts (after the last stratum-0 zone, from the first Phon layer, from Zone 2.0, and `Repr` alone) and still after erasing the tokens `Repr` deletes. `A_phon` has 294 to 14,586 states. An infinite language with a cycle on a live path holds `u c c v`, so a square exists and the witness rejects 0 words. Cycle length was not measured; the claim holds for any `x` up to the cycle length.
+- **Why the bar fails:** with a witness that accepts everything, a sound two-step screen equals the full screen, so the gain from `C_noredup` is not kept. The gain that looked real (typos 39% to 68%) comes from the unsound first step alone.
+- **Stale premise of #2111:** `16/16 undecided at 1 to 3 s per word` no longer holds; the plain screen now decides (499 yes, 1 no, 0 undecided on 500 random ceb words, 0.94 ms per word), and it over-accepts instead.
+- **Parity risk:** a wrong `no` loses a parse (ADR 0017); not reached, nothing was built.
+- **Memo/cache?** no.
+- **Prior art:** none found.
+- **Issues:** sillsdev/PanGloss#2111, #2118.
+- **Next step:** a witness needs a bound on the copy, for example from the `Piece::Free` length limits of the allomorph, so that insertion cycles in `A_phon` are cut before the square test; measure how many `no` words survive it. Separately, `pangloss screen` answers `no` to `kalibotan–ang` (en dash), which the batch data lists as parsed, while the hyphen form is `yes`; check it against HermitCrab first.
