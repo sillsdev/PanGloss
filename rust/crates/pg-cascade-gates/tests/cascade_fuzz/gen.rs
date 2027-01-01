@@ -977,7 +977,7 @@ struct PhonSpec {
     free: bool,
     /// A simultaneous substitution whose left environment is its own focus class, so its rhs is not unifiable with the environment and the loader marks it self-opaquing.
     opaque: bool,
-    /// Fricative to stop, which respells a stop-made-fricative row back to an attested segment.
+    /// Voiced fricative to voiceless fricative, respelling a private stop-made-fricative row to `s`.
     respell: bool,
     /// A second subrule whose environment overlaps the first, so both hold at one position and the first match decides (simultaneous one-token rules only).
     overlap: bool,
@@ -1084,14 +1084,12 @@ impl Builder<'_> {
                 nodes += 2;
             }
             Kind::Substitute => {
-                let (in_nc, out_nc) = {
-                    let (ra, rb) = if spec.respell {
-                        (Role::Fric, Role::Stop)
-                    } else {
-                        (Role::Stop, Role::Fric)
-                    };
-                    let a = self.class(ra, &mut feats);
-                    let b = self.class(rb, &mut feats);
+                let (in_nc, out_nc) = if spec.respell && self.featured {
+                    feats.push(Feature::ClassByFeature);
+                    ("ncVoicedFric".to_string(), "ncVoicelessFric".to_string())
+                } else {
+                    let a = self.class(Role::Stop, &mut feats);
+                    let b = self.class(Role::Fric, &mut feats);
                     (a, b)
                 };
                 let mut left: Vec<String> = Vec::new();
@@ -1464,7 +1462,7 @@ impl Builder<'_> {
                 spec.free = true;
             }
             if self.private_row_shape() {
-                // An early stop-to-fricative rewrite makes a row no segment has; the last stratum's rewrite respells it.
+                // Make a private voiced fricative before the interior rule and respell it to `s` afterward.
                 specs[0].free = true;
                 let last = self.strata.len() - 1;
                 specs[last].respell = true;
@@ -1477,6 +1475,13 @@ impl Builder<'_> {
                     0
                 } else {
                     self.rng.below(self.strata.len() - 1)
+                }
+            } else if self.private_row_shape() && i < specs.len() {
+                // Keep Stop->Fric before stratum 1's interior rule and respelling in the last stratum.
+                if specs[i].respell {
+                    self.strata.len() - 1
+                } else {
+                    0
                 }
             } else if several {
                 i % self.strata.len()
@@ -1924,12 +1929,20 @@ fn classes_xml(alpha: &Alphabet, table: &str, featured: bool) -> String {
         )
     };
     if featured {
-        let defs: [(&str, Vec<String>); 7] = [
+        let defs: [(&str, Vec<String>); 9] = [
             ("ncC", vec![value(0, true)]),
             ("ncV", vec![value(0, false)]),
             ("ncStop", vec![value(0, true), value(2, false)]),
             ("ncFric", vec![value(0, true), value(2, true)]),
             ("ncVoiced", vec![value(0, true), value(1, true)]),
+            (
+                "ncVoicedFric",
+                vec![value(0, true), value(1, true), value(2, true)],
+            ),
+            (
+                "ncVoicelessFric",
+                vec![value(0, true), value(1, false), value(2, true)],
+            ),
             ("ncBack", vec![value(3, true)]),
             ("ncFront", vec![value(3, false)]),
         ];
