@@ -228,7 +228,7 @@ impl ParsedData {
                         affix_len,
                     });
                 }
-                ReadingShape::Compound => {
+                ReadingShape::Compound { .. } => {
                     compound_units += share_u32;
                 }
             }

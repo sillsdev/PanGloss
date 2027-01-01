@@ -61,7 +61,11 @@ pub(super) enum ReadingShape {
         root: Option<u32>,
         affixes: Vec<u32>,
     },
-    Compound,
+    Compound {
+        /// Each root as `(dense id or None for a supplied root, class)`, in morpheme order.
+        roots: Vec<(Option<u32>, u32)>,
+        affixes: Vec<u32>,
+    },
 }
 
 /// Resolves one analysis into its supplied root ids and classified shape, skipping guessed or unmappable supplied-root readings.
@@ -104,7 +108,7 @@ fn classify_analysis<'a>(
             root: *root,
             affixes,
         },
-        _ => ReadingShape::Compound,
+        _ => ReadingShape::Compound { roots, affixes },
     };
     Some((supplied_ids, shape))
 }
@@ -118,7 +122,7 @@ pub(super) fn credit_reading(shape: &mut ShapeCounts, reading: &ReadingShape, un
             root,
             affixes,
         } => shape.add_single(*class, *root, affixes, units),
-        ReadingShape::Compound => shape.add_compound(units),
+        ReadingShape::Compound { .. } => shape.add_compound(units),
     }
 }
 
@@ -182,33 +186,67 @@ pub(super) fn shares(n: usize) -> impl Iterator<Item = u64> {
     (0..n).map(move |i| share + u64::from(i < rest))
 }
 
-/// Adds one word: `tokens` occurrences in `types` texts.
-fn count_word(
+/// A parsed word: how many texts it is in, and its distinct readings.
+pub(super) struct ParsedWord {
+    pub types: u64,
+    pub readings: Vec<ReadingShape>,
+}
+
+/// Parses one word and adds it to the totals; its readings when it has any.
+fn parse_word(
     session: &Session,
     inventory: &Inventory,
-    tally: &mut Tally,
+    totals: &mut Totals,
     word: &str,
     o: &Occurrences,
-) {
+) -> Option<ParsedWord> {
     let tokens: u64 = o.iter().map(|(_, n)| n).sum();
     let types = o.len() as u64;
-    tally.totals.tokens += tokens;
-    tally.totals.types += types;
-    let readings = match parse(session, inventory, word) {
+    totals.tokens += tokens;
+    totals.types += types;
+    match parse(session, inventory, word) {
         Parsed::Incomplete => {
-            tally.totals.incomplete_types += types;
-            return;
+            totals.incomplete_types += types;
+            None
         }
         Parsed::Unparsed => {
-            tally.totals.unparsed_types += types;
-            return;
+            totals.unparsed_types += types;
+            None
         }
-        Parsed::Readings(readings) => readings,
-    };
-    tally.totals.parsed_types += types;
-    for (reading, share) in readings.iter().zip(shares(readings.len())) {
-        credit_reading(&mut tally.shape, reading, types * share);
+        Parsed::Readings(readings) => {
+            totals.parsed_types += types;
+            Some(ParsedWord { types, readings })
+        }
     }
+}
+
+/// Gives each reading of `word` an equal share of every type.
+pub(super) fn credit_uniform(shape: &mut ShapeCounts, word: &ParsedWord) {
+    for (reading, share) in word.readings.iter().zip(shares(word.readings.len())) {
+        credit_reading(shape, reading, word.types * share);
+    }
+}
+
+/// The rounds `Weighting::Em` runs when the caller names none.
+pub const DEFAULT_EM_ROUNDS: u32 = 10;
+
+/// The most rounds a caller may ask `Weighting::Em` for.
+pub const MAX_EM_ROUNDS: u32 = 100;
+
+/// How the units of an ambiguous word are divided over its readings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weighting {
+    /// Every distinct reading gets `1/n`.
+    Uniform,
+    /// Expectation-maximisation: each round re-divides every word by how probable the counts so far make each of its readings, at most `max_rounds` rounds.
+    Em { max_rounds: u32 },
+}
+
+/// What the weighting did: how many re-division rounds ran, and whether the units stopped moving before the cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeightingReport {
+    pub rounds: u32,
+    pub converged: bool,
 }
 
 /// Counts every word, on `threads` threads that each take the next word in sorted order; the sums do not depend on which.
@@ -218,20 +256,32 @@ pub(super) fn count_words(
     words: &BTreeMap<String, Occurrences>,
     texts: u64,
     threads: usize,
-) -> Result<MorphemeStats, CountError> {
+    weighting: Weighting,
+) -> Result<(MorphemeStats, Option<WeightingReport>), CountError> {
     let list: Vec<(&String, &Occurrences)> = words.iter().collect();
     let next = AtomicUsize::new(0);
+    let retain = matches!(weighting, Weighting::Em { .. });
     let work = || {
         let mut tally = Tally::new();
+        let mut kept = Vec::new();
         loop {
             let at = next.fetch_add(1, Ordering::Relaxed);
             let Some((word, occurrences)) = list.get(at) else {
-                return tally;
+                return (tally, kept);
             };
-            count_word(session, inventory, &mut tally, word, occurrences);
+            let Some(parsed) = parse_word(session, inventory, &mut tally.totals, word, occurrences)
+            else {
+                continue;
+            };
+            if retain {
+                kept.push(parsed);
+            } else {
+                credit_uniform(&mut tally.shape, &parsed);
+            }
         }
     };
     let mut total = Tally::new();
+    let mut kept: Vec<ParsedWord> = Vec::new();
     std::thread::scope(|scope| -> Result<(), CountError> {
         let handles: Vec<_> = (0..threads.max(1))
             .map(|_| {
@@ -243,13 +293,24 @@ pub(super) fn count_words(
             .collect();
         for handle in handles {
             match handle.join() {
-                Ok(tally) => total.add(&tally)?,
+                Ok((tally, parsed)) => {
+                    total.add(&tally)?;
+                    kept.extend(parsed);
+                }
                 Err(panic) => std::panic::resume_unwind(panic),
             }
         }
         Ok(())
     })?;
-    Ok(document(inventory, &total, texts))
+    let report = match weighting {
+        Weighting::Uniform => None,
+        Weighting::Em { max_rounds } => {
+            let (shape, report) = super::em::reweight(&inventory.shape.lexicon, &kept, max_rounds)?;
+            total.shape = shape;
+            Some(report)
+        }
+    };
+    Ok((document(inventory, &total, texts), report))
 }
 
 fn document(inventory: &Inventory, tally: &Tally, texts: u64) -> MorphemeStats {

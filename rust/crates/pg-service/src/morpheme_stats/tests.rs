@@ -242,9 +242,24 @@ fn a_word_stopped_by_the_work_cap_is_incomplete_and_adds_nothing() {
 #[test]
 fn a_text_with_too_many_distinct_words_is_refused_not_cut() {
     let session = session();
-    let at_limit = count_texts_limited(&session, ["bolu keli bolu".as_bytes()], 1, 2).unwrap();
+    let at_limit = count_texts_limited(
+        &session,
+        ["bolu keli bolu".as_bytes()],
+        1,
+        2,
+        Weighting::Uniform,
+    )
+    .unwrap()
+    .0;
     assert_eq!(at_limit.totals.types, 2);
-    let error = count_texts_limited(&session, ["bolu keli xyz".as_bytes()], 1, 2).unwrap_err();
+    let error = count_texts_limited(
+        &session,
+        ["bolu keli xyz".as_bytes()],
+        1,
+        2,
+        Weighting::Uniform,
+    )
+    .unwrap_err();
     assert!(matches!(
         error,
         CountError::TooManyTypes { text: 0, limit: 2 }
@@ -387,4 +402,52 @@ fn guessed_and_unmappable_supplied_readings_are_skipped_while_distinct_classes_s
         .collect();
     classes.sort_unstable();
     assert_eq!(classes, vec![0, 1]);
+}
+
+fn weighted(session: &Session, text: &str, weighting: Weighting, threads: usize) -> MorphemeStats {
+    count_texts_weighted(session, [text.as_bytes()], threads, weighting)
+        .unwrap()
+        .0
+}
+
+#[test]
+fn uniform_weighting_is_the_plain_count() {
+    let session = session();
+    assert_eq!(
+        weighted(&session, A, Weighting::Uniform, 2),
+        count(&session, &[A], 2).unwrap()
+    );
+}
+
+#[test]
+fn em_weighting_keeps_unambiguous_words_and_every_types_whole_unit() {
+    let session = session();
+    let uniform = weighted(&session, "keli kelesu", Weighting::Uniform, 1);
+    let em = weighted(&session, "keli kelesu", Weighting::Em { max_rounds: 10 }, 1);
+    assert_eq!(em, uniform);
+    let stats = weighted(&session, A, Weighting::Em { max_rounds: 10 }, 1);
+    let mass: u64 = stats.root_totals.iter().map(|&(_, n)| n).sum();
+    assert_eq!(mass, 4 * W);
+    assert_eq!(stats.single_readings, 4 * W);
+}
+
+#[test]
+fn em_weighting_is_the_same_document_at_any_thread_count() {
+    let session = session();
+    let em = Weighting::Em { max_rounds: 10 };
+    let one = weighted(&session, A, em, 1);
+    for threads in [2, 7] {
+        assert_eq!(weighted(&session, A, em, threads), one, "{threads} threads");
+    }
+}
+
+#[test]
+fn em_weighting_of_nothing_countable_is_the_empty_document() {
+    let session = session();
+    let em = Weighting::Em { max_rounds: 10 };
+    for text in ["", "xyz qqq\n"] {
+        let stats = weighted(&session, text, em, 1);
+        assert!(stats.root_totals.is_empty(), "{text:?}");
+        assert_eq!(stats, weighted(&session, text, Weighting::Uniform, 1));
+    }
 }
