@@ -72,6 +72,7 @@ Test-Case 'an older stile without --memory-max none gets no --memory-max flag wh
             Assert-Equal 'run --class normal --name pg-test -- pwsh -NoProfile -File /x/pg.ps1 -Mode test' ($call -join ' ')
         }
         Assert-True (-not (Get-PgStileMemoryNone -Help { 'usage: stile run --memory-max SIZE' })) 'old help: unsupported'
+        Assert-True (-not (Get-PgStileMemoryNone -Help { "  --memory-max SIZE  cap memory`n  --other  'none' to disable" })) 'unrelated flag mentioning none: unsupported'
         Assert-True (Get-PgStileMemoryNone -Help { "--memory-max SIZE cap ... 'none' or 'off': no cap" }) 'new help: supported'
         Assert-True (-not (Get-PgStileMemoryNone -Help { '' })) 'no help text: unsupported'
     } finally { $env:PANGLOSS_STILE_MEMORY_MAX = $old }

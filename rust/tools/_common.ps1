@@ -2369,7 +2369,7 @@ function Get-PgStileMemoryNone {
     <# .DESCRIPTION Whether this stile takes `--memory-max none`; an older one refuses it and has no default cap to turn off. #>
     param([scriptblock]$Help = { if (Get-Command stile -ErrorAction SilentlyContinue) { & stile run --help 2>&1 | Out-String } })
     $text = "$(& $Help)"
-    $text -match "(?s)--memory-max.{0,800}?'none'"
+    $text -match '(?ms)^\s*--memory-max\b(?:(?!\r?\n\s*--).){0,400}?none'
 }
 
 function Invoke-PgUnderStileRun {

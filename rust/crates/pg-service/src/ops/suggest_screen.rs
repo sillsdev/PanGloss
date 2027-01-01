@@ -32,7 +32,7 @@ pub enum ScreenState {
 /// Distinct reduced table bytes allowed before Tier-2 `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_TABLE_BYTES: u64 = 16 * 1024 * 1024;
 /// A Tier-1 `SurfaceNfa` may be this many times `MAX_SCREEN_TABLE_BYTES`; it is screened by one walk, not a layered search.
-const SURFACE_NFA_BYTES_FACTOR: u64 = 4;
+const SURFACE_NFA_BYTES_FACTOR: u64 = 3;
 /// Maximum compiled layers before Tier-2 `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_LAYERS: usize = 128;
 /// Estimated Tier-2 per-state cost ceiling (in table states) replaced by Tier-1 when `surface_nfa_bytes` fits.

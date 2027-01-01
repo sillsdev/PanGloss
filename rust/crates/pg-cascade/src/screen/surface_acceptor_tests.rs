@@ -265,7 +265,12 @@ fn surface_nfa_does_not_suppress_guess_top_and_stays_active_without_it() {
         Some(Ok(vec![]))
     );
     let encoded = unguessed.encode_tables().expect("base screen encodes");
-    let decoded =
+    let mut decoded =
         Screen::decode_tables(&encoded, DecodeLimits::default(), ScreenCaps::default()).unwrap();
     assert!(decoded.has_surface_nfa());
+    decoded.drop_surface_nfa();
+    assert!(!decoded.has_surface_nfa());
+    assert!(decoded.surface_nfa_bytes().is_none());
+    assert_eq!(decoded.screen(&[0]), Screened::Yes);
+    assert_eq!(decoded.screen(&[0, 3]), Screened::No);
 }

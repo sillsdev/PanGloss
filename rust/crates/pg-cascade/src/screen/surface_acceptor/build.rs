@@ -69,7 +69,7 @@ impl SurfaceNfa {
                     return Ok(None);
                 }
                 check_interrupt(interrupt)?;
-                let (bs, bf, br) = bisim_pairs(s, &f, r);
+                let (bs, bf, br) = bisim_pairs(s, &f, r, interrupt)?;
                 s = bs;
                 f = bf;
                 r = br;
@@ -86,7 +86,7 @@ impl SurfaceNfa {
             return Ok(None);
         }
         check_interrupt(interrupt)?;
-        let (bs, bf, br) = bisim_nfa(es, &ef, er);
+        let (bs, bf, br) = bisim_nfa(es, &ef, er, interrupt)?;
         let n = bf.len();
         if n == 0 || n > u32::MAX as usize {
             return Ok(None);
@@ -543,7 +543,8 @@ fn refine_blocks<A: Copy + Ord>(
     rows: &[Vec<A>],
     to: impl Fn(A) -> u32,
     retarget: impl Fn(A, u32) -> A,
-) -> (Vec<u32>, usize) {
+    interrupt: &Interrupt,
+) -> Result<(Vec<u32>, usize), InterruptReason> {
     let n = rows.len();
     let mut block: Vec<u32> = finals.iter().map(|&f| u32::from(f)).collect();
     let mut members: Vec<Vec<u32>> = vec![Vec::new(), Vec::new()];
@@ -573,7 +574,12 @@ fn refine_blocks<A: Copy + Ord>(
     let mut queue: std::collections::VecDeque<u32> = (0..2).collect();
     let mut arena: Vec<A> = Vec::new();
     let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut iters = 0usize;
     while let Some(b) = queue.pop_front() {
+        iters += 1;
+        if (iters & 1023) == 0 {
+            check_interrupt(interrupt)?;
+        }
         queued[b as usize] = false;
         let mem = std::mem::take(&mut members[b as usize]);
         if mem.len() < 2 {
@@ -582,7 +588,10 @@ fn refine_blocks<A: Copy + Ord>(
         }
         arena.clear();
         spans.clear();
-        for &s in &mem {
+        for (si, &s) in mem.iter().enumerate() {
+            if (si & 1023) == 0 {
+                check_interrupt(interrupt)?;
+            }
             let st = arena.len();
             arena.extend(
                 rows[s as usize]
@@ -640,7 +649,10 @@ fn refine_blocks<A: Copy + Ord>(
             members.push(g);
             queued.push(false);
         }
-        for &s in &moved {
+        for (mi, &s) in moved.iter().enumerate() {
+            if (mi & 1023) == 0 {
+                check_interrupt(interrupt)?;
+            }
             for &p in &preds[pred_off[s as usize] as usize..pred_off[s as usize + 1] as usize] {
                 let pb = block[p as usize];
                 if !queued[pb as usize] && members[pb as usize].len() > 1 {
@@ -660,18 +672,25 @@ fn refine_blocks<A: Copy + Ord>(
         }
         *b = *slot;
     }
-    (block, count)
+    Ok((block, count))
 }
 
 fn bisim_pairs(
     start: u32,
     finals: &[bool],
     rows: Vec<Vec<Pair>>,
-) -> (u32, Vec<bool>, Vec<Vec<Pair>>) {
+    interrupt: &Interrupt,
+) -> Result<PairRows, InterruptReason> {
     if rows.is_empty() {
-        return (0, Vec::new(), Vec::new());
+        return Ok((0, Vec::new(), Vec::new()));
     }
-    let (block, count) = refine_blocks(finals, &rows, |(_, _, t)| t, |(x, y, _), b| (x, y, b));
+    let (block, count) = refine_blocks(
+        finals,
+        &rows,
+        |(_, _, t)| t,
+        |(x, y, _), b| (x, y, b),
+        interrupt,
+    )?;
     let mut rep = vec![u32::MAX; count];
     for (s, &b) in block.iter().enumerate() {
         if rep[b as usize] == u32::MAX {
@@ -691,14 +710,19 @@ fn bisim_pairs(
         r.dedup();
         br[b] = r;
     }
-    (block[start as usize], bf, br)
+    Ok((block[start as usize], bf, br))
 }
 
-fn bisim_nfa(start: u32, finals: &[bool], rows: Vec<Vec<(u32, u32)>>) -> NfaRows {
+fn bisim_nfa(
+    start: u32,
+    finals: &[bool],
+    rows: Vec<Vec<(u32, u32)>>,
+    interrupt: &Interrupt,
+) -> Result<NfaRows, InterruptReason> {
     if rows.is_empty() {
-        return (0, Vec::new(), Vec::new());
+        return Ok((0, Vec::new(), Vec::new()));
     }
-    let (block, count) = refine_blocks(finals, &rows, |(_, t)| t, |(c, _), b| (c, b));
+    let (block, count) = refine_blocks(finals, &rows, |(_, t)| t, |(c, _), b| (c, b), interrupt)?;
     let mut rep = vec![u32::MAX; count];
     for (s, &b) in block.iter().enumerate() {
         if rep[b as usize] == u32::MAX {
@@ -718,7 +742,7 @@ fn bisim_nfa(start: u32, finals: &[bool], rows: Vec<Vec<(u32, u32)>>) -> NfaRows
         r.dedup();
         br[b] = r;
     }
-    (block[start as usize], bf, br)
+    Ok((block[start as usize], bf, br))
 }
 
 #[cfg(test)]
@@ -774,7 +798,14 @@ mod tests {
                 })
                 .collect();
             let want = moore(&finals, &rows);
-            let (got, count) = refine_blocks(&finals, &rows, |(_, t)| t, |(c, _), b| (c, b));
+            let (got, count) = refine_blocks(
+                &finals,
+                &rows,
+                |(_, t)| t,
+                |(c, _), b| (c, b),
+                &Interrupt::never(),
+            )
+            .expect("not interrupted");
             let classes = want.iter().collect::<std::collections::BTreeSet<_>>().len();
             assert_eq!(count, classes, "case {case}: class count");
             for a in 0..n {
@@ -783,5 +814,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn refine_blocks_stops_when_cancelled() {
+        let finals = vec![false, false, true];
+        let rows = vec![vec![(0u32, 1u32)], vec![(0, 2)], vec![]];
+        let cancel = Interrupt::from_poll(|| Some(InterruptReason::Cancelled));
+        let err = refine_blocks(&finals, &rows, |(_, t)| t, |(c, _), b| (c, b), &cancel)
+            .expect_err("cancelled interrupt stops refine_blocks");
+        assert_eq!(err, InterruptReason::Cancelled);
     }
 }

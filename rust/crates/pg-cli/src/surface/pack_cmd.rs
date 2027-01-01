@@ -384,6 +384,19 @@ fn gzip_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|e| cli_error::typed("internal", format!("gzip finish failed: {e}")))
 }
 
+fn encode_screen_for_pack(
+    layers: &pg_cascade::CascadeLayers,
+    screen: &mut pg_cascade::screen::Screen,
+    max_screen_bytes: usize,
+) -> Vec<u8> {
+    let encoded = layers.encode_with_screen(screen);
+    if encoded.len() > max_screen_bytes && screen.has_surface_nfa() {
+        screen.drop_surface_nfa();
+        return layers.encode_with_screen(screen);
+    }
+    encoded
+}
+
 fn build_screen_bytes(
     grammar: &pg_grammar::model::Grammar,
     template_stage: bool,
@@ -419,8 +432,13 @@ fn build_screen_bytes(
                     &Default::default(),
                 )
             });
+            let max_screen_bytes = pg_pack::PackLimits::untrusted_wasm()
+                .version
+                .max_screen_bytes as usize;
             let encoded = match screen {
-                Some(Ok(screen)) => layers.encode_with_screen(&screen),
+                Some(Ok(mut screen)) => {
+                    encode_screen_for_pack(&layers, &mut screen, max_screen_bytes)
+                }
                 _ => layers.encode_bytes(),
             };
             let assessment = pg_pack::BackendAssessment {

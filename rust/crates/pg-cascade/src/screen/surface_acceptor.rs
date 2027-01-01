@@ -24,8 +24,8 @@ pub enum SurfaceBallStop {
 /// Bitmask controlling how often recursive survivor enumeration polls the caller's stop callback.
 const WALK_POLL_MASK: u32 = 255;
 
-/// Default maximum serialized bytes for a compiled [`SurfaceNfa`] (64 MiB).
-pub const SURFACE_NFA_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Default maximum serialized bytes for a compiled [`SurfaceNfa`] (48 MiB, within the WASM pack `SCRN` limit).
+pub const SURFACE_NFA_MAX_BYTES: u64 = 48 * 1024 * 1024;
 
 /// Default maximum layer count allowed when compiling a [`SurfaceNfa`].
 pub const SURFACE_NFA_MAX_LAYERS: usize = 128;
@@ -682,6 +682,11 @@ impl super::Screen {
     /// Serialized byte size of the attached Tier-1 [`SurfaceNfa`], if present.
     pub fn surface_nfa_bytes(&self) -> Option<u64> {
         (*self.surface).as_ref().map(SurfaceNfa::serialized_bytes)
+    }
+
+    /// Removes any attached Tier-1 [`SurfaceNfa`], leaving the base Tier-2 tables intact.
+    pub fn drop_surface_nfa(&mut self) {
+        self.surface = std::sync::Arc::new(None);
     }
 
     /// Runs the Tier-1 surface NFA for plain yes/no when active on the base stack.
