@@ -1,11 +1,13 @@
 //! Optional Enhancer Morph-LM (`MLM1`) loader and `CandidateScorer` wrapper (ADR 0038).
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use pg_featstruct::FeatureValue;
-use pg_grammar::model::Grammar;
+use pg_grammar::model::{Grammar, MorphRuleDef, SynFeatureKind, TemplateSlotZone};
 use pg_morphlm::{Backend, FormatError, ModelConfig, MorphLm, ReadingInput, Workspace};
 use pg_parse::WordAnalysis;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::scorer::{
@@ -107,12 +109,189 @@ struct ContextReading {
     affixes: Vec<Affix>,
 }
 
+/// Exact `MLV1` UTF-8 JSON vocabulary index matching `PanGloss-transformer`'s `vocab.py`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MorphLmVocab {
+    pub version: u32,
+    #[serde(default)]
+    pub root_to_id: HashMap<String, usize>,
+    #[serde(default)]
+    pub pos_to_id: HashMap<String, usize>,
+    #[serde(default)]
+    pub morph_to_id: HashMap<String, usize>,
+    #[serde(default)]
+    pub slot_to_id: HashMap<String, usize>,
+}
+
+impl MorphLmVocab {
+    /// Parses and validates an `MLV1` JSON payload (`version == 1`).
+    pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let vocab: Self =
+            serde_json::from_slice(bytes).map_err(|e| format!("invalid MLV1 JSON: {e}"))?;
+        if vocab.version != 1 {
+            return Err(format!(
+                "unsupported MLV1 version {}: expected 1",
+                vocab.version
+            ));
+        }
+        Ok(vocab)
+    }
+}
+
+// Dense O(1) lookup tables indexed by PanGloss internal ids, built once at load time.
+struct MorphVocabTables {
+    root_by_morpheme: Vec<usize>,
+    morph_by_morpheme: Vec<usize>,
+    pos_by_id: Vec<usize>,
+    root_pos_by_morpheme: Vec<Option<usize>>,
+    slot_by_morpheme: Vec<Option<usize>>,
+    is_root: Vec<bool>,
+    is_clitic: Vec<bool>,
+    unslotted_prefix_slot: usize,
+    unslotted_suffix_slot: usize,
+    unslotted_clitic_slot: usize,
+}
+
+impl MorphVocabTables {
+    fn build(grammar: &Grammar, vocab: &MorphLmVocab, cfg: &ModelConfig) -> Self {
+        let clamp = |id: usize, limit: usize| if id < limit { id } else { ID_UNK };
+        let morph_count = grammar.morphemes.len();
+        let mut root_by_morpheme = vec![clamp(ID_UNK, cfg.n_roots); morph_count];
+        let mut morph_by_morpheme = vec![clamp(ID_UNK, cfg.n_morph); morph_count];
+        for (idx, info) in grammar.morphemes.iter().enumerate() {
+            let entry = info
+                .owner
+                .as_ref()
+                .map_or("-", |owner| owner.entry_guid.as_str());
+            let msa = info.source_msa_guid.as_deref().unwrap_or("-");
+            let key = format!("{entry}:{msa}");
+            if let Some(&id) = vocab.root_to_id.get(&key) {
+                root_by_morpheme[idx] = clamp(id, cfg.n_roots);
+            }
+            if let Some(&id) = vocab.morph_to_id.get(&key) {
+                morph_by_morpheme[idx] = clamp(id, cfg.n_morph);
+            }
+        }
+
+        let pos_by_id = match grammar
+            .syn_features
+            .features
+            .get(grammar.syn_features.pos.0 as usize)
+            .map(|f| &f.kind)
+        {
+            Some(SynFeatureKind::Symbolic { symbols, .. }) => symbols
+                .iter()
+                .map(|(_, label)| {
+                    vocab
+                        .pos_to_id
+                        .get(label.as_str())
+                        .copied()
+                        .map_or_else(|| clamp(ID_UNK, cfg.n_pos), |id| clamp(id, cfg.n_pos))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+
+        let mut slot_by_morpheme: Vec<Option<usize>> = vec![None; morph_count];
+        for slot in grammar.templates.iter().flat_map(|t| &t.slots) {
+            let side = match slot.zone {
+                TemplateSlotZone::Prefix => "pre",
+                TemplateSlotZone::Suffix => "suf",
+                TemplateSlotZone::LegacyUnspecified => "other",
+            };
+            // MLV1 keys slots by `<source_guid>|<side>`; fall back to `<name>|<side>` only when absent or unmatched.
+            let mapped = slot
+                .source_guid
+                .as_deref()
+                .filter(|guid| !guid.trim().is_empty())
+                .and_then(|guid| vocab.slot_to_id.get(&format!("{guid}|{side}")))
+                .or_else(|| {
+                    slot.name
+                        .as_deref()
+                        .filter(|name| !name.trim().is_empty())
+                        .and_then(|name| vocab.slot_to_id.get(&format!("{name}|{side}")))
+                })
+                .copied()
+                .map_or_else(|| clamp(ID_UNK, cfg.n_slot), |id| clamp(id, cfg.n_slot));
+            for rule in &slot.rules {
+                let id = grammar
+                    .mrules
+                    .get(rule.0 as usize)
+                    .and_then(|r| r.morpheme());
+                if let Some(slot_entry) = id.and_then(|id| slot_by_morpheme.get_mut(id.0 as usize))
+                {
+                    if slot_entry.is_none() {
+                        *slot_entry = Some(mapped);
+                    }
+                }
+            }
+        }
+
+        let mut is_clitic = vec![false; morph_count];
+        for rule in &grammar.mrules {
+            if let MorphRuleDef::AffixProcess(def) = rule {
+                if grammar.affix_rule_is_clitic(def) {
+                    if let Some(flag) = is_clitic.get_mut(def.morpheme.0 as usize) {
+                        *flag = true;
+                    }
+                }
+            }
+        }
+
+        let mut is_root = vec![false; morph_count];
+        let mut root_pos_by_morpheme = vec![None; morph_count];
+        for entry in &grammar.entries {
+            let idx = entry.morpheme.0 as usize;
+            if let Some(flag) = is_root.get_mut(idx) {
+                *flag = true;
+            }
+            let pos = match grammar
+                .fs_interner
+                .get(entry.syn_fs)
+                .get(grammar.syn_features.pos)
+            {
+                Some(FeatureValue::Symbolic(bits)) => bits.first(),
+                _ => None,
+            };
+            if let (Some(pos_ord), Some(slot)) = (pos, root_pos_by_morpheme.get_mut(idx)) {
+                let mapped = pos_by_id
+                    .get(pos_ord as usize)
+                    .copied()
+                    .unwrap_or_else(|| clamp(ID_UNK, cfg.n_pos));
+                *slot = Some(clamp(mapped, cfg.n_root_pos));
+            }
+        }
+
+        let lookup_slot = |key: &str| {
+            vocab
+                .slot_to_id
+                .get(key)
+                .copied()
+                .map_or_else(|| clamp(ID_UNK, cfg.n_slot), |id| clamp(id, cfg.n_slot))
+        };
+        Self {
+            root_by_morpheme,
+            morph_by_morpheme,
+            pos_by_id,
+            root_pos_by_morpheme,
+            slot_by_morpheme,
+            is_root,
+            is_clitic,
+            unslotted_prefix_slot: lookup_slot("<unslotted:prefix>"),
+            unslotted_suffix_slot: lookup_slot("<unslotted:suffix>"),
+            unslotted_clitic_slot: lookup_slot("<unslotted:clitic>"),
+        }
+    }
+}
+
 /// Verified runtime handle for a loaded `PGMLM1` Enhancer Transformer and its reusable workspace pool.
 pub struct MorphLmRuntime {
     model: Arc<MorphLm>,
     workspaces: Mutex<Vec<Workspace>>,
     // Indexed by morpheme id; empty until `with_lexicon`.
     morphemes: Vec<Morpheme>,
+    // Dense O(1) MLV1 tables when an MLV1 section was attached; `None` falls back to raw ids.
+    vocab: Option<MorphVocabTables>,
 }
 
 impl std::fmt::Debug for MorphLmRuntime {
@@ -151,6 +330,7 @@ impl MorphLmRuntime {
             model: Arc::new(model),
             workspaces: Mutex::new(vec![ws]),
             morphemes: Vec::new(),
+            vocab: None,
         })
     }
 
@@ -161,7 +341,14 @@ impl MorphLmRuntime {
             model,
             workspaces: Mutex::new(vec![ws]),
             morphemes: Vec::new(),
+            vocab: None,
         })
+    }
+
+    /// Attaches exact `MLV1` dense lookup tables indexed by PanGloss internal ids.
+    pub fn with_vocab(mut self, grammar: &Grammar, vocab: &MorphLmVocab) -> Self {
+        self.vocab = Some(MorphVocabTables::build(grammar, vocab, &self.model.config));
+        self
     }
 
     /// Records each root's lexical POS and each affix's template slot.
@@ -201,8 +388,21 @@ impl MorphLmRuntime {
     }
 
     /// The `root_pos_id` model input: the root's lexical POS, else the reading's `pos_id`.
-    pub(crate) fn root_pos_id(&self, root_id: usize, pos_id: usize) -> usize {
-        let id = match self.morphemes.get(root_id) {
+    pub(crate) fn root_pos_id(&self, root_morpheme_or_id: usize, pos_id: usize) -> usize {
+        if let Some(tables) = &self.vocab {
+            let id = tables
+                .root_pos_by_morpheme
+                .get(root_morpheme_or_id)
+                .copied()
+                .flatten()
+                .unwrap_or(pos_id);
+            return if id < self.model.config.n_root_pos {
+                id
+            } else {
+                0
+            };
+        }
+        let id = match self.morphemes.get(root_morpheme_or_id) {
             Some(&Morpheme::Root { pos: Some(pos) }) => pos as usize,
             _ => pos_id,
         };
@@ -227,10 +427,10 @@ impl MorphLmRuntime {
         let q = 1.0f32 / (valid.len() as f32);
         let inputs: Vec<ReadingInput<'_>> = valid
             .iter()
-            .map(|&(_, pos_id, root_id)| ReadingInput {
+            .map(|&(_, pos_id, root_id, root_pos_id)| ReadingInput {
                 root_id,
                 pos_id,
-                root_pos_id: self.root_pos_id(root_id, pos_id),
+                root_pos_id,
                 affixes: &[],
                 weight: q,
             })
@@ -289,9 +489,37 @@ impl MorphLmRuntime {
         self.nll_after_pass(&slices, &masked, target, &valid)
     }
 
-    // `(reading index, pos_id, root_id)` for each reading whose ids the model holds.
-    fn valid_readings(&self, readings: &[WordAnalysis]) -> Vec<(usize, usize, usize)> {
+    // `(reading index, pos_id, root_id, root_pos_id)` for each reading whose ids the model holds.
+    fn valid_readings(&self, readings: &[WordAnalysis]) -> Vec<(usize, usize, usize, usize)> {
         let cfg = &self.model.config;
+        if let Some(tables) = &self.vocab {
+            let unk_root = if ID_UNK < cfg.n_roots { ID_UNK } else { 0 };
+            let unk_pos = if ID_UNK < cfg.n_pos { ID_UNK } else { 0 };
+            return readings
+                .iter()
+                .enumerate()
+                .filter_map(|(index, reading)| {
+                    let raw_root = usize::try_from(reading.root_morpheme_index)
+                        .ok()
+                        .and_then(|idx| reading.morpheme_ids.get(idx).copied())
+                        .filter(|&id| id != u32::MAX)? as usize;
+                    let root_id = tables
+                        .root_by_morpheme
+                        .get(raw_root)
+                        .copied()
+                        .unwrap_or(unk_root);
+                    let pos_id = reading
+                        .pos_id
+                        .and_then(|id| tables.pos_by_id.get(id as usize).copied())
+                        .unwrap_or(unk_pos);
+                    if root_id >= cfg.n_roots || pos_id >= cfg.n_pos {
+                        return None;
+                    }
+                    let root_pos_id = self.root_pos_id(raw_root, pos_id);
+                    Some((index, pos_id, root_id, root_pos_id))
+                })
+                .collect();
+        }
         readings
             .iter()
             .enumerate()
@@ -306,7 +534,8 @@ impl MorphLmRuntime {
                     .pos_id
                     .map(|id| id as usize)
                     .filter(|&id| id < cfg.n_pos)?;
-                Some((index, pos_id, root_id))
+                let root_pos_id = self.root_pos_id(root_id, pos_id);
+                Some((index, pos_id, root_id, root_pos_id))
             })
             .collect()
     }
@@ -331,39 +560,77 @@ impl MorphLmRuntime {
         }
         valid
             .into_iter()
-            .map(|(index, pos_id, root_id)| ContextReading {
+            .map(|(index, pos_id, root_id, root_pos_id)| ContextReading {
                 root_id,
                 pos_id,
-                root_pos_id: self.root_pos_id(root_id, pos_id),
+                root_pos_id,
                 affixes: self.affixes_of(&token.readings[index]),
             })
             .collect()
     }
 
-    // Provisional `(morph, slot, ord)` encoding: `PGMLM1` v1 carries no affix id map.
+    // Encodes `(morph, slot, ord)` in HC firing order (prefixes innermost first 1..=8, then suffixes 9..=16).
     pub(crate) fn affixes_of(&self, reading: &WordAnalysis) -> Vec<Affix> {
         let cfg = &self.model.config;
         let Ok(root) = usize::try_from(reading.root_morpheme_index) else {
             return Vec::new();
         };
         let ids = &reading.morpheme_ids;
-        let prefixes = ids.iter().take(root).rev().enumerate();
-        let suffixes = ids.iter().skip(root + 1).enumerate();
-        prefixes
-            .map(|(dist, &id)| (id, 1 + dist.min(MAX_AFFIXES - 1)))
-            .chain(suffixes.map(|(dist, &id)| (id, FIRST_SUFFIX_ORD + dist.min(MAX_AFFIXES - 1))))
-            .filter_map(|(id, ord)| {
-                let morph = id as usize;
-                let slot = match self.morphemes.get(morph) {
-                    Some(Morpheme::Root { .. }) => return None,
+        let prefixes = ids.iter().take(root).rev().copied().map(|id| (id, true));
+        let suffixes = ids.iter().skip(root + 1).copied().map(|id| (id, false));
+        let mut pre_dist = 0usize;
+        let mut suf_dist = 0usize;
+        let mut out = Vec::new();
+        let unk_morph = if ID_UNK < cfg.n_morph { ID_UNK } else { 0 };
+        for (id, is_prefix) in prefixes.chain(suffixes) {
+            if out.len() >= MAX_AFFIXES {
+                break;
+            }
+            if id == u32::MAX {
+                continue;
+            }
+            let raw = id as usize;
+            let (morph, slot) = if let Some(tables) = &self.vocab {
+                if tables.is_root.get(raw).copied().unwrap_or(false) {
+                    continue;
+                }
+                let morph = tables
+                    .morph_by_morpheme
+                    .get(raw)
+                    .copied()
+                    .unwrap_or(unk_morph);
+                let slot = match tables.slot_by_morpheme.get(raw).copied().flatten() {
+                    Some(s) => s,
+                    None if tables.is_clitic.get(raw).copied().unwrap_or(false) => {
+                        tables.unslotted_clitic_slot
+                    }
+                    None if is_prefix => tables.unslotted_prefix_slot,
+                    None => tables.unslotted_suffix_slot,
+                };
+                (morph, slot)
+            } else {
+                let slot = match self.morphemes.get(raw) {
+                    Some(Morpheme::Root { .. }) => continue,
                     Some(&Morpheme::Affix { slot }) => slot,
                     None => UNSLOTTED,
                 };
-                (morph != 0 && morph < cfg.n_morph && slot < cfg.n_slot && ord < cfg.n_ord)
-                    .then_some((morph, slot, ord))
-            })
-            .take(MAX_AFFIXES)
-            .collect()
+                (raw, slot)
+            };
+            let ord = if is_prefix {
+                1 + pre_dist.min(MAX_AFFIXES - 1)
+            } else {
+                FIRST_SUFFIX_ORD + suf_dist.min(MAX_AFFIXES - 1)
+            };
+            if morph != 0 && morph < cfg.n_morph && slot < cfg.n_slot && ord < cfg.n_ord {
+                if is_prefix {
+                    pre_dist += 1;
+                } else {
+                    suf_dist += 1;
+                }
+                out.push((morph, slot, ord));
+            }
+        }
+        out
     }
 
     // Runs the backbone once, then scores every reading from the hidden vector at `target`.
@@ -372,7 +639,7 @@ impl MorphLmRuntime {
         tokens: &[&[ReadingInput<'_>]],
         masked: &[bool],
         target: usize,
-        valid: &[(usize, usize, usize)],
+        valid: &[(usize, usize, usize, usize)],
     ) -> Option<f64> {
         let cfg = &self.model.config;
         let mut ws = {
@@ -390,8 +657,8 @@ impl MorphLmRuntime {
         let mut total_nll = 0.0f64;
         // Condition `root_logits` once per distinct `pos_id` rather than `argmax(pos_logits)`.
         let mut failed = false;
-        for (idx, &(_, pos_id, _)) in valid.iter().enumerate() {
-            if valid[..idx].iter().any(|&(_, prev, _)| prev == pos_id) {
+        for (idx, &(_, pos_id, _, _)) in valid.iter().enumerate() {
+            if valid[..idx].iter().any(|&(_, prev, _, _)| prev == pos_id) {
                 continue;
             }
             self.model
@@ -402,7 +669,7 @@ impl MorphLmRuntime {
             };
             let root_logits = &ws.root_logits[..cfg.n_roots];
             let mut ok = true;
-            for &(_, _, root_id) in valid.iter().skip(idx).filter(|&&(_, p, _)| p == pos_id) {
+            for &(_, _, root_id, _) in valid.iter().skip(idx).filter(|&&(_, p, _, _)| p == pos_id) {
                 let Some(root_nll) = logit_nll(root_logits, root_id) else {
                     ok = false;
                     break;
@@ -457,10 +724,23 @@ fn logit_nll(logits: &[f32], target: usize) -> Option<f64> {
     nll.is_finite().then_some(nll.max(0.0))
 }
 
-/// Loads and verifies optional `MLM1` bytes; mismatches and corrupt payloads degrade to `None`.
+/// Loads and verifies optional `MLM1` bytes (without `MLV1`); mismatches and corrupt payloads degrade to `None`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn load_verified_morphlm(
     bytes: &[u8],
     max_bytes: usize,
+    semantic_hash: &str,
+    grammar: &Grammar,
+) -> (Option<Arc<MorphLmRuntime>>, MorphLmReport) {
+    load_verified_morphlm_with_vocab(bytes, max_bytes, None, 0, semantic_hash, grammar)
+}
+
+/// Loads and verifies optional `MLM1` and optional `MLV1` bytes; mismatches and corrupt payloads degrade to `None`.
+pub(crate) fn load_verified_morphlm_with_vocab(
+    bytes: &[u8],
+    max_bytes: usize,
+    vocab_bytes: Option<&[u8]>,
+    max_vocab_bytes: usize,
     semantic_hash: &str,
     grammar: &Grammar,
 ) -> (Option<Arc<MorphLmRuntime>>, MorphLmReport) {
@@ -480,6 +760,39 @@ pub(crate) fn load_verified_morphlm(
             },
         );
     }
+    let vocab = match vocab_bytes {
+        None => None,
+        Some(vb) if vb.len() > max_vocab_bytes => {
+            return (
+                None,
+                MorphLmReport {
+                    status: MorphLmStatus::Ignored,
+                    grammar_hash: Some(encode_hex_32(&expected_grammar)),
+                    vocab_hash: None,
+                    reason: Some("vocab_too_large".to_string()),
+                    message: Some(format!(
+                        "MLV1 payload length {} exceeds limit of {max_vocab_bytes} byte(s)",
+                        vb.len()
+                    )),
+                },
+            );
+        }
+        Some(vb) => match MorphLmVocab::from_json_bytes(vb) {
+            Ok(v) => Some(v),
+            Err(err) => {
+                return (
+                    None,
+                    MorphLmReport {
+                        status: MorphLmStatus::Ignored,
+                        grammar_hash: Some(encode_hex_32(&expected_grammar)),
+                        vocab_hash: None,
+                        reason: Some("vocab_format".to_string()),
+                        message: Some(err),
+                    },
+                );
+            }
+        },
+    };
     let expected_vocab = match morphlm_vocab_hash(grammar) {
         Ok(hash) => hash,
         Err(err) => {
@@ -496,16 +809,22 @@ pub(crate) fn load_verified_morphlm(
         }
     };
     match MorphLmRuntime::from_bytes_verified(bytes, &expected_grammar, &expected_vocab) {
-        Ok(runtime) => (
-            Some(Arc::new(runtime.with_lexicon(grammar))),
-            MorphLmReport {
-                status: MorphLmStatus::Loaded,
-                grammar_hash: Some(encode_hex_32(&expected_grammar)),
-                vocab_hash: Some(encode_hex_32(&expected_vocab)),
-                reason: None,
-                message: None,
-            },
-        ),
+        Ok(runtime) => {
+            let runtime = match vocab.as_ref() {
+                Some(v) => runtime.with_lexicon(grammar).with_vocab(grammar, v),
+                None => runtime.with_lexicon(grammar),
+            };
+            (
+                Some(Arc::new(runtime)),
+                MorphLmReport {
+                    status: MorphLmStatus::Loaded,
+                    grammar_hash: Some(encode_hex_32(&expected_grammar)),
+                    vocab_hash: Some(encode_hex_32(&expected_vocab)),
+                    reason: None,
+                    message: None,
+                },
+            )
+        }
         Err(FormatError::StampMismatch {
             field,
             expected,

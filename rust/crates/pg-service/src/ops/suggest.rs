@@ -1018,7 +1018,9 @@ fn search_grammar_slot(
     );
     let max_cost_units = request.max_cost.map(CostTable::units_of);
     let counts_active = scorer.uses_word_shape_signals();
-    let signals = ranking::suggest_signals(
+    let prepared_ctx = pool::prepare_morphlm_context(session, slot_idx, request, bounds);
+    let ctx_tokens = prepared_ctx.as_ref().map(|ctx| ctx.tokens());
+    let mut signals = ranking::suggest_signals(
         session,
         slot_idx,
         bounds,
@@ -1030,6 +1032,13 @@ fn search_grammar_slot(
         max_cost_units,
         min_edit,
     );
+    if let (Some(prepared), Some(tokens)) = (prepared_ctx.as_ref(), ctx_tokens.as_deref()) {
+        signals = signals.with_context(crate::ranking::ContextSignals {
+            sentence_tokens: tokens,
+            target_idx: Some(prepared.target_idx),
+            ..Default::default()
+        });
+    }
     search_language(
         (session, slot_idx),
         request,

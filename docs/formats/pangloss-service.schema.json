@@ -10167,6 +10167,20 @@
           "additionalProperties": false,
           "description": "A `suggest` request.",
           "properties": {
+            "contextLeft": {
+              "description": "Optional tokens immediately preceding the target word for contextual Morph-LM scoring (bounded to +/-16 tokens / `max_seq_len`).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "contextRight": {
+              "description": "Optional tokens immediately following the target word for contextual Morph-LM scoring (bounded to +/-16 tokens / `max_seq_len`).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "costTable": {
               "anyOf": [
                 {
@@ -10214,6 +10228,15 @@
               },
               "type": [
                 "array",
+                "null"
+              ]
+            },
+            "lmUnitsPerNat": {
+              "default": null,
+              "description": "Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).",
+              "format": "double",
+              "type": [
+                "number",
                 "null"
               ]
             },

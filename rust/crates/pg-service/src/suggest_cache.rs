@@ -36,6 +36,8 @@ pub struct SuggestKey {
     pub weights: String,
     /// Hash of active slot `MLM1` model(s) and `lm_units_per_nat`; `0` when absent or inactive.
     pub morphlm: u64,
+    /// Hash of `contextLeft` and `contextRight` tokens; `0` when both are empty.
+    pub context_hash: u64,
     pub marks: Vec<String>,
     /// The `tr` or `az` casing the text policy chose, which a `textPolicy` edit can change.
     pub casing: Option<String>,
@@ -143,6 +145,7 @@ mod tests {
             training: 0,
             weights: String::new(),
             morphlm: 0,
+            context_hash: 0,
             marks: Vec::new(),
         }
     }

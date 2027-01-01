@@ -113,6 +113,7 @@ fn decode_pack_bundle_prechecks_future_runtime_and_metadata_versions() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -189,6 +190,7 @@ fn decode_pack_bundle_prechecks_future_runtime_and_metadata_versions() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -502,6 +504,7 @@ fn encode_runtime_payload_separates_catalog_with_identical_runt_bytes() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -699,6 +702,7 @@ fn large_meta_catalog_round_trips_uncompressed_and_gzipped_under_untrusted_limit
                 tier0_payload: None,
                 training_payload: None,
                 morphlm_payload: None,
+                morphlm_vocab_payload: None,
             },
         )
         .unwrap();

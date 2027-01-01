@@ -203,6 +203,9 @@ pub struct LoadedPackBundle {
     /// Optional unsigned `MLM1` Enhancer Morph-LM payload from container v2 (ADR 0038).
     pub morphlm_payload: Option<Vec<u8>>,
     pub max_morphlm_bytes: usize,
+    /// Optional unsigned `MLV1` Enhancer Morph-LM vocabulary index JSON from container v2.
+    pub morphlm_vocab_payload: Option<Vec<u8>>,
+    pub max_morphlm_vocab_bytes: usize,
     pub screen_layers: Option<pg_cascade::CascadeLayers>,
     /// The finished screen of `screen_layers`, when the pack carries one.
     pub screen_tables: Option<pg_cascade::screen::Screen>,
@@ -601,6 +604,8 @@ pub fn decode_pack_bundle(
     let max_training_bytes =
         usize::try_from(limits.version.max_training_bytes).unwrap_or(usize::MAX);
     let max_morphlm_bytes = usize::try_from(limits.version.max_morphlm_bytes).unwrap_or(usize::MAX);
+    let max_morphlm_vocab_bytes =
+        usize::try_from(limits.version.max_morphlm_vocab_bytes).unwrap_or(usize::MAX);
     Ok(LoadedPackBundle {
         grammar: Arc::new(runtime.grammar),
         source,
@@ -612,13 +617,15 @@ pub fn decode_pack_bundle(
         max_training_bytes,
         morphlm_payload: read.morphlm_payload.clone(),
         max_morphlm_bytes,
+        morphlm_vocab_payload: read.morphlm_vocab_payload.clone(),
+        max_morphlm_vocab_bytes,
         screen_layers,
         screen_tables,
         total_unpacked_bytes,
     })
 }
 
-/// Applies decoded pack extras (`text_policy`, `T0AC`, `TRNG`, `MLM1`, and pre-built `SCRN`) onto `slot_idx`.
+/// Applies decoded pack extras (`text_policy`, `T0AC`, `TRNG`, `MLM1`, `MLV1`, and pre-built `SCRN`) onto `slot_idx`.
 pub fn attach_pack_bundle_to_session(
     session: Session,
     slot_idx: usize,
@@ -639,9 +646,11 @@ pub fn attach_pack_bundle_to_session(
     if let Some(morphlm_bytes) = bundle.morphlm_payload.as_deref() {
         #[cfg(feature = "morphlm")]
         {
-            let (runtime, report) = crate::ranking::load_verified_morphlm(
+            let (runtime, report) = crate::ranking::load_verified_morphlm_with_vocab(
                 morphlm_bytes,
                 bundle.max_morphlm_bytes,
+                bundle.morphlm_vocab_payload.as_deref(),
+                bundle.max_morphlm_vocab_bytes,
                 &bundle.source.semantic_hash,
                 session.grammar_of(slot_idx),
             );

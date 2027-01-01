@@ -137,9 +137,11 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),
         ("analyze-text", "--pack") => repeated(TEXT),
         ("pack", "--out") => at(by_name(flag)?, Level::Experimental),
-        ("pack", "--tier0" | "--training-counts" | "--word-counts" | "--sign-key") => {
-            at(PATH, Level::Experimental)
-        }
+        (
+            "pack",
+            "--tier0" | "--training-counts" | "--word-counts" | "--attach-mlm" | "--attach-mlv"
+            | "--sign-key",
+        ) => at(PATH, Level::Experimental),
         ("pack", "--no-screen" | "--compress") => at(NONE, Level::Experimental),
         ("pack", "--license-class") => at(choice(&["open", "commercial"]), Level::Experimental),
         ("pack", "--license-spdx" | "--key-id" | "--corpus-name" | "--corpus-rights") => {
@@ -155,7 +157,11 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("keyboard-cost-table", "--layout" | "--language" | "--kmx-id" | "--kmx-version") => TEXT,
         ("keyboard-cost-table", "--kmx" | "--kmx-report") => PATH,
         ("keyboard-cost-table", "--out") => with_schema(by_name(flag)?, f::COST_TABLE),
-        ("speller-bench", "--grammar" | "--corpus" | "--never-forms" | "--dictionary") => PATH,
+        (
+            "speller-bench",
+            "--grammar" | "--corpus" | "--never-forms" | "--dictionary" | "--contextual",
+        ) => PATH,
+        ("speller-bench", "--lm-units-per-nat") => typed("number"),
         ("speller-bench", "--output") => with_schema(PATH, f::SPELLER_BENCH),
         (
             "speller-bench",

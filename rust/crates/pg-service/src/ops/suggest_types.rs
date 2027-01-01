@@ -34,6 +34,9 @@ impl ServiceOp for SuggestRequest {
         "suggestWeightsPath",
         "documentId",
         "includeAnalyses",
+        "lmUnitsPerNat",
+        "contextLeft",
+        "contextRight",
     ];
     const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
 
@@ -112,6 +115,15 @@ pub struct SuggestRequest {
     /// Ask for each suggestion's readings (`suggestions[].analyses`); absent or false leaves them out.
     #[serde(default)]
     pub include_analyses: bool,
+    /// Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).
+    #[serde(default)]
+    pub lm_units_per_nat: Option<f64>,
+    /// Optional tokens immediately preceding the target word for contextual Morph-LM scoring (bounded to +/-16 tokens / `max_seq_len`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_left: Vec<String>,
+    /// Optional tokens immediately following the target word for contextual Morph-LM scoring (bounded to +/-16 tokens / `max_seq_len`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_right: Vec<String>,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -155,6 +167,11 @@ impl OpRequest for SuggestRequest {
         }
         if let Some(doc_id) = &self.document_id {
             super::document_stats::validate_document_id(doc_id)?;
+        }
+        if let Some(weight) = self.lm_units_per_nat {
+            if !weight.is_finite() || weight < 0.0 {
+                return Err("\"lmUnitsPerNat\" must be a finite number >= 0".to_string());
+            }
         }
         if let Some(first) = self.first_answer_ms {
             let timeout = self.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);

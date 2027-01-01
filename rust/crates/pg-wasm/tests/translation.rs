@@ -74,6 +74,7 @@ fn word_translation_pack() -> (Vec<u8>, Session) {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .expect("pack writes");

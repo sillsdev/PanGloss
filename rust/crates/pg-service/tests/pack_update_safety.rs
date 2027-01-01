@@ -264,6 +264,7 @@ fn pack_snapshot(snapshot: &Snapshot, runtime_flags: u32, tier0: Option<&[u8]>) 
             tier0_payload: tier0,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .expect("write pack v2")

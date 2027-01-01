@@ -1166,6 +1166,7 @@ fn include_derivation_works_on_pgpack_roundtrip() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .expect("pack writes");

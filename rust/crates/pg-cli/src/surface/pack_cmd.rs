@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use pg_health::health::HealthReport;
 use pg_pack::{
-    fingerprint_v2_hex, read_pack_with_limits, replace_training_section_v2, sign, signature,
-    write_pack_v2, LicenseClass, LicenseDeclaration, PackLimits, PackManifest, PackV2Sections,
+    fingerprint_v2_hex, read_pack_with_limits, replace_morphlm_section_v2,
+    replace_morphlm_vocab_section_v2, replace_training_section_v2, sign, signature, write_pack_v2,
+    LicenseClass, LicenseDeclaration, PackLimits, PackManifest, PackV2Sections,
     RequiredRuntimeFeatures, Tier0AcceptedList, DEFAULT_MAX_TEXT_POLICY_BYTES,
     MANIFEST_SCHEMA_VERSION, MAX_TIER0_WORDS, SECTION_FLAG_GZIP,
 };
@@ -58,6 +59,16 @@ pub(crate) const PACK_FLAGS: &[FlagSpec] = &[
         name: "--corpus-rights",
         takes_value: true,
         summary: "optional rights statement recorded in TRNG provenance",
+    },
+    FlagSpec {
+        name: "--attach-mlm",
+        takes_value: true,
+        summary: "optional PGMLM1 weights archive embedded in unsigned MLM1 (attaches/replaces when input is a .pgpack)",
+    },
+    FlagSpec {
+        name: "--attach-mlv",
+        takes_value: true,
+        summary: "optional MLV1 vocabulary index JSON embedded in unsigned MLV1 (attaches/replaces when input is a .pgpack)",
     },
     FlagSpec {
         name: "--no-screen",
@@ -116,6 +127,8 @@ struct PackArgs {
     word_counts: Option<String>,
     corpus_name: Option<String>,
     corpus_rights: Option<String>,
+    attach_mlm: Option<String>,
+    attach_mlv: Option<String>,
     no_screen: bool,
     template_stage: bool,
     compress: bool,
@@ -141,6 +154,8 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
     let mut word_counts = None;
     let mut corpus_name = None;
     let mut corpus_rights = None;
+    let mut attach_mlm = None;
+    let mut attach_mlv = None;
     let mut no_screen = false;
     let mut template_stage = false;
     let mut compress = false;
@@ -160,6 +175,8 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
             "--word-counts" => word_counts = Some(value.to_string()),
             "--corpus-name" => corpus_name = Some(value.to_string()),
             "--corpus-rights" => corpus_rights = Some(value.to_string()),
+            "--attach-mlm" => attach_mlm = Some(value.to_string()),
+            "--attach-mlv" => attach_mlv = Some(value.to_string()),
             "--no-screen" => no_screen = true,
             "--template-stage" => {
                 template_stage = match value {
@@ -215,6 +232,8 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
         word_counts,
         corpus_name,
         corpus_rights,
+        attach_mlm,
+        attach_mlv,
         no_screen,
         template_stage,
         compress,
@@ -660,12 +679,44 @@ fn write_atomic(out_path: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn read_bounded_file(flag: &str, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let stat = fs::metadata(path)
+        .map_err(|e| cli_error::bad_request(format!("cannot read {flag} {path}: {e}")))?;
+    if !stat.is_file() {
+        return Err(cli_error::bad_request(format!(
+            "cannot read {flag} {path}: it is not a regular file"
+        )));
+    }
+    let file = fs::File::open(path)
+        .map_err(|e| cli_error::bad_request(format!("cannot read {flag} {path}: {e}")))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| cli_error::bad_request(format!("cannot read {flag} {path}: {e}")))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(cli_error::bad_request(format!(
+            "{flag} {path} exceeds {max_bytes} bytes"
+        )));
+    }
+    Ok(bytes)
+}
+
+fn read_mlv_bytes(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let bytes = read_bounded_file("--attach-mlv", path, max_bytes)?;
+    pg_service::ranking::MorphLmVocab::from_json_bytes(&bytes)
+        .map_err(|e| cli_error::bad_request(format!("invalid --attach-mlv {path}: {e}")))?;
+    Ok(bytes)
+}
+
 fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
-    let Some(training_path) = parsed.training_counts.as_deref() else {
+    if parsed.training_counts.is_none()
+        && parsed.attach_mlm.is_none()
+        && parsed.attach_mlv.is_none()
+    {
         return Err(crate::cli_args::usage(
-            "when <grammar> is an existing .pgpack, pass --training-counts <path> to attach or replace TRNG",
+            "when <grammar> is an existing .pgpack, pass --training-counts, --attach-mlm, and/or --attach-mlv",
         ));
-    };
+    }
     if parsed.text_policy.is_some()
         || parsed.tier0.is_some()
         || parsed.no_screen
@@ -677,7 +728,7 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
         || parsed.key_id.is_some()
     {
         return Err(crate::cli_args::usage(
-            "attaching --training-counts to an existing .pgpack preserves its manifest and signature; omit pack-build flags",
+            "attaching unsigned sections to an existing .pgpack preserves its manifest and signature; omit pack-build flags",
         ));
     }
 
@@ -713,64 +764,97 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
 
     let read = read_pack_with_limits(&existing, limits)
         .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack: {e}")))?;
-    let stats = read_training_counts(training_path, limits.version.max_training_bytes)?;
-    let word_counts = parsed
-        .word_counts
-        .as_deref()
-        .map(|p| read_word_counts(p, limits.version.max_training_bytes))
-        .transpose()?;
-    let bundle = pg_service::decode_pack_bundle(&read, &limits)
-        .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack payload: {e}")))?;
-    let inventory_match = inventory_digest_of(&bundle.grammar).map_err(|e| {
-        cli_error::bad_request(format!(
-            "cannot compute grammar inventory digest for --training-counts: {e}"
-        ))
-    })? == stats.inventory_digest;
-    let semantic_hash = Some(bundle.source.semantic_hash);
-    let training_bytes = encode_bounded_training(
-        &stats,
-        parsed.corpus_name,
-        parsed.corpus_rights,
-        Some(read.manifest.grammar_id.clone()),
-        semantic_hash,
-        word_counts.as_deref(),
-        limits.version.max_training_bytes,
-    )?;
-    let updated = replace_training_section_v2(&existing, Some(&training_bytes), limits)
-        .map_err(|e| cli_error::bad_request(format!("cannot update TRNG section: {e}")))?;
+    let mut updated = existing;
+    let mut inventory_match: Option<bool> = None;
+
+    if let Some(training_path) = parsed.training_counts.as_deref() {
+        let stats = read_training_counts(training_path, limits.version.max_training_bytes)?;
+        let word_counts = parsed
+            .word_counts
+            .as_deref()
+            .map(|p| read_word_counts(p, limits.version.max_training_bytes))
+            .transpose()?;
+        let bundle = pg_service::decode_pack_bundle(&read, &limits)
+            .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack payload: {e}")))?;
+        let matches = inventory_digest_of(&bundle.grammar).map_err(|e| {
+            cli_error::bad_request(format!(
+                "cannot compute grammar inventory digest for --training-counts: {e}"
+            ))
+        })? == stats.inventory_digest;
+        inventory_match = Some(matches);
+        let semantic_hash = Some(bundle.source.semantic_hash);
+        let training_bytes = encode_bounded_training(
+            &stats,
+            parsed.corpus_name,
+            parsed.corpus_rights,
+            Some(read.manifest.grammar_id.clone()),
+            semantic_hash,
+            word_counts.as_deref(),
+            limits.version.max_training_bytes,
+        )?;
+        updated = replace_training_section_v2(&updated, Some(&training_bytes), limits)
+            .map_err(|e| cli_error::bad_request(format!("cannot update TRNG section: {e}")))?;
+    }
+    if let Some(mlm_path) = parsed.attach_mlm.as_deref() {
+        let mlm_bytes =
+            read_bounded_file("--attach-mlm", mlm_path, limits.version.max_morphlm_bytes)?;
+        updated = replace_morphlm_section_v2(&updated, Some(&mlm_bytes), limits)
+            .map_err(|e| cli_error::bad_request(format!("cannot update MLM1 section: {e}")))?;
+    }
+    if let Some(mlv_path) = parsed.attach_mlv.as_deref() {
+        let mlv_bytes = read_mlv_bytes(mlv_path, limits.version.max_morphlm_vocab_bytes)?;
+        updated = replace_morphlm_vocab_section_v2(&updated, Some(&mlv_bytes), limits)
+            .map_err(|e| cli_error::bad_request(format!("cannot update MLV1 section: {e}")))?;
+    }
+
     let updated_read = read_pack_with_limits(&updated, limits)
         .map_err(|e| cli_error::typed("internal", format!("updated .pgpack failed check: {e}")))?;
     write_atomic(&parsed.out_path, &updated)?;
 
-    if !parsed.json && !inventory_match {
+    if !parsed.json && inventory_match == Some(false) {
         crate::surface::notice(
             "pangloss pack: TRNG inventoryDigest does not match the pack grammar; runtime will report mismatch",
         );
     }
 
     if parsed.json {
-        let summary = json!({
+        let mut sections = json!({
+            "runtimeBytes": updated_read.runtime_payload.len(),
+            "metaBytes": updated_read.meta_payload.as_ref().map_or(0, Vec::len),
+            "screenBytes": updated_read.screen_payload.as_ref().map_or(0, Vec::len),
+            "tier0Bytes": updated_read.tier0_payload.as_ref().map_or(0, Vec::len),
+            "trainingBytes": updated_read.training_payload.as_ref().map_or(0, Vec::len),
+            "compressed": updated_read.runtime_flags & SECTION_FLAG_GZIP != 0
+                || updated_read.screen_flags & SECTION_FLAG_GZIP != 0,
+        });
+        if let Some(mlm) = &updated_read.morphlm_payload {
+            sections["morphlmBytes"] = json!(mlm.len());
+        }
+        if let Some(mlv) = &updated_read.morphlm_vocab_payload {
+            sections["morphlmVocabBytes"] = json!(mlv.len());
+        }
+        let mut summary = json!({
             "schema": "pangloss.pack",
             "schemaVersion": 1,
             "grammarId": updated_read.manifest.grammar_id,
             "containerVersion": updated_read.container_version,
             "out": parsed.out_path,
             "totalBytes": updated.len(),
-            "sections": {
-                "runtimeBytes": updated_read.runtime_payload.len(),
-                "metaBytes": updated_read.meta_payload.as_ref().map_or(0, Vec::len),
-                "screenBytes": updated_read.screen_payload.as_ref().map_or(0, Vec::len),
-                "tier0Bytes": updated_read.tier0_payload.as_ref().map_or(0, Vec::len),
-                "trainingBytes": training_bytes.len(),
-                "compressed": updated_read.runtime_flags & SECTION_FLAG_GZIP != 0
-                    || updated_read.screen_flags & SECTION_FLAG_GZIP != 0,
-            },
+            "sections": sections,
             "hasTextPolicy": updated_read.manifest.text_policy.is_some(),
-            "hasTrainingCounts": true,
-            "trainingInventoryMatch": inventory_match,
+            "hasTrainingCounts": updated_read.training_payload.is_some(),
             "signed": updated_read.manifest.signature.is_some(),
             "signatureState": updated_read.signature_state,
         });
+        if let Some(matches) = inventory_match {
+            summary["trainingInventoryMatch"] = json!(matches);
+        }
+        if updated_read.morphlm_payload.is_some() {
+            summary["hasMorphLm"] = json!(true);
+        }
+        if updated_read.morphlm_vocab_payload.is_some() {
+            summary["hasMorphLmVocab"] = json!(true);
+        }
         println!(
             "{}",
             serde_json::to_string_pretty(&summary).expect("pack summary serializes")
@@ -795,6 +879,16 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         .word_counts
         .as_deref()
         .map(|p| read_word_counts(p, limits.version.max_training_bytes))
+        .transpose()?;
+    let morphlm_payload = parsed
+        .attach_mlm
+        .as_deref()
+        .map(|p| read_bounded_file("--attach-mlm", p, limits.version.max_morphlm_bytes))
+        .transpose()?;
+    let morphlm_vocab_payload = parsed
+        .attach_mlv
+        .as_deref()
+        .map(|p| read_mlv_bytes(p, limits.version.max_morphlm_vocab_bytes))
         .transpose()?;
     let text_policy_pair = parsed
         .text_policy
@@ -988,7 +1082,8 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
             screen_flags,
             tier0_payload: tier0_payload.as_deref(),
             training_payload: training_payload.as_deref(),
-            morphlm_payload: None,
+            morphlm_payload: morphlm_payload.as_deref(),
+            morphlm_vocab_payload: morphlm_vocab_payload.as_deref(),
         },
     )
     .map_err(|e| cli_error::bad_request(format!("cannot write .pgpack: {e}")))?;
@@ -1028,6 +1123,12 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         if let Some(trng) = &training_payload {
             sections["trainingBytes"] = json!(trng.len());
         }
+        if let Some(mlm) = &morphlm_payload {
+            sections["morphlmBytes"] = json!(mlm.len());
+        }
+        if let Some(mlv) = &morphlm_vocab_payload {
+            sections["morphlmVocabBytes"] = json!(mlv.len());
+        }
         let mut summary = json!({
             "schema": "pangloss.pack",
             "schemaVersion": 1,
@@ -1044,6 +1145,12 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         if training_payload.is_some() {
             summary["hasTrainingCounts"] = json!(true);
             summary["trainingInventoryMatch"] = json!(training_inventory_match);
+        }
+        if morphlm_payload.is_some() {
+            summary["hasMorphLm"] = json!(true);
+        }
+        if morphlm_vocab_payload.is_some() {
+            summary["hasMorphLmVocab"] = json!(true);
         }
         println!(
             "{}",
