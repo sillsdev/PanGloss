@@ -1,1 +1,0 @@
-- `screen` now rejects far more non-words in grammars with one-segment harmony or assimilation rules (Turkish vowel harmony, for example), so `suggest` checks fewer candidates there. Each segment such a rule rewrites now keeps its other features; before, it could become any segment the replacement class allows, consonants included (#2134).
