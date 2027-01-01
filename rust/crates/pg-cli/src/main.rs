@@ -289,7 +289,7 @@ fn force_allocation_failure_for_test() {
     }
 }
 
-/// `import <project.fwdata/.fwbackup> [--out <out.json> [--no-provenance] | --digest]`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
+/// `import <project.fwdata/.fwbackup> [--out <out.json> [--no-provenance | --full-provenance] [--compact] | --digest]`: runs `pg-fwdata` over a FieldWorks project file and writes the snapshot only when its import provenance has no fatal issue; tolerated warnings and snapshot-validation warnings remain visible under separate headings.
 #[allow(clippy::print_stderr, clippy::disallowed_methods)]
 fn run_import(args: &[String]) -> Result<(), String> {
     let cli = cli_args::parse("import", args)?;
@@ -299,6 +299,8 @@ fn run_import(args: &[String]) -> Result<(), String> {
     let out_path = cli.value("--out");
     let digest_only = cli.has("--digest");
     let no_provenance = cli.has("--no-provenance");
+    let compact = cli.has("--compact");
+    let explicit_full_provenance = cli.has("--full-provenance");
     if digest_only && out_path.is_some() {
         return Err(cli_error::usage(
             "--digest writes no snapshot, so it cannot be combined with --out",
@@ -307,6 +309,21 @@ fn run_import(args: &[String]) -> Result<(), String> {
     if digest_only && no_provenance {
         return Err(cli_error::usage(
             "--digest writes no snapshot, so it cannot be combined with --no-provenance",
+        ));
+    }
+    if digest_only && compact {
+        return Err(cli_error::usage(
+            "--digest writes no snapshot, so it cannot be combined with --compact",
+        ));
+    }
+    if digest_only && explicit_full_provenance {
+        return Err(cli_error::usage(
+            "--digest writes no snapshot, so it cannot be combined with --full-provenance",
+        ));
+    }
+    if explicit_full_provenance && no_provenance {
+        return Err(cli_error::usage(
+            "--full-provenance cannot be combined with --no-provenance",
         ));
     }
 
@@ -352,10 +369,10 @@ fn run_import(args: &[String]) -> Result<(), String> {
         println!("{}", grammar_digest::DigestReport::new(&snapshot).to_json());
         return Ok(());
     }
-    let json = if no_provenance {
-        snapshot.to_compact_json_minimal_provenance()
-    } else {
-        snapshot.to_json()
+    let json = match (no_provenance, compact) {
+        (true, _) => snapshot.to_compact_json_minimal_provenance(),
+        (false, true) => snapshot.to_compact_json(),
+        (false, false) => snapshot.to_json(),
     };
     match out_path {
         Some(out_path) => {

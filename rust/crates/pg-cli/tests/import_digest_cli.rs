@@ -509,7 +509,9 @@ fn import_carries_phonology_descriptions_and_no_provenance_emits_minimal_stub() 
         "facts must reject minimal stub"
     );
     assert!(
-        stderr(&facts_out).contains("--no-provenance") && stderr(&facts_out).contains("re-import"),
+        stderr(&facts_out).contains("--full-provenance")
+            && stderr(&facts_out).contains("--no-provenance")
+            && stderr(&facts_out).contains("re-import"),
         "{}",
         stderr(&facts_out)
     );
@@ -520,4 +522,126 @@ fn import_carries_phonology_descriptions_and_no_provenance_emits_minimal_stub() 
         &["import", "described.fwdata", "--digest", "--no-provenance"],
     );
     assert_eq!(conflict.status.code(), Some(2), "{}", stderr(&conflict));
+}
+
+#[test]
+fn import_compact_and_full_provenance_flags_preserve_output_and_validate_conflicts() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let project = project(dir, "project.fwdata");
+
+    let default_out = run(dir, &["import", &project, "--out", "default.json"]);
+    assert!(default_out.status.success(), "{}", stderr(&default_out));
+    let default_raw = std::fs::read_to_string(dir.join("default.json")).unwrap();
+    assert!(default_raw.contains("\n  "));
+
+    let full_flag_out = run(
+        dir,
+        &[
+            "import",
+            &project,
+            "--full-provenance",
+            "--out",
+            "full.json",
+        ],
+    );
+    assert!(full_flag_out.status.success(), "{}", stderr(&full_flag_out));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("full.json")).unwrap(),
+        default_raw
+    );
+
+    let compact_out = run(
+        dir,
+        &["import", &project, "--compact", "--out", "compact.json"],
+    );
+    assert!(compact_out.status.success(), "{}", stderr(&compact_out));
+    let compact_raw = std::fs::read_to_string(dir.join("compact.json")).unwrap();
+    assert!(!compact_raw.contains('\n'));
+    assert!(compact_raw.len() < default_raw.len());
+    let compact_json: Value = serde_json::from_str(&compact_raw).unwrap();
+    assert_eq!(compact_json["conversionProvenance"]["schemaVersion"], 2);
+    assert!(!compact_json["conversionProvenance"]["sourceObjects"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let compact_full_out = run(
+        dir,
+        &[
+            "import",
+            &project,
+            "--compact",
+            "--full-provenance",
+            "--out",
+            "compact_full.json",
+        ],
+    );
+    assert!(
+        compact_full_out.status.success(),
+        "{}",
+        stderr(&compact_full_out)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("compact_full.json")).unwrap(),
+        compact_raw
+    );
+
+    let lean_out = run(
+        dir,
+        &["import", &project, "--no-provenance", "--out", "lean.json"],
+    );
+    assert!(lean_out.status.success(), "{}", stderr(&lean_out));
+    let lean_raw = std::fs::read_to_string(dir.join("lean.json")).unwrap();
+
+    let compact_lean_out = run(
+        dir,
+        &[
+            "import",
+            &project,
+            "--compact",
+            "--no-provenance",
+            "--out",
+            "compact_lean.json",
+        ],
+    );
+    assert!(
+        compact_lean_out.status.success(),
+        "{}",
+        stderr(&compact_lean_out)
+    );
+    let compact_lean_raw = std::fs::read_to_string(dir.join("compact_lean.json")).unwrap();
+    assert!(!compact_lean_raw.contains('\n'));
+    assert!(compact_lean_raw.len() < compact_raw.len());
+    assert_eq!(compact_lean_raw, lean_raw);
+    let compact_lean_json: Value = serde_json::from_str(&compact_lean_raw).unwrap();
+    assert_eq!(
+        compact_lean_json["conversionProvenance"]["schemaVersion"],
+        1
+    );
+
+    let full_parse = run(dir, &["parse", "default.json", "kat"]);
+    assert!(full_parse.status.success(), "{}", stderr(&full_parse));
+    let compact_parse = run(dir, &["parse", "compact.json", "kat"]);
+    assert!(compact_parse.status.success(), "{}", stderr(&compact_parse));
+    assert_eq!(compact_parse.stdout, full_parse.stdout);
+
+    for bad_args in [
+        &["import", project.as_str(), "--digest", "--compact"][..],
+        &["import", project.as_str(), "--digest", "--full-provenance"][..],
+        &[
+            "import",
+            project.as_str(),
+            "--full-provenance",
+            "--no-provenance",
+        ][..],
+    ] {
+        let output = run(dir, bad_args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{bad_args:?}: {}",
+            stderr(&output)
+        );
+    }
 }

@@ -220,7 +220,7 @@ where
         .map_err(|error| FactsError::InvalidSnapshot(error.to_string()))?;
     if snapshot.conversion_provenance.is_minimal_stub() {
         return Err(FactsError::InvalidSnapshot(
-            "snapshot contains minimal conversion provenance (schemaVersion 1, such as from `import --no-provenance`); re-import without --no-provenance to produce facts".to_string(),
+            "snapshot contains minimal conversion provenance (schemaVersion 1, such as from `import --no-provenance`); re-import with --full-provenance (or without --no-provenance) to produce facts".to_string(),
         ));
     }
     crate::morphology::validate_authored_guids(&snapshot)?;
@@ -1070,7 +1070,9 @@ mod tests {
         match err {
             FactsError::InvalidSnapshot(message) => {
                 assert!(
-                    message.contains("--no-provenance") && message.contains("re-import"),
+                    message.contains("--full-provenance")
+                        && message.contains("--no-provenance")
+                        && message.contains("re-import"),
                     "unexpected error message: {message}"
                 );
             }

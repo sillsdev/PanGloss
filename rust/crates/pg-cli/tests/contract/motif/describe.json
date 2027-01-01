@@ -851,6 +851,14 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--compact",
+                  "takes_value": false
+                },
+                {
+                  "name": "--full-provenance",
+                  "takes_value": false
+                },
+                {
                   "name": "--diagnostics-out",
                   "takes_value": true
                 }
