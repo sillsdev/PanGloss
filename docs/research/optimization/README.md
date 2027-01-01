@@ -17,7 +17,7 @@ Sections: [next to optimize](#next-to-optimize-2026-12-31), [owner policy on mem
 The order is set in two epics; this section only points at them. It replaces the 2026-12-21 table and the orders in the [2026-12-08 screen pass](#2026-12-08-screen-pass) and the [2026-11-27 pass](#2026-11-27-prioritisation-pass).
 
 - **Parser and speller, not the screen:** PanGloss #2110. Round 1 is core deepening and parity (#2105, #2106, #2109, #2107). Round 2 is MorphLM and ranking (#1785), core parser (#1878, #1953), synthesis census first (#2108 before #550, #573, #1271; see the [census](#2026-12-31-synthesis-census)) and speller speed (#2073, #2000, #1849). Round 3 is packaging and size. Also open: the compound deletion-filter cost (#2102) and allocator share (#548).
-- **Screen, parked until the owner unparks it:** PanGloss #2118, the 10x redesign. In order: #2112, #2113, #2116, #2111, #2115, #2114, #2117, each behind its own measurement experiment.
+- **Screen, parked until the owner unparks it:** PanGloss #2118, the 10x redesign. In order: #2112, #2113, #2116, #2111, #2115, #2114, #2117, each behind its own measurement experiment (#2114's surface-DFA gate was missed: see [query-surface-dfa](#query-surface-dfa)).
 
 **Where the time went on 2026-12-21**, before the wins landed since (measured on 5,000 random words per grammar, one thread, user CPU, start-up subtracted; Linux on a loaded box, provisional; "query" is a run of single-object queries after #1547):
 
@@ -33,6 +33,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
+| query-surface-dfa | rejected: build over 2 s per object against a 2 ms gate, 0 of 55 objects built within 100,000 layer-state tuples on tam (30 affixes, 5 roots), swh (8 affixes) and sme (8 affixes, 4 roots) (2026-12-31, this entry) | every `queryWords` / `screen --query` word runs the marked chain for a root or affix the word cannot spell | #2114, #2118 | [entry](#query-surface-dfa) |
 | split-class-one-constraint | landed (#1889, merged 2026-12-29; steps on 481 synthetic-variant words, against the unsplit table: 1.42x before, 1.08x after) | every segment test of a class that spans two identity words run twice, doubling again at each position under a repeat | #1873, #1889, #1842 | [entry](#split-class-one-constraint) |
 | compound-rows | landed (#1693) | a compounding rule searching an equal shape again within one word | #1685; sillsdev/machine#653 | [entry](#compound-rows) |
 | affix-edge-refusal | landed (PR #1891, merged 2026-12-29; measured: instructions -18% on a Turkish grammar of today, -17% on an older one, -8% on ceb, -3% on isl, -1.4% on swh, -0.7% on tam, +0.2% on 20 heavy sme words; readings identical) | every affix rule pays for a whole attempt on a word whose edge it cannot match | #1842 | [entry](#affix-edge-refusal) |
@@ -358,6 +359,20 @@ The built form of pending-rule-once-per-word (main `754915a38` against the branc
 ## Entries
 
 Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; Issues; Next. Where a field is unknown it says so.
+
+### query-surface-dfa
+- **Status:** rejected: build over 2 s per object against a 2 ms gate, 0 of 55 objects built within 100,000 layer-state tuples (2026-12-31, measured for #2114; this entry). History: 2026-12-31 measured, gate missed.
+- **Blowup it targets:** a query over one root or affix runs the marked chain on every word, although most words cannot be spelled by any derivation that uses the object (#2114, the #2118 redesign).
+- **Mechanism:** per object, the surface necessity DFA `D_obj`: the marked carrier layer read with a free input, composed forward through the plain layers below it, determinized over the surface tokens, trimmed and minimized. A word outside it is a certain `no`, so it could be ANDed into the needs bitset before the marked screen. Optional 2/3-gram cut sets and a corpus bitset index were to follow the gate.
+- **Where in PanGloss:** would sit beside `QueryBase` in `rust/crates/pg-cascade/src/query/` and be read by `rust/crates/pg-service/src/screen/query_run.rs`. In C#: nothing to match.
+- **Expected gain:** the gate was a median build under 2 ms (or under 5 ms and repaid on 10,000 types) with at least 85% of types rejected at under 100 ns per word and no false negative. Not reached, so rejection, walk time and false negatives were not measured.
+- **Measured:** the prototype built each `D_obj` by lazy subset construction over tuples of layer states with a 100,000-tuple cap (400,000 for the first 18 tam roots). Release build, one thread, Linux on a loaded box (provisional); 10,000 types per grammar, objects every k-th from the grammar's root and affix ids. Every object hit the cap: tam 30 of 30 affixes after 2.0 to 7.7 s, 5 of 5 roots after 0.7 to 1.2 s, and 18 of 18 roots at 400,000 tuples; swh 8 of 8 affixes after 2.5 to 22 s; sme 8 of 8 affixes after 1.8 to 7.0 s and 4 of 4 roots after 4.2 to 16.7 s. The cascades are 39 layers (tam, Zone 0.0 has 310,285 states), 13 (swh) and 137 (sme, Lex 64,503 and Zone 0.0 53,969 states).
+- **Why it fails:** an affix carrier reads a free input, so the layers above it are not there to narrow it and the product of its states with the composed phonology below is close to the whole grammar's surface language. A root carrier is small but the zone net below it is the full affix paradigm (310k states on tam), so the language is the root with every affix combination under every rule. Neither is cheap to determinize per object, so the cost is the grammar, not the object. Phonology queries (`changed_layers`) are ineligible by construction.
+- **Parity risk:** none while unbuilt. The construction is a superset of the marked screen's `maybe` language (exact for a layer-0 carrier), so a reject would be a certain `no`; a unit test checked this against the marked screen on every word up to length 4.
+- **Memo/cache?** borderline (a retained `D_obj` per prepared query would be a retained per-request structure; it would need the 1 MiB cap and an entry in `docs/development/memoization-exceptions.md`).
+- **Prior art:** none found beyond the screen's own marked chain (`rust/crates/pg-cascade/src/query.rs`).
+- **Issues:** sillsdev/PanGloss#2114, #2118.
+- **Next step:** do not retry per-object determinization over the whole net. A cheaper sound cut would have to come from the tagged arcs themselves (for example the morphotactic positions a tag can occupy) and must be shown sound under the phonology layers first.
 
 ### screen-first-batch
 - **Status:** landed (PR #1568, merged 2026-12-22: `batch --screen-first skip|check`; #1553 closed). History: 2026-12-21 measured (ceiling only).
