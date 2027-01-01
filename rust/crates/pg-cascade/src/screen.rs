@@ -85,9 +85,13 @@ use super::layer::{ReduceMutation, SetOut};
 
 mod ball;
 mod ball_run;
+mod best_first;
 pub use ball::{build as ball_build, Ball, StringsStop};
 use ball_run::Halt;
 pub use ball_run::{BallOutcome, BallPhase};
+pub use best_first::{
+    BestFirstLimits, BestFirstOutcome, BestFirstStopReason, FlatEditCost, WeightedEditCost,
+};
 
 #[cfg(test)]
 mod ball_tests;
