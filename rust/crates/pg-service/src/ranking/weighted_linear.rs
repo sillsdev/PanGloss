@@ -173,6 +173,27 @@ impl WeightedLinearScorer {
         }
     }
 
+    /// Blended `TRNG` + document word-shape NLL (`-ln P(word)`) for Bayes context lift, independent of `units_per_nat`.
+    #[cfg(feature = "morphlm")]
+    pub(crate) fn word_shape_nll(
+        &self,
+        readings: &[WordAnalysis],
+        signals: &SignalStore<'_>,
+    ) -> Option<f64> {
+        if readings.is_empty() {
+            return None;
+        }
+        let (p_train, p_doc) = signals.word_probabilities(readings)?;
+        let w = self.weights.frequency.document_weight;
+        let p = match (p_train, p_doc) {
+            (Some(pt), Some(pd)) => Some((1.0 - w) * pt + w * pd),
+            (Some(pt), None) => Some(pt),
+            (None, Some(pd)) => Some(pd),
+            (None, None) => None,
+        }?;
+        (p > 0.0 && p.is_finite()).then_some((-p.ln()).max(0.0))
+    }
+
     /// The word's probability under the word-shape counts, blended by the document weight; `None` without one.
     fn word_prior(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> Option<f64> {
         if !self.weights.counts_weigh() || readings.is_empty() {

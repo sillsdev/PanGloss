@@ -29,7 +29,7 @@ use crate::ranking::{
 use crate::session::{GrammarSource, LoadReport, Session};
 use crate::{CallCtx, CancelToken};
 
-fn tiny_config() -> ModelConfig {
+pub(super) fn tiny_config() -> ModelConfig {
     ModelConfig {
         d_model: 32,
         n_layers: 1,
@@ -60,7 +60,7 @@ fn synthetic_mlm_bytes(grammar_hash: [u8; 32], vocab_hash: [u8; 32]) -> Vec<u8> 
     model.to_bytes(true).expect("serialize PGMLM1")
 }
 
-fn load_fixture_session(
+pub(super) fn load_fixture_session(
     xml_path: &str,
 ) -> (Arc<pg_grammar::model::Grammar>, GrammarSource, Session) {
     let xml = std::fs::read_to_string(
@@ -790,7 +790,7 @@ fn ctx_runtime(max_seq_len: usize) -> Arc<MorphLmRuntime> {
     Arc::new(MorphLmRuntime::from_model(model).expect("runtime"))
 }
 
-fn analysis(morpheme_ids: &[u32], root_index: i32, pos_id: u32) -> WordAnalysis {
+pub(super) fn analysis(morpheme_ids: &[u32], root_index: i32, pos_id: u32) -> WordAnalysis {
     WordAnalysis {
         morpheme_ids: morpheme_ids.to_vec(),
         morph_occurrences: vec![],
@@ -808,7 +808,7 @@ fn analysis(morpheme_ids: &[u32], root_index: i32, pos_id: u32) -> WordAnalysis 
     }
 }
 
-fn word(readings: &[WordAnalysis]) -> MorphLmToken<'_> {
+pub(super) fn word(readings: &[WordAnalysis]) -> MorphLmToken<'_> {
     MorphLmToken {
         readings,
         is_punct: false,
@@ -2572,9 +2572,9 @@ fn oov_added_root_imputes_pos_plus_median_root_and_no_pos_imputes_batch_median()
     );
 
     // Empty/degenerate root_logits falls back to finite MAX_OOV_ROOT_NLL.
-    let fb = super::morphlm::median_root_nll(&[], 1.0);
+    let fb = super::morphlm::median_root_nll(&[], 1.0, 1.0);
     assert!(fb.is_finite() && fb > 0.0);
-    let fb_nan = super::morphlm::median_root_nll(&[f32::NAN], f64::NAN);
+    let fb_nan = super::morphlm::median_root_nll(&[f32::NAN], f64::NAN, 1.0);
     assert!(fb_nan.is_finite() && fb_nan > 0.0);
 }
 
@@ -2773,16 +2773,16 @@ fn duplicate_pos_root_readings_do_not_inflate_logsumexp() {
 fn empty_readings_grammar_candidate_imputes_median_and_median_root_skips_special_ids() {
     // 1. `median_root_nll` skips special ids 0..=3 (set to extremes) when len > 4.
     let odd_logits = [100.0f32, 100.0, 100.0, 100.0, 1.0, 5.0, 3.0];
-    let med_odd = super::morphlm::median_root_nll(&odd_logits, 10.0);
+    let med_odd = super::morphlm::median_root_nll(&odd_logits, 10.0, 1.0);
     assert!((med_odd - (10.0 - 3.0)).abs() < 1e-12, "got {med_odd}");
 
     let even_logits = [-100.0f32, -100.0, -100.0, -100.0, 1.0, 7.0, 3.0, 5.0];
-    let med_even = super::morphlm::median_root_nll(&even_logits, 10.0);
+    let med_even = super::morphlm::median_root_nll(&even_logits, 10.0, 1.0);
     assert!((med_even - (10.0 - 4.0)).abs() < 1e-12, "got {med_even}");
 
     // Short vocab (len <= 4) uses all finite entries instead of returning empty.
     let short_logits = [1.0f32, 3.0, 5.0];
-    let med_short = super::morphlm::median_root_nll(&short_logits, 10.0);
+    let med_short = super::morphlm::median_root_nll(&short_logits, 10.0, 1.0);
     assert!((med_short - (10.0 - 3.0)).abs() < 1e-12, "got {med_short}");
 
     // 2. Grammar candidate with empty readings slice stays eligible and gets batch median penalty.
