@@ -366,7 +366,7 @@ pub fn quantize_scale_i8_simd128(src: &[f32], inv: f32, dst: &mut [i8]) {
         i32x4_trunc_sat_f32x4, i8x16_narrow_i16x8, v128, v128_load, v128_store64_lane,
     };
     let n = src.len();
-    debug_assert!(dst.len() >= n);
+    assert!(dst.len() >= n, "quantize_scale_i8 dst shorter than src");
     let vinv = f32x4_splat(inv);
     let vmin = f32x4_splat(-127.0);
     let vmax = f32x4_splat(127.0);
@@ -738,7 +738,7 @@ pub unsafe fn quantize_scale_i8_avx2(src: &[f32], inv: f32, dst: &mut [i8]) {
         _MM_FROUND_TO_NEAREST_INT,
     };
     let n = src.len();
-    debug_assert!(dst.len() >= n);
+    assert!(dst.len() >= n, "quantize_scale_i8 dst shorter than src");
     let vinv = _mm256_set1_ps(inv);
     let vmin = _mm256_set1_ps(-127.0);
     let vmax = _mm256_set1_ps(127.0);

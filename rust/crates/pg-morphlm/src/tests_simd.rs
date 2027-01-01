@@ -240,6 +240,57 @@ fn ops_simd_matches_scalar_across_edge_lengths() {
         }
     }
 
+    // silu extremes (-inf, -1e30, 0.0, +88.0, +inf, NaN)
+    let silu_ext = vec![
+        f32::NEG_INFINITY,
+        -1e30f32,
+        -103.0,
+        -88.0,
+        -20.0,
+        -0.0,
+        0.0,
+        20.0,
+        88.0,
+        89.0,
+        f32::INFINITY,
+        f32::NAN,
+    ];
+    let mut sl_ext_sc = silu_ext.clone();
+    let mut sl_ext_au = silu_ext.clone();
+    silu_inplace(&mut sl_ext_sc, Backend::Scalar);
+    silu_inplace(&mut sl_ext_au, Backend::Auto);
+    for (i, (&s, &a)) in sl_ext_sc.iter().zip(sl_ext_au.iter()).enumerate() {
+        if s.is_nan() {
+            assert!(a.is_nan(), "silu extreme[{i}] expected NaN, got {a}");
+        } else if s.is_infinite() {
+            assert_eq!(s, a, "silu extreme[{i}]: {s} vs {a}");
+        } else {
+            assert!(
+                (s - a).abs() <= 2e-6 * (s.abs() + 1.0),
+                "silu extreme[{i}]: {s} vs {a}"
+            );
+        }
+    }
+
+    // Softmax extremes (-inf, -1e30, 0.0, +88.0) and wide dynamic range (+/-500).
+    let mut sm_ext_sc = vec![
+        f32::NEG_INFINITY,
+        -1e30f32,
+        0.0,
+        88.0,
+        -50.0,
+        87.5,
+        88.0,
+        0.0,
+        -100.0,
+    ];
+    let mut sm_ext_au = sm_ext_sc.clone();
+    softmax_inplace(&mut sm_ext_sc, Backend::Scalar);
+    softmax_inplace(&mut sm_ext_au, Backend::Auto);
+    for (i, (&s, &a)) in sm_ext_sc.iter().zip(sm_ext_au.iter()).enumerate() {
+        assert!((s - a).abs() <= 1e-6, "softmax extreme[{i}]: {s} vs {a}");
+    }
+
     // Softmax with wide dynamic range (scores shifted by +/-500).
     let mut sm_wide_sc = vec![
         -500.0f32, 495.0, 500.0, 499.0, 498.0, -200.0, 500.0, 497.0, 496.0,

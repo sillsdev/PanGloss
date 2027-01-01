@@ -33,7 +33,7 @@ pub(crate) fn silu_scalar(x: f32) -> f32 {
 
 #[inline]
 pub(crate) fn dot_f32(a: &[f32], b: &[f32], backend: Backend) -> f32 {
-    debug_assert_eq!(a.len(), b.len());
+    assert_eq!(a.len(), b.len(), "dot_f32 length mismatch");
     if matches!(backend, Backend::Auto) {
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
@@ -89,7 +89,7 @@ pub(crate) fn sum_sq_f32(a: &[f32], backend: Backend) -> f32 {
 /// Bit-exact `dst[j] += w * src[j]` (non-FMA, same per-lane order as scalar).
 #[inline]
 pub(crate) fn axpy_f32(dst: &mut [f32], w: f32, src: &[f32], backend: Backend) {
-    debug_assert_eq!(dst.len(), src.len());
+    assert_eq!(dst.len(), src.len(), "axpy_f32 length mismatch");
     if matches!(backend, Backend::Auto) {
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
@@ -123,7 +123,7 @@ pub(crate) fn axpy_f32(dst: &mut [f32], w: f32, src: &[f32], backend: Backend) {
 /// Bit-exact `dst[i] += src[i]`.
 #[inline]
 pub(crate) fn add_inplace_f32(dst: &mut [f32], src: &[f32], backend: Backend) {
-    debug_assert_eq!(dst.len(), src.len());
+    assert_eq!(dst.len(), src.len(), "add_inplace_f32 length mismatch");
     if matches!(backend, Backend::Auto) {
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
@@ -163,8 +163,8 @@ pub(crate) fn rms_norm_row(
     backend: Backend,
 ) {
     let n = src.len();
-    debug_assert_eq!(weight.len(), n);
-    debug_assert_eq!(dst.len(), n);
+    assert_eq!(weight.len(), n, "rms_norm_row weight length mismatch");
+    assert_eq!(dst.len(), n, "rms_norm_row dst length mismatch");
     let inv = (sum_sq_f32(src, backend) / (n as f32) + eps).sqrt().recip();
     if matches!(backend, Backend::Auto) {
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -199,7 +199,7 @@ pub(crate) fn rms_norm_row(
 #[inline]
 pub(crate) fn rms_norm_inplace(x: &mut [f32], weight: &[f32], eps: f32, backend: Backend) {
     let n = x.len();
-    debug_assert_eq!(weight.len(), n);
+    assert_eq!(weight.len(), n, "rms_norm_inplace weight length mismatch");
     let inv = (sum_sq_f32(x, backend) / (n as f32) + eps).sqrt().recip();
     if matches!(backend, Backend::Auto) {
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -345,8 +345,8 @@ pub(crate) fn silu_inplace(x: &mut [f32], backend: Backend) {
 
 #[inline]
 pub(crate) fn swiglu_row(gate: &[f32], up: &[f32], dst: &mut [f32], backend: Backend) {
-    debug_assert_eq!(gate.len(), up.len());
-    debug_assert_eq!(gate.len(), dst.len());
+    assert_eq!(gate.len(), up.len(), "swiglu_row up length mismatch");
+    assert_eq!(gate.len(), dst.len(), "swiglu_row dst length mismatch");
     if matches!(backend, Backend::Auto) {
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
@@ -746,6 +746,7 @@ mod wasm_ops {
     }
 
     pub fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
+        assert_eq!(a.len(), b.len(), "wasm dot_f32 length mismatch");
         let n = a.len();
         let ap = a.as_ptr();
         let bp = b.as_ptr();
@@ -795,6 +796,7 @@ mod wasm_ops {
     }
 
     pub fn axpy_f32(dst: &mut [f32], w: f32, src: &[f32]) {
+        assert_eq!(dst.len(), src.len(), "wasm axpy_f32 length mismatch");
         let n = dst.len();
         let dp = dst.as_mut_ptr();
         let sp = src.as_ptr();
@@ -816,6 +818,7 @@ mod wasm_ops {
     }
 
     pub fn add_inplace_f32(dst: &mut [f32], src: &[f32]) {
+        assert_eq!(dst.len(), src.len(), "wasm add_inplace_f32 length mismatch");
         let n = dst.len();
         let dp = dst.as_mut_ptr();
         let sp = src.as_ptr();
@@ -841,6 +844,8 @@ mod wasm_ops {
 
     pub fn scale_mul_into(src: &[f32], weight: &[f32], inv: f32, dst: &mut [f32]) {
         let n = src.len();
+        assert_eq!(weight.len(), n, "wasm scale_mul_into weight mismatch");
+        assert_eq!(dst.len(), n, "wasm scale_mul_into dst mismatch");
         let sp = src.as_ptr();
         let wp = weight.as_ptr();
         let dp = dst.as_mut_ptr();
@@ -865,6 +870,7 @@ mod wasm_ops {
 
     pub fn scale_mul_inplace(x: &mut [f32], weight: &[f32], inv: f32) {
         let n = x.len();
+        assert_eq!(weight.len(), n, "wasm scale_mul_inplace weight mismatch");
         let xp = x.as_mut_ptr();
         let wp = weight.as_ptr();
         let vinv = f32x4_splat(inv);
@@ -987,6 +993,8 @@ mod wasm_ops {
 
     pub fn swiglu_row(gate: &[f32], up: &[f32], dst: &mut [f32]) {
         let n = dst.len();
+        assert_eq!(gate.len(), n, "wasm swiglu_row gate mismatch");
+        assert_eq!(up.len(), n, "wasm swiglu_row up mismatch");
         let gp = gate.as_ptr();
         let up_p = up.as_ptr();
         let dp = dst.as_mut_ptr();

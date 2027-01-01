@@ -262,8 +262,9 @@ impl PackedI8Matrix {
             }
             #[cfg(target_arch = "aarch64")]
             {
-                // Safety: self.assert_invariants() verified row_stride % 32 == 0 and data/scales
-                // lengths, and x_q/out/bias bounds were asserted above.
+                // Safety: self.assert_invariants() verified row_stride % 32 == 0, data/scales
+                // lengths, and weights in [-127, 127] (so 2-product i16 sums <= 127 * 128 * 2
+                // = 32,512 <= i16::MAX even if x_q has -128); x_q/out/bias bounds asserted above.
                 unsafe {
                     if std::arch::is_aarch64_feature_detected!("dotprod") {
                         matvec_i8_neon_dotprod_4x16(self, x_q, x_scale, bias, out);
@@ -321,8 +322,9 @@ impl PackedI8Matrix {
             }
             #[cfg(target_arch = "aarch64")]
             {
-                // Safety: self.assert_invariants() verified row_stride % 32 == 0 and data/scales
-                // lengths, and x_q/x_scales/out/bias bounds were asserted above.
+                // Safety: self.assert_invariants() verified row_stride % 32 == 0, data/scales
+                // lengths, and weights in [-127, 127] (so 2-product i16 sums <= 127 * 128 * 2
+                // = 32,512 <= i16::MAX even if x_q has -128); x_q/x_scales/out/bias bounds asserted.
                 unsafe {
                     if std::arch::is_aarch64_feature_detected!("dotprod") {
                         matmul_i8_neon_dotprod_4x16(self, x_q, x_scales, x_stride, m, bias, out);
@@ -344,7 +346,7 @@ impl PackedI8Matrix {
 /// `< 1e-30`, or contains any non-finite value).
 #[inline]
 pub fn quantize_row_i8(src: &[f32], dst: &mut [i8]) -> f32 {
-    debug_assert!(dst.len() >= src.len());
+    assert!(dst.len() >= src.len(), "dst shorter than src");
     // IEEE-754 magnitude max: Inf == 0x7f80_0000 and NaN > 0x7f80_0000.
     let mut max_bits = 0u32;
     for &v in src {

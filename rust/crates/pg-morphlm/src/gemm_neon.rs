@@ -18,7 +18,7 @@ unsafe fn dot16_i8_neon_acc(acc: int32x4_t, a: int8x16_t, b: int8x16_t) -> int32
 
 /// Exact baseline NEON dot product for `i8` slices (`len % 16 == 0`).
 /// # Safety
-/// SAFETY: Caller ensures `a` and `b` are in `[-127, 127]` (or at most one side has `-128`) and `K` does not overflow `i32`.
+/// SAFETY: Caller ensures `a` and `b` are in `[-127, 127]` (or at most one side has `-128`, keeping 2-product `i16` sums `<= 127 * 128 * 2 = 32,512 <= i16::MAX`) and `K` does not overflow `i32`.
 pub unsafe fn dot_i8_neon(a: &[i8], b: &[i8]) -> i32 {
     assert_eq!(a.len(), b.len(), "dot_i8_neon length mismatch");
     assert_eq!(a.len() % 16, 0, "dot_i8_neon length must be multiple of 16");
@@ -539,6 +539,10 @@ pub unsafe fn matmul_i8_neon_dotprod_4x16(
 /// SAFETY: Caller ensures `dst.len() >= src.len()` and `inv` is finite and positive.
 pub unsafe fn quantize_scale_i8_neon(src: &[f32], inv: f32, dst: &mut [i8]) {
     let n = src.len();
+    assert!(
+        dst.len() >= n,
+        "quantize_scale_i8_neon dst shorter than src"
+    );
     let vinv = vdupq_n_f32(inv);
     let vmin = vdupq_n_f32(-127.0);
     let vmax = vdupq_n_f32(127.0);

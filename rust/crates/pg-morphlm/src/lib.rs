@@ -8,8 +8,8 @@
 //! (`cond_pos.0/2`). `PGMLM1 v1` does not implement `hc2`, `resformer`, or `meta_tokens`.
 //!
 //! Weights travel in the little-endian `PGMLM1` binary format (`format`), with per-row `i8`
-//! quantization strictly clamped to `[-127, 127]` so scalar, `wasm32 +simd128`, and `x86_64` AVX2
-//! kernels produce bit-identical `i32` accumulations (`gemm`).
+//! quantization strictly clamped to `[-127, 127]` so scalar, `wasm32 +simd128`, `x86_64` AVX2,
+//! and `aarch64` NEON/`+dotprod` kernels produce bit-identical `i32` accumulations (`gemm`).
 
 pub mod format;
 mod forward;
@@ -166,6 +166,16 @@ mod tests {
         {
             assert_eq!(gemm::dot_i8_simd128(&a, &b_pos), expected_pos);
             assert_eq!(gemm::dot_i8_simd128(&a, &b_neg), -expected_pos);
+        }
+        #[cfg(target_arch = "aarch64")]
+        // Safety: inputs are strictly in [-127, 127] and K = 512 cannot overflow i32.
+        unsafe {
+            assert_eq!(gemm::dot_i8_neon(&a, &b_pos), expected_pos);
+            assert_eq!(gemm::dot_i8_neon(&a, &b_neg), -expected_pos);
+            if std::arch::is_aarch64_feature_detected!("dotprod") {
+                assert_eq!(gemm::dot_i8_neon_dotprod(&a, &b_pos), expected_pos);
+                assert_eq!(gemm::dot_i8_neon_dotprod(&a, &b_neg), -expected_pos);
+            }
         }
     }
 

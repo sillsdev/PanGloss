@@ -326,13 +326,17 @@ fn real_c43_checkpoint_parity() {
         &mut ws_i8_sc,
         Backend::Scalar,
     );
+    let h_cos = cosine_sim(&ws_i8.x[..n_h], &ws_i8_sc.x[..n_h]);
+    let h_diff = max_abs_diff(&ws_i8.x[..n_h], &ws_i8_sc.x[..n_h]);
     assert!(
-        cosine_sim(&ws_i8.x[..n_h], &ws_i8_sc.x[..n_h]) >= 0.999999,
-        "scalar vs auto h_final cosine too low"
+        h_cos >= 0.999999 && h_diff < 1e-2,
+        "scalar vs auto h_final mismatch (cos={h_cos}, max_diff={h_diff})"
     );
+    let r_cos = cosine_sim(&ws_i8.root_logits[..n_r], &ws_i8_sc.root_logits[..n_r]);
+    let r_diff = max_abs_diff(&ws_i8.root_logits[..n_r], &ws_i8_sc.root_logits[..n_r]);
     assert!(
-        cosine_sim(&ws_i8.root_logits[..n_r], &ws_i8_sc.root_logits[..n_r]) >= 0.999999,
-        "scalar vs auto root_logits cosine too low"
+        r_cos >= 0.999999 && r_diff < 1e-2,
+        "scalar vs auto root_logits mismatch (cos={r_cos}, max_diff={r_diff})"
     );
 
     let cos_h_f32 = cosine_sim(&ws_f32.x[..n_h], ref_h);
