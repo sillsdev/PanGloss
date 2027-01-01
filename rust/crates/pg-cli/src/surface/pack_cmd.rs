@@ -1201,3 +1201,53 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::encode_screen_for_pack;
+    use pg_cascade::layer::{Input, NfaBuilder, Output};
+    use pg_cascade::screen::SurfaceBuildCaps;
+    use pg_cascade::{BuildMeter, CascadeLayers, Interrupt};
+
+    #[test]
+    fn encode_screen_for_pack_keeps_within_limit_and_drops_surface_over_limit() {
+        let mut meter = BuildMeter::default_limits();
+        let mut b = NfaBuilder::new("l0", 4, &mut meter);
+        b.add_state(false).unwrap();
+        b.add_state(true).unwrap();
+        b.set_start(0);
+        b.add_arc(0, Input::Eps, Output::Tok(0), 1, &[], 0, 0)
+            .unwrap();
+        let layers = CascadeLayers {
+            layers: vec![b.finish()],
+            names: vec!["l0".to_string()],
+            phonology: Vec::new(),
+            char_ids: std::collections::BTreeMap::from([('a', 0)]),
+            supplied_roots: false,
+        };
+        let mut screen = layers
+            .reduced_screen(
+                Default::default(),
+                Default::default(),
+                &mut BuildMeter::default_limits(),
+                &Interrupt::never(),
+            )
+            .expect("builds screen");
+        assert!(screen.has_surface_nfa());
+
+        let with_surface = layers.encode_with_screen(&screen);
+        let kept = encode_screen_for_pack(&layers, &mut screen, with_surface.len());
+        assert_eq!(kept, with_surface);
+        assert!(screen.has_surface_nfa());
+
+        let dropped = encode_screen_for_pack(&layers, &mut screen, with_surface.len() - 1);
+        assert!(!screen.has_surface_nfa());
+        assert_eq!(dropped, layers.encode_with_screen(&screen));
+        assert!(dropped.len() < with_surface.len());
+
+        // Re-adding surface succeeds to verify the helper only dropped the optional NFA.
+        assert!(screen
+            .add_surface_nfa(SurfaceBuildCaps::default(), &Interrupt::never())
+            .unwrap());
+    }
+}

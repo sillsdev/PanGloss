@@ -289,3 +289,205 @@ fn surface_nfa_does_not_suppress_guess_top_and_stays_active_without_it() {
     assert_eq!(decoded.screen(&[0]), Screened::Yes);
     assert_eq!(decoded.screen(&[0, 3]), Screened::No);
 }
+
+#[test]
+fn surface_nfa_matches_tier2_on_random_multilayer_cascades() {
+    use super::set_arc_tests::shape_layer;
+    use crate::tests::Rng;
+
+    let mut rng = Rng(0x5EED_CAFE_1234_5678);
+    let uni = 3u32;
+    for case in 0..80 {
+        let depth = 1 + (rng.below(4) as usize);
+        let raw: Vec<NfaLayer> = (0..depth)
+            .map(|_| shape_layer(&mut rng, uni, true))
+            .collect();
+        let reduced = ScreenLayers::build_per_layer(&raw, ReduceCaps::default());
+        let mut tier1 = Screen::new(&reduced.refs(), ScreenCaps::default());
+        assert!(
+            tier1
+                .add_surface_nfa(SurfaceBuildCaps::default(), &Interrupt::never())
+                .unwrap(),
+            "case {case}: expected surface NFA"
+        );
+        let mut tier2 = tier1.fork();
+        tier2.drop_surface_nfa();
+        for len in 0..=5 {
+            let total = (uni as usize).pow(len as u32);
+            for mut code in 0..total {
+                let mut w = Vec::with_capacity(len);
+                for _ in 0..len {
+                    w.push((code % uni as usize) as Token);
+                    code /= uni as usize;
+                }
+                assert_eq!(
+                    tier1.screen(&w),
+                    tier2.screen(&w),
+                    "case {case}, depth {depth}, word {w:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn surface_nfa_handles_wide_unexpanded_sets_and_repeated_layers() {
+    use crate::TokenSet;
+
+    // Input sets > 64 and Any pairs > 256 force unexpanded `WideArc` paths for all `WideOut` variants.
+    let uni = 160u32;
+    let first: Vec<u32> = (0..66).collect();
+    let second: Vec<u32> = (66..132).collect();
+    let set_outs: Vec<u32> = (132..152).collect();
+    let tok_out = 155u32;
+
+    let mut meter = BuildMeter::default_limits();
+    let mut b0 = NfaBuilder::new("l0", uni, &mut meter);
+    b0.add_state(false).unwrap();
+    b0.add_state(true).unwrap();
+    b0.set_start(0);
+    let s_first = b0.add_set(TokenSet::from_tokens(uni, &first)).unwrap();
+    let s_second = b0.add_set(TokenSet::from_tokens(uni, &second)).unwrap();
+    b0.add_arc(0, Input::Class(s_first), Output::Same, 1, &[], 0, 0)
+        .unwrap();
+    b0.add_arc(0, Input::Class(s_second), Output::Same, 1, &[], 0, 0)
+        .unwrap();
+    let l0 = b0.finish();
+
+    let mut b1 = NfaBuilder::new("l1", uni, &mut meter);
+    b1.add_state(false).unwrap();
+    b1.add_state(true).unwrap();
+    b1.set_start(0);
+    let s_first = b1.add_set(TokenSet::from_tokens(uni, &first)).unwrap();
+    let s_second = b1.add_set(TokenSet::from_tokens(uni, &second)).unwrap();
+    let s_out = b1.add_set(TokenSet::from_tokens(uni, &set_outs)).unwrap();
+    // Disjoint input classes ensure `WideOut::Eps`, `Same`, `Tok`, and `Set` cannot mask each other.
+    b1.add_arc(0, Input::Class(s_first), Output::Eps, 1, &[], 0, 0)
+        .unwrap();
+    for &t in &set_outs {
+        b1.add_arc(0, Input::Class(s_first), Output::Tok(t), 1, &[], 0, 0)
+            .unwrap();
+    }
+    b1.add_arc(0, Input::Class(s_second), Output::Same, 1, &[], 0, 0)
+        .unwrap();
+    b1.add_arc(
+        0,
+        Input::Class(s_second),
+        Output::Tok(tok_out),
+        1,
+        &[],
+        0,
+        0,
+    )
+    .unwrap();
+    // Second wide layer keeps every output alive so repeated stacks also exercise wide arcs.
+    b1.add_arc(1, Input::Class(s_out), Output::Same, 1, &[], 0, 0)
+        .unwrap();
+    let l1 = b1.finish();
+
+    let raw = vec![l0, l1];
+    let reduced = ScreenLayers::build_per_layer(&raw, ReduceCaps::default());
+    let refs = reduced.refs();
+    let mut tier1 = Screen::new(&[refs[0], refs[1]], ScreenCaps::default());
+    assert!(tier1
+        .add_surface_nfa(SurfaceBuildCaps::default(), &Interrupt::never())
+        .unwrap());
+    let mut tier2 = tier1.fork();
+    tier2.drop_surface_nfa();
+    for w in [
+        &[][..],
+        &[0],
+        &[65],
+        &[66],
+        &[131],
+        &[132],
+        &[151],
+        &[152],
+        &[155],
+        &[156],
+    ] {
+        assert_eq!(tier1.screen(w), tier2.screen(w), "single layer word {w:?}");
+    }
+    assert_eq!(tier1.screen(&[]), Screened::Yes);
+    assert_eq!(tier1.screen(&[132]), Screened::Yes);
+    assert_eq!(tier1.screen(&[66]), Screened::Yes);
+    assert_eq!(tier1.screen(&[155]), Screened::Yes);
+    assert_eq!(tier1.screen(&[0]), Screened::No);
+    assert_eq!(tier1.screen(&[152]), Screened::No);
+
+    let stack = [refs[0], refs[1], refs[1], refs[1]];
+    let mut rep1 = Screen::new(&stack, ScreenCaps::default());
+    assert!(rep1
+        .add_surface_nfa(SurfaceBuildCaps::default(), &Interrupt::never())
+        .unwrap());
+    let mut rep2 = rep1.fork();
+    rep2.drop_surface_nfa();
+    for w in [&[][..], &[0], &[66], &[132], &[155]] {
+        assert_eq!(rep1.screen(w), rep2.screen(w), "repeated word {w:?}");
+    }
+}
+
+#[test]
+fn surface_nfa_collapses_dead_input_suffix_across_many_finals() {
+    // Layer 0 accepts distinct prefixes; layer 1 copies input then enters a pure-output suffix.
+    let l0 = layer_from_arcs(
+        4,
+        5,
+        &[1, 2, 3, 4],
+        &[
+            (0, EPS, 0, 1),
+            (0, EPS, 1, 2),
+            (1, EPS, 0, 3),
+            (2, EPS, 1, 4),
+        ],
+    );
+    let l1 = layer_from_arcs(
+        4,
+        4,
+        &[0, 3],
+        &[
+            (0, 0, 0, 0),
+            (0, 1, 1, 0),
+            (0, EPS, 2, 1),
+            (1, EPS, 3, 2),
+            (2, EPS, 2, 3),
+        ],
+    );
+    // Also exercise a pure-output layer 1 whose start state cannot read input at all.
+    let l1_pure_out = layer_from_arcs(4, 3, &[2], &[(0, EPS, 2, 1), (1, EPS, 3, 2)]);
+    let l0_final_start = layer_from_arcs(4, 2, &[0, 1], &[(0, EPS, 0, 1)]);
+    let raw = vec![l0, l1, l1_pure_out, l0_final_start];
+    let reduced = ScreenLayers::build_per_layer(&raw, ReduceCaps::default());
+    let refs = reduced.refs();
+
+    for stack in [
+        vec![refs[0], refs[1]],
+        vec![refs[0], refs[2]],
+        vec![refs[3], refs[2]],
+    ] {
+        let mut tier1 = Screen::new(&stack, ScreenCaps::default());
+        assert!(tier1
+            .add_surface_nfa(SurfaceBuildCaps::default(), &Interrupt::never())
+            .unwrap());
+        let mut tier2 = tier1.fork();
+        tier2.drop_surface_nfa();
+        for len in 0..=5 {
+            let total = 4usize.pow(len as u32);
+            for mut code in 0..total {
+                let mut w = Vec::with_capacity(len);
+                for _ in 0..len {
+                    w.push((code % 4) as Token);
+                    code /= 4;
+                }
+                assert_eq!(tier1.screen(&w), tier2.screen(&w), "word {w:?}");
+            }
+        }
+    }
+    // Confirm the final-start `(DEAD_A, 0)` stack actually accepts `[2, 3]` and rejects `[0]`.
+    let mut final_start = Screen::new(&[refs[3], refs[2]], ScreenCaps::default());
+    assert!(final_start
+        .add_surface_nfa(SurfaceBuildCaps::default(), &Interrupt::never())
+        .unwrap());
+    assert_eq!(final_start.screen(&[2, 3]), Screened::Yes);
+    assert_eq!(final_start.screen(&[0]), Screened::No);
+}
