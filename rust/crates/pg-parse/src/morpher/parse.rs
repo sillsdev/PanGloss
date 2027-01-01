@@ -442,6 +442,9 @@ impl Morpher {
                                 self.cache.min_surface_len().exceeds_candidate(&alt, cap)
                             })
                         {
+                            if let Some(recorder) = recorder {
+                                recorder.unobserved_terminal(&alt);
+                            }
                             continue;
                         }
                         if !tree_tracing

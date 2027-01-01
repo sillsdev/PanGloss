@@ -202,13 +202,20 @@ impl MinSurfaceLen {
                         let left_edge = env_edge(g, table, &lane_list, sr.left_env.as_ref(), true);
                         let right_edge =
                             env_edge(g, table, &lane_list, sr.right_env.as_ref(), false);
-                        // Surviving prefix slots receive every possible RHS segment; remaining slots may drop.
+                        // Surviving slots receive every possible RHS segment; remaining slots may drop.
                         let mut union_rhs = CdBits::empty();
                         for rnode in rf {
                             union_rhs.add(&rnode.cds);
                         }
-                        for lnode in &lf[..r_len] {
+                        let lhs_has_non_seg = lf
+                            .iter()
+                            .any(|lnode| contains_non_segment(&lnode.cds, &is_seg));
+                        let map_end = if lhs_has_non_seg { l_len } else { r_len };
+                        for lnode in &lf[..map_end] {
                             sub_edges.push((lnode.cds.clone(), union_rhs.clone(), None));
+                        }
+                        if lhs_has_non_seg {
+                            inserted_cds.add(&union_rhs);
                         }
                         for k in r_len..l_len {
                             let left = if has_metathesis
@@ -258,23 +265,36 @@ impl MinSurfaceLen {
                         sub_edges.push((lnode.cds.clone(), union_rhs.clone(), None));
                     }
                 } else {
-                    // Variable/unbounded pattern: fail-closed for any shortening possibility.
+                    // Variable/unbounded pattern: fail-closed for shortening and new adjacency.
                     if lhs_max.is_none_or(|lm| rhs_min < lm) {
                         mark_bits_true(&lhs_all_cds.cds, &mut del_anywhere);
                         if lhs_all_cds.any {
                             del_anywhere.fill(true);
                         }
                     }
-                    if rhs_max.is_none_or(|rm| rm > lhs_min) {
-                        record_pattern_cds(
-                            g,
-                            table,
-                            &lane_list,
-                            &sr.rhs,
-                            &mut inserted_cds,
-                            &mut inserted_any,
-                        );
+                    record_pattern_cds(
+                        g,
+                        table,
+                        &lane_list,
+                        &sr.rhs,
+                        &mut inserted_cds,
+                        &mut inserted_any,
+                    );
+                    let rhs_all_cds = pattern_all_cds(g, table, &lane_list, &sr.rhs);
+                    if rhs_all_cds.any {
+                        inserted_any = true;
                     }
+                    let src = if lhs_all_cds.any {
+                        all_segments.clone()
+                    } else {
+                        lhs_all_cds.cds.clone()
+                    };
+                    let dst = if rhs_all_cds.any {
+                        all_segments.clone()
+                    } else {
+                        rhs_all_cds.cds
+                    };
+                    sub_edges.push((src, dst, None));
                 }
             }
         }
@@ -434,10 +454,14 @@ impl MinSurfaceLen {
                 model.stratum_min_root_len[st] = model.stratum_min_root_len[st].min(len);
             }
         }
+        let mut running_min = u32::MAX;
         for v in &mut model.stratum_min_root_len {
-            if *v == u32::MAX {
-                *v = 0;
-            }
+            running_min = running_min.min(*v);
+            *v = if running_min == u32::MAX {
+                0
+            } else {
+                running_min
+            };
         }
         let all_mrules_non_deleting = model.mrule_bounds.iter().all(|b| b.max_deleted == Some(0));
         if all_mrules_non_deleting {
@@ -1208,6 +1232,9 @@ fn collect_infix_insertions(
                     (0, PartRef::Input(_) | PartRef::Head(_)) | (1, PartRef::NonHead(_))
                 )
             };
+            let part_idx = |p: PartRef| match p {
+                PartRef::Input(i) | PartRef::Head(i) | PartRef::NonHead(i) => i,
+            };
             let first = rhs.iter().position(|a| match a {
                 OutputAction::Copy(p) | OutputAction::Modify(p, _) => matches_kind(*p),
                 _ => false,
@@ -1219,8 +1246,20 @@ fn collect_infix_insertions(
             let (Some(lo), Some(hi)) = (first, last) else {
                 continue;
             };
+            let mut prev_idx: Option<u16> = None;
             for act in &rhs[lo..=hi] {
                 match act {
+                    OutputAction::Copy(p) | OutputAction::Modify(p, _) => {
+                        if matches_kind(*p) {
+                            let idx = part_idx(*p);
+                            if prev_idx.is_some_and(|prev| idx <= prev) {
+                                *inserted_any = true;
+                            }
+                            prev_idx = Some(idx);
+                        } else {
+                            *inserted_any = true;
+                        }
+                    }
                     OutputAction::InsertSegments { shape, .. } => {
                         for (i, k, cd, _) in shape.shape.interior() {
                             if k != NodeKind::Segment {
@@ -1239,7 +1278,6 @@ fn collect_infix_insertions(
                         let (cds, _) = resolve_nat_class_cds(g, table, lane_list, sc.nat_class);
                         inserted_cds.add(&cds);
                     }
-                    _ => {}
                 }
             }
         }

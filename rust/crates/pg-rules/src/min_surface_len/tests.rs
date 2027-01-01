@@ -248,3 +248,171 @@ fn surface_max_segs_handles_digraphs_and_combining_marks() {
     assert_eq!(m.surface_max_segs("ng\u{00E1}"), 3);
     assert_eq!(m.surface_max_segs("ngz"), usize::MAX);
 }
+
+#[test]
+fn variable_length_rule_populates_inserted_cds_and_reach() {
+    let g = load_synth(
+        &[
+            ("cp", "p"),
+            ("ca", "a"),
+            ("cb", "b"),
+            ("cc", "c"),
+            ("cx", "x"),
+            ("cq", "q"),
+        ],
+        "",
+        "",
+        r#"<PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative"><Name>var</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="ca"/><OptionalSegmentSequence min="0" max="1"><Segment segment="cb"/></OptionalSegmentSequence></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></PhoneticOutput>
+<Environment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="p2" multipleApplicationOrder="leftToRightIterative"><Name>delx</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cx"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence/></PhoneticOutput>
+<Environment><LeftContext><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></LeftContext></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#,
+        "",
+        "",
+        "p1 p2",
+        r#"<LexicalEntry id="e0" partOfSpeech="posN"><MorphemeId>R0</MorphemeId><Allomorphs><Allomorph id="a0"><PhoneticShape>paxq</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#,
+    );
+    let m = MinSurfaceLen::build(&g);
+    assert!(m.enabled());
+    assert!(entry_min_len(&g, &m, 0) <= 2);
+    assert!(!m.exceeds_candidate(&root_word(&g, 0), 2));
+}
+
+#[test]
+fn shortening_rule_with_leading_boundary_maps_all_lhs_and_inserts_rhs() {
+    let g = load_synth(
+        &[
+            ("cp", "p"),
+            ("ca", "a"),
+            ("cc", "c"),
+            ("cx", "x"),
+            ("cq", "q"),
+        ],
+        "",
+        r#"<BoundaryDefinitions><BoundaryDefinition id="bplus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>"#,
+        r#"<PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative"><Name>bndcoal</Name>
+<PhoneticInput><PhoneticSequence><BoundaryMarker boundary="bplus"/><Segment segment="ca"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></PhoneticOutput>
+<Environment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="p2" multipleApplicationOrder="leftToRightIterative"><Name>delx</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cx"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence/></PhoneticOutput>
+<Environment><LeftContext><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></LeftContext></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#,
+        "",
+        "",
+        "p1 p2",
+        r#"<LexicalEntry id="e0" partOfSpeech="posN"><MorphemeId>R0</MorphemeId><Allomorphs><Allomorph id="a0"><PhoneticShape>p+axq</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#,
+    );
+    let m = MinSurfaceLen::build(&g);
+    assert!(m.enabled());
+    assert!(entry_min_len(&g, &m, 0) <= 2);
+    assert!(!m.exceeds_candidate(&root_word(&g, 0), 2));
+}
+
+#[test]
+fn compound_interleaved_non_head_marks_inserted_any() {
+    let g = load_synth(
+        &[("ca", "a"), ("cb", "b"), ("cc", "c"), ("cx", "x")],
+        r#"<SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="ca"/><Segment segment="cb"/><Segment segment="cc"/><Segment segment="cx"/></SegmentNaturalClass>"#,
+        "",
+        r#"<PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative"><Name>delb</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cb"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence/></PhoneticOutput>
+<Environment><LeftContext><PhoneticSequence><Segment segment="cx"/></PhoneticSequence></LeftContext></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#,
+        r#"<CompoundingRule id="cr1" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN"><Name>infixcmp</Name>
+<CompoundingSubrules><CompoundingSubrule>
+<HeadMorphologicalInput><PhoneticSequence id="h0"><SimpleContext naturalClass="nc"/></PhoneticSequence><PhoneticSequence id="h1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc"/></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+<NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc"/></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="h0"/><CopyFromInput index="n0"/><CopyFromInput index="h1"/></MorphologicalOutput>
+</CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#,
+        "cr1",
+        "p1",
+        r#"<LexicalEntry id="e0" partOfSpeech="posN"><MorphemeId>R0</MorphemeId><Allomorphs><Allomorph id="a0"><PhoneticShape>abc</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#,
+    );
+    let m = MinSurfaceLen::build(&g);
+    assert!(m.enabled());
+    assert!(m.inserted_any);
+    assert!(entry_min_len(&g, &m, 0) <= 2);
+}
+
+#[test]
+fn morph_reordered_copies_mark_inserted_any() {
+    let g = load_synth(
+        &[("ca", "a"), ("cb", "b"), ("cx", "x"), ("cy", "y")],
+        r#"<SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="ca"/><Segment segment="cb"/><Segment segment="cx"/><Segment segment="cy"/></SegmentNaturalClass>"#,
+        "",
+        r#"<PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative"><Name>dela</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="ca"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence/></PhoneticOutput>
+<Environment><LeftContext><PhoneticSequence><Segment segment="cb"/></PhoneticSequence></LeftContext></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#,
+        r#"<MorphologicalRule id="mr1" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN"><Name>swap</Name>
+<MorphologicalSubrules><MorphologicalSubrule id="ms1">
+<MorphologicalInput>
+<PhoneticSequence id="s0"><SimpleContext naturalClass="nc"/></PhoneticSequence>
+<PhoneticSequence id="s1"><SimpleContext naturalClass="nc"/></PhoneticSequence>
+<PhoneticSequence id="s2"><SimpleContext naturalClass="nc"/></PhoneticSequence>
+<PhoneticSequence id="s3"><SimpleContext naturalClass="nc"/></PhoneticSequence>
+</MorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="s0"/><CopyFromInput index="s2"/><CopyFromInput index="s1"/><CopyFromInput index="s3"/></MorphologicalOutput>
+</MorphologicalSubrule></MorphologicalSubrules><Gloss>swap</Gloss></MorphologicalRule>"#,
+        "mr1",
+        "p1",
+        r#"<LexicalEntry id="e0" partOfSpeech="posN"><MorphemeId>R0</MorphemeId><Allomorphs><Allomorph id="a0"><PhoneticShape>xaby</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#,
+    );
+    let m = MinSurfaceLen::build(&g);
+    assert!(m.enabled());
+    assert!(m.inserted_any);
+    assert!(entry_min_len(&g, &m, 0) <= 3);
+    assert!(!m.exceeds_candidate(&root_word(&g, 0), 3));
+}
+
+#[test]
+fn stratum_min_root_len_includes_earlier_strata() {
+    let xml = r#"<HermitCrabInput><Language><Name>MinLenTwoStrata</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cc"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cd"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="ce"><Representations><Representation>e</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses></NaturalClasses>
+<PhonologicalRuleDefinitions></PhonologicalRuleDefinitions>
+<Strata>
+<Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="" phonologicalRules=""><Name>S0</Name>
+<MorphologicalRuleDefinitions></MorphologicalRuleDefinitions>
+<AffixTemplates></AffixTemplates>
+<LexicalEntries><LexicalEntry id="e0" partOfSpeech="posN"><MorphemeId>R0</MorphemeId><Allomorphs><Allomorph id="a0"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries>
+</Stratum>
+<Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="" phonologicalRules=""><Name>S1</Name>
+<MorphologicalRuleDefinitions></MorphologicalRuleDefinitions>
+<AffixTemplates></AffixTemplates>
+<LexicalEntries><LexicalEntry id="e1" partOfSpeech="posN"><MorphemeId>R1</MorphemeId><Allomorphs><Allomorph id="a1"><PhoneticShape>abcde</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries>
+</Stratum>
+</Strata></Language></HermitCrabInput>"#;
+    let g = pg_grammar::load(xml).expect("two-stratum synthetic grammar loads");
+    let m = MinSurfaceLen::build(&g);
+    assert!(m.enabled());
+    assert_eq!(m.stratum_min_root_len[0], 1);
+    assert_eq!(m.stratum_min_root_len[1], 1);
+    let s1_word = Word::new(g.entries[1].allomorphs[0].shape.shape.clone(), StratumId(1));
+    let mut s0_root = Word::new(g.entries[0].allomorphs[0].shape.shape.clone(), StratumId(0));
+    s0_root.root_allomorph = Some(g.entries[0].allomorphs[0].id);
+    assert!(!m.exceeds_compound_split(&s1_word, &s0_root, 2, false));
+}

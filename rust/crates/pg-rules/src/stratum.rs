@@ -833,8 +833,11 @@ pub fn synthesize_stratum_traced_with_policy(
         if !trace_mode.is_tree()
             && w.mrule_app_index == -1
             && usize::from(stratum.0) + 1 == g.strata.len()
-            && !crate::validity::phonology_free_valid(g, &w, stats)
+            && !crate::validity::phonology_free_valid(g, &w, None)
         {
+            if let Some(recorder) = trace_mode.recorder() {
+                recorder.unobserved_terminal(&w);
+            }
             continue;
         }
         // C# `SynthesisStratumRule.Apply` never reassigns `Word.Stratum`, unlike the analysis direction.

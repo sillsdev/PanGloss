@@ -276,6 +276,10 @@ pub(super) fn synth_slots_generic<F>(
                 );
             }
         }
+        if budget.search_stopped() {
+            cut_synthesis(trace, budget, input);
+            return;
+        }
         if !slot_optional(slot) {
             if let Some(recorder) = trace.mode().recorder() {
                 if budget.search_stopped() {

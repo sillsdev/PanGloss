@@ -761,6 +761,13 @@ fn ana_compound_subrule_pass(
                 }
                 for resolved_nh in resolved {
                     if filter.exceeds_surface_len(word, &resolved_nh) {
+                        if let Some(observe) = observe {
+                            let mut w = word.clone();
+                            w.shape = head_shape.clone();
+                            w.syn_fs = new_syn.clone();
+                            w.non_head_unapplied(resolved_nh);
+                            observe.recorder.unobserved_terminal(&w);
+                        }
                         continue;
                     }
                     let mut w = word.clone();

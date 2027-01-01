@@ -167,7 +167,7 @@ impl pg_rules::stratum::NonHeadLookup for MorpherLookup<'_> {
             .morpher
             .overlay
             .as_ref()
-            .is_some_and(|o| o.has_roots_in(word.stratum));
+            .is_some_and(|o| (0..=word.stratum.0).any(|s| o.has_roots_in(StratumId(s))));
         self.morpher.cache.min_surface_len().exceeds_compound_split(
             word,
             candidate_nh,
