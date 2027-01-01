@@ -64,7 +64,7 @@ struct PgBaseLayer {
 
 /// Loaded `PGBASE1` v1 universal masked-morpheme transformer ready for pure-Rust inference.
 pub struct PgBaseModel {
-    pub config: PgBaseConfig,
+    config: PgBaseConfig,
     pub schema_digest: [u8; 32],
     w_sem_out: Vec<f32>,
     emb_upos: Vec<f32>,
@@ -84,6 +84,12 @@ pub struct PgBaseModel {
 }
 
 impl PgBaseModel {
+    /// Immutable view of the validated model configuration.
+    #[inline]
+    pub fn config(&self) -> &PgBaseConfig {
+        &self.config
+    }
+
     /// Strictly validate raw `PGBASE1` v1 bytes and build a runnable model.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, PgBaseError> {
         let archive = validate_pgbase1(bytes)?;
@@ -242,7 +248,11 @@ impl PgBaseModel {
                     if fid < 0 {
                         continue;
                     }
-                    let fid_u = fid as usize;
+                    let fid_u = usize::try_from(fid).map_err(|_| {
+                        PgBaseError::InvalidConfig(format!(
+                            "token {t} affix {k}: feat_id {fid} does not fit in usize"
+                        ))
+                    })?;
                     if fid_u >= c.n_ufeat {
                         return Err(PgBaseError::InvalidConfig(format!(
                             "token {t} affix {k}: feat_id {fid} >= n_ufeat {}",

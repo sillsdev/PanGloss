@@ -1,6 +1,7 @@
 //! `PGBASE1` v1 binary wire format parser, strict validator, and IEEE-754 `f16` decoder (92-byte header, JSON metadata, tensor table, trailing SHA-256).
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,13 @@ pub const MAX_TENSORS: usize = 4096;
 pub const MAX_META_BYTES: usize = 16 * 1024 * 1024;
 /// Upper bound on total stored tensor payload bytes (`128 MiB`).
 pub const MAX_WEIGHT_BYTES: usize = 128 * 1024 * 1024;
+/// Upper bound on total `PGBASE1` file size read from disk (header + metadata + weights + per-tensor framing + trailer).
+pub const MAX_FILE_BYTES: u64 = (HEADER_SIZE as u64)
+    + 4
+    + (MAX_META_BYTES as u64)
+    + (MAX_WEIGHT_BYTES as u64)
+    + (MAX_TENSORS as u64) * 1024
+    + (TRAILER_SHA256_LEN as u64);
 
 /// Floating-point storage dtype for `PGBASE1` archives and tensor records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -152,6 +160,8 @@ pub enum PgBaseError {
     },
     #[error("PGBASE1 weight payload {bytes} bytes exceeds maximum {max}")]
     WeightBytesTooLarge { bytes: usize, max: usize },
+    #[error("PGBASE1 file exceeds maximum size {max} bytes")]
+    FileTooLarge { max: u64 },
     #[error("non-finite float in PGBASE1 tensor {name} at index {index}")]
     NonFiniteFloat { name: String, index: usize },
     #[error("{0} unexpected trailing bytes before PGBASE1 SHA-256 trailer")]
@@ -296,12 +306,16 @@ pub struct PgBaseArchive {
 }
 
 impl PgBaseArchive {
-    /// Total serialized payload size in bytes across all tensor records.
+    /// Total serialized payload size in bytes across all tensor records (saturating to `usize::MAX` on overflow).
     pub fn total_weight_bytes(&self) -> usize {
         self.tensors
             .values()
-            .map(|t| t.rows * t.cols * t.dtype.elem_bytes())
-            .sum()
+            .try_fold(0usize, |acc, t| {
+                let elems = t.rows.checked_mul(t.cols)?;
+                let bytes = elems.checked_mul(t.dtype.elem_bytes())?;
+                acc.checked_add(bytes)
+            })
+            .unwrap_or(usize::MAX)
     }
 }
 
@@ -669,14 +683,30 @@ pub fn validate_pgbase1_with_digest(
     Ok(archive)
 }
 
-/// Read and strictly validate a `PGBASE1` v1 file from disk.
+/// Read and strictly validate a `PGBASE1` v1 file from disk, capping read bytes at [`MAX_FILE_BYTES`].
 pub fn validate_pgbase1_file(path: impl AsRef<Path>) -> Result<PgBaseArchive, PgBaseError> {
-    let path_ref = path.as_ref();
-    let bytes = std::fs::read(path_ref).map_err(|source| PgBaseError::Io {
-        path: path_ref.display().to_string(),
-        source,
-    })?;
+    let bytes = read_file_bounded(path.as_ref(), MAX_FILE_BYTES)?;
     validate_pgbase1(&bytes)
+}
+
+fn read_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, PgBaseError> {
+    let io_err = |source| PgBaseError::Io {
+        path: path.display().to_string(),
+        source,
+    };
+    let file = std::fs::File::open(path).map_err(io_err)?;
+    if let Ok(meta) = file.metadata() {
+        if meta.len() > max_bytes {
+            return Err(PgBaseError::FileTooLarge { max: max_bytes });
+        }
+    }
+    let mut bytes = Vec::new();
+    let limit = max_bytes.saturating_add(1);
+    file.take(limit).read_to_end(&mut bytes).map_err(io_err)?;
+    if (bytes.len() as u64) > max_bytes {
+        return Err(PgBaseError::FileTooLarge { max: max_bytes });
+    }
+    Ok(bytes)
 }
 
 fn validate_metadata(
@@ -816,4 +846,21 @@ pub(crate) fn validate_tensors(
     check_shape(tensors, "head.ufeat_b", config.n_ufeat, 1)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_file_bounded_rejects_oversized_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.bin");
+        std::fs::write(&path, vec![0u8; 1024]).unwrap();
+        assert!(matches!(
+            read_file_bounded(&path, 512),
+            Err(PgBaseError::FileTooLarge { max: 512 })
+        ));
+        assert_eq!(read_file_bounded(&path, 1024).unwrap().len(), 1024);
+    }
 }
