@@ -2674,7 +2674,7 @@ fn iter_del_anchors_boundaries_quantifiers_and_alphas_match_hc() {
             &[linear(vec![], &bnd_roots)],
         );
         let x_bnd = with_rules(&base_bnd, &w6b_classes(), &[bnd_env], &["prW"]);
-        let _ = agree_everywhere(&x_bnd, 5);
+        assert!(agree_everywhere(&x_bnd, 5) >= 1, "{order} bnd_env");
 
         // Quantifiers (`?`, `*`, `{1,2}`) inside left and right environments.
         let q_rule = iter_del_rule_xml(
