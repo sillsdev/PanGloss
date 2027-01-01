@@ -344,7 +344,7 @@ impl Stratum<'_> {
     }
 }
 
-/// The written forms of a closure row beyond the table: the forms of its spellings, and nothing when no attested segment is compatible or a lane is any-value.
+/// The written forms of a closure row beyond the table: the forms of its spellings, and nothing when no attested segment is compatible or some realization of its zero lanes may match none.
 pub(crate) fn private_row_forms(
     table: &pg_grammar::chardef::CharDefTable,
     row: &crate::cascade_parts::PrivateRow,
@@ -359,7 +359,7 @@ pub(crate) fn private_row_forms(
                 .map(|r| r.chars().collect()),
         );
     }
-    if forms.is_empty() || row.any_value {
+    if forms.is_empty() || row.may_be_empty {
         forms.insert(Vec::new());
     }
     forms.into_iter().collect()

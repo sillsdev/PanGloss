@@ -9,7 +9,7 @@ use crate::replace::{BundleClosureEvidence, PhonologyLoweringError, SegAlphabet}
 use foma::{options::FomaOptions, types::Fsm};
 use pg_grammar::{
     chardef::{CharDefId, CharDefKind, CharDefTable},
-    featsys::TYPE_SEGMENT_BITS,
+    featsys::{FlatIndex, TYPE_SEGMENT_BITS},
     model::{
         Grammar, MorphRuleDef, NaturalClassKind, OutputAction, Pattern, PatternNode, RewriteMode,
         RewriteRuleDef, TableId,
@@ -19,11 +19,13 @@ use pg_grammar::{
 /// Resource containment, not a representability or production-readiness verdict.
 const MAX_BUNDLES: usize = 65536;
 const MAX_RETAINED_CHARGE: usize = 100 * 1024 * 1024;
+const MAX_DOMAIN_PRODUCT: usize = 1024;
 
 pub(crate) struct IntermediateBundles {
     pub(super) table: TableId,
     pub(super) rows: Vec<(CharDefId, Vec<u64>)>,
     interned: HashMap<Vec<u64>, CharDefId>,
+    empty_pinned: HashSet<CharDefId>,
     next_id: u32,
     charge: usize,
     /// How each block rule's relation is built, by rule id.
@@ -107,6 +109,7 @@ impl IntermediateBundles {
             table,
             rows: Vec::new(),
             interned: HashMap::new(),
+            empty_pinned: HashSet::new(),
             next_id,
             charge: 0,
             blocks: HashMap::new(),
@@ -149,16 +152,22 @@ impl IntermediateBundles {
             // Expansion and epenthesis create a node instead of updating a target.
             for update in &updates {
                 result.evidence.transfer_visits += 1;
-                result.intern(update.apply(&update.fresh, type_lane), &rule.xml_id)?;
+                let row = update.apply(&update.fresh, type_lane);
+                let empty_pin = has_empty_pin(&update.pins, row.len(), type_lane);
+                result.intern_marked(row, &rule.xml_id, empty_pin)?;
             }
             // Rows this rule appends are visited too, covering repeated site/subrule applications.
             let mut next = 0;
             while next < result.rows.len() {
-                let base = result.rows[next].1.clone();
+                let (base_id, base) = result.rows[next].clone();
+                let base_empty = result.empty_pinned.contains(&base_id);
                 next += 1;
                 for update in &updates {
                     result.evidence.transfer_visits += 1;
-                    result.intern(update.apply(&base, type_lane), &rule.xml_id)?;
+                    let row = update.apply(&base, type_lane);
+                    let empty_pin = has_empty_pin(&update.pins, row.len(), type_lane)
+                        || (base_empty && row.contains(&0));
+                    result.intern_marked(row, &rule.xml_id, empty_pin)?;
                 }
             }
             result.evidence.widened_alpha_outputs += updates
@@ -210,22 +219,31 @@ impl IntermediateBundles {
         let (modifies, inserts) = Self::morphology_actions(g, table_id, width, type_lane);
         for (rule, update) in updates.iter().filter(|(_, update)| update.creates()) {
             result.evidence.transfer_visits += 1;
-            result.intern(update.apply(&update.fresh, type_lane), rule)?;
+            let row = update.apply(&update.fresh, type_lane);
+            let empty_pin = has_empty_pin(&update.pins, row.len(), type_lane);
+            result.intern_marked(row, rule, empty_pin)?;
         }
-        for row in inserts {
-            result.intern(row, first_rule)?;
+        for (row, empty_pin) in inserts {
+            result.intern_marked(row, first_rule, empty_pin)?;
         }
         let mut next = 0;
         loop {
             while next < result.rows.len() {
-                let base = result.rows[next].1.clone();
+                let (base_id, base) = result.rows[next].clone();
+                let base_empty = result.empty_pinned.contains(&base_id);
                 next += 1;
                 for (rule, update) in updates.iter().filter(|(_, update)| update.takes(&base)) {
                     result.evidence.transfer_visits += 1;
-                    result.intern(update.apply(&base, type_lane), rule)?;
+                    let row = update.apply(&base, type_lane);
+                    let empty_pin = has_empty_pin(&update.pins, row.len(), type_lane)
+                        || (base_empty && row.contains(&0));
+                    result.intern_marked(row, rule, empty_pin)?;
                 }
                 for (pins, alpha) in &modifies {
-                    result.intern(modified_row(&base, pins, alpha, type_lane), first_rule)?;
+                    let row = modified_row(&base, pins, alpha, type_lane);
+                    let empty_pin = has_empty_pin(pins, row.len(), type_lane)
+                        || (base_empty && row.contains(&0));
+                    result.intern_marked(row, first_rule, empty_pin)?;
                 }
             }
             // Plans are built over the closed rows; a row a plan adds reopens the fixpoint and every plan is rebuilt.
@@ -253,13 +271,13 @@ impl IntermediateBundles {
         Ok(result)
     }
 
-    /// Every `Modify` (pins, alpha lanes) and `InsertContext` row (as a full row) the grammar's affix and compounding rules can write.
+    /// Every `Modify` (pins, alpha lanes) and `InsertContext` row (as a full row and empty-pin flag) the grammar's affix and compounding rules can write.
     fn morphology_actions(
         g: &Grammar,
         table_id: TableId,
         width: usize,
         type_lane: usize,
-    ) -> (Vec<ModifyAction>, Vec<Vec<u64>>) {
+    ) -> (Vec<ModifyAction>, Vec<(Vec<u64>, bool)>) {
         let (mut modifies, mut inserts) = (Vec::new(), Vec::new());
         let affix_actions = g
             .mrules
@@ -293,12 +311,13 @@ impl IntermediateBundles {
             if matches!(action, OutputAction::Modify(..)) {
                 modifies.push((pins, alpha));
             } else {
+                let empty_pin = has_empty_pin(&pins, width, type_lane);
                 let mut row = vec![0; width];
                 for (lane, bits) in pins {
                     row[lane] = bits;
                 }
                 row[type_lane] = TYPE_SEGMENT_BITS;
-                inserts.push(row);
+                inserts.push((row, empty_pin));
             }
         }
         (modifies, inserts)
@@ -313,56 +332,20 @@ impl IntermediateBundles {
     ) -> Result<(), PhonologyLoweringError> {
         let type_lane = g.phon_features.type_flat().0 as usize;
         let width = g.phon_features.len();
-        let (mut modifies, mut inserts) = (Vec::new(), Vec::new());
-        let affix_actions = g
-            .mrules
-            .iter()
-            .filter_map(|rule| rule.affix_allomorphs())
-            .flatten()
-            .flat_map(|allomorph| &allomorph.rhs);
-        let compound_actions = g
-            .mrules
-            .iter()
-            .filter_map(|rule| match rule {
-                MorphRuleDef::Compounding(rule) => Some(&rule.subrules),
-                _ => None,
-            })
-            .flatten()
-            .flat_map(|subrule| &subrule.rhs);
-        for action in affix_actions.chain(compound_actions) {
-            let context = match action {
-                OutputAction::Modify(_, context) | OutputAction::InsertContext(context) => context,
-                _ => continue,
-            };
-            let pins: Vec<_> = pg_rules::morph::lanes::ctx_pins(g, table_id, context)
-                .into_iter()
-                .filter(|(lane, _)| *lane < width)
-                .collect();
-            let alpha: Vec<usize> = context
-                .vars
-                .iter()
-                .map(|var| var.feature.0 as usize)
-                .collect();
-            if matches!(action, OutputAction::Modify(..)) {
-                modifies.push((pins, alpha));
-            } else {
-                let mut row = vec![0; width];
-                for (lane, bits) in pins {
-                    row[lane] = bits;
-                }
-                row[type_lane] = TYPE_SEGMENT_BITS;
-                inserts.push(row);
-            }
-        }
-        for row in inserts {
-            self.intern(row, rule)?;
+        let (modifies, inserts) = Self::morphology_actions(g, table_id, width, type_lane);
+        for (row, empty_pin) in inserts {
+            self.intern_marked(row, rule, empty_pin)?;
         }
         let mut next = 0;
         while next < self.rows.len() && !modifies.is_empty() {
-            let base = self.rows[next].1.clone();
+            let (base_id, base) = self.rows[next].clone();
+            let base_empty = self.empty_pinned.contains(&base_id);
             next += 1;
             for (pins, alpha) in &modifies {
-                self.intern(modified_row(&base, pins, alpha, type_lane), rule)?;
+                let row = modified_row(&base, pins, alpha, type_lane);
+                let empty_pin =
+                    has_empty_pin(pins, row.len(), type_lane) || (base_empty && row.contains(&0));
+                self.intern_marked(row, rule, empty_pin)?;
             }
         }
         self.evidence.morphology_rows = self.rows.len() - self.evidence.attested_rows;
@@ -433,6 +416,19 @@ impl IntermediateBundles {
         self.push(id, row.clone(), rule)?;
         self.interned.insert(row, id);
         self.next_id += 1;
+        Ok(id)
+    }
+
+    fn intern_marked(
+        &mut self,
+        row: Vec<u64>,
+        rule: &str,
+        empty_pin: bool,
+    ) -> Result<CharDefId, PhonologyLoweringError> {
+        let id = self.intern(row, rule)?;
+        if empty_pin {
+            self.empty_pinned.insert(id);
+        }
         Ok(id)
     }
 
@@ -770,12 +766,13 @@ impl IntermediateBundles {
 
     /// The rows after the attested ones, each with its spellings.
     pub(crate) fn private_rows(&self, g: &Grammar) -> Vec<crate::cascade_parts::PrivateRow> {
+        let table = &g.char_tables[self.table.0 as usize];
         self.rows[self.evidence.attested_rows..]
             .iter()
             .map(|(id, row)| crate::cascade_parts::PrivateRow {
                 id: *id,
                 spellings: self.row_spellings(g, row, *id),
-                any_value: row.contains(&0),
+                may_be_empty: self.empty_pinned.contains(id) || row_may_be_empty(g, table, row),
             })
             .collect()
     }
@@ -944,6 +941,84 @@ fn compatible(left: &[u64], right: &[u64]) -> bool {
         .all(|(a, b)| *a == 0 || *b == 0 || a & b != 0)
 }
 
+fn has_empty_pin(pins: &[(usize, u64)], width: usize, type_lane: usize) -> bool {
+    pins.iter()
+        .any(|&(lane, bits)| bits == 0 && lane < width && lane != type_lane)
+}
+
+// Monotonicity of lane-wise AND lets single-bit fillings certify every non-empty realization.
+pub(super) fn row_may_be_empty(g: &Grammar, table: &CharDefTable, row: &[u64]) -> bool {
+    if g.phon_features.is_empty() {
+        return row.contains(&0);
+    }
+    let width = g.phon_features.len();
+    let type_lane = g.phon_features.type_flat().0 as usize;
+    if row.len() != width || type_lane >= width || row[type_lane] & TYPE_SEGMENT_BITS == 0 {
+        return true;
+    }
+    let mut zero_lanes = Vec::new();
+    let mut product: usize = 1;
+    for (lane, &bits) in row.iter().enumerate() {
+        if bits != 0 {
+            continue;
+        }
+        let count = g.phon_features.symbol_count(FlatIndex(lane as u32));
+        // A one-symbol feature becomes empty when a negated alpha variable flips it.
+        if !(2..=64).contains(&count) {
+            return true;
+        }
+        match product.checked_mul(count) {
+            Some(next) if next <= MAX_DOMAIN_PRODUCT => product = next,
+            _ => return true,
+        }
+        zero_lanes.push((lane, count));
+    }
+    if zero_lanes.is_empty() {
+        return false;
+    }
+    // Restricting to defined segments stays conservative because distinct featureless segments do not match each other.
+    let candidates: Vec<&[u64]> = table
+        .iter()
+        .filter_map(|(_, cd)| {
+            (cd.is_defined()
+                && cd.representations_nfd().iter().any(|rep| !rep.is_empty())
+                && cd.feature_lanes().len() == width
+                && row
+                    .iter()
+                    .zip(cd.feature_lanes())
+                    .all(|(&r, &c)| r == 0 || (r & c) != 0))
+            .then_some(cd.feature_lanes())
+        })
+        .collect();
+    if candidates.is_empty() {
+        return true;
+    }
+    let mut choice = vec![0usize; zero_lanes.len()];
+    loop {
+        let covered = candidates.iter().any(|cand| {
+            zero_lanes
+                .iter()
+                .zip(&choice)
+                .all(|(&(lane, _), &sym)| cand[lane] & (1u64 << sym) != 0)
+        });
+        if !covered {
+            return true;
+        }
+        let mut carried = true;
+        for (pos, &(_, count)) in zero_lanes.iter().enumerate().rev() {
+            choice[pos] += 1;
+            if choice[pos] < count {
+                carried = false;
+                break;
+            }
+            choice[pos] = 0;
+        }
+        if carried {
+            return false;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1024,5 +1099,145 @@ mod tests {
         );
         assert_eq!(bytes.rows.len(), 1);
         assert_eq!(bytes.charge, MAX_RETAINED_CHARGE);
+    }
+
+    fn grid_grammar(segments: &str, features: &str, classes: &str, prules: &str) -> Grammar {
+        let xml = format!(
+            r#"<HermitCrabInput><Language><Name>Grid</Name>
+          <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+          <PhonologicalFeatureSystem>{features}</PhonologicalFeatureSystem>
+          <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable>
+          <NaturalClasses>{classes}</NaturalClasses>
+          <PhonologicalRuleDefinitions>{prules}</PhonologicalRuleDefinitions>
+          <Strata><Stratum characterDefinitionTable="t1"><Name>Main</Name></Stratum></Strata>
+        </Language></HermitCrabInput>"#
+        );
+        pg_grammar::load(&xml).expect("grid grammar loads")
+    }
+
+    fn binary_features(names: &[&str]) -> String {
+        names
+            .iter()
+            .map(|f| {
+                format!(
+                    r#"<SymbolicFeature id="{f}"><Name>{f}</Name><Symbols><Symbol id="{f}P">+</Symbol><Symbol id="{f}M">-</Symbol></Symbols></SymbolicFeature>"#
+                )
+            })
+            .collect()
+    }
+
+    fn seg_xml(glyph: &str, values: &[(&str, &str)]) -> String {
+        let fv: String = values
+            .iter()
+            .map(|(f, s)| format!(r#"<FeatureValue feature="{f}" symbolValues="{s}"/>"#))
+            .collect();
+        let rep = if glyph.is_empty() {
+            String::new()
+        } else {
+            format!("<Representations><Representation>{glyph}</Representation></Representations>")
+        };
+        format!(r#"<SegmentDefinition id="c{glyph}">{rep}{fv}</SegmentDefinition>"#)
+    }
+
+    fn vowel_2x2(include_ur: bool) -> String {
+        let mut s = String::new();
+        s.push_str(&seg_xml("a", &[("fBack", "fBackP"), ("fRound", "fRoundM")]));
+        s.push_str(&seg_xml("e", &[("fBack", "fBackM"), ("fRound", "fRoundM")]));
+        s.push_str(&seg_xml("y", &[("fBack", "fBackM"), ("fRound", "fRoundP")]));
+        if include_ur {
+            s.push_str(&seg_xml("u", &[("fBack", "fBackP"), ("fRound", "fRoundP")]));
+        }
+        s
+    }
+
+    #[test]
+    fn row_may_be_empty_checks_bounded_domain_coverage() {
+        let feats = binary_features(&["fBack", "fRound"]);
+        let complete = grid_grammar(&vowel_2x2(true), &feats, "", "");
+        let incomplete = grid_grammar(&vowel_2x2(false), &feats, "", "");
+        let row = vec![0, 0, TYPE_SEGMENT_BITS];
+        assert!(!row_may_be_empty(&complete, &complete.char_tables[0], &row));
+        assert!(row_may_be_empty(
+            &incomplete,
+            &incomplete.char_tables[0],
+            &row
+        ));
+    }
+
+    #[test]
+    fn row_may_be_empty_is_conservative_for_empty_rep_featureless_unary_and_large_domains() {
+        let feats = binary_features(&["fBack", "fRound"]);
+        // Replace one vowel's written form with nothing: that valuation spells as empty.
+        let mut empty_rep_segs = vowel_2x2(false);
+        empty_rep_segs.push_str(&seg_xml("", &[("fBack", "fBackP"), ("fRound", "fRoundP")]));
+        let empty_rep = grid_grammar(&empty_rep_segs, &feats, "", "");
+        let row = vec![0, 0, TYPE_SEGMENT_BITS];
+        assert!(row_may_be_empty(
+            &empty_rep,
+            &empty_rep.char_tables[0],
+            &row
+        ));
+
+        // Featureless segments are excluded from coverage because distinct ones do not match.
+        let mut featureless_segs = vowel_2x2(false);
+        featureless_segs.push_str(&seg_xml("u", &[]));
+        let featureless = grid_grammar(&featureless_segs, &feats, "", "");
+        assert!(row_may_be_empty(
+            &featureless,
+            &featureless.char_tables[0],
+            &row
+        ));
+
+        // A one-symbol feature can negate to an empty mask, so zero there may be empty.
+        let unary_feats = r#"<SymbolicFeature id="fOne"><Name>fOne</Name><Symbols><Symbol id="s1">1</Symbol></Symbols></SymbolicFeature>"#;
+        let unary_seg = seg_xml("a", &[("fOne", "s1")]);
+        let unary = grid_grammar(&unary_seg, unary_feats, "", "");
+        assert!(row_may_be_empty(
+            &unary,
+            &unary.char_tables[0],
+            &[0, TYPE_SEGMENT_BITS]
+        ));
+
+        // Eleven binary features give 2^11 = 2048 > MAX_DOMAIN_PRODUCT valuations.
+        let many_names = [
+            "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10",
+        ];
+        let many_feats = binary_features(&many_names);
+        let many = grid_grammar(&seg_xml("a", &[("f0", "f0P")]), &many_feats, "", "");
+        let mut wide_row = vec![0u64; many.phon_features.len()];
+        wide_row[many.phon_features.type_flat().0 as usize] = TYPE_SEGMENT_BITS;
+        assert!(row_may_be_empty(&many, &many.char_tables[0], &wide_row));
+    }
+
+    #[test]
+    fn empty_pinned_row_stays_may_be_empty_even_on_complete_grid() {
+        let feats = binary_features(&["fBack", "fRound"]);
+        let classes =
+            r#"<SegmentNaturalClass id="ncEmpty"><Name>empty</Name></SegmentNaturalClass>"#;
+        let prules = r#"<PhonologicalRule id="pE" multipleApplicationOrder="simultaneous"><Name>pE</Name>
+          <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncEmpty"/></PhoneticSequence></PhoneticInput>
+          <PhonologicalSubrules><PhonologicalSubrule>
+            <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncEmpty"/></PhoneticSequence></PhoneticOutput>
+          </PhonologicalSubrule></PhonologicalSubrules>
+        </PhonologicalRule>"#;
+        let g = grid_grammar(&vowel_2x2(true), &feats, classes, prules);
+        let rules: Vec<_> = g
+            .prules
+            .iter()
+            .map(|r| match r {
+                pg_grammar::model::PhonRuleDef::Rewrite(r) => r,
+                _ => panic!("rewrite"),
+            })
+            .collect();
+        let closure = IntermediateBundles::build(&g, TableId(0), &rules).expect("builds");
+        let empty_row = closure
+            .private_rows(&g)
+            .into_iter()
+            .find(|row| !closure.empty_pinned.is_empty() && closure.empty_pinned.contains(&row.id))
+            .expect("empty-pinned private row");
+        assert!(empty_row.may_be_empty);
+        let forms =
+            crate::cascade_intersect::build::private_row_forms(&g.char_tables[0], &empty_row);
+        assert!(forms.contains(&Vec::new()));
     }
 }

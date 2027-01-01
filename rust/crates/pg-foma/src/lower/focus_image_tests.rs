@@ -254,3 +254,115 @@ fn the_context_free_lowering_keeps_each_focus_row_to_its_own_images() {
         "itself and its rounded image: {outputs:?}"
     );
 }
+
+/// Complete vowel grid with a two-variable harmony rule: the harmony private row must not emit epsilon in `Repr` or let the screen drop suffix vowels.
+#[test]
+fn complete_vowel_harmony_private_row_does_not_emit_epsilon() {
+    let seg = |glyph: &str, values: &[(&str, &str)]| {
+        let fv: String = values
+            .iter()
+            .map(|(f, s)| format!(r#"<FeatureValue feature="{f}" symbolValues="{s}"/>"#))
+            .collect();
+        format!(
+            r#"<SegmentDefinition id="c{glyph}"><Representations><Representation>{glyph}</Representation></Representations>{fv}</SegmentDefinition>"#
+        )
+    };
+    let vowel = |glyph: &str, high: &str, back: &str, round: &str| {
+        seg(
+            glyph,
+            &[
+                ("fCons", "cV"),
+                ("fHigh", high),
+                ("fBack", back),
+                ("fRound", round),
+            ],
+        )
+    };
+    let segments = [
+        vowel("a", "hLo", "bPlus", "rMinus"),
+        vowel("e", "hLo", "bMinus", "rMinus"),
+        vowel("o", "hLo", "bPlus", "rPlus"),
+        vowel("q", "hLo", "bMinus", "rPlus"),
+        vowel("z", "hHi", "bPlus", "rMinus"),
+        vowel("i", "hHi", "bMinus", "rMinus"),
+        vowel("u", "hHi", "bPlus", "rPlus"),
+        vowel("w", "hHi", "bMinus", "rPlus"),
+        seg("I", &[("fCons", "cV"), ("fHigh", "hHi")]),
+        seg("t", &[("fCons", "cC")]),
+        seg("y", &[("fCons", "cC")]),
+    ]
+    .concat();
+    let feat = |id: &str, syms: &[&str]| {
+        let s: String = syms
+            .iter()
+            .map(|v| format!(r#"<Symbol id="{v}">{v}</Symbol>"#))
+            .collect();
+        format!(
+            r#"<SymbolicFeature id="{id}"><Name>{id}</Name><Symbols>{s}</Symbols></SymbolicFeature>"#
+        )
+    };
+    let features = [
+        feat("fCons", &["cC", "cV"]),
+        feat("fHigh", &["hHi", "hLo"]),
+        feat("fBack", &["bPlus", "bMinus"]),
+        feat("fRound", &["rPlus", "rMinus"]),
+    ]
+    .concat();
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>FullHarmony</Name>
+      <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+      <PhonologicalFeatureSystem>{features}</PhonologicalFeatureSystem>
+      <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses>
+        <FeatureNaturalClass id="ncAny"><Name>any</Name></FeatureNaturalClass>
+        <FeatureNaturalClass id="ncV"><Name>V</Name><FeatureValue feature="fCons" symbolValues="cV"/></FeatureNaturalClass>
+        <FeatureNaturalClass id="ncHigh"><Name>Hi</Name><FeatureValue feature="fCons" symbolValues="cV"/><FeatureValue feature="fHigh" symbolValues="hHi"/></FeatureNaturalClass>
+      </NaturalClasses>
+      <PhonologicalRuleDefinitions>{}</PhonologicalRuleDefinitions>
+      <Strata><Stratum characterDefinitionTable="t1" phonologicalRules="prI" morphologicalRules="mrSuf"><Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrSuf" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN" multipleApplication="1">
+            <Name>S</Name>
+            <MorphologicalSubrules><MorphologicalSubrule id="mrSufS0">
+              <MorphologicalInput><PhoneticSequence id="mrSufIn0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+              <MorphologicalOutput><CopyFromInput index="mrSufIn0"/><InsertSegments><PhoneticShape>yI</PhoneticShape></InsertSegments></MorphologicalOutput>
+            </MorphologicalSubrule></MorphologicalSubrules>
+            <MorphemeId>MS</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="posN"><Allomorphs><Allomorph id="le1a"><PhoneticShape>ta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M1</MorphemeId><Gloss>ta</Gloss></LexicalEntry>
+          <LexicalEntry id="le2" partOfSpeech="posN"><Allomorphs><Allomorph id="le2a"><PhoneticShape>te</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M2</MorphemeId><Gloss>te</Gloss></LexicalEntry>
+          <LexicalEntry id="le3" partOfSpeech="posN"><Allomorphs><Allomorph id="le3a"><PhoneticShape>to</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M3</MorphemeId><Gloss>to</Gloss></LexicalEntry>
+          <LexicalEntry id="le4" partOfSpeech="posN"><Allomorphs><Allomorph id="le4a"><PhoneticShape>tq</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M4</MorphemeId><Gloss>tq</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum></Strata>
+    </Language></HermitCrabInput>"#,
+        harmony_rule("prI", "ncHigh", &[("fBack", "plus"), ("fRound", "plus")])
+    );
+    let g = pg_grammar::load(&xml).expect("full harmony loads");
+    assert_eq!(g.mrules.len(), 1, "suffix rule must load");
+    assert_eq!(g.entries.len(), 4, "all four stems must load");
+    let mut meter = pg_cascade::BuildMeter::default_limits();
+    let (layers, _) = crate::cascade_intersect::build::build_cascade(&g, false, &mut meter)
+        .expect("cascade screen builds");
+    let reduced = layers.screen_layers(pg_cascade::layer::ReduceCaps::default());
+    let mut screen =
+        pg_cascade::screen::Screen::new(&reduced.refs(), pg_cascade::screen::ScreenCaps::default());
+    let accepts = |screen: &mut pg_cascade::screen::Screen, word: &str| {
+        let toks: Vec<u32> = word
+            .chars()
+            .map(|c| *layers.char_ids.get(&c).expect("char id"))
+            .collect();
+        screen.screen(&toks) == pg_cascade::screen::Screened::Yes
+    };
+    for valid in ["ta", "te", "to", "tq", "tayz", "teyi", "toyu", "tqyw"] {
+        assert!(accepts(&mut screen, valid), "screen dropped {valid}");
+    }
+    for stripped in ["tay", "tey", "toy", "tqy"] {
+        assert!(
+            !accepts(&mut screen, stripped),
+            "screen accepted {stripped}"
+        );
+    }
+}
