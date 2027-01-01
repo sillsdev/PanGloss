@@ -1,5 +1,6 @@
-//! No skill may instruct an agent to run a Cargo subcommand the bare-cargo hook refuses.
-//! Why it reads the hook rather than restating it: docs/design/agent-doc-gates.md
+//! No skill may instruct an agent to run a Cargo subcommand the `G-CARGO` guard in
+//! `.stile/manifest.toml` refuses.
+//! Why it reads the manifest rather than restating it: docs/design/agent-doc-gates.md
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,19 +9,26 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-/// The subcommands the hook refuses, read from the hook so the two cannot drift apart.
+/// The subcommands `G-CARGO` refuses, read from `.stile/manifest.toml` so the two cannot drift apart.
 fn refused_subcommands() -> Vec<String> {
-    let hook = fs::read_to_string(repo_root().join(".claude/hooks/block-bare-cargo.py"))
-        .expect("block-bare-cargo.py is the source of truth for this gate");
+    let manifest = fs::read_to_string(repo_root().join(".stile/manifest.toml"))
+        .expect(".stile/manifest.toml is the source of truth for G-CARGO");
+    let after_id = manifest
+        .split_once("id = \"G-CARGO\"")
+        .expect("G-CARGO rule must exist in .stile/manifest.toml")
+        .1;
+    let section = after_id
+        .split_once("\n[[")
+        .map_or(after_id, |(head, _)| head);
     let mut out: Vec<String> = ["build", "test", "check", "clippy", "run"]
         .iter()
-        .filter(|s| hook.contains(*s))
+        .filter(|s| section.contains(&format!("[\"cargo\", \"{s}\"]")))
         .map(|s| (*s).to_string())
         .collect();
     assert!(
         !out.is_empty(),
-        "read no refused subcommands out of block-bare-cargo.py — the hook's shape changed and this \
-         gate would now pass vacuously"
+        "read no refused subcommands out of G-CARGO in .stile/manifest.toml — the manifest's \
+         shape changed and this gate would now pass vacuously"
     );
     out.sort();
     out
@@ -77,7 +85,7 @@ fn no_skill_instructs_a_command_the_hook_refuses() {
     }
     assert!(
         offenders.is_empty(),
-        "skill(s) instruct a command `.claude/hooks/block-bare-cargo.py` refuses, or run a built \
+        "skill(s) instruct a command `G-CARGO` in `.stile/manifest.toml` refuses, or run a built \
          binary outside `pg.ps1 -Mode run`'s run slot. Use the managed entry point instead:\n  {}",
         offenders.join("\n  ")
     );

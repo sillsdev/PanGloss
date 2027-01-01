@@ -148,7 +148,7 @@ Test-Case 'the Linux script tests run for a change to any file a script test rea
     $ci = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-ci.yml')
     Assert-True ($ci -match "script_inputs='([^']+)'") 'the path filter'
     $filter = $Matches[1]
-    foreach ($path in 'rust/tools/pg.ps1', '.claude/hooks/block-root-find.py', 'AGENTS.md', 'THIRD_PARTY_NOTICES.md', 'docs/development/agent-build-loop.md', 'docs/research/optimization/README.md') {
+    foreach ($path in 'rust/tools/pg.ps1', 'AGENTS.md', 'THIRD_PARTY_NOTICES.md', 'docs/development/agent-build-loop.md', 'docs/research/optimization/README.md') {
         Assert-True ($path -cmatch $filter) "$path must run them"
     }
     foreach ($path in 'rust/crates/pg-parse/src/lib.rs', 'docs/README.md') { Assert-False ($path -cmatch $filter) "$path need not" }
