@@ -146,7 +146,16 @@ pub fn build_pass_zone(
                     }
                 }
                 if let Some(nh) = a.nonhead.as_ref().filter(|n| n.prefix) {
-                    nh_block(&mut sk, from, to, nh, tag, boundaries, &mut cache)?;
+                    nh_block(
+                        &mut sk,
+                        from,
+                        to,
+                        nh,
+                        tag,
+                        boundaries,
+                        &mut cache,
+                        b.meter_mut(),
+                    )?;
                 }
             }
         }
@@ -163,8 +172,24 @@ pub fn build_pass_zone(
     for (pi, p) in pool.iter().enumerate() {
         for &(f, g) in &model.pool_edges[pi] {
             for a in &p.alts {
-                suffix_arcs(&mut sk, &mut cache, s_st[f], s_st[g], a, boundaries)?;
-                suffix_arcs(&mut sk, &mut cache, r_st[f], s_st[g], a, boundaries)?;
+                suffix_arcs(
+                    &mut sk,
+                    &mut cache,
+                    s_st[f],
+                    s_st[g],
+                    a,
+                    boundaries,
+                    b.meter_mut(),
+                )?;
+                suffix_arcs(
+                    &mut sk,
+                    &mut cache,
+                    r_st[f],
+                    s_st[g],
+                    a,
+                    boundaries,
+                    b.meter_mut(),
+                )?;
             }
         }
     }
@@ -216,7 +241,15 @@ pub fn build_pass_zone(
                 .flat_map(|t| &t.slots)
                 .flat_map(|s| &s.alts),
         ) {
-            suffix_arcs(&mut sk, &mut cache, suffix, suffix, a, boundaries)?;
+            suffix_arcs(
+                &mut sk,
+                &mut cache,
+                suffix,
+                suffix,
+                a,
+                boundaries,
+                b.meter_mut(),
+            )?;
         }
     }
     emit(sk, start0, &mut b)?;
@@ -234,6 +267,7 @@ fn suffix_arcs(
     to: usize,
     a: &Alt,
     boundaries: &[u32],
+    meter: &mut BuildMeter,
 ) -> Result<(), BuildRefused> {
     let tag = Tag::rule(a.rule.0);
     if is_null(a) {
@@ -248,7 +282,7 @@ fn suffix_arcs(
         }
     }
     if let Some(nh) = a.nonhead.as_ref().filter(|n| !n.prefix) {
-        nh_block(sk, from, to, nh, tag, boundaries, cache)?;
+        nh_block(sk, from, to, nh, tag, boundaries, cache, meter)?;
     }
     Ok(())
 }

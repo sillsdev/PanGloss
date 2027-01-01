@@ -43,6 +43,10 @@ pub enum MarkFault {
     MarkedOnWrongCopy,
     /// A phonological layer keeps only its firing pairs, not the skip track.
     NoSkipTrack,
+    /// A phonological layer's skip track reads the arc's output (`id(range N)`) instead of its input (`id(dom N)`).
+    OutputSideSkip,
+    /// A phonological layer's wrapped start omits the epsilon arc into the skip track.
+    SkipNotFromStart,
     /// A phonological layer's sites layer accepts nothing, so its marked copy reads no input.
     EmptySites,
     /// A phonological layer's sites layer loses one arc into a final state, so some sites are missed.
@@ -134,6 +138,9 @@ impl NfaLayer {
             let start = b.add_state(false)?;
             b.set_start(start);
             for t in 0..tracks {
+                if t == 1 && fault == MarkFault::SkipNotFromStart {
+                    continue;
+                }
                 b.add_arc(
                     start,
                     Input::Eps,
@@ -159,14 +166,51 @@ impl NfaLayer {
                 for ai in self.arc_indices(s) {
                     let a = &self.arcs[ai as usize];
                     for cut in self.cut_arc(a, mark) {
-                        let input = match cut.members {
-                            Some(set) => Input::Class(b.add_set(set)?),
-                            None => cut.input,
-                        };
-                        let output = match (t, input) {
-                            (0, _) if !only_skip => a.output,
-                            (_, Input::Eps) => Output::Eps,
-                            _ => Output::Same,
+                        let skip_range = t == 1 && fault == MarkFault::OutputSideSkip;
+                        let (input, output) = if skip_range {
+                            // Faulty skip track: id(range N) instead of id(dom N).
+                            match a.output {
+                                Output::Eps => (Input::Eps, Output::Eps),
+                                Output::Tok(y) => (Input::Tok(y), Output::Same),
+                                Output::Same => {
+                                    let inp = match cut.members {
+                                        Some(set) => Input::Class(b.add_set(set)?),
+                                        None => cut.input,
+                                    };
+                                    (inp, Output::Same)
+                                }
+                                Output::Image(i) => {
+                                    let members = match (&cut.members, cut.input) {
+                                        (Some(set), _) => set,
+                                        (None, Input::Class(c)) => &self.sets[c as usize],
+                                        (None, _) => {
+                                            unreachable!("image output requires class input")
+                                        }
+                                    };
+                                    let mut range = TokenSet::new(self.universe);
+                                    for tok in members.iter() {
+                                        let img = self.images[i as usize][tok as usize];
+                                        if img != super::NO_IMAGE {
+                                            range.insert(img);
+                                        }
+                                    }
+                                    if range.iter().next().is_none() {
+                                        continue;
+                                    }
+                                    (Input::Class(b.add_set(range)?), Output::Same)
+                                }
+                            }
+                        } else {
+                            let inp = match cut.members {
+                                Some(set) => Input::Class(b.add_set(set)?),
+                                None => cut.input,
+                            };
+                            let out = match (t, inp) {
+                                (0, _) if !only_skip => a.output,
+                                (_, Input::Eps) => Output::Eps,
+                                _ => Output::Same,
+                            };
+                            (inp, out)
                         };
                         let dropped = cut.marked && fault == MarkFault::DroppedMarkedArc;
                         let (from, to) = match (cut.marked, fault) {
