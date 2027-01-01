@@ -177,6 +177,8 @@ pub struct SuggestTierReport {
     pub complete_pct: Option<f64>,
     pub latency_p50_ms: f64,
     pub latency_p95_ms: f64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub limit_counts: BTreeMap<String, u64>,
 }
 
 /// Full benchmark metrics for one speller engine (grammar or incumbent dictionary).
@@ -548,6 +550,13 @@ fn check_grammar_words(
     Ok(out)
 }
 
+struct SuggestWordOutcome {
+    words: Vec<String>,
+    complete: bool,
+    screen_state: Option<String>,
+    limits: Vec<String>,
+}
+
 fn suggest_grammar_word(
     session: &Session,
     word: &str,
@@ -555,7 +564,7 @@ fn suggest_grammar_word(
     cost_table: Option<&CostTableWire>,
     context_left: &[String],
     context_right: &[String],
-) -> Result<(Vec<String>, bool, bool, Option<String>), String> {
+) -> Result<SuggestWordOutcome, String> {
     let token = CancelToken::new();
     let ctx = CallCtx {
         cancel: &token,
@@ -595,11 +604,20 @@ fn suggest_grammar_word(
                         .and_then(|v| v.as_str().map(str::to_owned))
                 });
                 let Some(group) = body.results.into_iter().next() else {
-                    return Ok((Vec::new(), true, false, screen_state));
+                    return Ok(SuggestWordOutcome {
+                        words: Vec::new(),
+                        complete: true,
+                        screen_state,
+                        limits: Vec::new(),
+                    });
                 };
-                let timed_out = group.stop_reason == Some(pg_service::StopReason::Deadline);
                 let words = group.suggestions.into_iter().map(|s| s.word).collect();
-                Ok((words, group.complete, timed_out, screen_state))
+                Ok(SuggestWordOutcome {
+                    words,
+                    complete: group.complete,
+                    screen_state,
+                    limits: group.limits,
+                })
             } else {
                 Err("unexpected answer body for suggest".to_string())
             }
@@ -710,7 +728,7 @@ fn evaluate_suggest_tiers<F>(
     mut suggest_fn: F,
 ) -> Result<BTreeMap<String, SuggestTierReport>, String>
 where
-    F: FnMut(&str) -> Result<(Vec<String>, bool), String>,
+    F: FnMut(&str) -> Result<(Vec<String>, bool, Vec<String>), String>,
 {
     let mut out = BTreeMap::new();
     for (tier, pairs) in tiers {
@@ -718,14 +736,18 @@ where
         let mut top3 = 0usize;
         let mut top5 = 0usize;
         let mut complete_count = 0usize;
+        let mut limit_counts: BTreeMap<String, u64> = BTreeMap::new();
         let mut latencies = Vec::with_capacity(pairs.len());
         for (typo, target) in pairs {
             let target_nfc: String = target.nfc().collect();
             let started = Instant::now();
-            let (suggestions, complete) = suggest_fn(typo)?;
+            let (suggestions, complete, limits) = suggest_fn(typo)?;
             latencies.push(started.elapsed().as_secs_f64() * 1000.0);
             if complete {
                 complete_count += 1;
+            }
+            for limit in limits {
+                *limit_counts.entry(limit).or_insert(0) += 1;
             }
             if let Some(pos) = suggestions.iter().position(|s| s == &target_nfc) {
                 if pos < 1 {
@@ -754,6 +776,7 @@ where
                 complete_pct: opt_pct(complete_count, count),
                 latency_p50_ms: percentile_ms(&mut latencies, 0.50),
                 latency_p95_ms: percentile_ms(&mut latencies, 0.95),
+                limit_counts,
             },
         );
     }
@@ -853,12 +876,11 @@ pub fn run_speller_bench(
 
     let mut screen_states_set = BTreeSet::new();
     let grammar_suggest = evaluate_suggest_tiers(&tiers, |typo| {
-        let (suggestions, complete, _, state) =
-            suggest_grammar_word(&session, typo, config, cost_table.as_ref(), &[], &[])?;
-        if let Some(s) = state {
+        let out = suggest_grammar_word(&session, typo, config, cost_table.as_ref(), &[], &[])?;
+        if let Some(s) = out.screen_state {
             screen_states_set.insert(s);
         }
-        Ok((suggestions, complete))
+        Ok((out.words, out.complete, out.limits))
     })
     .map_err(SpellerBenchError::Internal)?;
 
@@ -878,11 +900,12 @@ pub fn run_speller_bench(
                 let mut top3 = 0usize;
                 let mut top5 = 0usize;
                 let mut complete_count = 0usize;
+                let mut limit_counts: BTreeMap<String, u64> = BTreeMap::new();
                 let mut latencies = Vec::with_capacity(rows.len());
                 for row in &rows {
                     let gold_nfc: String = row.gold.nfc().collect();
                     let started = Instant::now();
-                    let (suggestions, complete, _, state) = suggest_grammar_word(
+                    let out = suggest_grammar_word(
                         &session,
                         &row.typo,
                         config,
@@ -892,13 +915,16 @@ pub fn run_speller_bench(
                     )
                     .map_err(SpellerBenchError::Internal)?;
                     latencies.push(started.elapsed().as_secs_f64() * 1000.0);
-                    if let Some(s) = state {
+                    if let Some(s) = out.screen_state {
                         screen_states_set.insert(s);
                     }
-                    if complete {
+                    if out.complete {
                         complete_count += 1;
                     }
-                    if let Some(pos) = suggestions.iter().position(|s| s == &gold_nfc) {
+                    for limit in out.limits {
+                        *limit_counts.entry(limit).or_insert(0) += 1;
+                    }
+                    if let Some(pos) = out.words.iter().position(|s| s == &gold_nfc) {
                         if pos < 1 {
                             top1 += 1;
                         }
@@ -925,6 +951,7 @@ pub fn run_speller_bench(
                         complete_pct: opt_pct(complete_count, count),
                         latency_p50_ms: percentile_ms(&mut latencies, 0.50),
                         latency_p95_ms: percentile_ms(&mut latencies, 0.95),
+                        limit_counts,
                     },
                 );
             }
@@ -975,7 +1002,7 @@ pub fn run_speller_bench(
             let suggest = evaluate_suggest_tiers(&tiers, |typo| {
                 let (suggestions, complete, _) =
                     dictionary::suggest(&inc.pack, typo, config.max_edits, config.top_k, casing);
-                Ok((suggestions, complete))
+                Ok((suggestions, complete, Vec::new()))
             })
             .map_err(SpellerBenchError::Internal)?;
             let fuzz_report = fuzz::run_fuzz(|word| {
@@ -1224,6 +1251,58 @@ mod tests {
         let ctx = report.contextual.expect("contextual report present");
         assert_eq!(ctx.get("contextual").expect("default bucket").count, 2);
         assert_eq!(ctx.get("d1").expect("named bucket").count, 1);
+    }
+
+    #[test]
+    fn evaluate_suggest_tiers_counts_limit_codes_per_tier() {
+        let tiers = BTreeMap::from([(
+            "d2".to_string(),
+            vec![
+                ("ab".to_string(), "cd".to_string()),
+                ("ef".to_string(), "gh".to_string()),
+            ],
+        )]);
+        let mut idx = 0usize;
+        let report = evaluate_suggest_tiers(&tiers, |_| {
+            idx += 1;
+            if idx == 1 {
+                Ok((
+                    vec!["cd".to_string()],
+                    false,
+                    vec!["ball_capped".to_string(), "ball_capped_strings".to_string()],
+                ))
+            } else {
+                Ok((vec![], false, vec!["ball_capped".to_string()]))
+            }
+        })
+        .expect("evaluate tiers");
+        let d2 = &report["d2"];
+        assert_eq!(d2.limit_counts.get("ball_capped"), Some(&2));
+        assert_eq!(d2.limit_counts.get("ball_capped_strings"), Some(&1));
+        let json = serde_json::to_value(d2).expect("serialize SuggestTierReport");
+        assert_eq!(
+            json["limitCounts"],
+            serde_json::json!({
+                "ball_capped": 2,
+                "ball_capped_strings": 1,
+            })
+        );
+        let empty = SuggestTierReport {
+            count: 0,
+            top1: 0,
+            top3: 0,
+            top5: 0,
+            top1_pct: None,
+            top3_pct: None,
+            top5_pct: None,
+            complete_count: 0,
+            complete_pct: None,
+            latency_p50_ms: 0.0,
+            latency_p95_ms: 0.0,
+            limit_counts: BTreeMap::new(),
+        };
+        let empty_json = serde_json::to_value(&empty).expect("serialize empty SuggestTierReport");
+        assert!(empty_json.get("limitCounts").is_none());
     }
 
     fn strip_wall_clock_fields(value: &mut serde_json::Value) {

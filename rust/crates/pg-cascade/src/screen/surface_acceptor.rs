@@ -8,6 +8,19 @@ use super::ball::Ball;
 use crate::codec::{CodecError, DecodeLimits};
 use crate::layer::Token;
 
+/// Phase of a Tier-1 [`SurfaceNfa`] edit-ball survivor walk where a cap or stop occurred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceBallPhase {
+    Forward,
+    Strings,
+}
+
+/// Outcome and optional stop/cap phase of a Tier-1 [`SurfaceNfa`] edit-ball survivor walk.
+pub type SurfaceSurvivorsWithPhase = (
+    Result<Vec<Vec<Token>>, SurfaceBallStop>,
+    Option<SurfaceBallPhase>,
+);
+
 /// Reason a Tier-1 [`SurfaceNfa`] edit-ball survivor walk halted before finishing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SurfaceBallStop {
@@ -241,9 +254,9 @@ impl SurfaceNfa {
         Ok((sc.cur.iter().any(|&q| self.finals[q as usize]), steps))
     }
 
-    /// Enumerates every string in `self ∩ ball` in token order while enforcing step and byte budgets.
+    /// Enumerates every string in `self ∩ ball` in token order while enforcing step and byte budgets, returning the phase on cap or stop.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn survivors_stoppable(
+    pub(crate) fn survivors_stoppable_with_phase(
         &self,
         ball: &Ball,
         limit: usize,
@@ -252,7 +265,31 @@ impl SurfaceNfa {
         max_bytes: u64,
         sc: &mut NfaScratch,
         stop: &mut dyn FnMut() -> bool,
+    ) -> (
+        Result<Vec<Vec<Token>>, SurfaceBallStop>,
+        Option<SurfaceBallPhase>,
+    ) {
+        let mut phase = None;
+        let res = self.survivors_stoppable_inner(
+            ball, limit, max_len, max_steps, max_bytes, sc, &mut phase, stop,
+        );
+        let stopped_phase = res.is_err().then_some(phase).flatten();
+        (res, stopped_phase)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn survivors_stoppable_inner(
+        &self,
+        ball: &Ball,
+        limit: usize,
+        max_len: usize,
+        max_steps: u64,
+        max_bytes: u64,
+        sc: &mut NfaScratch,
+        phase: &mut Option<SurfaceBallPhase>,
+        stop: &mut dyn FnMut() -> bool,
     ) -> Result<Vec<Vec<Token>>, SurfaceBallStop> {
+        *phase = Some(SurfaceBallPhase::Forward);
         let base_bytes = self.serialized_bytes();
         if base_bytes > max_bytes {
             return Err(SurfaceBallStop::ByteCap);
@@ -405,6 +442,7 @@ impl SurfaceNfa {
         sc.moves.clear();
         sc.set_buf.clear();
         sc.set_buf.push(0);
+        *phase = Some(SurfaceBallPhase::Strings);
         enum_flat(0, 1, sc, &mut out, limit, max_len, &mut visits, stop)?;
         Ok(out)
     }
@@ -729,6 +767,7 @@ impl super::Screen {
     }
 
     /// Enumerates survivors of `ball` directly via the Tier-1 [`SurfaceNfa`] when active.
+    #[cfg(test)]
     pub fn surface_survivors_stoppable(
         &mut self,
         ball: &Ball,
@@ -736,6 +775,18 @@ impl super::Screen {
         max_len: usize,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<Result<Vec<Vec<Token>>, SurfaceBallStop>> {
+        self.surface_survivors_stoppable_with_phase(ball, limit, max_len, stop)
+            .map(|(res, _)| res)
+    }
+
+    /// Enumerates survivors of `ball` via Tier-1 [`SurfaceNfa`], returning the phase on cap or stop.
+    pub fn surface_survivors_stoppable_with_phase(
+        &mut self,
+        ball: &Ball,
+        limit: usize,
+        max_len: usize,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<SurfaceSurvivorsWithPhase> {
         #[cfg(test)]
         if self.mutation.is_some() {
             return None;
@@ -754,7 +805,7 @@ impl super::Screen {
             .scratch
             .nfa
             .get_or_insert_with(|| NfaScratch::new(nfa.states()));
-        let res = nfa.survivors_stoppable(
+        let out = nfa.survivors_stoppable_with_phase(
             ball,
             limit,
             max_len,
@@ -763,9 +814,9 @@ impl super::Screen {
             sc,
             stop,
         );
-        if res.is_err() {
+        if out.0.is_err() {
             sc.trim(super::SOFT_BUF_ELEMS);
         }
-        Some(res)
+        Some(out)
     }
 }

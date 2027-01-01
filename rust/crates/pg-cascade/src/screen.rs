@@ -119,7 +119,7 @@ mod set_arc_tests;
 pub(crate) mod shared;
 pub use shared::SharedTables;
 pub mod surface_acceptor;
-pub use surface_acceptor::{SurfaceBallStop, SurfaceBuildCaps, SurfaceNfa};
+pub use surface_acceptor::{SurfaceBallPhase, SurfaceBallStop, SurfaceBuildCaps, SurfaceNfa};
 #[cfg(test)]
 mod surface_acceptor_tests;
 mod table;

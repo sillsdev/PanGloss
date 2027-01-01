@@ -30,6 +30,18 @@ impl<'a> Search<'a> {
         if self.stop.is_some() {
             return;
         }
+        self.run_uncosted_fallback_edit2(word, alphabet, edit1, seen, as_edit2);
+    }
+
+    /// Runs the uncosted edit-2 fallback after `ball_screen` produced no filter.
+    pub(super) fn run_uncosted_fallback_edit2(
+        &mut self,
+        word: &str,
+        alphabet: &Alphabet,
+        edit1: &[String],
+        seen: &mut HashSet<String>,
+        as_edit2: impl Fn(String) -> Candidate,
+    ) {
         if self.ball_limited {
             if !self.run_structured_d2(word, alphabet, seen, None, true) {
                 return;

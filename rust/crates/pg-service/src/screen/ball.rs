@@ -4,7 +4,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use pg_cascade::screen::{
-    ball_build, BallOutcome, BallPhase, ScreenReason, StringsStop, SurfaceBallStop,
+    ball_build, BallOutcome, BallPhase, ScreenReason, StringsStop, SurfaceBallPhase,
+    SurfaceBallStop,
 };
 use unicode_normalization::char::canonical_combining_class;
 
@@ -120,6 +121,23 @@ fn cap_kind(reason: ScreenReason) -> Option<BallCapKind> {
         ScreenReason::ByteCap => Some(BallCapKind::Bytes),
         ScreenReason::StepCap => Some(BallCapKind::Steps),
         _ => None,
+    }
+}
+
+pub(super) fn surface_stop_detail(
+    phase: Option<SurfaceBallPhase>,
+    capped: bool,
+) -> Option<BallDetail> {
+    match phase {
+        Some(SurfaceBallPhase::Forward) => Some(BallDetail {
+            phase: BallPhaseCode::Forward,
+            cap: capped.then_some(BallCapKind::States),
+        }),
+        Some(SurfaceBallPhase::Strings) => Some(BallDetail {
+            phase: BallPhaseCode::Strings,
+            cap: capped.then_some(BallCapKind::Survivors),
+        }),
+        None => None,
     }
 }
 
@@ -270,16 +288,19 @@ impl ScreenSession {
                     );
                 }
             };
-            if let Some(res) =
-                guard.surface_survivors_stoppable(&ball, MAX_SURVIVORS, MAX_TOKENS, &mut stop_now)
-            {
+            if let Some(res) = guard.surface_survivors_stoppable_with_phase(
+                &ball,
+                MAX_SURVIVORS,
+                MAX_TOKENS,
+                &mut stop_now,
+            ) {
                 Ok(res)
             } else {
                 Err(guard.screen_ball_with_phase(&ball, &mut stop))
             }
         };
         let strings = match direct_strings {
-            Ok(res) => match res {
+            Ok((res, phase)) => match res {
                 Ok(strings) => strings,
                 Err(SurfaceBallStop::StepCap) => {
                     return (
@@ -302,20 +323,11 @@ impl ScreenSession {
                 Err(SurfaceBallStop::Capped) => {
                     return (
                         Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
-                        Some(BallDetail {
-                            phase: BallPhaseCode::Strings,
-                            cap: Some(BallCapKind::Survivors),
-                        }),
+                        surface_stop_detail(phase, true),
                     );
                 }
                 Err(SurfaceBallStop::Stopped) => {
-                    return (
-                        Survivors::Stopped,
-                        Some(BallDetail {
-                            phase: BallPhaseCode::Strings,
-                            cap: None,
-                        }),
-                    );
+                    return (Survivors::Stopped, surface_stop_detail(phase, false));
                 }
             },
             Err((outcome, phase)) => {
