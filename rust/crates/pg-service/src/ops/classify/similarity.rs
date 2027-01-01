@@ -16,7 +16,7 @@ use crate::candidates::{self, Alphabet, Candidate, Kind};
 use crate::cost_table;
 use crate::ops::check::{never_offered, Verdicts};
 use crate::ops::suggest::MAX_WORD_CHARS;
-use crate::ops::suggest_screen::{screen_rejects_words, screen_state_of, ScreenState};
+use crate::ops::suggest_screen::{screen_rejects_words, screen_state_for_request, ScreenState};
 use crate::ops::suggest_words;
 use crate::ranking::{SignalStore, WeightedLinearScorer};
 use crate::session::Session;
@@ -249,7 +249,8 @@ pub(super) fn find_near_misses(
     max_results: usize,
     deadline: Option<Instant>,
 ) -> Result<Vec<ClassifyNearMiss>, ClassifyStopReason> {
-    let screen_state = screen_state_of(session, primary_slot);
+    let screen_state =
+        screen_state_for_request(session, primary_slot, &verdicts.bounds.interrupt());
     // Without a ready screen, cap at edit-1 (skip edit-2).
     let max_edits: u64 = if screen_state == ScreenState::Used {
         2

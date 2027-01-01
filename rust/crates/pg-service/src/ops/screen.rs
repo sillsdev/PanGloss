@@ -275,7 +275,8 @@ pub(crate) fn run_slot(
     let specs = request
         .specs()
         .map_err(|message| ErrorBody::new(ErrorCode::BadRequest, message))?;
-    let found = session.screen_for_words(slot_idx, request.words.len(), &bounds.interrupt());
+    let interrupt = bounds.interrupt();
+    let found = session.screen_for_words(slot_idx, request.words.len(), &interrupt);
     let (screen, stage) = match found {
         Ok(found) => found,
         Err(crate::screen::ScreenWaitError::Interrupted(reason)) => {
@@ -295,18 +296,44 @@ pub(crate) fn run_slot(
     let snapshot = session.overlay.lexicon_entries_snapshot_of(slot_idx);
     let supplied = if snapshot.as_deref().is_some_and(|s| s.has_roots()) {
         match screen.universe() {
-            Some(universe) => session.overlay.supplied_overlay_of(
+            Some(universe) => match session.overlay.supplied_overlay_of(
                 slot_idx,
                 screen.grammar(),
                 universe,
                 snapshot.as_deref(),
-            ),
+                || {
+                    screen
+                        .ensure_analyzer(&interrupt)
+                        .map(std::sync::Arc::as_ref)
+                        .map_err(|e| match e {
+                            crate::screen::EnsureAnalyzerError::Interrupted => {
+                                crate::screen::CompileSuppliedErr::Transient
+                            }
+                            crate::screen::EnsureAnalyzerError::Refused(_) => {
+                                crate::screen::CompileSuppliedErr::Fallback
+                            }
+                        })
+                },
+                &interrupt,
+            ) {
+                Ok(s) => s,
+                Err(crate::screen::CompileSuppliedErr::Transient) => {
+                    let reason = interrupt
+                        .why()
+                        .unwrap_or(pg_cascade::InterruptReason::Cancelled);
+                    return Ok(ScreenAnswer::stopped(StopReason::from(reason)));
+                }
+                Err(crate::screen::CompileSuppliedErr::Fallback) => {
+                    crate::screen::SuppliedOverlay::Fallback
+                }
+            },
             None => crate::screen::SuppliedOverlay::Fallback,
         }
     } else {
         crate::screen::SuppliedOverlay::None
     };
-    let mut added_stems = matches!(supplied, crate::screen::SuppliedOverlay::Fallback);
+    let mut added_stems = matches!(supplied, crate::screen::SuppliedOverlay::Fallback)
+        || (!specs.is_empty() && supplied.has_nh_witness());
     let owned_entries;
     let supplied_entries: &[pg_foma::cascade_intersect::query::SuppliedQueryEntry] = match &supplied
     {
@@ -349,7 +376,7 @@ pub(crate) fn run_slot(
                 supplied_entries,
                 1,
                 bounds.mem_bytes().map(|bytes| bytes as u64),
-                &pg_cascade::Interrupt::never(),
+                &interrupt,
                 stop,
                 |row| {
                     rows.push(row);

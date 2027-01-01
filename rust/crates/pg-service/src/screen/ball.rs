@@ -242,7 +242,7 @@ impl ScreenSession {
         let interrupt = bounds.interrupt_within(timeout);
         let mut stop_now = || interrupt.why().is_some();
         let mut stop = |_: u64| interrupt.why().is_some();
-        let direct_strings = {
+        let (direct_strings, witness_strings) = {
             let mut guard = screen
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -288,7 +288,7 @@ impl ScreenSession {
                     );
                 }
             };
-            if let Some(res) = guard.surface_survivors_stoppable_with_phase(
+            let direct = if let Some(res) = guard.surface_survivors_stoppable_with_phase(
                 &ball,
                 MAX_SURVIVORS,
                 MAX_TOKENS,
@@ -297,7 +297,42 @@ impl ScreenSession {
                 Ok(res)
             } else {
                 Err(guard.screen_ball_with_phase(&ball, &mut stop))
-            }
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let witness = if let Some(w) = supplied.nh_witness() {
+                match w.ball_strings(
+                    &ball,
+                    MAX_SURVIVORS,
+                    MAX_TOKENS,
+                    bounds.mem_bytes().map(|b| b as u64),
+                    &mut stop_now,
+                ) {
+                    Ok(ws) => ws,
+                    Err(super::nh_witness::WitnessBallError::Stopped) => {
+                        return (
+                            Survivors::Stopped,
+                            Some(BallDetail {
+                                phase: BallPhaseCode::Strings,
+                                cap: None,
+                            }),
+                        );
+                    }
+                    Err(super::nh_witness::WitnessBallError::Capped) => {
+                        return (
+                            Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                            Some(BallDetail {
+                                phase: BallPhaseCode::Strings,
+                                cap: Some(BallCapKind::Survivors),
+                            }),
+                        );
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            #[cfg(target_arch = "wasm32")]
+            let witness: Vec<Vec<u32>> = Vec::new();
+            (direct, witness)
         };
         let strings = match direct_strings {
             Ok((res, phase)) => match res {
@@ -373,15 +408,28 @@ impl ScreenSession {
                 }
             }
         };
-        let words = strings
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .map(|s| s.iter().map(|t| by_token[t]).collect::<String>())
-            .filter(|w| matches!(self.tokenize(w), Some(Tokenized::Tokens(_))))
-            .collect();
+        let mut words = HashSet::new();
+        for s in strings.into_iter().chain(witness_strings) {
+            if s.is_empty() {
+                continue;
+            }
+            let w: String = s.iter().map(|t| by_token[t]).collect();
+            if matches!(self.tokenize(&w), Some(Tokenized::Tokens(_))) {
+                words.insert(w);
+                if words.len() > MAX_SURVIVORS {
+                    return (
+                        Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Strings,
+                            cap: Some(BallCapKind::Survivors),
+                        }),
+                    );
+                }
+            }
+        }
         (
             Survivors::Words(BallSurvivors {
-                words,
+                words: words.into_iter().collect(),
                 outside_alphabet,
             }),
             None,

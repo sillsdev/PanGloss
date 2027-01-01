@@ -218,15 +218,40 @@ impl ScreenSession {
             screen.begin_run(mem_bytes);
         }
         let (mut guard, added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        #[cfg(not(target_arch = "wasm32"))]
+        let nh_witness = if added_stems {
+            None
+        } else {
+            supplied.nh_witness().map(std::sync::Arc::as_ref)
+        };
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
         let mut answers = match guard.screen_mut() {
             Some(primary)
                 if !cfg!(target_arch = "wasm32") && threads > 1 && words.len() > BLOCK =>
             {
-                self.answer_in_parallel(primary, words, added_stems, threads, interrupt)
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.answer_in_parallel(
+                        primary,
+                        words,
+                        added_stems,
+                        nh_witness,
+                        mem_bytes,
+                        threads,
+                        interrupt,
+                    )
+                }
+                #[cfg(target_arch = "wasm32")]
+                unreachable!("wasm32 runs serial")
             }
-            primary => Answers::Serial(primary, added_stems),
+            primary => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let witness = nh_witness;
+                #[cfg(target_arch = "wasm32")]
+                let witness = ();
+                Answers::Serial(primary, added_stems, witness, mem_bytes)
+            }
         };
         let mut stopped = false;
         for word in words {
@@ -286,6 +311,12 @@ impl ScreenSession {
             screen.begin_run(mem_bytes);
         }
         let (mut guard, added_stems) = TopGuard::attach(target, supplied);
+        #[cfg(not(target_arch = "wasm32"))]
+        let nh_witness = if added_stems {
+            None
+        } else {
+            supplied.nh_witness().map(std::sync::Arc::as_ref)
+        };
         let mut stopped = false;
         let mut stop = |_steps: u64| interrupted();
         for word in words {
@@ -293,12 +324,23 @@ impl ScreenSession {
                 stopped = true;
                 break;
             }
-            let Some((verdict, _, _)) = self.answer_with_stop(
+            #[cfg(not(target_arch = "wasm32"))]
+            let answer = self.answer_witnessed_with_stop(
+                guard.screen_mut(),
+                &word.wordform,
+                added_stems,
+                nh_witness,
+                mem_bytes,
+                Some((max_steps, &mut stop)),
+            );
+            #[cfg(target_arch = "wasm32")]
+            let answer = self.answer_with_stop(
                 guard.screen_mut(),
                 &word.wordform,
                 added_stems,
                 Some((max_steps, &mut stop)),
-            ) else {
+            );
+            let Some((verdict, _, _)) = answer else {
                 stopped = true;
                 break;
             };
@@ -442,14 +484,26 @@ impl ScreenSession {
         if let Some(screen) = screen.as_mut() {
             screen.begin_run(mem_bytes);
         }
-        let (mut guard, _) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        let (mut guard, plain_added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        let effective_added = effective_added || plain_added_stems;
+        let nh_witness = if effective_added {
+            None
+        } else {
+            supplied.nh_witness().map(std::sync::Arc::as_ref)
+        };
         let parallel = guard.screen_ref().is_some() && threads > 1 && rows.len() > BLOCK;
         let answered: Vec<Timed> = if parallel {
             let subset: Vec<Word> = rows.iter().map(|&row| words[row].clone()).collect();
             let primary = guard.screen_mut().expect("checked is_some");
-            let Answers::Ready(iter, _) =
-                self.answer_in_parallel(primary, &subset, effective_added, threads, interrupt)
-            else {
+            let Answers::Ready(iter, _) = self.answer_in_parallel(
+                primary,
+                &subset,
+                effective_added,
+                nh_witness,
+                mem_bytes,
+                threads,
+                interrupt,
+            ) else {
                 unreachable!("parallel answerer returns Ready");
             };
             iter.collect()
@@ -460,7 +514,13 @@ impl ScreenSession {
                 if stop(steps) || interrupt.why().is_some() {
                     break;
                 }
-                let answer = self.answer(guard.screen_mut(), &words[row].wordform, effective_added);
+                let answer = self.answer_witnessed(
+                    guard.screen_mut(),
+                    &words[row].wordform,
+                    effective_added,
+                    nh_witness,
+                    mem_bytes,
+                );
                 let after = guard.screen_ref().map_or(0, |s| s.stats().steps);
                 collected.push((answer, after.saturating_sub(steps)));
                 steps = after;
@@ -782,9 +842,14 @@ type Timed = (Answer, u64);
 #[cfg(not(target_arch = "wasm32"))]
 type WorkerDone = (Vec<(usize, Vec<Timed>)>, ScreenStats);
 
+#[cfg(not(target_arch = "wasm32"))]
+type WitnessRef<'a> = Option<&'a super::nh_witness::NonHeadWitness>;
+#[cfg(target_arch = "wasm32")]
+type WitnessRef<'a> = ();
+
 /// The answers to a word list, in input order: made one by one on the caller's screen, or all ready from the workers.
 enum Answers<'a> {
-    Serial(Option<&'a mut Screen>, bool),
+    Serial(Option<&'a mut Screen>, bool, WitnessRef<'a>, Option<u64>),
     /// The answers in order, and the steps the words handed out so far used.
     #[cfg(not(target_arch = "wasm32"))]
     Ready(std::vec::IntoIter<Timed>, u64),
@@ -794,7 +859,7 @@ impl Answers<'_> {
     /// Steps the words handed out so far used.
     fn steps(&self) -> u64 {
         match self {
-            Answers::Serial(screen, _) => screen.as_ref().map_or(0, |screen| screen.stats().steps),
+            Answers::Serial(screen, ..) => screen.as_ref().map_or(0, |screen| screen.stats().steps),
             #[cfg(not(target_arch = "wasm32"))]
             Answers::Ready(_, steps) => *steps,
         }
@@ -808,11 +873,23 @@ impl Answers<'_> {
         interrupt: &Interrupt,
     ) -> Option<Answer> {
         match self {
-            Answers::Serial(screen, added_stems) => {
+            Answers::Serial(screen, added_stems, nh_witness, mem_bytes) => {
                 if interrupt.why().is_some() {
                     return None;
                 }
-                Some(session.answer(screen.as_deref_mut(), &word.wordform, *added_stems))
+                #[cfg(not(target_arch = "wasm32"))]
+                return Some(session.answer_witnessed(
+                    screen.as_deref_mut(),
+                    &word.wordform,
+                    *added_stems,
+                    *nh_witness,
+                    *mem_bytes,
+                ));
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let ((), _) = (*nh_witness, *mem_bytes);
+                    Some(session.answer(screen.as_deref_mut(), &word.wordform, *added_stems))
+                }
             }
             #[cfg(not(target_arch = "wasm32"))]
             Answers::Ready(answers, steps) => {
@@ -827,11 +904,14 @@ impl Answers<'_> {
 impl ScreenSession {
     /// Splits `words` into blocks that `threads` workers take in turn, each on its own fork of `primary` (the tables are shared, the working state is not), and returns the answers in input order; the workers' counters are added to `primary`.
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)]
     fn answer_in_parallel<'a>(
         &self,
         primary: &mut Screen,
         words: &[Word],
         added_stems: bool,
+        nh_witness: Option<&super::nh_witness::NonHeadWitness>,
+        mem_bytes: Option<u64>,
         threads: usize,
         interrupt: &Interrupt,
     ) -> Answers<'a> {
@@ -842,6 +922,7 @@ impl ScreenSession {
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
                     let mut screen = primary.fork();
+                    let mut witness = nh_witness.map(super::nh_witness::NonHeadWitness::fork);
                     let next = &next;
                     scope.spawn(move || {
                         let mut mine = Vec::new();
@@ -858,8 +939,13 @@ impl ScreenSession {
                                     break;
                                 }
                                 let before = screen.stats().steps;
-                                let answer =
-                                    self.answer(Some(&mut screen), &w.wordform, added_stems);
+                                let answer = self.answer_witnessed_forked(
+                                    Some(&mut screen),
+                                    &w.wordform,
+                                    added_stems,
+                                    witness.as_deref_mut(),
+                                    mem_bytes,
+                                );
                                 answers.push((answer, screen.stats().steps.saturating_sub(before)));
                             }
                             let cut_short = answers.len() < end - start;

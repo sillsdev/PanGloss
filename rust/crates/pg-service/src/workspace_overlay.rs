@@ -81,21 +81,26 @@ impl SlotOverlay {
         (snapshot.has_roots() || !snapshot.entries().is_empty()).then_some(snapshot)
     }
 
-    fn supplied_overlay(
+    fn supplied_overlay<'a>(
         &self,
         grammar: &pg_grammar::model::Grammar,
         universe: u32,
         snapshot: Option<&pg_lexicon::LexiconSnapshot>,
-    ) -> crate::screen::SuppliedOverlay {
+        load_analyzer: impl FnOnce() -> Result<
+            &'a pg_cascade::CascadeLayers,
+            crate::screen::CompileSuppliedErr,
+        >,
+        interrupt: &pg_cascade::Interrupt,
+    ) -> Result<crate::screen::SuppliedOverlay, crate::screen::CompileSuppliedErr> {
         let Some(snapshot) = snapshot else {
-            return crate::screen::SuppliedOverlay::None;
+            return Ok(crate::screen::SuppliedOverlay::None);
         };
         if snapshot.overlay().has_wildcards() {
-            return crate::screen::SuppliedOverlay::Fallback;
+            return Ok(crate::screen::SuppliedOverlay::Fallback);
         }
         if snapshot.active_roots().is_empty() {
             // Suppressions only: official roots remain in `Lex`, which only over-accepts.
-            return crate::screen::SuppliedOverlay::None;
+            return Ok(crate::screen::SuppliedOverlay::None);
         }
         let rev = snapshot.revision();
         let mut cache = self
@@ -104,25 +109,34 @@ impl SlotOverlay {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((cached_rev, cached_uni, entry)) = cache.as_ref() {
             if cached_rev == rev && *cached_uni == universe {
-                return match entry {
+                return Ok(match entry {
                     Some(top) => crate::screen::SuppliedOverlay::Ready(Arc::clone(top)),
                     None => crate::screen::SuppliedOverlay::Fallback,
-                };
+                });
             }
         }
-        let compiled = crate::screen::compile_snapshot_top(grammar, universe, snapshot);
+        let compiled = crate::screen::compile_snapshot_top_with_witness(
+            grammar,
+            universe,
+            snapshot,
+            load_analyzer,
+            interrupt,
+        );
         match compiled {
             Ok(Some(top)) => {
                 *cache = Some((rev.clone(), universe, Some(Arc::clone(&top))));
-                crate::screen::SuppliedOverlay::Ready(top)
+                Ok(crate::screen::SuppliedOverlay::Ready(top))
             }
             Ok(None) => {
                 *cache = None;
-                crate::screen::SuppliedOverlay::None
+                Ok(crate::screen::SuppliedOverlay::None)
             }
-            Err(()) => {
+            Err(crate::screen::CompileSuppliedErr::Fallback) => {
                 *cache = Some((rev.clone(), universe, None));
-                crate::screen::SuppliedOverlay::Fallback
+                Ok(crate::screen::SuppliedOverlay::Fallback)
+            }
+            Err(crate::screen::CompileSuppliedErr::Transient) => {
+                Err(crate::screen::CompileSuppliedErr::Transient)
             }
         }
     }
@@ -445,14 +459,19 @@ impl WorkspaceOverlay {
         &self.slots[slot_idx].query_cache
     }
 
-    pub(crate) fn supplied_overlay_of(
+    pub(crate) fn supplied_overlay_of<'a>(
         &self,
         slot_idx: usize,
         grammar: &pg_grammar::model::Grammar,
         universe: u32,
         snapshot: Option<&pg_lexicon::LexiconSnapshot>,
-    ) -> crate::screen::SuppliedOverlay {
-        self.slots[slot_idx].supplied_overlay(grammar, universe, snapshot)
+        load_analyzer: impl FnOnce() -> Result<
+            &'a pg_cascade::CascadeLayers,
+            crate::screen::CompileSuppliedErr,
+        >,
+        interrupt: &pg_cascade::Interrupt,
+    ) -> Result<crate::screen::SuppliedOverlay, crate::screen::CompileSuppliedErr> {
+        self.slots[slot_idx].supplied_overlay(grammar, universe, snapshot, load_analyzer, interrupt)
     }
 
     pub(crate) fn overlay_root_ngrams_of(

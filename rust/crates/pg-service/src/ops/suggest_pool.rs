@@ -7,7 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 use web_time::Instant;
 
 use super::{
-    capitals, readings, screen_state_of, search_grammar_slot, stage, suggest_dictionary,
+    capitals, readings, screen_state_for_request, search_grammar_slot, stage, suggest_dictionary,
     timeout_duration, weights_of, Costing, ScoringBasis, ScreenState, SuggestAnswer, SuggestGroup,
     SuggestRequest, SuggestStatus,
 };
@@ -423,10 +423,11 @@ fn run_pooled_with_doc(
         SpellingSource::Grammar(idx) => Some(*idx),
         SpellingSource::Dictionary(_) => None,
     });
+    let screen_interrupt = bounds.interrupt();
     let screen = if held.is_empty() {
-        Some(screen_state_of(session, 0))
+        Some(screen_state_for_request(session, 0, &screen_interrupt))
     } else {
-        first_grammar_slot.map(|idx| screen_state_of(session, idx))
+        first_grammar_slot.map(|idx| screen_state_for_request(session, idx, &screen_interrupt))
     };
     let costing = match &request.cost_table {
         Some(wire) => {
@@ -476,7 +477,7 @@ fn run_pooled_with_doc(
                 let slot_screen = if Some(slot_idx) == first_grammar_slot {
                     screen.unwrap_or(ScreenState::Absent)
                 } else {
-                    screen_state_of(session, slot_idx)
+                    screen_state_for_request(session, slot_idx, &screen_interrupt)
                 };
                 let held_training = if slot_idx == 0 {
                     None

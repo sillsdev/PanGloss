@@ -66,15 +66,16 @@ pub(super) fn costs_more_than_it_saves(
         .is_some_and(|cost| cost_exceeds_bounds(cost, max_table_bytes, allow_tier1))
 }
 
-/// Resolves the cached supplied-root overlay for `slot_idx` against a ready `screen`.
+/// Resolves the supplied-root overlay for `slot_idx` against `screen`, building lazily with `interrupt`.
 fn supplied_overlay_for(
     session: &Session,
     slot_idx: usize,
     screen: &crate::screen::ScreenSession,
-) -> crate::screen::SuppliedOverlay {
+    interrupt: &pg_cascade::Interrupt,
+) -> Result<crate::screen::SuppliedOverlay, crate::screen::CompileSuppliedErr> {
     let snapshot = session.lexicon_snapshot_of(slot_idx);
     if snapshot.is_none() {
-        return crate::screen::SuppliedOverlay::None;
+        return Ok(crate::screen::SuppliedOverlay::None);
     }
     match screen.universe() {
         Some(universe) => session.overlay.supplied_overlay_of(
@@ -82,12 +83,75 @@ fn supplied_overlay_for(
             screen.grammar(),
             universe,
             snapshot.as_deref(),
+            || {
+                #[cfg(not(target_arch = "wasm32"))]
+                return screen
+                    .ensure_analyzer(interrupt)
+                    .map(std::sync::Arc::as_ref)
+                    .map_err(|e| match e {
+                        crate::screen::EnsureAnalyzerError::Interrupted => {
+                            crate::screen::CompileSuppliedErr::Transient
+                        }
+                        crate::screen::EnsureAnalyzerError::Refused(_) => {
+                            crate::screen::CompileSuppliedErr::Fallback
+                        }
+                    });
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = interrupt;
+                    Err(crate::screen::CompileSuppliedErr::Fallback)
+                }
+            },
+            interrupt,
         ),
-        None => crate::screen::SuppliedOverlay::Fallback,
+        None => Ok(crate::screen::SuppliedOverlay::Fallback),
     }
 }
 
-/// The screen's state for `slot_idx` at once: a request never waits for the build, so supplied roots stay `Used` when `SuppliedTop` covers them and fall back to `RootsSupplied` otherwise.
+/// Non-blocking overlay lookup: reads cached state or builds root-only `SuppliedTop`; never builds analyzer or witness.
+fn supplied_overlay_non_blocking(
+    session: &Session,
+    slot_idx: usize,
+    screen: &crate::screen::ScreenSession,
+) -> Result<crate::screen::SuppliedOverlay, crate::screen::CompileSuppliedErr> {
+    let snapshot = session.lexicon_snapshot_of(slot_idx);
+    if snapshot.is_none() {
+        return Ok(crate::screen::SuppliedOverlay::None);
+    }
+    match screen.universe() {
+        Some(universe) => session.overlay.supplied_overlay_of(
+            slot_idx,
+            screen.grammar(),
+            universe,
+            snapshot.as_deref(),
+            || Err(crate::screen::CompileSuppliedErr::Transient),
+            &pg_cascade::Interrupt::never(),
+        ),
+        None => Ok(crate::screen::SuppliedOverlay::Fallback),
+    }
+}
+
+fn screen_state_with(
+    screen: &crate::screen::ScreenSession,
+    supplied: Result<crate::screen::SuppliedOverlay, crate::screen::CompileSuppliedErr>,
+) -> ScreenState {
+    let Ok(supplied) = supplied else {
+        return ScreenState::Building;
+    };
+    let allow_tier1 = !matches!(supplied, crate::screen::SuppliedOverlay::Ready(_));
+    if costs_more_than_it_saves(screen, allow_tier1) {
+        return ScreenState::TooCostly;
+    }
+    match supplied {
+        crate::screen::SuppliedOverlay::None | crate::screen::SuppliedOverlay::Ready(_) => {
+            ScreenState::Used
+        }
+        crate::screen::SuppliedOverlay::Fallback => ScreenState::RootsSupplied,
+    }
+}
+
+/// The screen's state for `slot_idx` at once without triggering analyzer or witness builds.
+#[cfg(test)]
 pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState {
     if !session.has_screen_source_of(slot_idx) {
         return ScreenState::Absent;
@@ -95,17 +159,28 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
     match session.screen_now_of(slot_idx) {
         Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
         Ok(Some(screen)) => {
-            let supplied = supplied_overlay_for(session, slot_idx, screen);
-            let allow_tier1 = !matches!(supplied, crate::screen::SuppliedOverlay::Ready(_));
-            if costs_more_than_it_saves(screen, allow_tier1) {
-                return ScreenState::TooCostly;
-            }
-            match supplied {
-                crate::screen::SuppliedOverlay::None | crate::screen::SuppliedOverlay::Ready(_) => {
-                    ScreenState::Used
-                }
-                crate::screen::SuppliedOverlay::Fallback => ScreenState::RootsSupplied,
-            }
+            let supplied = supplied_overlay_non_blocking(session, slot_idx, screen);
+            screen_state_with(screen, supplied)
+        }
+        Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,
+        Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
+    }
+}
+
+/// Like [`screen_state_of`], building a supplied non-head witness interruptibly when the base screen is already ready.
+pub(super) fn screen_state_for_request(
+    session: &Session,
+    slot_idx: usize,
+    interrupt: &pg_cascade::Interrupt,
+) -> ScreenState {
+    if !session.has_screen_source_of(slot_idx) {
+        return ScreenState::Absent;
+    }
+    match session.screen_now_of(slot_idx) {
+        Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
+        Ok(Some(screen)) => {
+            let supplied = supplied_overlay_for(session, slot_idx, screen, interrupt);
+            screen_state_with(screen, supplied)
         }
         Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,
         Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
@@ -136,10 +211,17 @@ pub(super) fn ball_filter_with_detail_for_words(
     bounds: &Bounds,
     budget: Duration,
 ) -> Option<(crate::screen::Ball, Option<crate::screen::BallDetail>)> {
-    let screen = session
-        .screen_of(slot_idx, &pg_cascade::Interrupt::never())
-        .ok()?;
-    let supplied = supplied_overlay_for(session, slot_idx, screen);
+    let interrupt = bounds.interrupt_within(budget);
+    let screen = session.screen_of(slot_idx, &interrupt).ok()?;
+    let supplied = match supplied_overlay_for(session, slot_idx, screen, &interrupt) {
+        Ok(s) => s,
+        Err(crate::screen::CompileSuppliedErr::Transient) => {
+            return Some((crate::screen::Ball::Stopped, None));
+        }
+        Err(crate::screen::CompileSuppliedErr::Fallback) => {
+            unreachable!("overlay returns Ok(Fallback)")
+        }
+    };
     if matches!(supplied, crate::screen::SuppliedOverlay::Fallback) {
         return None;
     }
@@ -153,10 +235,9 @@ pub(super) fn ball_excludes_words<'a>(
     ball: &crate::screen::BallFilter,
     words: impl Iterator<Item = &'a str>,
 ) -> Option<Vec<bool>> {
-    let screen = session
-        .screen_of(slot_idx, &pg_cascade::Interrupt::never())
-        .ok()?;
-    if !ball.screened_under(&supplied_overlay_for(session, slot_idx, screen)) {
+    let screen = session.screen_now_of(slot_idx).ok()??;
+    let supplied = supplied_overlay_non_blocking(session, slot_idx, screen).ok()?;
+    if !ball.screened_under(&supplied) {
         return None;
     }
     Some(words.map(|w| screen.ball_excludes(ball, w)).collect())
@@ -202,10 +283,13 @@ pub(super) fn screen_rejects_words_with_max_steps<'a>(
         })
         .collect();
     let mut rejected = vec![false; len];
-    let Ok(screen) = session.screen_of(slot_idx, &pg_cascade::Interrupt::never()) else {
+    let interrupt = bounds.interrupt();
+    let Ok(screen) = session.screen_of(slot_idx, &interrupt) else {
         return rejected;
     };
-    let supplied = supplied_overlay_for(session, slot_idx, screen);
+    let Ok(supplied) = supplied_overlay_for(session, slot_idx, screen, &interrupt) else {
+        return rejected;
+    };
     let _stopped = screen.screen_rejects_over(
         &entries,
         &supplied,
@@ -506,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn compounding_non_head_supplied_root_falls_back_to_roots_supplied() {
+    fn compounding_non_head_supplied_root_uses_witness() {
         const COMPOUND_XML: &str = include_str!(
             "../../../pg-conformance-fixtures/tests/data/edge-cases/compound-first-member-after-optional-starts/grammar.xml"
         );
@@ -586,7 +670,7 @@ mod tests {
         );
         assert_eq!(rejected, vec![false, false, true]);
 
-        // Adding an `mprOk` root makes non-head compounding possible, so screening falls back safely.
+        // Adding an `mprOk` root requires a witness: non-blocking state reports `Building` until the request warms it.
         let unsafe_id = lexicon
             .add(pg_lexicon::AddRequest {
                 stem: "ban".into(),
@@ -597,28 +681,49 @@ mod tests {
             .unwrap()
             .value
             .id;
-        assert_eq!(screen_state_of(&session, 0), ScreenState::RootsSupplied);
-        let fallback_answer = ask("bantp", 2);
-        assert_eq!(
-            fallback_answer["screen"], "rootsSupplied",
-            "{fallback_answer}"
-        );
-        assert_eq!(fallback_answer["maxEditsApplied"], 1, "{fallback_answer}");
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Building);
+        let witnessed_answer = ask("bantp", 2);
+        assert_eq!(witnessed_answer["screen"], "used", "{witnessed_answer}");
+        assert_eq!(witnessed_answer["maxEditsApplied"], 2, "{witnessed_answer}");
         assert!(
-            words(&fallback_answer).iter().any(|w| w == "banta"),
-            "{fallback_answer}"
+            words(&witnessed_answer).iter().any(|w| w == "banta"),
+            "{witnessed_answer}"
         );
-        // Even if `screen_rejects_words` runs during fallback, it never emits a false `no`.
-        let fb_probe = ["banta", "bat", "ppppp"];
-        let fb_rejected = screen_rejects_words(
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+        // Compound words using `ban` stay accepted/undecided while unrelated words are rejected.
+        let wit_probe = ["banta", "bat", "ppppp"];
+        let wit_rejected = screen_rejects_words(
             &session,
             0,
             &bounds,
-            fb_probe.iter().copied(),
-            fb_probe.len(),
+            wit_probe.iter().copied(),
+            wit_probe.len(),
             || false,
         );
-        assert_eq!(fb_rejected, vec![false, false, false]);
+        assert_eq!(wit_rejected, vec![false, false, true]);
+        // The edit-2 ball keeps compound words containing `ban` and excludes unrelated non-words (explicit lowercase alphabet avoids `X` -> `x` outside char table).
+        let ball_alpha = Alphabet::new(["a", "b", "i", "k", "n", "p", "t"]);
+        let crate::screen::Ball::Filter(wit_ball) = ball_filter_for_words(
+            &session,
+            0,
+            "banta",
+            2,
+            &ball_alpha,
+            &bounds,
+            Duration::from_secs(5),
+        )
+        .expect("witnessed ball runs") else {
+            panic!("expected Ball::Filter with non-head witness");
+        };
+        assert_eq!(
+            ball_excludes_words(
+                &session,
+                0,
+                &wit_ball,
+                ["banta", "banita", "ppppp"].iter().copied()
+            ),
+            Some(vec![false, false, true])
+        );
 
         // Removing the `mprOk` root restores `SuppliedTop` screening.
         let mut doc = lexicon.export_document();

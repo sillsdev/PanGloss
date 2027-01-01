@@ -20,6 +20,8 @@ pub(crate) mod builds;
 #[cfg(not(target_arch = "wasm32"))]
 mod cache;
 mod guess;
+#[cfg(not(target_arch = "wasm32"))]
+mod nh_witness;
 mod outcome;
 #[cfg(not(target_arch = "wasm32"))]
 mod query_file;
@@ -87,7 +89,8 @@ pub(crate) use run_cased::CasedWord;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use supplied::build_query_entries;
 pub(crate) use supplied::{
-    build_added_extra_top, compile_snapshot_top, SuppliedOverlay, SuppliedTop,
+    build_added_extra_top, compile_snapshot_top_with_witness, CompileSuppliedErr, SuppliedOverlay,
+    SuppliedTop,
 };
 
 /// Why the cascade could not be built: the code every wordform then carries and the text the summary keeps.

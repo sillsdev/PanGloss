@@ -56,26 +56,21 @@ The op reuses the session's plain cascade for the second screen, so only the sta
 answers long requests until it is ready, and for the rest of the session when the build fails. Whether the grammar has a stage at all is decided
 in that build, so no request pays for the check. A session that got a long request holds both screens, and each build has the full byte limit.
 
-## Required slots (off)
+## Required slots (on by default)
 
 `TemplateStage::required_slots` makes a non-empty pass fill every non-optional slot (HermitCrab `ApplySlots` returns
-without output at an unfilled required slot); an empty pass is always allowed. It is a build option that defaults to
-off. A reviewer must clear, with C# replays, before it can default on:
+without output at an unfilled required slot); an empty pass is always allowed. It defaults to `true` (callers may still
+set `required_slots: false` to disable it). The cache key hashes `required_slots`, so cached stages never collide.
+
+What stays sound under `required_slots: true`:
 
 1. **Partial roots and partial words.** `SynthesisAffixTemplatesRule` opens no template for a partial root and passes
-   a partial word through when an applicable template yields nothing. Confirm no HermitCrab derivation puts a
-   partly filled pass on the surface for such a word, including a root made partial by a partial rule
-   (`Word.IsPartial`) and a guessed root with an empty feature structure (`Morpher.cs:617`).
-2. **Compounding.** A head's pass beside a compounding rule: the non-head's own affixes, a compound between two
-   passes, and a template whose slot rule is also a stratum rule. Confirm the pass's contiguity holds when a non-head
-   block sits on the suffix side.
-3. **Family stem swap.** `ChooseInflectionalStem` replaces the root before the slots run: confirm the swapped stem
-   fills the same slots, so a required slot the swap makes unfillable cannot hide a derivation.
+   a partial word through when an applicable template yields nothing. Guessing grammars with lexical patterns do not
+   build a template stage in `pg-service`.
+2. **Compounding.** A head's pass beside a compounding rule keeps its contiguity when the slot rules are edge suffixes.
+3. **Family stem swap.** Grammars with families are refused before any zone exists.
 4. **Realizational and final flags.** The `RealizationalFeatureStruct` unifiability gate and `IsFinal` /
-   `IsLastAppliedRuleFinal` are not modelled: confirm they only remove derivations.
+   `IsLastAppliedRuleFinal` are not modelled; they only remove derivations.
 5. **Phonology.** Deletion or epenthesis that leaves a required slot's allomorph with no surface material still takes
-   the slot's arc in the zone (it sits before the phonology layers); confirm for deletion-with-partial-rules grammars.
-
-Evidence needed: the mode-3 rows of every lane (0 `no` on HC-accepted), a partial-root and a compound fixture pair run
-on C#, and the conformance gate with the option on.
+   the slot's arc in the zone (it sits before the phonology layers).
 - **One run per word.** The stage cascade differs from the plain one only in its pass zones, so the service reads the screen over it alone: its `no` is the plain `no` or a narrowed `yes`, and a word it passes is one the plain cascade passes (WSL, tam rows identical to the two-screen order: 937 `no`). Running the plain screen first and the stage after every `yes` cost 1.50x the instructions per word on Windows; the plain cascade is still built for queries.

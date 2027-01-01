@@ -910,14 +910,14 @@ fn run_native_screen(
         return Ok((None, 0));
     }
 
-    let (screen, _stage) =
-        match session.screen_for_words(slot_idx, words.len(), &bounds.interrupt()) {
-            Ok(found) => found,
-            Err(ScreenWaitError::Interrupted(reason)) => {
-                return Ok((Some(StopReason::from(reason)), 0))
-            }
-            Err(ScreenWaitError::BuildFailed(_)) => return Ok((None, 0)),
-        };
+    let interrupt = bounds.interrupt();
+    let (screen, _stage) = match session.screen_for_words(slot_idx, words.len(), &interrupt) {
+        Ok(found) => found,
+        Err(ScreenWaitError::Interrupted(reason)) => {
+            return Ok((Some(StopReason::from(reason)), 0))
+        }
+        Err(ScreenWaitError::BuildFailed(_)) => return Ok((None, 0)),
+    };
     if screen.refusal().is_some() {
         return Ok((None, 0));
     }
@@ -925,17 +925,42 @@ fn run_native_screen(
     let snapshot = snapshot.filter(|s| s.has_roots() || !s.entries().is_empty());
     let supplied = if snapshot.is_some_and(|s| s.has_roots()) {
         match screen.universe() {
-            Some(universe) => {
-                session
-                    .overlay
-                    .supplied_overlay_of(slot_idx, screen.grammar(), universe, snapshot)
-            }
+            Some(universe) => match session.overlay.supplied_overlay_of(
+                slot_idx,
+                screen.grammar(),
+                universe,
+                snapshot,
+                || {
+                    screen
+                        .ensure_analyzer(&interrupt)
+                        .map(std::sync::Arc::as_ref)
+                        .map_err(|e| match e {
+                            crate::screen::EnsureAnalyzerError::Interrupted => {
+                                crate::screen::CompileSuppliedErr::Transient
+                            }
+                            crate::screen::EnsureAnalyzerError::Refused(_) => {
+                                crate::screen::CompileSuppliedErr::Fallback
+                            }
+                        })
+                },
+                &interrupt,
+            ) {
+                Ok(s) => s,
+                Err(crate::screen::CompileSuppliedErr::Transient) => {
+                    let reason = interrupt
+                        .why()
+                        .unwrap_or(pg_cascade::InterruptReason::Cancelled);
+                    return Ok((Some(StopReason::from(reason)), 0));
+                }
+                Err(crate::screen::CompileSuppliedErr::Fallback) => SuppliedOverlay::Fallback,
+            },
             None => SuppliedOverlay::Fallback,
         }
     } else {
         SuppliedOverlay::None
     };
-    let mut added_stems = matches!(supplied, SuppliedOverlay::Fallback);
+    let mut added_stems = matches!(supplied, SuppliedOverlay::Fallback)
+        || (!targets.screen_specs.is_empty() && supplied.has_nh_witness());
     let owned_entries;
     let supplied_entries: &[pg_foma::cascade_intersect::query::SuppliedQueryEntry] = match &supplied
     {
@@ -958,7 +983,6 @@ fn run_native_screen(
     let lexicon_revision = snapshot
         .map(|s| s.revision().clone())
         .unwrap_or_else(pg_lexicon::Revision::initial);
-    let interrupt = bounds.interrupt();
     let mut stop_reason = None;
     let stop = |steps: u64| {
         stop_reason = bounds.stop_now(usize::try_from(steps).unwrap_or(usize::MAX));

@@ -83,6 +83,7 @@ impl ScreenSession {
     }
 
     /// The outcome of one wordform and the code that says why, for a wordform that is not `yes`; with `added_stems` it is never `no`.
+    #[cfg(target_arch = "wasm32")]
     pub(super) fn answer(
         &self,
         screen: Option<&mut Screen>,
@@ -93,7 +94,54 @@ impl ScreenSession {
             .expect("answer passes no stop callback")
     }
 
+    /// Like `answer`, optionally gating `No` verdicts through a supplied non-head witness.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn answer_witnessed(
+        &self,
+        screen: Option<&mut Screen>,
+        wordform: &str,
+        added_stems: bool,
+        witness: Option<&super::nh_witness::NonHeadWitness>,
+        mem_bytes: Option<u64>,
+    ) -> (Verdict, Option<String>, Option<UnsegmentableAt>) {
+        self.answer_witnessed_with_stop(screen, wordform, added_stems, witness, mem_bytes, None)
+            .expect("answer passes no stop callback")
+    }
+
+    /// Like `answer`, optionally gating `No` verdicts through a caller-owned forked witness screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn answer_witnessed_forked(
+        &self,
+        screen: Option<&mut Screen>,
+        wordform: &str,
+        added_stems: bool,
+        witness: Option<&mut [Screen]>,
+        mem_bytes: Option<u64>,
+    ) -> (Verdict, Option<String>, Option<UnsegmentableAt>) {
+        let answer = self
+            .grammar_answer_with_stop(screen, wordform, None)
+            .expect("no stop");
+        if answer.0 != Verdict::No {
+            return answer;
+        }
+        if added_stems {
+            return (Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None);
+        }
+        if answer.1.as_deref() == Some(SHAPE_INVALID) {
+            return answer;
+        }
+        if let Some(w) = witness {
+            if let Some(Tokenized::Tokens(tokens)) = self.tokenize(wordform) {
+                if super::nh_witness::NonHeadWitness::may_match_on(w, &tokens, mem_bytes) {
+                    return (Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None);
+                }
+            }
+        }
+        answer
+    }
+
     /// Like `answer`, optionally tightening `max_steps` and polling `stop(steps)` cooperatively (`None` when stopped).
+    #[cfg(target_arch = "wasm32")]
     pub(super) fn answer_with_stop(
         &self,
         screen: Option<&mut Screen>,
@@ -104,6 +152,48 @@ impl ScreenSession {
         let answer = self.grammar_answer_with_stop(screen, wordform, limit)?;
         if added_stems && answer.0 == Verdict::No {
             return Some((Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None));
+        }
+        Some(answer)
+    }
+
+    /// Like `answer_with_stop`, also gating `No` verdicts through a supplied non-head witness.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn answer_witnessed_with_stop(
+        &self,
+        screen: Option<&mut Screen>,
+        wordform: &str,
+        added_stems: bool,
+        witness: Option<&super::nh_witness::NonHeadWitness>,
+        mem_bytes: Option<u64>,
+        mut limit: Option<(u64, &mut dyn FnMut(u64) -> bool)>,
+    ) -> Option<(Verdict, Option<String>, Option<UnsegmentableAt>)> {
+        let answer = match limit.as_mut() {
+            Some((max_steps, stop)) => {
+                self.grammar_answer_with_stop(screen, wordform, Some((*max_steps, *stop)))?
+            }
+            None => self.grammar_answer_with_stop(screen, wordform, None)?,
+        };
+        if answer.0 != Verdict::No {
+            return Some(answer);
+        }
+        if added_stems {
+            return Some((Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None));
+        }
+        if answer.1.as_deref() == Some(SHAPE_INVALID) {
+            return Some(answer);
+        }
+        if let Some(w) = witness {
+            if let Some(Tokenized::Tokens(tokens)) = self.tokenize(wordform) {
+                let matched = match limit {
+                    Some((max_steps, stop)) => {
+                        w.may_match_with_stop(&tokens, mem_bytes, max_steps, stop)?
+                    }
+                    None => w.may_match(&tokens, mem_bytes),
+                };
+                if matched {
+                    return Some((Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None));
+                }
+            }
         }
         Some(answer)
     }
