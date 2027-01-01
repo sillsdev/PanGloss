@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use pg_lexicon::Revision;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::count::{extract_readings, shares, ReadingShape};
 use super::document::{MorphemeStats, Totals};
@@ -13,8 +13,9 @@ use super::inventory::Inventory;
 use super::recency::RecentWindow;
 use super::shape::{Shape, ShapeCounts};
 use super::training::LiveShape;
+pub use super::DocumentStatsLimits;
 use super::{segment_nfc, to_nfc};
-use crate::ranking::SurfaceWordCounts;
+use crate::ranking::{is_turkish_locale, SurfaceWordCounts};
 use crate::{Bounds, CancelToken, Session, StopReason};
 
 /// Fixed per-entry overhead in [`DocumentCounts::words`] (`HashMap` bucket + `Box<str>` heap header).
@@ -25,70 +26,6 @@ const DOC_OVERHEAD: usize = 256;
 const PARSED_BOX_OVERHEAD: usize = std::mem::size_of::<ParsedData>() + 16;
 /// Allocator header overhead for one non-empty `Box<[T]>` slice.
 const SLICE_HEADER_OVERHEAD: usize = 16;
-
-/// Memory and document caps for live session document counting (#1339).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DocumentStatsLimits {
-    /// Maximum tracked bytes across all open documents in a session (`0` disables live counting).
-    pub max_bytes: usize,
-    /// Maximum number of concurrently open documents in a session (`0` disables live counting).
-    pub max_docs: usize,
-}
-
-impl DocumentStatsLimits {
-    /// Default byte limit for the current target (`8 MiB` native, `4 MiB` wasm32).
-    #[cfg(target_arch = "wasm32")]
-    pub const DEFAULT_MAX_BYTES: usize = 4 * 1024 * 1024;
-    /// Default byte limit for the current target (`8 MiB` native, `4 MiB` wasm32).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
-    /// Default maximum number of concurrently open documents in a session.
-    pub const DEFAULT_MAX_DOCS: usize = 8;
-
-    /// Constructs explicit live document counting limits (`0` for either disables counting).
-    pub const fn new(max_bytes: usize, max_docs: usize) -> Self {
-        Self {
-            max_bytes,
-            max_docs,
-        }
-    }
-
-    /// Disables live document counting (every open request is refused with `documents_full`).
-    pub const fn disabled() -> Self {
-        Self {
-            max_bytes: 0,
-            max_docs: 0,
-        }
-    }
-
-    /// Returns a copy with `max_bytes` overridden.
-    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
-        self.max_bytes = max_bytes;
-        self
-    }
-
-    /// Returns a copy with `max_docs` overridden.
-    pub const fn with_max_docs(mut self, max_docs: usize) -> Self {
-        self.max_docs = max_docs;
-        self
-    }
-
-    /// True when either cap is zero so no live document can be opened.
-    pub const fn is_disabled(&self) -> bool {
-        self.max_bytes == 0 || self.max_docs == 0
-    }
-}
-
-impl Default for DocumentStatsLimits {
-    fn default() -> Self {
-        Self {
-            max_bytes: Self::DEFAULT_MAX_BYTES,
-            max_docs: Self::DEFAULT_MAX_DOCS,
-        }
-    }
-}
 
 /// One text replacement in a document edit request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -546,6 +483,25 @@ impl DocumentCounts {
         Ok(true)
     }
 
+    fn ensure_primary_headroom(
+        &mut self,
+        other_docs_bytes: usize,
+        extra_bytes: usize,
+        max_bytes: usize,
+    ) {
+        let primary =
+            other_docs_bytes.saturating_add(self.bytes().saturating_sub(self.recency.bytes()));
+        let recency_cap = max_bytes.saturating_sub(primary.saturating_add(extra_bytes));
+        self.recency.shrink_to_max_bytes(recency_cap);
+    }
+
+    fn remove_recency_if_unrepresented(&mut self, word: &str) {
+        let folded = self.recency.fold(word);
+        if !self.words.keys().any(|k| self.recency.fold(k) == folded) {
+            self.recency.remove_word(&folded);
+        }
+    }
+
     fn remove_occurrences(&mut self, word: &str, count: u32) -> Result<(), LiveError> {
         let Some(entry) = self.words.get_mut(word) else {
             return Err(LiveError::Underflow(format!(
@@ -561,7 +517,7 @@ impl DocumentCounts {
             return Ok(());
         }
         let removed = self.words.remove(word).expect("word existed");
-        self.recency.remove_word(word);
+        self.remove_recency_if_unrepresented(word);
         self.words_bytes -= entry_bytes(word, &removed.record);
         self.totals.tokens -= u64::from(removed.occurrences);
         self.totals.types -= 1;
@@ -602,6 +558,11 @@ impl DocumentCounts {
                 .additional_bytes(data.single_shapes().map(|(c, r, s, _)| (c, r, s))),
             _ => 0,
         };
+        self.ensure_primary_headroom(
+            other_docs_bytes,
+            entry_cost.saturating_add(shape_cost),
+            max_bytes,
+        );
         if other_docs_bytes
             .saturating_add(self.bytes())
             .saturating_add(entry_cost)
@@ -649,6 +610,11 @@ impl DocumentCounts {
                 .additional_bytes(data.single_shapes().map(|(c, r, s, _)| (c, r, s))),
             _ => 0,
         };
+        self.ensure_primary_headroom(
+            other_docs_bytes,
+            extra_entry.saturating_add(shape_cost),
+            max_bytes,
+        );
         if other_docs_bytes
             .saturating_add(self.bytes())
             .saturating_add(extra_entry)
@@ -656,6 +622,7 @@ impl DocumentCounts {
             > max_bytes
         {
             let removed = self.words.remove(word).expect("pending word existed");
+            self.remove_recency_if_unrepresented(word);
             self.words_bytes -= entry_bytes(word, &removed.record);
             self.totals.types -= 1;
             self.totals.tokens -= u64::from(removed.occurrences);
@@ -710,7 +677,7 @@ pub struct Documents {
     pub(super) limits: DocumentStatsLimits,
     next_doc_generation: u64,
     pub(super) docs: BTreeMap<String, DocumentCounts>,
-    bytes: usize,
+    pub(super) bytes: usize,
     inventories: HashMap<usize, Result<Arc<Inventory>, String>>,
 }
 
@@ -805,12 +772,21 @@ impl Documents {
         }
     }
 
-    fn ensure_can_open(&self, doc_id: &str, slot_idx: usize) -> Result<(), LiveError> {
+    fn ensure_can_open(&mut self, doc_id: &str, slot_idx: usize) -> Result<(), LiveError> {
         self.check_owner(doc_id, slot_idx)?;
         if self.docs.contains_key(doc_id) {
             return Ok(());
         }
         let needed = doc_base_bytes(doc_id);
+        if self.docs.len() < self.limits.max_docs
+            && self.bytes.saturating_add(needed) > self.limits.max_bytes
+        {
+            let excess = self
+                .bytes
+                .saturating_add(needed)
+                .saturating_sub(self.limits.max_bytes);
+            self.reclaim_recency_bytes(excess);
+        }
         if self.docs.len() >= self.limits.max_docs
             || self.bytes.saturating_add(needed) > self.limits.max_bytes
         {
@@ -1124,6 +1100,8 @@ impl Documents {
                 DocumentCounts::new(doc_id, slot_idx, gen, rev)
             }
         };
+        doc.recency
+            .set_turkish(is_turkish_locale(None, session.check_language_of(slot_idx)));
         let other_docs_bytes = self.bytes;
         let stop_reason = self.apply_additions(
             &mut doc,
@@ -1262,6 +1240,8 @@ impl Documents {
                 )
             }
         };
+        doc.recency
+            .set_turkish(is_turkish_locale(None, session.check_language_of(slot_idx)));
         let other_docs_bytes = self.bytes;
 
         let remove_res: Result<BTreeMap<String, u32>, LiveError> = (|| {
@@ -1286,6 +1266,7 @@ impl Documents {
             }
         };
 
+        let net_added = added.clone();
         let stop_reason = self.apply_additions(
             &mut doc,
             session,
@@ -1296,7 +1277,7 @@ impl Documents {
             max_checks,
             bounds,
         );
-        self.record_recent_words(&mut doc, other_docs_bytes, &recent_added);
+        self.record_net_recent_words(&mut doc, other_docs_bytes, &recent_added, &net_added);
 
         self.bytes += doc.bytes();
         let coverage = doc.coverage();
@@ -1326,6 +1307,7 @@ impl Documents {
                 continue;
             }
             let min_entry_bytes = WORD_ENTRY_OVERHEAD + word.len();
+            doc.ensure_primary_headroom(other_docs_bytes, min_entry_bytes, self.limits.max_bytes);
             if other_docs_bytes
                 .saturating_add(doc.bytes())
                 .saturating_add(min_entry_bytes)

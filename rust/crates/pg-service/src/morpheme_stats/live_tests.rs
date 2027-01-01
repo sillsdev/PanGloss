@@ -240,7 +240,7 @@ fn byte_cap_marks_partial_and_counts_uncounted_without_evicting() {
     // Tight cap with 30 B headroom so existing repeats succeed while any new word trips Cap.
     let mut probe = Documents::default();
     probe.replace_text("d1", &session, "keli bolu").unwrap();
-    let tight_max = probe.bytes() + 30;
+    let tight_max = probe.bytes() - probe.get("d1").unwrap().recency.bytes() + 30;
 
     let limits = DocumentStatsLimits {
         max_bytes: tight_max,

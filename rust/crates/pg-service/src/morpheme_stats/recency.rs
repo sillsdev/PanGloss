@@ -1,10 +1,9 @@
-//! Bounded per-document token recency window and IDF/OOV gate for immediate-context ranking (#2209 S2).
+//! Bounded per-document token recency window and IDF/OOV gate for immediate-context ranking.
 
-use std::collections::VecDeque;
-
-use unicode_normalization::UnicodeNormalization;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::live::{DocumentCounts, Documents};
+use crate::ranking::fold_nfc;
 
 /// Default ring-buffer capacity in surface tokens.
 pub const DEFAULT_WINDOW_CAPACITY: usize = 64;
@@ -29,16 +28,11 @@ fn entry_bytes(word: &str) -> usize {
     SLOT_OVERHEAD + word.len()
 }
 
-/// Normalizes a surface token to NFC lowercase for case-insensitive recency matching.
-fn normalize_token(word: &str) -> String {
-    let nfc: String = word.nfc().collect();
-    nfc.to_lowercase().nfc().collect()
-}
-
 /// Bounded FIFO ring buffer of the most recent surface tokens in one document.
 #[derive(Debug, Clone)]
 pub struct RecentWindow {
     capacity: usize,
+    turkish: bool,
     cursor: u64,
     entries: VecDeque<RecentEntry>,
     tracked_bytes: usize,
@@ -53,8 +47,14 @@ impl Default for RecentWindow {
 impl RecentWindow {
     /// Creates an empty recency window clamped to `MAX_WINDOW_CAPACITY`.
     pub fn new(capacity: usize) -> Self {
+        Self::new_with_locale(capacity, false)
+    }
+
+    /// Creates an empty recency window using locale-aware NFC folding (`turkish`: `İ`/`I`).
+    pub fn new_with_locale(capacity: usize, turkish: bool) -> Self {
         Self {
             capacity: capacity.min(MAX_WINDOW_CAPACITY),
+            turkish,
             cursor: 0,
             entries: VecDeque::new(),
             tracked_bytes: 0,
@@ -78,33 +78,43 @@ impl RecentWindow {
         self.tracked_bytes
     }
 
+    pub(super) fn fold(&self, word: &str) -> String {
+        fold_nfc(word, self.turkish)
+    }
+
+    pub(super) fn set_turkish(&mut self, turkish: bool) {
+        self.turkish = turkish;
+    }
+
     /// Appends one surface token, evicting the oldest entry when full.
     pub fn push_word(&mut self, word: &str) {
         let _ = self.push_word_within_budget(word, usize::MAX);
     }
 
-    /// Appends one surface token while keeping `self.bytes() <= max_bytes`; returns `false` if skipped.
+    /// Appends one surface token while keeping `self.bytes() <= max_bytes`; returns `false` without advancing `cursor` if it cannot fit.
     pub fn push_word_within_budget(&mut self, word: &str, max_bytes: usize) -> bool {
         if self.capacity == 0 {
             return false;
         }
-        let norm = normalize_token(word);
+        let norm = self.fold(word);
         if norm.is_empty() {
             return false;
         }
-        let pos = self.cursor;
-        self.cursor = self.cursor.wrapping_add(1);
         let cost = entry_bytes(&norm);
         if cost > max_bytes {
             return false;
         }
-        while self.entries.len() >= self.capacity
-            || self.tracked_bytes.saturating_add(cost) > max_bytes
-        {
+        self.shrink_to_max_bytes(max_bytes.saturating_sub(cost));
+        while self.entries.len() >= self.capacity {
             if !self.pop_oldest() {
                 return false;
             }
         }
+        if self.tracked_bytes.saturating_add(cost) > max_bytes {
+            return false;
+        }
+        let pos = self.cursor;
+        self.cursor = self.cursor.wrapping_add(1);
         self.tracked_bytes += cost;
         self.entries.push_back(RecentEntry {
             word: norm.into_boxed_str(),
@@ -124,9 +134,36 @@ impl RecentWindow {
         tokens: impl IntoIterator<Item = &'a str>,
         max_bytes: usize,
     ) {
+        self.shrink_to_max_bytes(max_bytes);
         for token in tokens {
             let _ = self.push_word_within_budget(token, max_bytes);
         }
+    }
+
+    /// Evicts oldest buffered tokens until at least `needed_bytes` have been freed (or empty); returns bytes freed.
+    pub(super) fn evict_to_free(&mut self, needed_bytes: usize) -> usize {
+        let mut freed = 0usize;
+        while freed < needed_bytes {
+            let Some(old) = self.entries.pop_front() else {
+                break;
+            };
+            let b = entry_bytes(&old.word);
+            self.tracked_bytes = self.tracked_bytes.saturating_sub(b);
+            freed = freed.saturating_add(b);
+        }
+        if self.entries.is_empty() || freed > 0 {
+            self.entries.shrink_to_fit();
+        }
+        freed
+    }
+
+    /// Evicts oldest buffered tokens until `self.bytes() <= max_bytes`; returns bytes freed.
+    pub(super) fn shrink_to_max_bytes(&mut self, max_bytes: usize) -> usize {
+        let excess = self.tracked_bytes.saturating_sub(max_bytes);
+        if excess == 0 {
+            return 0;
+        }
+        self.evict_to_free(excess)
     }
 
     /// Removes all buffered occurrences matching `word`, keeping remaining token positions intact.
@@ -134,7 +171,7 @@ impl RecentWindow {
         if self.entries.is_empty() {
             return;
         }
-        let norm = normalize_token(word);
+        let norm = self.fold(word);
         let mut kept = 0usize;
         let mut freed = 0usize;
         self.entries.retain(|entry| {
@@ -147,7 +184,7 @@ impl RecentWindow {
             }
         });
         self.tracked_bytes = self.tracked_bytes.saturating_sub(freed);
-        if kept == 0 {
+        if kept == 0 || freed > 0 {
             self.entries.shrink_to_fit();
         }
     }
@@ -165,28 +202,42 @@ impl RecentWindow {
         if self.entries.is_empty() || !half_life_tokens.is_finite() || half_life_tokens <= 0.0 {
             return 0.0;
         }
-        let norm = normalize_token(word);
+        let decay = std::f64::consts::LN_2 / half_life_tokens;
+        if !decay.is_finite() {
+            return 0.0;
+        }
+        let norm = self.fold(word);
         if norm.is_empty() {
             return 0.0;
         }
         let last_pos = self.cursor.wrapping_sub(1);
         let cap = self.capacity as f64;
-        let decay = std::f64::consts::LN_2 / half_life_tokens;
         let mut score = 0.0;
         for entry in &self.entries {
             if entry.word.as_ref() != norm {
                 continue;
             }
-            let distance = last_pos.wrapping_sub(entry.pos) as f64;
+            let distance_u64 = last_pos.wrapping_sub(entry.pos);
+            if distance_u64 == 0 {
+                return 1.0;
+            }
+            let distance = distance_u64 as f64;
             if distance >= cap {
                 continue;
             }
-            score += (-distance * decay).exp();
-            if score >= 1.0 {
-                return 1.0;
+            let term = (-distance * decay).exp();
+            if term.is_finite() {
+                score += term;
+                if score >= 1.0 {
+                    return 1.0;
+                }
             }
         }
-        score.clamp(0.0, 1.0)
+        if score.is_finite() {
+            score.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     }
 
     fn pop_oldest(&mut self) -> bool {
@@ -194,6 +245,9 @@ impl RecentWindow {
             return false;
         };
         self.tracked_bytes = self.tracked_bytes.saturating_sub(entry_bytes(&old.word));
+        if self.entries.is_empty() {
+            self.entries.shrink_to_fit();
+        }
         true
     }
 }
@@ -232,14 +286,26 @@ pub fn idf_gate(p_corpus: Option<f64>, is_oov_or_added: bool, cfg: IdfGateConfig
         return 0.0;
     }
     let span = cfg.full_ic_nats - cfg.min_ic_nats;
-    if !cfg.min_ic_nats.is_finite() || !cfg.full_ic_nats.is_finite() || span <= 0.0 {
+    if !cfg.min_ic_nats.is_finite()
+        || !cfg.full_ic_nats.is_finite()
+        || !span.is_finite()
+        || span <= 0.0
+    {
         return 0.0;
     }
     let ic = -p.ln();
-    ((ic - cfg.min_ic_nats) / span).clamp(0.0, 1.0)
+    if !ic.is_finite() {
+        return 0.0;
+    }
+    let ratio = (ic - cfg.min_ic_nats) / span;
+    if ratio.is_finite() {
+        ratio.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
-/// Convenience wrapper computing [`idf_gate`] from corpus `(trng_count, trng_total)`.
+/// Convenience wrapper computing `idf_gate` from corpus `(trng_count, trng_total)`.
 pub fn idf_gate_from_counts(
     trng_count: u64,
     trng_total: u64,
@@ -272,7 +338,7 @@ pub fn idf_gated_recency(
 }
 
 impl Documents {
-    /// Exponentially decayed recency score for `word` in `doc_id` using [`DEFAULT_HALF_LIFE_TOKENS`].
+    /// Exponentially decayed recency score for `word` in `doc_id` using `DEFAULT_HALF_LIFE_TOKENS`.
     pub fn recent_word_score(&self, doc_id: &str, word: &str) -> f64 {
         self.docs.get(doc_id).map_or(0.0, |doc| {
             doc.recency.raw_recency(word, DEFAULT_HALF_LIFE_TOKENS)
@@ -287,7 +353,19 @@ impl Documents {
             .fold(0.0, f64::max)
     }
 
-    /// Appends ordered surface tokens into `doc.recency` within the session's remaining byte budget.
+    /// Frees up to `needed_bytes` of best-effort recency buffers across open documents so primary data fits.
+    pub(super) fn reclaim_recency_bytes(&mut self, needed_bytes: usize) {
+        let mut freed = 0usize;
+        for doc in self.docs.values_mut() {
+            if freed >= needed_bytes {
+                break;
+            }
+            freed = freed.saturating_add(doc.recency.evict_to_free(needed_bytes - freed));
+        }
+        self.bytes = self.bytes.saturating_sub(freed);
+    }
+
+    /// Appends ordered surface tokens into `doc.recency` within remaining byte budget, skipping words absent from `doc`.
     pub(super) fn record_recent_words(
         &self,
         doc: &mut DocumentCounts,
@@ -302,8 +380,40 @@ impl Documents {
             .limits
             .max_bytes
             .saturating_sub(other_docs_bytes.saturating_add(doc_without_recency));
-        doc.recency
-            .push_tokens_within_budget(words.iter().map(String::as_str), budget);
+        let retained: Vec<&str> = words
+            .iter()
+            .map(String::as_str)
+            .filter(|w| doc.occurrences(w) > 0)
+            .collect();
+        doc.recency.push_tokens_within_budget(retained, budget);
+    }
+
+    /// Keeps only the most recent `net_added[word]` occurrences for words still retained in `doc`.
+    pub(super) fn record_net_recent_words(
+        &self,
+        doc: &mut DocumentCounts,
+        other_docs_bytes: usize,
+        added_order: &[String],
+        net_added: &BTreeMap<String, u32>,
+    ) {
+        if added_order.is_empty() || net_added.is_empty() {
+            return;
+        }
+        let mut remaining = net_added.clone();
+        let mut kept: Vec<String> = Vec::new();
+        for word in added_order.iter().rev() {
+            if doc.occurrences(word) == 0 {
+                continue;
+            }
+            if let Some(count) = remaining.get_mut(word) {
+                if *count > 0 {
+                    *count -= 1;
+                    kept.push(word.clone());
+                }
+            }
+        }
+        kept.reverse();
+        self.record_recent_words(doc, other_docs_bytes, &kept);
     }
 }
 
@@ -354,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn recency_normalizes_nfc_and_respects_budget_and_remove() {
+    fn recency_normalizes_nfc_turkish_and_respects_budget_and_cursor() {
         let mut win = RecentWindow::new(1000);
         assert_eq!(win.capacity(), MAX_WINDOW_CAPACITY);
 
@@ -366,6 +476,12 @@ mod tests {
         let bytes_one = win.bytes();
         assert!(bytes_one > 0);
 
+        // Failed push leaves cursor unchanged so distances stay exact.
+        let cursor_before = win.cursor;
+        assert!(!win.push_word_within_budget("blocked", 4));
+        assert_eq!(win.cursor, cursor_before);
+        assert_eq!(win.len(), 1);
+
         // Tight budget evicts the older entry so tracked bytes stay bounded.
         assert!(win.push_word_within_budget("other", bytes_one + 1));
         assert!(win.bytes() <= bytes_one + 1);
@@ -376,45 +492,51 @@ mod tests {
         );
         assert_eq!(win.raw_recency("other", DEFAULT_HALF_LIFE_TOKENS), 1.0);
 
-        // Impossible budget skips pushing without panicking or overflowing.
-        assert!(!win.push_word_within_budget("blocked", 4));
-        assert_eq!(win.len(), 1);
-
         // Removing the word drops its bytes to 0.
         win.remove_word("OTHER");
         assert!(win.is_empty());
         assert_eq!(win.bytes(), 0);
+
+        // Turkish folding maps İ -> i and I -> ı.
+        let mut tr = RecentWindow::new_with_locale(16, true);
+        tr.push_word("\u{0130}stanbul");
+        tr.push_word("I\u{015F}\u{0131}k");
+        assert_eq!(
+            tr.raw_recency("i\u{0307}stanbul", DEFAULT_HALF_LIFE_TOKENS),
+            0.0
+        );
+        assert!(tr.raw_recency("istanbul", DEFAULT_HALF_LIFE_TOKENS) > 0.9);
+        assert_eq!(
+            tr.raw_recency("\u{0131}\u{015F}\u{0131}k", DEFAULT_HALF_LIFE_TOKENS),
+            1.0
+        );
     }
 
     #[test]
-    fn recency_rejects_invalid_half_life_and_empty_tokens() {
+    fn recency_and_idf_gate_handle_extreme_finite_floats() {
         let mut win = RecentWindow::new(16);
         assert!(!win.push_word_within_budget("", usize::MAX));
         win.push_word("alpha");
+        win.push_word("beta");
         assert_eq!(win.raw_recency("alpha", 0.0), 0.0);
         assert_eq!(win.raw_recency("alpha", -4.0), 0.0);
         assert_eq!(win.raw_recency("alpha", f64::NAN), 0.0);
         assert_eq!(win.raw_recency("alpha", f64::INFINITY), 0.0);
+        assert_eq!(win.raw_recency("alpha", f64::MIN_POSITIVE), 0.0);
+        assert_eq!(win.raw_recency("beta", f64::MIN_POSITIVE), 1.0);
+        assert_eq!(win.raw_recency("alpha", f64::MAX), 1.0);
         assert_eq!(win.raw_recency("", DEFAULT_HALF_LIFE_TOKENS), 0.0);
-    }
 
-    #[test]
-    fn idf_gate_suppresses_function_words_passes_rare_oov_and_fails_closed() {
         let cfg = IdfGateConfig::default();
-        // Frequent function word (`p = 0.05`, `-ln(p) ~= 3.0 < 4.5`) gets zero lift.
         assert_eq!(idf_gated_recency(1.0, Some(0.05), false, cfg), 0.0);
-        // Mid-frequency word (`p = 0.001`, `-ln(p) ~= 6.91`) gets smooth partial lift.
         let mid = idf_gate(Some(0.001), false, cfg);
         assert!(mid > 0.4 && mid < 0.7, "mid={mid}");
-        // Rare word (`p = 1e-4`, `-ln(p) ~= 9.21 >= 9.0`) gets full 1.0 gate.
         assert_eq!(idf_gate(Some(1e-4), false, cfg), 1.0);
-        // OOV / added words always pass with gate = 1.0.
         assert_eq!(idf_gate(Some(0.25), true, cfg), 1.0);
         assert_eq!(idf_gate(None, false, cfg), 1.0);
         assert_eq!(idf_gate_from_counts(0, 10_000, false, cfg), 1.0);
         assert_eq!(idf_gate_from_counts(500, 10_000, false, cfg), 0.0);
         assert_eq!(idf_gate_from_counts(0, 0, true, cfg), 1.0);
-        // Fail-closed on zero total, NaN, Inf, negative, or >= 1.0 probability.
         assert_eq!(idf_gate_from_counts(0, 0, false, cfg), 0.0);
         assert_eq!(idf_gate(Some(f64::NAN), false, cfg), 0.0);
         assert_eq!(idf_gate(Some(f64::INFINITY), false, cfg), 0.0);
@@ -422,19 +544,19 @@ mod tests {
         assert_eq!(idf_gate(Some(1.0), false, cfg), 0.0);
         assert_eq!(idf_gated_recency(f64::NAN, None, true, cfg), 0.0);
         assert_eq!(idf_gated_recency(-0.5, None, true, cfg), 0.0);
-        // Inverted/degenerate config fails closed.
-        let bad = IdfGateConfig {
+        let overflow_span = IdfGateConfig {
+            min_ic_nats: -f64::MAX,
+            full_ic_nats: f64::MAX,
+        };
+        assert_eq!(idf_gate(Some(1e-4), false, overflow_span), 0.0);
+        let inverted = IdfGateConfig {
             min_ic_nats: 9.0,
             full_ic_nats: 4.5,
         };
-        assert_eq!(idf_gate(Some(1e-4), false, bad), 0.0);
+        assert_eq!(idf_gate(Some(1e-4), false, inverted), 0.0);
     }
 
-    #[test]
-    fn documents_track_and_bound_recency_bytes_without_changing_counts() {
-        use super::super::live::DocumentStatsLimits;
-        use crate::Session;
-
+    fn test_session() -> crate::Session {
         let xml = r#"<?xml version="1.0" encoding="utf-8"?>
 <HermitCrabInput><Language><Name>Recency</Name>
 <PartsOfSpeech><PartOfSpeech id="n"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
@@ -446,45 +568,121 @@ mod tests {
 <SegmentDefinition id="sb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
 <SegmentDefinition id="so"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
 <SegmentDefinition id="su"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="sm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="sr"><Representations><Representation>r</Representation></Representations></SegmentDefinition>
 </SegmentDefinitions></CharacterDefinitionTable>
 <Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries>
 <LexicalEntry id="r1" partOfSpeech="n"><Allomorphs><Allomorph id="a1"><PhoneticShape>keli</PhoneticShape></Allomorph></Allomorphs><Gloss>keli</Gloss></LexicalEntry>
 <LexicalEntry id="r2" partOfSpeech="n"><Allomorphs><Allomorph id="a2"><PhoneticShape>bolu</PhoneticShape></Allomorph></Allomorphs><Gloss>bolu</Gloss></LexicalEntry>
+<LexicalEntry id="r3" partOfSpeech="n"><Allomorphs><Allomorph id="a3"><PhoneticShape>mara</PhoneticShape></Allomorph></Allomorphs><Gloss>mara</Gloss></LexicalEntry>
 </LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
-        let session = Session::open_hc_xml(xml, pg_parse::EngineConfig::cli()).expect("open");
+        crate::Session::open_hc_xml(xml, pg_parse::EngineConfig::cli()).expect("open")
+    }
+
+    #[test]
+    fn documents_preserve_case_variants_net_edits_and_prioritize_primary_words() {
+        use super::super::live::DocumentStatsLimits;
+        use crate::Bounds;
+        use crate::CancelToken;
+
+        let session = test_session();
         let mut docs = Documents::new(DocumentStatsLimits::default());
         let cov = docs
-            .replace_text("d1", &session, "keli bolu")
+            .replace_text("d1", &session, "Keli keli bolu")
             .expect("replace");
-        assert_eq!(cov.tokens, 2);
+        assert_eq!(cov.tokens, 3);
         let d1_bytes_with_recency = docs.bytes();
-        let recency_bytes = docs.get("d1").unwrap().recency.bytes();
-        assert!(recency_bytes > 0);
-        assert!(d1_bytes_with_recency >= recency_bytes);
+        assert!(docs.get("d1").unwrap().recency.bytes() > 0);
         assert!((docs.recent_word_score("d1", "bolu") - 1.0).abs() < 1e-12);
-        assert!(docs.recent_word_score("d1", "keli") < 1.0);
         assert!(docs.recent_word_score("d1", "keli") > 0.9);
         assert_eq!(docs.recent_word_score("missing", "keli"), 0.0);
 
-        // Second document with a more recent "keli" drives max_recent_word_score to 1.0.
+        // Removing "Keli" while "keli" remains must keep "keli" in recency.
+        docs.apply_word_deltas("d1", &session, &["Keli"], &[])
+            .expect("remove Keli");
+        assert_eq!(docs.get("d1").unwrap().occurrences("Keli"), 0);
+        assert_eq!(docs.get("d1").unwrap().occurrences("keli"), 1);
+        assert!(docs.recent_word_score("d1", "keli") > 0.9);
+
+        // Removing the final "keli" removes it from recency too.
+        docs.apply_word_deltas("d1", &session, &["keli"], &[])
+            .expect("remove keli");
+        assert_eq!(docs.recent_word_score("d1", "keli"), 0.0);
+
+        // Add-then-remove in one batch must leave no ghost token in recency.
+        let cancel = CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        docs.apply_text_edits_bounded(
+            "d1",
+            &session,
+            &[
+                super::super::live::TextEdit {
+                    removed: "",
+                    added: "mara",
+                },
+                super::super::live::TextEdit {
+                    removed: "mara",
+                    added: "",
+                },
+            ],
+            usize::MAX,
+            &bounds,
+        )
+        .expect("netted add-then-remove");
+        assert_eq!(docs.get("d1").unwrap().occurrences("mara"), 0);
+        assert_eq!(docs.recent_word_score("d1", "mara"), 0.0);
+
+        // Second document with more recent "keli" drives max_recent_word_score to 1.0.
         docs.replace_text("d2", &session, "bolu keli")
             .expect("replace d2");
         assert!((docs.max_recent_word_score("keli") - 1.0).abs() < 1e-12);
-        assert!((docs.max_recent_word_score("bolu") - 1.0).abs() < 1e-12);
+        assert!(docs.bytes() <= DocumentStatsLimits::default().max_bytes);
 
-        // Deleting the sole occurrence removes it from the recency window too.
-        docs.apply_word_deltas("d1", &session, &["keli"], &[])
-            .expect("delete keli");
-        assert_eq!(docs.recent_word_score("d1", "keli"), 0.0);
-        assert_eq!(docs.get("d1").unwrap().occurrences("keli"), 0);
-        assert!(docs.bytes() < d1_bytes_with_recency + docs.get("d2").unwrap().bytes());
+        // Opening a doc under a tight cap reclaims recency from d1 instead of returning DocumentsFull.
+        let tight_open_cap = d1_bytes_with_recency;
+        let mut tight_docs = Documents::new(DocumentStatsLimits::new(tight_open_cap, 2));
+        tight_docs
+            .replace_text("d1", &session, "keli bolu")
+            .expect("d1");
+        let after_d1 = tight_docs.bytes();
+        let d1_rec = tight_docs.get("d1").unwrap().recency.bytes();
+        assert!(d1_rec > 0);
+        let d1_primary = after_d1 - d1_rec;
+        let mut open_limit = Documents::new(DocumentStatsLimits::new(d1_primary + 260, 2));
+        open_limit
+            .replace_text("d1", &session, "keli bolu keli bolu")
+            .expect("d1 fill");
+        assert!(open_limit.open("d2", &session).is_ok());
+        assert!(open_limit.bytes() <= d1_primary + 260);
 
-        // Tight byte budget keeps docs.bytes() <= max_bytes even with many repeated tokens.
-        let limits = DocumentStatsLimits::new(d1_bytes_with_recency, 2);
-        let mut tight = Documents::new(limits);
-        tight
-            .replace_text("d1", &session, "keli bolu keli bolu keli bolu")
-            .expect("tight replace");
-        assert!(tight.bytes() <= limits.max_bytes);
+        // Tight pending->parsed step must reclaim recency rather than demoting Pending to Cap.
+        let mut probe = Documents::default();
+        let text = "keli bolu keli bolu keli bolu keli bolu";
+        probe
+            .replace_text_bounded("d1", &session, text, 0, &bounds)
+            .expect("probe pending");
+        let rec_before = probe.get("d1").unwrap().recency.bytes();
+        assert!(
+            rec_before > 120,
+            "expected substantial recency buffer: {rec_before}"
+        );
+        probe.step("d1", &session, 2, &bounds).expect("probe step");
+        let after_step_total = probe.bytes();
+        let step_cap = after_step_total - 60;
+
+        let mut step_docs = Documents::new(DocumentStatsLimits::new(step_cap, 2));
+        let cov_p = step_docs
+            .replace_text_bounded("d1", &session, text, 0, &bounds)
+            .expect("pending");
+        assert_eq!(cov_p.pending_types, 2);
+        let rec_pre_step = step_docs.get("d1").unwrap().recency.bytes();
+        let cov_s = step_docs
+            .step("d1", &session, 2, &bounds)
+            .expect("step reclaims recency");
+        assert_eq!(cov_s.uncounted_types, 0);
+        assert_eq!(step_docs.get("d1").unwrap().word_count(), 2);
+        assert!(step_docs.get("d1").unwrap().recency.bytes() < rec_pre_step);
+        assert!(step_docs.bytes() <= step_cap);
     }
 }

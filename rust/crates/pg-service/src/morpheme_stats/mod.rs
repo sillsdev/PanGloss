@@ -34,8 +34,7 @@ use crate::text_policy::segment::segment_words_with_policy;
 pub use count::{Weighting, WeightingReport, DEFAULT_EM_ROUNDS, MAX_EM_ROUNDS};
 pub use document::{MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
 pub use live::{
-    Coverage, CoverageState, DocumentCounts, DocumentStatsLimits, Documents, LiveError,
-    PartialReason, TextEdit,
+    Coverage, CoverageState, DocumentCounts, Documents, LiveError, PartialReason, TextEdit,
 };
 pub use pack::{
     canonical_stats_sha256, canonical_word_counts_sha256, decode_pack_morpheme_stats,
@@ -168,4 +167,68 @@ pub(super) fn segment_nfc(
         .into_iter()
         .map(|occ| occ.text.nfc().collect())
         .collect()
+}
+
+/// Memory and document caps for live session document counting (#1339).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocumentStatsLimits {
+    /// Maximum tracked bytes across all open documents in a session (`0` disables live counting).
+    pub max_bytes: usize,
+    /// Maximum number of concurrently open documents in a session (`0` disables live counting).
+    pub max_docs: usize,
+}
+
+impl DocumentStatsLimits {
+    /// Default byte limit for the current target (`8 MiB` native, `4 MiB` wasm32).
+    #[cfg(target_arch = "wasm32")]
+    pub const DEFAULT_MAX_BYTES: usize = 4 * 1024 * 1024;
+    /// Default byte limit for the current target (`8 MiB` native, `4 MiB` wasm32).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
+    /// Default maximum number of concurrently open documents in a session.
+    pub const DEFAULT_MAX_DOCS: usize = 8;
+
+    /// Constructs explicit live document counting limits (`0` for either disables counting).
+    pub const fn new(max_bytes: usize, max_docs: usize) -> Self {
+        Self {
+            max_bytes,
+            max_docs,
+        }
+    }
+
+    /// Disables live document counting (every open request is refused with `documents_full`).
+    pub const fn disabled() -> Self {
+        Self {
+            max_bytes: 0,
+            max_docs: 0,
+        }
+    }
+
+    /// Returns a copy with `max_bytes` overridden.
+    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Returns a copy with `max_docs` overridden.
+    pub const fn with_max_docs(mut self, max_docs: usize) -> Self {
+        self.max_docs = max_docs;
+        self
+    }
+
+    /// True when either cap is zero so no live document can be opened.
+    pub const fn is_disabled(&self) -> bool {
+        self.max_bytes == 0 || self.max_docs == 0
+    }
+}
+
+impl Default for DocumentStatsLimits {
+    fn default() -> Self {
+        Self {
+            max_bytes: Self::DEFAULT_MAX_BYTES,
+            max_docs: Self::DEFAULT_MAX_DOCS,
+        }
+    }
 }
