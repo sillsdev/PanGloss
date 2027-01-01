@@ -210,6 +210,64 @@ fn to_compact_json_minimal_provenance_is_compact_valid_and_preserves_hashes() {
 }
 
 #[test]
+fn to_compact_json_and_to_json_minimal_provenance_preserve_hashes_and_contract() {
+    let mut snapshot = sample_snapshot();
+    snapshot.conversion_provenance.source_inventory_status =
+        crate::SourceInventoryStatus::ImportedComplete;
+    snapshot.conversion_provenance.writing_systems_read = Some(true);
+    snapshot
+        .conversion_provenance
+        .source_census
+        .total_occurrences = 1;
+    snapshot
+        .conversion_provenance
+        .source_census
+        .class_occurrences
+        .insert("LexEntry".to_string(), 1);
+    snapshot
+        .conversion_provenance
+        .source_objects
+        .push(crate::RawSourceObject {
+            ordinal: 1,
+            class_name: "LexEntry".to_string(),
+            raw_guid: "00000000-0000-0000-0000-000000000001".to_string(),
+            canonical_guid: Some("00000000-0000-0000-0000-000000000001".to_string()),
+            handled: true,
+            inventory_kind: Some(crate::InventoryKind::Entry),
+            retained: true,
+            duplicate: false,
+        });
+
+    let full_json = snapshot.to_json();
+    let compact_json = snapshot.to_compact_json();
+    assert!(!compact_json.contains('\n'), "expected single-line JSON");
+    assert!(compact_json.len() < full_json.len());
+    let compact_reparsed = Snapshot::from_json(&compact_json).expect("compact snapshot parses");
+    assert_eq!(compact_reparsed, snapshot);
+    assert_eq!(compact_reparsed.grammar_hash(), snapshot.grammar_hash());
+    assert_eq!(compact_reparsed.grammar_digest(), snapshot.grammar_digest());
+
+    let pretty_minimal = snapshot.to_json_minimal_provenance();
+    assert!(
+        pretty_minimal.contains("\n  "),
+        "expected pretty-printed minimal JSON"
+    );
+    let compact_minimal = snapshot.to_compact_json_minimal_provenance();
+    assert!(compact_minimal.len() < pretty_minimal.len());
+    let min_reparsed =
+        Snapshot::from_json(&pretty_minimal).expect("pretty minimal snapshot parses");
+    assert!(min_reparsed.conversion_provenance.validate().is_ok());
+    assert!(min_reparsed.conversion_provenance.is_minimal_stub());
+    assert_eq!(min_reparsed.phonology, snapshot.phonology);
+    assert_eq!(min_reparsed.grammar_hash(), snapshot.grammar_hash());
+    assert_eq!(min_reparsed.grammar_digest(), snapshot.grammar_digest());
+    assert_eq!(
+        min_reparsed.conversion_provenance.writing_systems_read,
+        Some(true)
+    );
+}
+
+#[test]
 fn grammar_hash_ignores_lexicon_homograph_numbers() {
     let mut snapshot = sample_snapshot();
     let before = snapshot.grammar_hash();

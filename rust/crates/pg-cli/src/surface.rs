@@ -749,12 +749,22 @@ const IMPORT_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--digest",
         takes_value: false,
-        summary: "write no snapshot; print one JSON line on stdout with grammarDigest, grammarDigestSemantics and complete; also reads a snapshot .json; refuses --out and --no-provenance",
+        summary: "write no snapshot; print one JSON line on stdout with grammarDigest, grammarDigestSemantics and complete; also reads a snapshot .json; refuses --out, --no-provenance, --compact and --full-provenance",
     },
     FlagSpec {
         name: "--no-provenance",
         takes_value: false,
-        summary: "emit compact JSON with a minimal schemaVersion 1 conversionProvenance stub (compiles and keeps grammarDigest/complete, but cannot produce facts); refuses --digest",
+        summary: "emit compact JSON with a minimal schemaVersion 1 conversionProvenance stub (compiles and keeps grammarDigest/complete, but cannot produce facts); refuses --digest and --full-provenance",
+    },
+    FlagSpec {
+        name: "--compact",
+        takes_value: false,
+        summary: "emit compact single-line JSON without pretty-print indentation; refuses --digest",
+    },
+    FlagSpec {
+        name: "--full-provenance",
+        takes_value: false,
+        summary: "explicitly emit full schemaVersion 2 conversionProvenance (currently the default); refuses --digest and --no-provenance",
     },
     crate::diagnostics_out::FLAG,
 ];

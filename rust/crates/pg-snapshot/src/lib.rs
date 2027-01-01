@@ -219,9 +219,21 @@ impl Snapshot {
         serde_json::to_string_pretty(self).expect("Snapshot serialization is infallible")
     }
 
+    /// Serialize to deterministic, compact single-line JSON without pretty-print indentation
+    /// (see the module doc's "Determinism" section).
+    pub fn to_compact_json(&self) -> String {
+        serde_json::to_string(self).expect("Snapshot serialization is infallible")
+    }
+
     /// Serialize to deterministic, pretty-printed JSON without `conversionProvenance`.
     pub fn to_json_without_provenance(&self) -> String {
         serde_json::to_string_pretty(&SnapshotWithoutProvenance::from(self))
+            .expect("Snapshot serialization is infallible")
+    }
+
+    /// Serialize to deterministic, pretty-printed JSON with a minimal `conversionProvenance` stub that compiles and preserves digest completeness.
+    pub fn to_json_minimal_provenance(&self) -> String {
+        serde_json::to_string_pretty(&SnapshotWithMinimalProvenance::from(self))
             .expect("Snapshot serialization is infallible")
     }
 
