@@ -222,7 +222,7 @@ mod tests {
     fn segments_differing_in_one_matcher_column_are_not_a_run() {
         let shape = pair(|_| {});
         let mut lanes = segments(2);
-        lanes[1].lanes = vec![0b01];
+        lanes[1].lanes = smallvec::smallvec![0b01];
         let mut full = segments(2);
         full[1].explicit_full = vec![0];
         let mut required = segments(2);

@@ -2,10 +2,13 @@
 
 use super::*;
 
+/// Inline-first lane buffer: avoids a heap allocation for the common `<= 4`-lane segment.
+pub type SegmentLanes = smallvec::SmallVec<[u64; 4]>;
+
 /// One input segment: its symbolic-feature lanes and whether it is optional (C# `Annotation.Optional`, e.g. a boundary node).
 #[derive(Clone, Debug)]
 pub struct Segment {
-    pub lanes: Vec<u64>,
+    pub lanes: SegmentLanes,
     pub optional: bool,
     /// C# `Annotation.IsIterative`: an optional segment that a later arc may consume again (a Kleene star).
     pub iterative: bool,
@@ -14,17 +17,17 @@ pub struct Segment {
 }
 
 impl Segment {
-    pub fn new(lanes: Vec<u64>) -> Self {
+    pub fn new(lanes: impl Into<SegmentLanes>) -> Self {
         Segment {
-            lanes,
+            lanes: lanes.into(),
             optional: false,
             iterative: false,
             explicit_full: Vec::new(),
         }
     }
-    pub fn optional(lanes: Vec<u64>) -> Self {
+    pub fn optional(lanes: impl Into<SegmentLanes>) -> Self {
         Segment {
-            lanes,
+            lanes: lanes.into(),
             optional: true,
             iterative: false,
             explicit_full: Vec::new(),

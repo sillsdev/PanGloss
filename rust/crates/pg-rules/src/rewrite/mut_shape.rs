@@ -1,5 +1,5 @@
 use crate::bridge::StrRepMatcher;
-use pg_fst::Segment;
+use pg_fst::{Segment, SegmentLanes};
 use pg_grammar_model::chardef::{CharDefId, CharDefTable};
 use pg_grammar_model::featsys::FlatIndex;
 use pg_grammar_model::model::{Grammar, NaturalClassKind, PatternNode};
@@ -351,7 +351,7 @@ impl MutShape {
             if n.deleted {
                 continue;
             }
-            let mut lanes = n.lanes.clone();
+            let mut lanes = SegmentLanes::from_slice(&n.lanes);
             if let Some(strrep) = self.strrep.or(self.identity) {
                 if matches!(n.kind, NodeKind::Segment | NodeKind::Boundary) {
                     strrep.input(&mut lanes, n.char_def, &n.cd_set);

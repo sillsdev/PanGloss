@@ -29,23 +29,89 @@ impl Packed {
     }
 }
 
-/// A live traversal instance (C# `TraversalInstance`). `registers` is copy-on-write shared (`Rc<[Packed]>`, one allocation): cloning an `Inst` is an O(1) refcount bump, and `writable` deep-copies lazily, only when an arc's non-empty command range actually writes.
-/// See `docs/research/pg-fst-traverse-design-notes.md` for why this representation change was needed and why it's purely a representation change.
+/// Number of `Packed` slots kept inline in an `Inst` (4 capture groups, 32 bytes) before spilling to a copy-on-write `Rc<[Packed]>`.
+pub(super) const INLINE_REGS: usize = 8;
+
+/// Capture registers of a live traversal instance: inline for small register files (no heap allocation or refcount traffic on clone/write), and copy-on-write `Rc<[Packed]>` for larger ones.
+#[derive(Clone)]
+pub(super) enum Regs {
+    Inline {
+        data: [Packed; INLINE_REGS],
+        len: u8,
+    },
+    Shared(Rc<[Packed]>),
+}
+
+impl Regs {
+    #[inline]
+    pub(super) fn from_slice(src: &[Packed]) -> Self {
+        if src.len() <= INLINE_REGS {
+            let mut data = [Packed::UNSET; INLINE_REGS];
+            data[..src.len()].copy_from_slice(src);
+            Regs::Inline {
+                data,
+                len: src.len() as u8,
+            }
+        } else {
+            Regs::Shared(Rc::from(src))
+        }
+    }
+
+    #[inline]
+    pub(super) fn as_slice(&self) -> &[Packed] {
+        match self {
+            Regs::Inline { data, len } => &data[..*len as usize],
+            Regs::Shared(rc) => rc,
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_shared(&self) -> bool {
+        matches!(self, Regs::Shared(rc) if Rc::strong_count(rc) > 1)
+    }
+
+    /// Bytes this block holds on the heap (zero when inline).
+    #[inline]
+    pub(super) fn heap_bytes(&self) -> usize {
+        match self {
+            Regs::Inline { .. } => 0,
+            Regs::Shared(rc) => 2 * std::mem::size_of::<usize>() + std::mem::size_of_val(&**rc),
+        }
+    }
+
+    /// Mutable access to the registers: direct for inline storage, in place for a uniquely owned `Rc`, else a private copy first.
+    #[inline]
+    pub(super) fn writable(&mut self) -> &mut [Packed] {
+        match self {
+            Regs::Inline { data, len } => &mut data[..*len as usize],
+            Regs::Shared(rc) => {
+                if Rc::get_mut(rc).is_none() {
+                    *rc = Rc::from(&**rc);
+                }
+                Rc::get_mut(rc).expect("a just-created Rc is unique")
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for Regs {
+    type Target = [Packed];
+
+    #[inline]
+    fn deref(&self) -> &[Packed] {
+        self.as_slice()
+    }
+}
+
+/// A live traversal instance (C# `TraversalInstance`). `registers` stays inline up to `INLINE_REGS` slots and spills to copy-on-write `Rc<[Packed]>` beyond that.
+/// See `docs/research/pg-fst-traverse-design-notes.md` for why this representation avoids eager deep copies.
 #[derive(Clone)]
 pub(super) struct Inst {
     pub(super) state: usize,
     pub(super) ann_index: usize,
-    pub(super) registers: Rc<[Packed]>,
+    pub(super) registers: Regs,
     /// This instance's `Visited` record, the parent of the keys it spawns; `None` until the visited set has switched to its compact form.
     pub(super) record: Option<VisitedRecord>,
-}
-
-/// The registers of `rc` for writing: in place when this instance is their only owner, else a private copy first (the copy-on-write step `Rc::make_mut` did for `Rc<Vec<_>>`).
-pub(super) fn writable(rc: &mut Rc<[Packed]>) -> &mut [Packed] {
-    if Rc::get_mut(rc).is_none() {
-        *rc = Rc::from(&**rc);
-    }
-    Rc::get_mut(rc).expect("a just-created Rc is unique")
 }
 
 /// Capture state charged to the active work budget; returns whatever is still charged when the traversal ends, however it ends.

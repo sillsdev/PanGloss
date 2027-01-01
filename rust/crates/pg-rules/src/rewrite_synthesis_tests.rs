@@ -581,12 +581,24 @@ fn env_input_borrows_without_defaults_and_copies_with_them() {
     let with_defaults = env_with_defaults(vec![(0, 0b11, 0b10)]);
     let owned = env_input(&with_defaults, &segs);
     assert!(matches!(owned, std::borrow::Cow::Owned(_)));
-    assert_eq!(owned[0].lanes, vec![0b10, 0b1], "full mask defaulted");
-    assert_eq!(owned[1].lanes, vec![0b01, 0b1], "not the full mask: kept");
-    assert_eq!(owned[2].lanes, vec![0b11, 0b1], "explicit full: kept");
     assert_eq!(
-        segs[0].lanes,
-        vec![0b11, 0b1],
+        owned[0].lanes.as_slice(),
+        &[0b10, 0b1],
+        "full mask defaulted"
+    );
+    assert_eq!(
+        owned[1].lanes.as_slice(),
+        &[0b01, 0b1],
+        "not the full mask: kept"
+    );
+    assert_eq!(
+        owned[2].lanes.as_slice(),
+        &[0b11, 0b1],
+        "explicit full: kept"
+    );
+    assert_eq!(
+        segs[0].lanes.as_slice(),
+        &[0b11, 0b1],
         "caller's segments untouched"
     );
 }
@@ -604,9 +616,13 @@ fn env_input_marks_absent_features_for_allomorph_environments() {
         authored,
     ];
     let input = env_input(&env, &segs);
-    assert_eq!(input[0].lanes, vec![0b100, 0b1], "absent: sentinel");
-    assert_eq!(input[1].lanes, vec![0b01, 0b1], "valued: kept");
-    assert_eq!(input[2].lanes, vec![0b11, 0b1], "authored full: kept");
+    assert_eq!(input[0].lanes.as_slice(), &[0b100, 0b1], "absent: sentinel");
+    assert_eq!(input[1].lanes.as_slice(), &[0b01, 0b1], "valued: kept");
+    assert_eq!(
+        input[2].lanes.as_slice(),
+        &[0b11, 0b1],
+        "authored full: kept"
+    );
     assert!(!pg_featstruct::flat_unifiable(
         &input[0].lanes,
         &[0b01, u64::MAX]

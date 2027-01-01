@@ -1,6 +1,6 @@
 //! The visited-set tables and their chunk sizing.
 
-use super::registers::RetainedCharge;
+use super::registers::{Regs, RetainedCharge};
 use super::*;
 
 /// The nondeterministic traversal's visited set (C# `traversed`): each key is a byte record holding only the registers that differ from its parent instance's record, with a full snapshot at least every `SNAPSHOT_HOPS` levels; equality reconstructs the stored registers exactly, so `insert` answers as a `HashSet` of `(state, ann_index, registers)` would.
@@ -23,9 +23,8 @@ pub(super) struct Visited {
 /// Retained bytes below which the visited set stays a plain hash set of shared register blocks: small sets (the common case) are cheaper that way, and only a set that grows large switches to the compact records.
 pub(super) const SMALL_SET_BYTES: usize = 1 << 20;
 
-/// Bytes of capture state the plain set keeps alive per entry besides the registers: the `(state, ann_index, key)` entry, its control byte, and the `Rc` counts.
-pub(super) const SMALL_ENTRY_BYTES: usize =
-    std::mem::size_of::<(usize, usize, Rc<[Packed]>)>() + 1 + 2 * std::mem::size_of::<usize>();
+/// Bytes of capture state the plain set keeps alive per entry besides any heap-allocated `Rc<[Packed]>` block: the `(state, ann_index, key)` entry and its control byte.
+pub(super) const SMALL_ENTRY_BYTES: usize = std::mem::size_of::<(usize, usize, RegKey)>() + 1;
 
 /// The nondeterministic traversal's visited set. It answers every `insert` exactly as a `HashSet` of `(state, ann_index, registers)` keys would in both forms; the switch from the plain set to `Visited` copies every key across, so no decision depends on when it happens.
 pub(super) enum Seen {
@@ -37,12 +36,15 @@ pub(super) enum Seen {
 }
 
 /// Plain-set key: contents are hashed and compared, so independently allocated equal blocks deduplicate.
-pub(super) struct RegKey(Rc<[Packed]>);
+pub(super) struct RegKey(Regs);
 
 impl PartialEq for RegKey {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+        match (&self.0, &other.0) {
+            (Regs::Shared(a), Regs::Shared(b)) => Rc::ptr_eq(a, b) || a == b,
+            (a, b) => a.as_slice() == b.as_slice(),
+        }
     }
 }
 impl Eq for RegKey {}
@@ -50,7 +52,7 @@ impl Eq for RegKey {}
 impl std::hash::Hash for RegKey {
     #[inline]
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        self.0.hash(h);
+        self.0.as_slice().hash(h);
     }
 }
 
@@ -99,15 +101,11 @@ impl Seen {
     ) -> Insert {
         match self {
             Seen::Small { set, charge } => {
-                let key = (
-                    inst.state,
-                    inst.ann_index,
-                    RegKey(Rc::clone(&inst.registers)),
-                );
+                let key = (inst.state, inst.ann_index, RegKey(inst.registers.clone()));
                 if !set.insert(key) {
                     return Insert::Present;
                 }
-                if !charge.add(SMALL_ENTRY_BYTES + std::mem::size_of_val(&*inst.registers)) {
+                if !charge.add(SMALL_ENTRY_BYTES + inst.registers.heap_bytes()) {
                     return Insert::Ceiling;
                 }
                 if charge.0 >= SMALL_SET_BYTES {
@@ -116,7 +114,7 @@ impl Seen {
                     let old = std::mem::take(set);
                     *charge = RetainedCharge(0);
                     for (state, ann, key) in old {
-                        match visited.insert(state, ann, &key.0, None) {
+                        match visited.insert(state, ann, key.0.as_slice(), None) {
                             Some(Some(_)) => {}
                             Some(None) => unreachable!("plain-set keys are distinct"),
                             None => return Insert::Ceiling,
