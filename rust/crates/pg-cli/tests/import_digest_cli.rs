@@ -509,7 +509,9 @@ fn import_carries_phonology_descriptions_and_no_provenance_emits_minimal_stub() 
         "facts must reject minimal stub"
     );
     assert!(
-        stderr(&facts_out).contains("--no-provenance") && stderr(&facts_out).contains("re-import"),
+        stderr(&facts_out).contains("--full-provenance")
+            && stderr(&facts_out).contains("--no-provenance")
+            && stderr(&facts_out).contains("re-import"),
         "{}",
         stderr(&facts_out)
     );
@@ -585,6 +587,13 @@ fn import_compact_and_full_provenance_flags_preserve_output_and_validate_conflic
         compact_raw
     );
 
+    let lean_out = run(
+        dir,
+        &["import", &project, "--no-provenance", "--out", "lean.json"],
+    );
+    assert!(lean_out.status.success(), "{}", stderr(&lean_out));
+    let lean_raw = std::fs::read_to_string(dir.join("lean.json")).unwrap();
+
     let compact_lean_out = run(
         dir,
         &[
@@ -604,6 +613,12 @@ fn import_compact_and_full_provenance_flags_preserve_output_and_validate_conflic
     let compact_lean_raw = std::fs::read_to_string(dir.join("compact_lean.json")).unwrap();
     assert!(!compact_lean_raw.contains('\n'));
     assert!(compact_lean_raw.len() < compact_raw.len());
+    assert_eq!(compact_lean_raw, lean_raw);
+    let compact_lean_json: Value = serde_json::from_str(&compact_lean_raw).unwrap();
+    assert_eq!(
+        compact_lean_json["conversionProvenance"]["schemaVersion"],
+        1
+    );
 
     let full_parse = run(dir, &["parse", "default.json", "kat"]);
     assert!(full_parse.status.success(), "{}", stderr(&full_parse));

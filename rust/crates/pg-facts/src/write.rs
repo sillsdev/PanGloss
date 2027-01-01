@@ -1070,7 +1070,9 @@ mod tests {
         match err {
             FactsError::InvalidSnapshot(message) => {
                 assert!(
-                    message.contains("--no-provenance") && message.contains("re-import"),
+                    message.contains("--full-provenance")
+                        && message.contains("--no-provenance")
+                        && message.contains("re-import"),
                     "unexpected error message: {message}"
                 );
             }
