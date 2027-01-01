@@ -5,7 +5,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::SignalStore;
 use crate::cost_table::UNIT;
-use crate::ops::suggest::{SuggestWeightsUsed, Suggestion, SuggestionKind};
+use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, Suggestion, SuggestionKind};
 use crate::Source;
 
 /// Origin of a spelling or prediction candidate.
@@ -60,7 +60,7 @@ pub struct CachedSuggestFeatures<'a> {
 }
 
 /// Score breakdown returned by [`CandidateScorer::score_suggest`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SuggestScore {
     /// Final score in `UNIT`s (lower ranks first).
     pub cost_units: u64,
@@ -68,6 +68,8 @@ pub struct SuggestScore {
     pub base_cost_units: u64,
     /// Statistical penalty/adjustment in `UNIT`s (stored in `Suggestion::penalty_units`).
     pub penalty_units: u64,
+    /// `ln` of the word's probability under the word-shape counts, when they gave one.
+    pub log_prob: Option<f64>,
 }
 
 /// Early-stop and stage-ordering policy reported by a scorer for `suggest`.
@@ -92,6 +94,8 @@ pub struct StemFeatures<'a> {
     pub class_id: &'a str,
     /// Number of morphemes in the reading (or lower-bound floor during wildcard search).
     pub morphemes: usize,
+    /// The reading's grammar morpheme ids in surface order; empty while the search has no reading yet.
+    pub morpheme_ids: &'a [u32],
     /// True when `stem == word` (whole word as stem).
     pub is_whole_word: bool,
 }
@@ -144,25 +148,26 @@ impl<'a> SettleAdapter<'a> {
         }
     }
 
-    /// Scores one finalized `(stem_nfc, class_id, morphemes)` row.
-    pub(crate) fn score_row(&self, stem_nfc: &str, class_id: &str, morphemes: usize) -> f64 {
+    /// Scores one finalized `(stem_nfc, class_id)` reading.
+    pub(crate) fn score_row(&self, stem_nfc: &str, class_id: &str, morpheme_ids: &[u32]) -> f64 {
         self.scorer.score_row(&StemFeatures {
             word: &self.word_nfc,
             stem: stem_nfc,
             class_id,
-            morphemes,
+            morphemes: morpheme_ids.len(),
+            morpheme_ids,
             is_whole_word: stem_nfc == self.word_nfc,
         })
     }
 }
 
 impl SettleRank for SettleAdapter<'_> {
-    fn score(&self, stem: &str, realization_id: &str, morphemes: usize) -> f64 {
+    fn score(&self, stem: &str, realization_id: &str, morpheme_ids: &[u32]) -> f64 {
         let class_id = realization_id
             .rsplit_once(':')
             .map_or(realization_id, |(_, class)| class);
         let stem_nfc: String = stem.nfc().collect();
-        self.score_row(&stem_nfc, class_id, morphemes)
+        self.score_row(&stem_nfc, class_id, morpheme_ids)
     }
 
     fn order(&self, stem: &str, realization_id: &str, floor: usize) -> f64 {
@@ -175,6 +180,7 @@ impl SettleRank for SettleAdapter<'_> {
             stem: &stem_nfc,
             class_id,
             morphemes: floor,
+            morpheme_ids: &[],
             is_whole_word: stem_nfc == self.word_nfc,
         })
     }
@@ -201,6 +207,21 @@ pub trait CandidateScorer: Send + Sync {
     /// Whether this scorer reads word-shape training/document counts when scoring `suggest` candidates.
     fn uses_word_shape_signals(&self) -> bool {
         true
+    }
+
+    /// Whether `stems` gives an open document's word-shape counts any weight.
+    fn stems_use_document_shape(&self) -> bool {
+        self.uses_document()
+    }
+
+    /// Which counts and models this scorer reads from `signals`.
+    fn scoring_basis(&self, signals: &SignalStore<'_>) -> ScoringBasis {
+        let shape = self.uses_word_shape_signals();
+        ScoringBasis {
+            training_shape: shape && signals.has_training_shape(),
+            document_shape: shape && signals.has_document_shape(),
+            ..ScoringBasis::default()
+        }
     }
 
     /// Whether cached `suggest` reranking requires verified grammar readings even without word-shape counts.

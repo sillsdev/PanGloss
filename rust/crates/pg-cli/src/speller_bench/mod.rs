@@ -473,6 +473,7 @@ fn suggest_grammar_word(
             suggest_weights: None,
             suggest_weights_path: None,
             document_id: None,
+            include_analyses: false,
         }),
     };
     match pg_service::handle(session, req, &ctx) {

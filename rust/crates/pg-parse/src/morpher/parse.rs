@@ -842,12 +842,17 @@ impl Morpher {
                                     .as_ref()
                                     .filter(|(stem, _)| stem_filter.is_none_or(|f| f.offers(stem)))
                                 {
-                                    let morphemes = self.allomorphs_in_morph_order(&vw).len();
+                                    let morpheme_ids: Vec<u32> = self
+                                        .allomorphs_in_morph_order(&vw)
+                                        .iter()
+                                        .map(|m| m.morpheme.0)
+                                        .collect();
                                     debug_assert!(
-                                            morphemes >= floor,
+                                            morpheme_ids.len() >= floor,
                                             "a reading has fewer morphemes than its analysis word's floor"
                                         );
-                                    let score = settle.rank.score(stem, realization_id, morphemes);
+                                    let score =
+                                        settle.rank.score(stem, realization_id, &morpheme_ids);
                                     settled_stale = true;
                                     found
                                         .entry(stem.clone())

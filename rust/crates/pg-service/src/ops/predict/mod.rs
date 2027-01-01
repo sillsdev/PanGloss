@@ -9,7 +9,7 @@
 mod coalesce;
 mod fuzzy;
 mod prefix_index;
-mod synthesize;
+pub(crate) mod synthesize;
 mod types;
 
 use std::collections::{BTreeMap, HashMap};

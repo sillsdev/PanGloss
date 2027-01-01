@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use pg_cascade::screen::Screen;
 use pg_cascade::{CascadeLayers, Interrupt, InterruptReason};
 use pg_grammar::model::Grammar;
 
@@ -62,13 +63,16 @@ impl Slot {
     }
 }
 
+/// Compiled layers a session is given, with their finished screen tables when it has them.
+type Precompiled = (CascadeLayers, Option<Screen>);
+
 /// The session's screen.
 pub(crate) struct ScreenBuilds {
     grammar: Arc<Grammar>,
     pub(crate) screen: Slot,
     closed: AtomicBool,
     /// Precompiled cascade layers loaded for runtime screening without `pg-foma`.
-    preloaded: Mutex<Option<CascadeLayers>>,
+    preloaded: Mutex<Option<Precompiled>>,
     has_preloaded: AtomicBool,
     /// The session's `guess` setting, read by each build; set before the first build.
     guess: Mutex<Option<bool>>,
@@ -136,14 +140,15 @@ impl ScreenBuilds {
     pub(crate) fn from_layers(
         grammar: Arc<Grammar>,
         layers: CascadeLayers,
+        screen: Option<Screen>,
         screen_bytes: u64,
     ) -> Arc<Self> {
-        Self::with_preloaded(grammar, Some(layers), screen_bytes)
+        Self::with_preloaded(grammar, Some((layers, screen)), screen_bytes)
     }
 
     fn with_preloaded(
         grammar: Arc<Grammar>,
-        preloaded: Option<CascadeLayers>,
+        preloaded: Option<Precompiled>,
         screen_bytes: u64,
     ) -> Arc<Self> {
         let has_preloaded = preloaded.is_some();
@@ -532,10 +537,11 @@ impl ScreenBuilds {
         let preloaded = lock(&self.preloaded).take();
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let interrupt = self.session_interrupt();
-            if let Some(layers) = preloaded {
-                ScreenSession::from_layers_within(
+            if let Some((layers, screen)) = preloaded {
+                ScreenSession::from_precompiled(
                     Arc::clone(&self.grammar),
                     layers,
+                    screen,
                     BuildLimits {
                         bytes: slot.bytes,
                         interrupt,

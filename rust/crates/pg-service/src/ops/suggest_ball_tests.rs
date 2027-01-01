@@ -457,6 +457,9 @@ fn may_stop_in_stage2_respects_dynamic_oversample_cap() {
         search_index: i as u32,
         from_grammar: true,
         from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: false,
     };
 
     for (max, expected_cap) in [(1usize, 4usize), (20usize, 64usize)] {
@@ -1398,6 +1401,7 @@ impl crate::ranking::CandidateScorer for CustomEdit2Scorer<'_> {
             cost_units: cost,
             base_cost_units: base,
             penalty_units: 0,
+            log_prob: None,
         }
     }
     fn rescore_suggest_with_penalty(
@@ -1419,6 +1423,7 @@ impl crate::ranking::CandidateScorer for CustomEdit2Scorer<'_> {
             cost_units: cached.base_cost_units,
             base_cost_units: cached.base_cost_units,
             penalty_units: 0,
+            log_prob: None,
         }
     }
     fn prepare_stems<'a>(

@@ -139,6 +139,7 @@ pub mod grammar_health;
 mod parse_analysis_row;
 mod parse_cmd;
 mod phonology_examples;
+mod rank_readings;
 mod readings_histogram;
 mod screen_cmd;
 mod serve;

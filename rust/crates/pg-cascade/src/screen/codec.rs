@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::coreach::CoReach;
+use super::coreach::{CoReach, DedupedCoReach};
 use super::table::{Table, EPS};
 use super::{
     Scratch, Screen, ScreenCaps, ScreenStats, TopMode, WITNESS_MAX_STEPS, WITNESS_MIN_STATES,
@@ -11,8 +11,8 @@ use crate::codec::{CodecError, DecodeLimits};
 use crate::layer::reduce::SET;
 use crate::layer::{LabelTable, SetArc, SetOut};
 
-/// Binary format version for `Screen::encode_tables` and `Screen::decode_tables` (v2: plain screens attempt co-reachability).
-pub const SCREEN_CODEC_VERSION: u32 = 2;
+/// Binary format version for `Screen::encode_tables` and `Screen::decode_tables` (v3: equal co-reachability rows and columns are stored once).
+pub const SCREEN_CODEC_VERSION: u32 = 3;
 
 const MAGIC: [u8; 4] = *b"PGSR";
 
@@ -162,9 +162,14 @@ pub(super) fn encode_screen_into(screen: &Screen, out: &mut Vec<u8>) -> bool {
         None => w.u8(0),
         Some(coreach) => {
             w.u8(1);
-            let (n1, live) = coreach.raw_parts();
-            w.count(n1);
-            for &word in live {
+            let d = coreach.dedup(screen.tables[screen.ids[0]].finals.len());
+            w.count(d.col_ids.len());
+            w.count(d.rows);
+            w.count(d.cols);
+            for &id in d.row_ids.iter().chain(&d.col_ids) {
+                w.u32(id);
+            }
+            for &word in &d.bits {
                 w.u64(word);
             }
         }
@@ -335,33 +340,7 @@ pub(super) fn decode_screen_bytes(
                     "co-reachability width does not match last table",
                 ));
             }
-            let total_bits = n0.checked_mul(n1).ok_or(CodecError::LimitExceeded {
-                kind: "bytes",
-                value: usize::MAX,
-                limit: limits.max_bytes,
-            })?;
-            let word_count = total_bits.div_ceil(64);
-            let byte_len = word_count.checked_mul(8).ok_or(CodecError::Truncated)?;
-            check_limit("bytes", byte_len, limits.max_bytes)?;
-            if byte_len > r.remaining() {
-                return Err(CodecError::Truncated);
-            }
-            let mut live = Vec::with_capacity(word_count);
-            for _ in 0..word_count {
-                live.push(r.u64()?);
-            }
-            let rem_bits = total_bits & 63;
-            if rem_bits != 0 {
-                let mask = (1u64 << rem_bits) - 1;
-                if let Some(&tail) = live.last() {
-                    if (tail & !mask) != 0 {
-                        return Err(CodecError::InvalidLayer(
-                            "co-reachability bitset has nonzero padding bits",
-                        ));
-                    }
-                }
-            }
-            Some(CoReach::from_raw_parts(n1, live))
+            Some(CoReach::expand(&decode_coreach(&mut r, n0, n1, limits)?))
         }
         other => {
             return Err(CodecError::InvalidDiscriminant {
@@ -377,6 +356,74 @@ pub(super) fn decode_screen_bytes(
     me.coreach = Arc::new(coreach);
     me.ok_above = Arc::new(me.identity_above());
     Ok(me)
+}
+
+fn decode_coreach(
+    r: &mut Reader<'_>,
+    n0: usize,
+    n1: usize,
+    limits: DecodeLimits,
+) -> Result<DedupedCoReach, CodecError> {
+    let too_big = CodecError::LimitExceeded {
+        kind: "bytes",
+        value: usize::MAX,
+        limit: limits.max_bytes,
+    };
+    let Some(full_bits) = n0.checked_mul(n1) else {
+        return Err(too_big);
+    };
+    check_limit("bytes", full_bits.div_ceil(64) * 8, limits.max_bytes)?;
+    let rows = r.u32()? as usize;
+    let cols = r.u32()? as usize;
+    if rows == 0 || rows > n0 || cols == 0 || cols > n1 {
+        return Err(CodecError::InvalidLayer(
+            "co-reachability row or column count out of range",
+        ));
+    }
+    let mut ids = |count: usize, len: usize| -> Result<Vec<u32>, CodecError> {
+        let raw = r.take(count.checked_mul(4).ok_or(CodecError::Truncated)?)?;
+        raw.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| {
+                let id = u32::from_le_bytes(c);
+                if (id as usize) < len {
+                    Ok(id)
+                } else {
+                    Err(CodecError::InvalidIndex {
+                        kind: "co-reachability row or column",
+                        index: id,
+                        len,
+                    })
+                }
+            })
+            .collect()
+    };
+    let row_ids = ids(n0, rows)?;
+    let col_ids = ids(n1, cols)?;
+    let Some(total_bits) = rows.checked_mul(cols) else {
+        return Err(too_big);
+    };
+    let raw = r.take(total_bits.div_ceil(64) * 8)?;
+    let bits: Vec<u64> = raw
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&c| u64::from_le_bytes(c))
+        .collect();
+    let used = total_bits & 63;
+    if used != 0 && bits.last().is_some_and(|tail| tail >> used != 0) {
+        return Err(CodecError::InvalidLayer(
+            "co-reachability bitset has nonzero padding bits",
+        ));
+    }
+    Ok(DedupedCoReach {
+        row_ids,
+        col_ids,
+        rows,
+        cols,
+        bits,
+    })
 }
 
 fn decode_table(
@@ -883,5 +930,98 @@ mod tests {
             Screen::decode_tables(&encoded, DecodeLimits::default(), cap_between).err(),
             Some(CodecError::LimitExceeded { kind: "bytes", .. })
         ));
+    }
+
+    fn sample_layers(seed: u64) -> crate::CascadeLayers {
+        let (_, layers) = built_stack(&mut Rng(seed), 2);
+        crate::CascadeLayers {
+            names: (0..layers.len()).map(|i| format!("layer{i}")).collect(),
+            layers,
+            phonology: Vec::new(),
+            char_ids: Default::default(),
+            supplied_roots: false,
+        }
+    }
+
+    fn built(layers: &crate::CascadeLayers) -> Screen {
+        let mut meter = BuildMeter::default_limits();
+        let (reduce, caps) = (ReduceCaps::default(), ScreenCaps::default());
+        layers
+            .reduced_screen(reduce, caps, &mut meter, &Default::default())
+            .expect("nothing interrupts the build")
+    }
+
+    fn read(
+        bytes: &[u8],
+        caps: ScreenCaps,
+    ) -> Result<(crate::CascadeLayers, Option<Screen>), CodecError> {
+        crate::CascadeLayers::decode_with_screen(bytes, DecodeLimits::default(), caps)
+    }
+
+    #[test]
+    fn co_reachability_survives_row_and_column_dedup_bit_for_bit() {
+        let mut rng = Rng(0xc0de_dead);
+        for (n0, n1) in [(1usize, 1usize), (3, 64), (5, 65), (70, 130), (129, 7)] {
+            let patterns: Vec<Vec<bool>> = (0..3)
+                .map(|_| (0..n1).map(|_| rng.next().is_multiple_of(3)).collect())
+                .collect();
+            let mut live = vec![0u64; (n0 * n1).div_ceil(64)];
+            for q0 in 0..n0 {
+                let row = &patterns[(rng.next() % 3) as usize];
+                for (c, &on) in row.iter().enumerate() {
+                    let at = q0 * n1 + c;
+                    live[at / 64] |= u64::from(on) << (at % 64);
+                }
+            }
+            let original = CoReach::from_raw_parts(n1, live);
+            let expanded = CoReach::expand(&original.dedup(n0));
+            assert!(original.pairs(n0).eq(expanded.pairs(n0)), "{n0}x{n1}");
+        }
+    }
+
+    #[test]
+    fn layers_with_a_screen_round_trip_and_bare_layers_carry_none() {
+        let layers = sample_layers(0x5c4e_e415);
+        let screen = built(&layers);
+        let bytes = layers.encode_with_screen(&screen);
+
+        let (decoded_layers, decoded) = read(&bytes, ScreenCaps::default()).unwrap();
+        assert_eq!(decoded_layers, layers);
+        let decoded = decoded.expect("the envelope carries the screen");
+        assert_eq!(decoded.encode_tables(), screen.encode_tables());
+
+        let (bare_layers, none) = read(&layers.encode_bytes(), ScreenCaps::default()).unwrap();
+        assert_eq!(bare_layers, layers);
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn another_screen_version_or_a_screen_over_the_caps_is_rebuilt_not_refused() {
+        let layers = sample_layers(0x5c4e_e415);
+        let screen = built(&layers);
+        let bytes = layers.encode_with_screen(&screen);
+        let tables_at = 16 + layers.encode_bytes().len();
+
+        let mut other = bytes.clone();
+        other[tables_at + 4..tables_at + 8]
+            .copy_from_slice(&(SCREEN_CODEC_VERSION + 1).to_le_bytes());
+        assert!(read(&other, ScreenCaps::default()).unwrap().1.is_none());
+
+        let tiny = ScreenCaps {
+            max_bytes: 1,
+            ..ScreenCaps::default()
+        };
+        assert!(read(&bytes, tiny).unwrap().1.is_none());
+
+        let mut damaged = bytes.clone();
+        damaged[tables_at] = b'X';
+        assert_eq!(
+            read(&damaged, ScreenCaps::default()).err(),
+            Some(CodecError::BadMagic)
+        );
+        assert_eq!(
+            read(&bytes[..tables_at - 1], ScreenCaps::default()).err(),
+            Some(CodecError::Truncated)
+        );
     }
 }

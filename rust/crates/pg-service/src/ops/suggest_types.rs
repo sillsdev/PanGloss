@@ -33,6 +33,7 @@ impl ServiceOp for SuggestRequest {
         "suggestWeights",
         "suggestWeightsPath",
         "documentId",
+        "includeAnalyses",
     ];
     const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
 
@@ -108,6 +109,9 @@ pub struct SuggestRequest {
     /// Optional open `documentStats` document id whose live counts participate when `frequency.units_per_nat > 0 && frequency.document_weight > 0` (word-shape blending) or `frequency.doc_word_weight > 0` (surface-word bonus), and whose coverage state is reported in `documentCoverage`.
     #[serde(default)]
     pub document_id: Option<String>,
+    /// Ask for each suggestion's readings (`suggestions[].analyses`); absent or false leaves them out.
+    #[serde(default)]
+    pub include_analyses: bool,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -194,8 +198,56 @@ pub enum SuggestionKind {
     Edit,
 }
 
-/// One suggestion: a word the grammar accepts.
+/// One morpheme of a suggestion's reading, as a person reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestMorph {
+    /// The morpheme's display form in NFC.
+    pub form: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
+    /// A root's part of speech; absent for an affix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// The id that names the morpheme: a root's entry GUID, `pgl_...` id or authored key, an affix's authored key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_id: Option<String>,
+}
+
+/// One reading of a suggested word, its morphemes in surface order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SuggestReading {
+    pub morphs: Vec<SuggestMorph>,
+}
+
+/// Which counts and models ranked a `suggest` group.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ScoringBasis {
+    /// Word-shape training counts.
+    pub training_shape: bool,
+    /// Training surface-word counts.
+    pub word_counts: bool,
+    /// The open document's word-shape counts.
+    pub document_shape: bool,
+    /// The open document's surface-word counts.
+    pub document_words: bool,
+    /// A morphological language model with a nonzero weight.
+    pub morph_lm: bool,
+}
+
+impl ScoringBasis {
+    /// Whether any counts ranked the group.
+    pub fn counts_loaded(self) -> bool {
+        self.training_shape || self.word_counts || self.document_shape || self.document_words
+    }
+}
+
+/// One suggestion: a word the grammar accepts.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Suggestion {
     /// The suggested word, in NFC.
@@ -213,6 +265,16 @@ pub struct Suggestion {
     #[serde(rename = "cost", serialize_with = "serialize_cost")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub cost_units: u64,
+    /// The natural log of the word's probability under the loaded word-shape counts; absent without them. Not comparable as a share across suggestions.
+    #[serde(rename = "logProb", default, skip_serializing_if = "Option::is_none")]
+    pub log_prob: Option<f64>,
+    /// The word's readings, when `includeAnalyses` asked and the grammar judged the whole word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analyses: Option<Vec<SuggestReading>>,
+    /// Whether the search accepted the whole word with a grammar verdict. Never sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub(crate) has_verdict: bool,
     /// What the training/document counts the search held add to `cost_units` when a reply is ranked; 0 with none. Never sent.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
@@ -301,6 +363,10 @@ pub struct SuggestGroup {
     pub candidates_made: u64,
     /// Which `pangloss-suggest-weights/v1` file ranked this group (`language` tag and lowercase hex SHA-256 of its raw TOML bytes).
     pub weights: SuggestWeightsUsed,
+    /// Whether any counts ranked this group; false means order and `cost` come from edits and weights alone.
+    pub counts_loaded: bool,
+    /// Which counts and models ranked this group.
+    pub scoring_basis: ScoringBasis,
     /// Per-group screen state, emitted when the session holds multiple grammars (`N > 1`). Omitted when `N == 1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenState>,

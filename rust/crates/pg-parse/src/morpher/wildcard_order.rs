@@ -39,8 +39,8 @@ impl Ord for Pair {
 pub(super) struct FloorOnly;
 
 impl SettleRank for FloorOnly {
-    fn score(&self, _: &str, _: &str, morphemes: usize) -> f64 {
-        morphemes as f64
+    fn score(&self, _: &str, _: &str, ids: &[u32]) -> f64 {
+        ids.len() as f64
     }
     fn order(&self, _: &str, _: &str, floor: usize) -> f64 {
         floor as f64

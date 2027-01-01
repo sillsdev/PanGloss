@@ -545,3 +545,7 @@ mod stage_tests;
 #[cfg(test)]
 #[path = "screen_case_tests.rs"]
 mod case_tests;
+
+#[cfg(test)]
+#[path = "screen_precompiled_tests.rs"]
+mod precompiled_tests;

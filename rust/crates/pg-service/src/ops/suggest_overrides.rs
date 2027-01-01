@@ -131,6 +131,9 @@ impl Search<'_> {
             search_index: 0,
             from_grammar: false,
             from_override: true,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
         });
         self.publish();
         if self.may_stop(0) {
@@ -175,6 +178,9 @@ impl Search<'_> {
                 search_index: 0,
                 from_grammar: true,
                 from_override: false,
+                log_prob: score.log_prob,
+                analyses: None,
+                has_verdict: true,
             });
             if self.may_stop(0) {
                 self.more_after_full = true;

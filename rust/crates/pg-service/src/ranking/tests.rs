@@ -38,6 +38,9 @@ fn suggestion_stub(
         search_index: idx,
         from_grammar: true,
         from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: false,
     }
 }
 
@@ -145,6 +148,7 @@ fn default_scorer_matches_default_toml_formula_for_every_kind_tier_vouch_and_cla
                     cost_units: expected,
                     base_cost_units: expected,
                     penalty_units: 0,
+                    log_prob: None,
                 }
             );
         }
@@ -301,7 +305,7 @@ fn default_scorer_matches_stems_formula_and_tie_breaks() {
     for doc_weight in [0.0, 0.5, 1.0] {
         let weights = Arc::clone(SuggestWeights::default_weights());
         let scorer = WeightedLinearScorer::with_stem_document_weight(weights, doc_weight);
-        let signals = stems_signals(lexicon, Some(&doc_probs));
+        let signals = stems_signals(lexicon, Some(&doc_probs), None, None);
         let stem_scorer = scorer.prepare_stems(&signals);
         let settle = SettleAdapter::new(stem_scorer.as_ref(), "da");
 
@@ -324,7 +328,7 @@ fn default_scorer_matches_stems_formula_and_tie_breaks() {
             let class_cost = -p.ln();
             let expected_score =
                 morpheme_w * 1.0 + w.class * class_cost + shape_w * shape.cost("da") + w.whole_word;
-            let got_score = settle.score("da", &format!("wild:{}", sig.id.as_str()), 1);
+            let got_score = settle.score("da", &format!("wild:{}", sig.id.as_str()), &[u32::MAX]);
             assert!(
                 (got_score - expected_score).abs() < 1e-12,
                 "doc_weight={doc_weight} got={got_score} want={expected_score}"
@@ -336,7 +340,8 @@ fn default_scorer_matches_stems_formula_and_tie_breaks() {
                 + shape_w * (w.order_shape * stem_cost + w.order_per_char * stem_cost);
             let got_order = settle.order("d", &format!("wild:{}", sig.id.as_str()), 2);
             assert!((got_order - expected_order).abs() < 1e-12);
-            let got_two_morph_score = settle.score("d", &format!("wild:{}", sig.id.as_str()), 2);
+            let got_two_morph_score =
+                settle.score("d", &format!("wild:{}", sig.id.as_str()), &[u32::MAX, 0]);
             assert!(settle.lower_bound(1) <= got_score + 1e-12);
             assert!(settle.lower_bound(2) <= got_two_morph_score + 1e-12);
             assert!(settle.order_bound(2) <= got_order + 1e-12);
@@ -399,6 +404,7 @@ impl CandidateScorer for DocumentBoostedScorer {
             cost_units: base.saturating_sub(boost),
             base_cost_units: base,
             penalty_units: 0,
+            log_prob: None,
         }
     }
 
@@ -413,6 +419,7 @@ impl CandidateScorer for DocumentBoostedScorer {
             cost_units: base.saturating_add(penalty_units),
             base_cost_units: base,
             penalty_units,
+            log_prob: None,
         }
     }
 
@@ -432,6 +439,7 @@ impl CandidateScorer for DocumentBoostedScorer {
             cost_units: cached.base_cost_units.saturating_sub(boost),
             base_cost_units: cached.base_cost_units,
             penalty_units: 0,
+            log_prob: None,
         }
     }
 
@@ -1413,4 +1421,96 @@ fn surface_prior_hint_and_max_frequency_swing_defaults_and_weighted_linear() {
     let bounded_swing = with_trng.max_frequency_swing(&trng_bounded);
     let expected = with_trng.max_surface_word_bonus(&trng_bounded) as f64 + max_cost as f64;
     assert_eq!(bounded_swing, expected);
+}
+
+/// `STEMS_GUESS_XML` with a second `+d` suffix, `mrAlt`; verbs take only `mrEd`.
+fn two_suffix_grammar() -> String {
+    let start = STEMS_GUESS_XML.find("<MorphologicalRule id=").unwrap();
+    let close = "</MorphologicalRule>";
+    let end = STEMS_GUESS_XML.find(close).unwrap() + close.len();
+    let rule = &STEMS_GUESS_XML[start..end];
+    let alt = rule.replace("mrEd", "mrAlt").replace("subEd", "subAlt");
+    let alt = alt.replace("id=\"stem\"", "id=\"stemAlt\"");
+    let alt = alt.replace("index=\"stem\"", "index=\"stemAlt\"");
+    let either = rule.replace("\"posN\"", "\"posN posV\"");
+    let strata_rules = "morphologicalRules=\"mrEd mrAlt\"";
+    STEMS_GUESS_XML
+        .replace("morphologicalRules=\"mrEd\"", strata_rules)
+        .replace(rule, &format!("{either}{alt}"))
+}
+
+fn counted(session: &Session, text: &str) -> serde_json::Value {
+    let texts: Vec<&[u8]> = text.split_whitespace().map(str::as_bytes).collect();
+    serde_json::to_value(count_texts(session, texts, 1).unwrap()).unwrap()
+}
+
+#[test]
+fn a_rare_affix_sequence_costs_a_stem_more_and_only_when_counts_are_loaded() {
+    let session = Session::open_hc_xml(&two_suffix_grammar(), EngineConfig::cli()).unwrap();
+    let lexicon = session.lexicon().unwrap();
+    let texts = "gdd gdd gdd gdd".split(' ').map(str::as_bytes);
+    let stats = count_texts(&session, texts, 1).unwrap();
+    let training = Training::load(&session, &stats).unwrap();
+    let id = |key: &str| {
+        let morphemes = &session.grammar().morphemes;
+        morphemes.iter().position(|m| m.xml_key == key).unwrap() as u32
+    };
+    let (common, rare) = (id("mrEd"), id("mrAlt"));
+    let scorer = WeightedLinearScorer::default_scorer();
+    let plain = stems_signals(lexicon, None, None, None);
+    let trained = stems_signals(lexicon, None, Some(&training), None);
+    for signature in lexicon.catalog().signatures() {
+        let score = |signals: &SignalStore<'_>, ids: &[u32]| {
+            scorer.prepare_stems(signals).score_row(&StemFeatures {
+                word: "dad",
+                stem: "da",
+                class_id: signature.id.as_str(),
+                morphemes: 2,
+                morpheme_ids: ids,
+                is_whole_word: false,
+            })
+        };
+        assert_eq!(score(&plain, &[common]), score(&plain, &[rare]));
+        assert!(score(&trained, &[common]) < score(&trained, &[rare]));
+        let floor = scorer.prepare_stems(&trained).lower_bound(2);
+        assert!(floor <= score(&trained, &[common]));
+        assert!(floor <= score(&trained, &[]));
+    }
+}
+
+#[test]
+fn a_stem_keeps_the_reading_whose_affix_the_counts_favour() {
+    let xml = two_suffix_grammar();
+    let session = Session::open_hc_xml(&xml, EngineConfig::cli()).unwrap();
+    let cancel = CancelToken::new();
+    let ctx = CallCtx {
+        cancel: &cancel,
+        marks: None,
+    };
+    let ask = |line: serde_json::Value| {
+        let request = Request::from_value(line).unwrap();
+        serde_json::to_value(crate::handle(&session, request, &ctx)).unwrap()
+    };
+    let suffixes = |answer: serde_json::Value| -> Vec<String> {
+        answer["results"][0]["choices"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no choices: {answer}"))
+            .iter()
+            .filter(|c| c["stem"] == "da")
+            .map(|c| c["parse"]["morphemes"][1].as_str().unwrap().to_string())
+            .collect()
+    };
+    let stems = json!({"id": "s", "op": "stems", "words": ["dad"], "timeoutMs": 10000});
+
+    let without = suffixes(ask(stems.clone()));
+    assert_eq!(without, ["mrEd"]);
+
+    // The same counts, credited to the suffix the search does not try first.
+    let document = counted(&session, "gdd gdd gdd gdd").to_string();
+    assert!(document.contains("mrEd"), "{document}");
+    let document: serde_json::Value =
+        serde_json::from_str(&document.replace("mrEd", "mrAlt")).unwrap();
+    ask(json!({"id": "m", "op": "morphemeStats", "document": document}));
+    let with = suffixes(ask(stems));
+    assert_eq!(with, ["mrAlt"]);
 }

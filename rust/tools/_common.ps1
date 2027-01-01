@@ -2381,7 +2381,9 @@ function Invoke-PgUnderStileRun {
         [switch]$PreflightDone,
         # The pass-reuse key and the state hash behind it (_pass-key.ps1); '' records and reuses nothing.
         [string]$Key = '',
-        [string]$State = ''
+        [string]$State = '',
+        # POSIX wrapper that turns an interrupted exit-0 child (no completion marker) into exit 130.
+        [string]$CompleteWrapperPath = (Join-Path $PSScriptRoot 'pg-complete-run.sh')
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] stile run: skipped (PANGLOSS_SKIP_ADMIT=1)'; return $null }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] stile run: skipped (already running under stile run)'; return $null }
@@ -2399,7 +2401,12 @@ function Invoke-PgUnderStileRun {
     $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode")
     if (-not $memMaxOff) { $stileArgs += @('--memory-max', $memMaxTrimmed) }
     if ($Key) { $stileArgs += @('--key', $Key, '--reuse-pass', '24h') }
-    $stileArgs += @('--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
+    # Pass keys are Linux-only (Get-PgToolFacts reads /var/lib/dpkg/status and /proc/cpuinfo); avoid a sh wrapper on Windows.
+    if ($Key -and -not $IsWindows) {
+        $stileArgs += @('--', 'sh', $CompleteWrapperPath, 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
+    } else {
+        $stileArgs += @('--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
+    }
     $memMaxLabel = if ($memMaxOff) { 'off' } else { $memMaxTrimmed }
     Write-Host "[pg] stile run --class $Class --memory-max $memMaxLabel for -Mode $Mode"
     $prevAdmitted = $env:PANGLOSS_ADMITTED

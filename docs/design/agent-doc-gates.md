@@ -57,15 +57,17 @@ active index table, so parallel PRs never conflict on a shared file. The gate ho
 - **The gate can see entries at all.** It requires at least ten. Change the naming convention and
   the two checks above would pass over an empty set; this one fails instead.
 
-## `skills_never_instruct_bare_cargo` — no skill may contradict the hook
+## `skills_never_instruct_bare_cargo` — no skill may contradict the guard
 
-The `block-bare-cargo.py` `PreToolUse` hook refuses `cargo build|test|check|run` and
+The `G-CARGO` rule in `.stile/manifest.toml` (enforced for both Claude and agy by stile;
+`G-ROOT-FIND` and `G-LARGE-WRITE` live there too) refuses `cargo build|test|check|clippy|run` and
 `cargo nextest run`. A skill that instructs an agent to run one of those is telling it to do
 something the repo will refuse, which costs a round trip and teaches the agent that the docs and the
 tooling disagree.
 
-The gate reads the refused subcommand list **out of the hook itself** rather than restating it, so
-it cannot claim a prohibition the hook does not enforce, or miss one it adds later.
+The gate reads the refused subcommand list **out of `.stile/manifest.toml` (`G-CARGO`) itself**
+rather than restating it, so it cannot claim a prohibition the guard does not enforce, or miss one
+it adds later.
 
 ## The dead pin this class of gate would have caught
 

@@ -953,6 +953,9 @@ fn maybe_run_root_ngram_fills_remaining_slots_when_below_max_and_skips_at_max() 
             search_index: 0,
             from_grammar: true,
             from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
         });
         s
     };

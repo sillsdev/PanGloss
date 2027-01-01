@@ -12,6 +12,7 @@ pub mod live;
 #[cfg(test)]
 mod live_tests;
 pub mod pack;
+pub mod reading_rank;
 mod shape;
 #[cfg(test)]
 mod shape_real_tests;
@@ -36,9 +37,9 @@ pub use live::{
 pub use pack::{
     canonical_stats_sha256, canonical_word_counts_sha256, decode_pack_morpheme_stats,
     encode_pack_morpheme_stats, encode_pack_morpheme_stats_with_words, inventory_digest_of,
-    PackMorphemeStats, PackMorphemeStatsSource, TrainingCountsOrigin, TrainingCountsReport,
-    TrainingCountsSource, TrainingCountsStatus, TrainingMismatch, PACK_STATS_SCHEMA,
-    PACK_STATS_SCHEMA_VERSION, PACK_STATS_SCHEMA_VERSION_V2,
+    load_pack_training_for_grammar, PackMorphemeStats, PackMorphemeStatsSource,
+    TrainingCountsOrigin, TrainingCountsReport, TrainingCountsSource, TrainingCountsStatus,
+    TrainingMismatch, PACK_STATS_SCHEMA, PACK_STATS_SCHEMA_VERSION, PACK_STATS_SCHEMA_VERSION_V2,
 };
 pub use shape::{Shape, ShapeCounts, ShapeError, ShapeLexicon, ShapeReading, ShapeRoot};
 pub use training::{

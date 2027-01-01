@@ -52,6 +52,9 @@ enum UpdateSource {
     Unrestricted,
 }
 
+/// A focus row's token and one token it becomes; `None` is a deletion.
+pub(super) type RowImage = (CharDefId, Option<CharDefId>);
+
 /// A `Modify`: its pin lanes and the lanes it copies from.
 type ModifyAction = (Vec<(usize, u64)>, Vec<usize>);
 
@@ -487,6 +490,66 @@ impl IntermediateBundles {
             }
         }
         Ok(updates)
+    }
+
+    /// Each row `rule`'s one-token focus accepts, paired with every row a subrule can make of it; `None` as output is a deletion. `None` overall when an image is not a closure row.
+    pub(super) fn focus_images(
+        &self,
+        g: &Grammar,
+        rule: &RewriteRuleDef,
+    ) -> Result<Option<Vec<RowImage>>, PhonologyLoweringError> {
+        let table = &g.char_tables[self.table.0 as usize];
+        let type_lane = g.phon_features.type_flat().0 as usize;
+        let updates = Self::rhs_updates(g, table, rule)?;
+        let outputs = || {
+            rule.subrules
+                .iter()
+                .map(|subrule| subrule.rhs.nodes.first())
+        };
+        let deletes = outputs().any(|node| node.is_none());
+        let writes_boundary = outputs().any(|node| {
+            matches!(node, Some(PatternNode::CharDef(id)) if table.get(*id).kind() == CharDefKind::Boundary)
+        });
+        let [focus] = rule.lhs.nodes.as_slice() else {
+            return Ok(None);
+        };
+        let mut pairs = Vec::new();
+        for row in self.member_rows(g, table, focus, self.rows.len()) {
+            let (from, base) = &self.rows[row];
+            if deletes {
+                pairs.push((*from, None));
+            }
+            if writes_boundary {
+                pairs.extend(self.boundary_ids(g).into_iter().map(|to| (*from, Some(to))));
+            }
+            for update in &updates {
+                let image = update.apply(base, type_lane);
+                if self.interned_id(&image).is_none() {
+                    return Ok(None);
+                }
+                pairs.extend(
+                    self.rows_matching_outside(&image, &update.alpha_lanes)
+                        .map(|to| (*from, Some(to))),
+                );
+            }
+        }
+        Ok(Some(pairs))
+    }
+
+    /// Rows equal to `image` on every lane outside `free`: synthesis writes some value on an alpha lane, which `image` leaves open.
+    fn rows_matching_outside<'a>(
+        &'a self,
+        image: &'a [u64],
+        free: &'a [usize],
+    ) -> impl Iterator<Item = CharDefId> + 'a {
+        self.rows.iter().filter_map(move |(id, row)| {
+            let same = row
+                .iter()
+                .zip(image)
+                .enumerate()
+                .all(|(lane, (a, b))| a == b || free.contains(&lane));
+            same.then_some(*id)
+        })
     }
 
     fn row_charge(width: usize) -> usize {

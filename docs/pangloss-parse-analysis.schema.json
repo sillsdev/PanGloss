@@ -94,6 +94,12 @@
             "description": "Present only with batch --analysis-facts: the word's part of speech and features after derivation, and each root's class; see docs/parse-analysis-format.md.",
             "$ref": "#/$defs/facts"
           },
+          "shapeScore": {
+            "description": "Present only with batch --rank-readings or --training-counts, on each reading the counts can score: its word-shape probability. Readings are then listed by it, highest first; see docs/parse-analysis-format.md.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
           "signature": {
             "description": "Present only with batch --query-fields: the morph signatures joined by +.",
             "type": "string",
