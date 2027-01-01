@@ -377,7 +377,7 @@ impl Search<'_> {
         self.settle = None;
         if !went_on {
             self.scorer.sort_suggest(&mut self.found);
-            self.found.truncate(self.max);
+            self.found.truncate(self.edit1_target_max());
             return None;
         }
         if !can_edit2 {
@@ -782,8 +782,9 @@ impl Search<'_> {
             } else {
                 self.scorer.sort_suggest(&mut self.found);
             }
-            if self.found.len() > self.max {
-                self.found.truncate(self.max);
+            let keep_max = self.edit1_target_max();
+            if self.found.len() > keep_max {
+                self.found.truncate(keep_max);
                 self.more_after_full = true;
             }
             return false;

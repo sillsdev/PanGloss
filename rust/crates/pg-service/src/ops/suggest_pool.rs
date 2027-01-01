@@ -16,8 +16,10 @@ use crate::candidates;
 use crate::cost_table::CostTable;
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::morpheme_stats::{CoverageState, LiveShape, Training};
+#[cfg(feature = "morphlm")]
+use crate::ranking::ContextSignals;
 use crate::ranking::{
-    self, CandidateScorer, ContextSignals, MorphLmToken, SurfaceWordCounts, WeightedLinearScorer,
+    self, CandidateScorer, MorphLmToken, SurfaceWordCounts, WeightedLinearScorer,
 };
 use crate::session::{Session, SpellingSource};
 use crate::suggest_weights::{SuggestWeights, Weights};
@@ -99,20 +101,48 @@ pub(super) fn prepare_morphlm_context(
         let right_cap = MAX_CONTEXT_SIDE.min(max_seq_len.saturating_sub(left_slice.len() + 1));
         let right_slice = &request.context_right[..request.context_right.len().min(right_cap)];
 
-        let parse_word = |word: &str| {
+        let started = Instant::now();
+        let remaining = bounds.remaining_time();
+        if remaining.is_some_and(|r| r.is_zero()) || bounds.is_cancelled() {
+            return None;
+        }
+        let mut stopped = false;
+        let parse_word = |word: &str, stopped: &mut bool| {
             let is_punct = token_is_punct(word);
-            if is_punct || word.is_empty() {
+            if is_punct || word.is_empty() || *stopped {
                 return Some((None, is_punct));
             }
+            if bounds.is_cancelled() {
+                *stopped = true;
+                return Some((None, false));
+            }
+            let iter_bounds = match remaining {
+                Some(total) => {
+                    let left = total.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        *stopped = true;
+                        return Some((None, false));
+                    }
+                    bounds.within(left)
+                }
+                None => bounds.clone(),
+            };
             let nfd: String = word.nfd().collect();
-            let verdict = session.check_word_bounded_of(slot_idx, &nfd, bounds);
+            let verdict = session.check_word_bounded_of(slot_idx, &nfd, &iter_bounds);
+            if verdict.cancelled || verdict.timed_out {
+                *stopped = true;
+                return Some((Some(verdict), false));
+            }
             if verdict.status == crate::verdict::Status::Accepted {
                 return Some((Some(verdict), false));
             }
             let trimmed = trim_outer_punct(word);
             if !trimmed.is_empty() && trimmed.len() != word.len() {
                 let trimmed_nfd: String = trimmed.nfd().collect();
-                let retry = session.check_word_bounded_of(slot_idx, &trimmed_nfd, bounds);
+                let retry = session.check_word_bounded_of(slot_idx, &trimmed_nfd, &iter_bounds);
+                if retry.cancelled || retry.timed_out {
+                    *stopped = true;
+                }
                 if retry.status == crate::verdict::Status::Accepted {
                     return Some((Some(retry), false));
                 }
@@ -122,12 +152,12 @@ pub(super) fn prepare_morphlm_context(
 
         let mut slots = Vec::with_capacity(left_slice.len() + 1 + right_slice.len());
         for word in left_slice {
-            slots.push(parse_word(word));
+            slots.push(parse_word(word, &mut stopped));
         }
         let target_idx = slots.len();
         slots.push(None);
         for word in right_slice {
-            slots.push(parse_word(word));
+            slots.push(parse_word(word, &mut stopped));
         }
         Some(PreparedContext { slots, target_idx })
     }
@@ -170,8 +200,7 @@ fn rerank_cached_answer(
         });
         let active_doc_wc =
             doc_word_counts.filter(|_| doc_wc_active && doc_owner == Some(slot_idx));
-        let prepared_ctx = prepare_morphlm_context(session, slot_idx, request, bounds);
-        let ctx_tokens = prepared_ctx.as_ref().map(PreparedContext::tokens);
+        #[cfg_attr(not(feature = "morphlm"), allow(unused_mut))]
         let mut signals = ranking::suggest_signals(
             session,
             slot_idx,
@@ -187,22 +216,65 @@ fn rerank_cached_answer(
             max_cost,
             scorer.cheapest_flat_edit(),
         );
-        if let (Some(prepared), Some(tokens)) = (prepared_ctx.as_ref(), ctx_tokens.as_deref()) {
-            signals = signals.with_context(ContextSignals {
-                sentence_tokens: tokens,
-                target_idx: Some(prepared.target_idx),
-                ..Default::default()
-            });
+        ranking::rerank_suggest_group(session, slot_idx, group, bounds, &scorer, &signals);
+        group.scoring_basis.morph_lm = false;
+        #[cfg(feature = "morphlm")]
+        if let Some(runtime) = session.morphlm_of(slot_idx) {
+            let weight = ranking::effective_lm_units_per_nat(request.lm_units_per_nat);
+            if weight > 0.0 && !group.suggestions.is_empty() && !bounds.is_cancelled() {
+                let has_ctx = !request.context_left.is_empty() || !request.context_right.is_empty();
+                let ctx_bounds = bounds.within(timeout_duration(request.timeout_ms));
+                let skip_for_budget =
+                    has_ctx && ctx_bounds.remaining_time().is_some_and(|r| r.is_zero());
+                if !skip_for_budget {
+                    let prepared_ctx = has_ctx
+                        .then(|| prepare_morphlm_context(session, slot_idx, request, &ctx_bounds))
+                        .flatten();
+                    let ctx_tokens = prepared_ctx.as_ref().map(PreparedContext::tokens);
+                    if let (Some(prepared), Some(tokens)) =
+                        (prepared_ctx.as_ref(), ctx_tokens.as_deref())
+                    {
+                        signals = signals.with_context(ContextSignals {
+                            sentence_tokens: tokens,
+                            target_idx: Some(prepared.target_idx),
+                            ..Default::default()
+                        });
+                    }
+                    let verdicts: Vec<Option<Arc<crate::verdict::WordVerdict>>> = group
+                        .suggestions
+                        .iter()
+                        .map(|s| {
+                            (s.from_grammar
+                                && !s.from_override
+                                && s.kind != super::SuggestionKind::Script)
+                                .then(|| {
+                                    let nfd: String = s.word.nfd().collect();
+                                    session.check_word_bounded_of(slot_idx, &nfd, bounds)
+                                })
+                        })
+                        .collect();
+                    let empty_readings: &[pg_parse::WordAnalysis] = &[];
+                    let readings_by_idx: Vec<&[pg_parse::WordAnalysis]> = verdicts
+                        .iter()
+                        .map(|v| match v.as_deref() {
+                            Some(v) if v.status == crate::verdict::Status::Accepted => {
+                                v.structured.as_slice()
+                            }
+                            _ => empty_readings,
+                        })
+                        .collect();
+                    ranking::rerank_morphlm_suggestions(
+                        &mut group.suggestions,
+                        &readings_by_idx,
+                        &scorer,
+                        runtime,
+                        weight,
+                        &signals,
+                    );
+                    group.scoring_basis.morph_lm = true;
+                }
+            }
         }
-        ranking::with_slot_scorer_with_lm(
-            session,
-            slot_idx,
-            scorer,
-            request.lm_units_per_nat,
-            |active| {
-                ranking::rerank_suggest_group(session, slot_idx, group, bounds, active, &signals);
-            },
-        );
     }
 }
 
@@ -492,24 +564,28 @@ fn run_pooled_with_doc(
                     .filter(|_| scorer.uses_word_shape_document() && doc_owner == Some(slot_idx));
                 let active_doc_wc = doc_word_counts
                     .filter(|_| scorer.uses_doc_word_counts() && doc_owner == Some(slot_idx));
-                ranking::with_slot_scorer_with_lm(
-                    session,
-                    slot_idx,
-                    scorer,
-                    request.lm_units_per_nat,
-                    |active| {
-                        search_grammar_slot(
-                            (session, slot_idx),
-                            request,
-                            bounds,
-                            (slot_screen, use_ball, stage.as_ref()),
-                            (started, timeout),
-                            language,
-                            (costing.as_ref(), pool_cap),
-                            (slot_training, active_doc, active_doc_wc),
-                            active,
-                        )
-                    },
+                #[cfg(feature = "morphlm")]
+                let morphlm_rerank = session.morphlm_of(slot_idx).and_then(|runtime| {
+                    let weight = ranking::effective_lm_units_per_nat(request.lm_units_per_nat);
+                    (weight > 0.0).then_some(super::MorphLmRerank {
+                        base: &scorer,
+                        runtime,
+                        lm_units_per_nat: weight,
+                    })
+                });
+                #[cfg(not(feature = "morphlm"))]
+                let morphlm_rerank: Option<super::MorphLmRerank<'_>> = None;
+                search_grammar_slot(
+                    (session, slot_idx),
+                    request,
+                    bounds,
+                    (slot_screen, use_ball, stage.as_ref()),
+                    (started, timeout),
+                    language,
+                    (costing.as_ref(), pool_cap),
+                    (slot_training, active_doc, active_doc_wc),
+                    &scorer,
+                    morphlm_rerank,
                 )
             }
             SpellingSource::Dictionary(pack) => suggest_dictionary::search_dictionary(

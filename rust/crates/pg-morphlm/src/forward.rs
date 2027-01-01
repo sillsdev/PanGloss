@@ -1,7 +1,14 @@
 //! Forward pass kernels (`RMSNorm`, `RoPE`, attention, `SwiGLU`, and factored head).
 
 use crate::gemm::{pad_stride_32, quantize_matrix_i8, Backend};
-use crate::model::{CondPos, Linear, MorphLm, ReadingInput, Workspace};
+use crate::model::{CondPos, FactoredHead, Linear, MorphLm, ReadingInput, Workspace};
+
+/// Cached backbone output and POS logits at one masked target position for repeated cloze scoring.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskedTargetState {
+    pub hidden: Vec<f32>,
+    pub pos_logits: Vec<f32>,
+}
 
 #[inline]
 fn sigmoid(x: f32) -> f32 {
@@ -524,6 +531,93 @@ impl MorphLm {
         );
     }
 
+    /// Runs the backbone once for a masked sequence and returns the target hidden vector and POS logits.
+    pub fn forward_masked_target(
+        &self,
+        token_readings: &[&[ReadingInput<'_>]],
+        masked_pos: &[bool],
+        target_idx: usize,
+        ws: &mut Workspace,
+        backend: Backend,
+    ) -> MaskedTargetState {
+        assert!(target_idx < token_readings.len());
+        self.forward_readings(token_readings, masked_pos, ws, backend);
+        let d = self.config.d_model;
+        let hidden = ws.x[target_idx * d..(target_idx + 1) * d].to_vec();
+        self.forward_pos_logits_hidden(&hidden, ws, backend);
+        MaskedTargetState {
+            hidden,
+            pos_logits: ws.pos_logits[..self.config.n_pos].to_vec(),
+        }
+    }
+
+    /// Computes only `ws.pos_logits[..n_pos]` from a single target `hidden` vector (`len == d_model`).
+    pub fn forward_pos_logits_hidden(&self, hidden: &[f32], ws: &mut Workspace, backend: Backend) {
+        let d = self.config.d_model;
+        assert_eq!(hidden.len(), d);
+        let d_stride = pad_stride_32(d);
+        compute_pos_logits(
+            &self.head,
+            hidden,
+            1,
+            d,
+            d_stride,
+            self.config.n_pos,
+            &mut ws.x_q,
+            &mut ws.x_scales,
+            &mut ws.pos_logits,
+            backend,
+        );
+    }
+
+    /// Computes only `ws.root_logits[..n_roots]` for `pos_id` from a single target `hidden` vector, skipping affix heads.
+    pub fn forward_root_logits_from_hidden(
+        &self,
+        hidden: &[f32],
+        pos_id: usize,
+        ws: &mut Workspace,
+        backend: Backend,
+    ) {
+        let c = &self.config;
+        let d = c.d_model;
+        assert_eq!(hidden.len(), d);
+        let d_stride = pad_stride_32(d);
+        let pos = [pos_id];
+        compute_root_logits(
+            &self.head,
+            &self.emb_pos,
+            &self.emb_root,
+            hidden,
+            1,
+            d,
+            d_stride,
+            c.n_pos,
+            c.n_roots,
+            Some(&pos),
+            &ws.pos_logits,
+            &mut ws.pred_pos,
+            &mut ws.head_e_pos,
+            &mut ws.x_q,
+            &mut ws.x_scales,
+            &mut ws.head_buf1,
+            &mut ws.head_buf2,
+            &mut ws.root_logits,
+            backend,
+        );
+    }
+
+    /// Computes `ws.pos_logits[..n_pos]` and `ws.root_logits[..n_roots]` for `pos_id` from `hidden`, skipping affix heads.
+    pub fn forward_head_pos_root_at(
+        &self,
+        hidden: &[f32],
+        pos_id: usize,
+        ws: &mut Workspace,
+        backend: Backend,
+    ) {
+        self.forward_pos_logits_hidden(hidden, ws, backend);
+        self.forward_root_logits_from_hidden(hidden, pos_id, ws, backend);
+    }
+
     // Reads hidden rows `start..start + seq_len`; every output starts at row 0.
     fn forward_head_rows(
         &self,
@@ -538,150 +632,44 @@ impl MorphLm {
         let d = c.d_model;
         let d_stride = pad_stride_32(d);
         let h = &self.head;
-        let root_out = h.root_out_w.as_ref().unwrap_or(&self.emb_root);
+        let hidden = &ws.x[start * d..(start + seq_len) * d];
 
         // POS logits batched over all tokens.
-        if matches!(h.pos_w, Linear::I8(_)) {
-            quantize_matrix_i8(
-                &ws.x[start * d..(start + seq_len) * d],
-                seq_len,
-                d,
-                d_stride,
-                &mut ws.x_q[..seq_len * d_stride],
-                &mut ws.x_scales[..seq_len],
-            );
-        }
-        h.pos_w.forward_batch(
-            &ws.x[start * d..(start + seq_len) * d],
-            &ws.x_q[..seq_len * d_stride],
-            &ws.x_scales[..seq_len],
-            d_stride,
+        compute_pos_logits(
+            h,
+            hidden,
             seq_len,
-            Some(&h.pos_b),
-            &mut ws.pos_logits[..seq_len * c.n_pos],
+            d,
+            d_stride,
+            c.n_pos,
+            &mut ws.x_q,
+            &mut ws.x_scales,
+            &mut ws.pos_logits,
             backend,
         );
 
         let d2_stride = pad_stride_32(2 * d);
 
         // Root logits conditioned on predicted POS.
-        for t in 0..seq_len {
-            let p_logits = &ws.pos_logits[t * c.n_pos..(t + 1) * c.n_pos];
-            let p = force_pos.map_or_else(|| argmax(p_logits), |fp| fp[t]);
-            ws.pred_pos[t] = p;
-            self.emb_pos
-                .dequant_row_into(p, &mut ws.head_e_pos[t * d..(t + 1) * d]);
-        }
-        match &h.cond_pos {
-            CondPos::Linear { weight, bias } => {
-                if matches!(weight, Linear::I8(_)) {
-                    quantize_matrix_i8(
-                        &ws.head_e_pos[..seq_len * d],
-                        seq_len,
-                        d,
-                        d_stride,
-                        &mut ws.x_q[..seq_len * d_stride],
-                        &mut ws.x_scales[..seq_len],
-                    );
-                }
-                weight.forward_batch(
-                    &ws.head_e_pos[..seq_len * d],
-                    &ws.x_q[..seq_len * d_stride],
-                    &ws.x_scales[..seq_len],
-                    d_stride,
-                    seq_len,
-                    bias.as_deref(),
-                    &mut ws.head_buf1[..seq_len * d],
-                    backend,
-                );
-            }
-            CondPos::Mlp2 { w1, b1, w2, b2 } => {
-                if matches!(w1, Linear::I8(_)) {
-                    quantize_matrix_i8(
-                        &ws.head_e_pos[..seq_len * d],
-                        seq_len,
-                        d,
-                        d_stride,
-                        &mut ws.x_q[..seq_len * d_stride],
-                        &mut ws.x_scales[..seq_len],
-                    );
-                }
-                w1.forward_batch(
-                    &ws.head_e_pos[..seq_len * d],
-                    &ws.x_q[..seq_len * d_stride],
-                    &ws.x_scales[..seq_len],
-                    d_stride,
-                    seq_len,
-                    b1.as_deref(),
-                    &mut ws.head_buf2[..seq_len * d],
-                    backend,
-                );
-                for v in &mut ws.head_buf2[..seq_len * d] {
-                    *v = silu(*v);
-                }
-                if matches!(w2, Linear::I8(_)) {
-                    quantize_matrix_i8(
-                        &ws.head_buf2[..seq_len * d],
-                        seq_len,
-                        d,
-                        d_stride,
-                        &mut ws.x_q[..seq_len * d_stride],
-                        &mut ws.x_scales[..seq_len],
-                    );
-                }
-                w2.forward_batch(
-                    &ws.head_buf2[..seq_len * d],
-                    &ws.x_q[..seq_len * d_stride],
-                    &ws.x_scales[..seq_len],
-                    d_stride,
-                    seq_len,
-                    b2.as_deref(),
-                    &mut ws.head_buf1[..seq_len * d],
-                    backend,
-                );
-            }
-        }
-        for i in 0..(seq_len * d) {
-            ws.head_buf1[i] += ws.x[start * d + i];
-        }
-        if matches!(h.root_proj_w, Linear::I8(_)) {
-            quantize_matrix_i8(
-                &ws.head_buf1[..seq_len * d],
-                seq_len,
-                d,
-                d_stride,
-                &mut ws.x_q[..seq_len * d_stride],
-                &mut ws.x_scales[..seq_len],
-            );
-        }
-        h.root_proj_w.forward_batch(
-            &ws.head_buf1[..seq_len * d],
-            &ws.x_q[..seq_len * d_stride],
-            &ws.x_scales[..seq_len],
-            d_stride,
+        compute_root_logits(
+            h,
+            &self.emb_pos,
+            &self.emb_root,
+            hidden,
             seq_len,
-            None,
-            &mut ws.head_buf2[..seq_len * d],
-            backend,
-        );
-        if matches!(root_out, Linear::I8(_)) {
-            quantize_matrix_i8(
-                &ws.head_buf2[..seq_len * d],
-                seq_len,
-                d,
-                d_stride,
-                &mut ws.x_q[..seq_len * d_stride],
-                &mut ws.x_scales[..seq_len],
-            );
-        }
-        root_out.forward_batch(
-            &ws.head_buf2[..seq_len * d],
-            &ws.x_q[..seq_len * d_stride],
-            &ws.x_scales[..seq_len],
+            d,
             d_stride,
-            seq_len,
-            Some(&h.root_b),
-            &mut ws.root_logits[..seq_len * c.n_roots],
+            c.n_pos,
+            c.n_roots,
+            force_pos,
+            &ws.pos_logits,
+            &mut ws.pred_pos,
+            &mut ws.head_e_pos,
+            &mut ws.x_q,
+            &mut ws.x_scales,
+            &mut ws.head_buf1,
+            &mut ws.head_buf2,
+            &mut ws.root_logits,
             backend,
         );
 
@@ -775,4 +763,182 @@ impl MorphLm {
             );
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_pos_logits(
+    head: &FactoredHead,
+    hidden: &[f32],
+    seq_len: usize,
+    d: usize,
+    d_stride: usize,
+    n_pos: usize,
+    x_q: &mut [i8],
+    x_scales: &mut [f32],
+    pos_logits: &mut [f32],
+    backend: Backend,
+) {
+    if matches!(head.pos_w, Linear::I8(_)) {
+        quantize_matrix_i8(
+            hidden,
+            seq_len,
+            d,
+            d_stride,
+            &mut x_q[..seq_len * d_stride],
+            &mut x_scales[..seq_len],
+        );
+    }
+    head.pos_w.forward_batch(
+        hidden,
+        &x_q[..seq_len * d_stride],
+        &x_scales[..seq_len],
+        d_stride,
+        seq_len,
+        Some(&head.pos_b),
+        &mut pos_logits[..seq_len * n_pos],
+        backend,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_root_logits(
+    head: &FactoredHead,
+    emb_pos: &Linear,
+    emb_root: &Linear,
+    hidden: &[f32],
+    seq_len: usize,
+    d: usize,
+    d_stride: usize,
+    n_pos: usize,
+    n_roots: usize,
+    force_pos: Option<&[usize]>,
+    pos_logits: &[f32],
+    pred_pos: &mut [usize],
+    head_e_pos: &mut [f32],
+    x_q: &mut [i8],
+    x_scales: &mut [f32],
+    head_buf1: &mut [f32],
+    head_buf2: &mut [f32],
+    root_logits: &mut [f32],
+    backend: Backend,
+) {
+    let root_out = head.root_out_w.as_ref().unwrap_or(emb_root);
+    for t in 0..seq_len {
+        let p_logits = &pos_logits[t * n_pos..(t + 1) * n_pos];
+        let p = force_pos.map_or_else(|| argmax(p_logits), |fp| fp[t]);
+        pred_pos[t] = p;
+        emb_pos.dequant_row_into(p, &mut head_e_pos[t * d..(t + 1) * d]);
+    }
+    match &head.cond_pos {
+        CondPos::Linear { weight, bias } => {
+            if matches!(weight, Linear::I8(_)) {
+                quantize_matrix_i8(
+                    &head_e_pos[..seq_len * d],
+                    seq_len,
+                    d,
+                    d_stride,
+                    &mut x_q[..seq_len * d_stride],
+                    &mut x_scales[..seq_len],
+                );
+            }
+            weight.forward_batch(
+                &head_e_pos[..seq_len * d],
+                &x_q[..seq_len * d_stride],
+                &x_scales[..seq_len],
+                d_stride,
+                seq_len,
+                bias.as_deref(),
+                &mut head_buf1[..seq_len * d],
+                backend,
+            );
+        }
+        CondPos::Mlp2 { w1, b1, w2, b2 } => {
+            if matches!(w1, Linear::I8(_)) {
+                quantize_matrix_i8(
+                    &head_e_pos[..seq_len * d],
+                    seq_len,
+                    d,
+                    d_stride,
+                    &mut x_q[..seq_len * d_stride],
+                    &mut x_scales[..seq_len],
+                );
+            }
+            w1.forward_batch(
+                &head_e_pos[..seq_len * d],
+                &x_q[..seq_len * d_stride],
+                &x_scales[..seq_len],
+                d_stride,
+                seq_len,
+                b1.as_deref(),
+                &mut head_buf2[..seq_len * d],
+                backend,
+            );
+            for v in &mut head_buf2[..seq_len * d] {
+                *v = silu(*v);
+            }
+            if matches!(w2, Linear::I8(_)) {
+                quantize_matrix_i8(
+                    &head_buf2[..seq_len * d],
+                    seq_len,
+                    d,
+                    d_stride,
+                    &mut x_q[..seq_len * d_stride],
+                    &mut x_scales[..seq_len],
+                );
+            }
+            w2.forward_batch(
+                &head_buf2[..seq_len * d],
+                &x_q[..seq_len * d_stride],
+                &x_scales[..seq_len],
+                d_stride,
+                seq_len,
+                b2.as_deref(),
+                &mut head_buf1[..seq_len * d],
+                backend,
+            );
+        }
+    }
+    for i in 0..(seq_len * d) {
+        head_buf1[i] += hidden[i];
+    }
+    if matches!(head.root_proj_w, Linear::I8(_)) {
+        quantize_matrix_i8(
+            &head_buf1[..seq_len * d],
+            seq_len,
+            d,
+            d_stride,
+            &mut x_q[..seq_len * d_stride],
+            &mut x_scales[..seq_len],
+        );
+    }
+    head.root_proj_w.forward_batch(
+        &head_buf1[..seq_len * d],
+        &x_q[..seq_len * d_stride],
+        &x_scales[..seq_len],
+        d_stride,
+        seq_len,
+        None,
+        &mut head_buf2[..seq_len * d],
+        backend,
+    );
+    if matches!(root_out, Linear::I8(_)) {
+        quantize_matrix_i8(
+            &head_buf2[..seq_len * d],
+            seq_len,
+            d,
+            d_stride,
+            &mut x_q[..seq_len * d_stride],
+            &mut x_scales[..seq_len],
+        );
+    }
+    root_out.forward_batch(
+        &head_buf2[..seq_len * d],
+        &x_q[..seq_len * d_stride],
+        &x_scales[..seq_len],
+        d_stride,
+        seq_len,
+        Some(&head.root_b),
+        &mut root_logits[..seq_len * n_roots],
+        backend,
+    );
 }

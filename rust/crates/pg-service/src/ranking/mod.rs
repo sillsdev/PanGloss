@@ -35,7 +35,7 @@ use crate::Session;
 #[cfg(all(test, feature = "morphlm"))]
 pub(crate) use morphlm::load_verified_morphlm;
 #[cfg(feature = "morphlm")]
-pub(crate) use morphlm::load_verified_morphlm_with_vocab;
+pub(crate) use morphlm::{load_verified_morphlm_with_vocab, rerank_morphlm_suggestions};
 #[cfg(feature = "morphlm")]
 pub use morphlm::{
     morphlm_grammar_hash, morphlm_vocab_hash, MorphLmRuntime, MorphLmScorer, MorphLmVocab,

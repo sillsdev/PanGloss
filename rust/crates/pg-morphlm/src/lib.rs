@@ -17,6 +17,7 @@ pub mod gemm;
 pub mod model;
 
 pub use format::{Archive, FormatError, ModelConfig, MorphLmError};
+pub use forward::MaskedTargetState;
 pub use gemm::{Backend, PackedI8Matrix};
 pub use model::{
     CondPos, FactoredHead, Layer, Linear, MorphLm, Precision, ReadingInput, Workspace,
@@ -825,6 +826,84 @@ mod tests {
         let mut ws_alt = Workspace::new(&cfg);
         m_f32.forward_readings_full(&seq_alt, &masked, None, None, &mut ws_alt, Backend::Scalar);
         assert_eq!(&ws_f32.x[..n_h], &ws_alt.x[..n_h]);
+    }
+
+    #[test]
+    fn masked_target_and_pos_root_head_match_full_head_bit_for_bit() {
+        for precision in [Precision::F32, Precision::I8] {
+            let mut cfg = ModelConfig::c43_compact();
+            cfg.n_roots = 32;
+            cfg.n_pos = 8;
+            cfg.n_root_pos = 8;
+            cfg.n_layers = 2;
+            cfg.d_model = 64;
+            cfg.n_heads = 2;
+            cfg.d_ff = 128;
+            cfg.n_morph = 16;
+            cfg.n_slot = 6;
+            cfg.n_ord = 6;
+            cfg.max_seq_len = 8;
+            let model = MorphLm::synthetic(cfg.clone(), 123, precision);
+            let tok0 = [ReadingInput {
+                root_id: 3,
+                pos_id: 1,
+                root_pos_id: 1,
+                affixes: &[(4, 2, 1)],
+                weight: 1.0,
+            }];
+            let tok1: [ReadingInput<'_>; 0] = [];
+            let tok2 = [ReadingInput {
+                root_id: 7,
+                pos_id: 4,
+                root_pos_id: 4,
+                affixes: &[],
+                weight: 1.0,
+            }];
+            let seq: [&[ReadingInput<'_>]; 3] = [&tok0, &tok1, &tok2];
+            let masked = [false, true, false];
+            let target = 1usize;
+
+            let mut ws_ref = Workspace::new(&cfg);
+            let mut ws_cached = Workspace::new(&cfg);
+            let mut ws_pos_root = Workspace::new(&cfg);
+
+            model.forward_readings(&seq, &masked, &mut ws_ref, Backend::Auto);
+            let state =
+                model.forward_masked_target(&seq, &masked, target, &mut ws_cached, Backend::Auto);
+            let d = cfg.d_model;
+            assert_eq!(state.hidden, ws_ref.x[target * d..(target + 1) * d]);
+
+            for pos_id in [0, 2, 5, cfg.n_pos - 1] {
+                model.forward_head_at(target, Some(pos_id), None, &mut ws_ref, Backend::Auto);
+                assert_eq!(state.pos_logits, ws_ref.pos_logits[..cfg.n_pos]);
+
+                model.forward_root_logits_from_hidden(
+                    &state.hidden,
+                    pos_id,
+                    &mut ws_cached,
+                    Backend::Auto,
+                );
+                assert_eq!(
+                    &ws_cached.root_logits[..cfg.n_roots],
+                    &ws_ref.root_logits[..cfg.n_roots]
+                );
+
+                model.forward_head_pos_root_at(
+                    &state.hidden,
+                    pos_id,
+                    &mut ws_pos_root,
+                    Backend::Auto,
+                );
+                assert_eq!(
+                    &ws_pos_root.pos_logits[..cfg.n_pos],
+                    &ws_ref.pos_logits[..cfg.n_pos]
+                );
+                assert_eq!(
+                    &ws_pos_root.root_logits[..cfg.n_roots],
+                    &ws_ref.root_logits[..cfg.n_roots]
+                );
+            }
+        }
     }
 }
 

@@ -375,6 +375,7 @@ pub(super) fn keep(session: &Session, key: SuggestKey, answer: &SuggestAnswer) {
     unranked.stage = None;
     for group in &mut unranked.results {
         if group.source == Source::Grammar {
+            group.scoring_basis.morph_lm = false;
             group.suggestions.sort_by_key(|s| s.search_index);
             for suggestion in &mut group.suggestions {
                 suggestion.cost_units = suggestion.base_cost_units;
