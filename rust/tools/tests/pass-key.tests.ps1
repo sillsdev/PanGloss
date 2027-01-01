@@ -397,11 +397,20 @@ Test-Case 'pg-complete-run.sh requires the completion marker, preserves STILE_RU
     $emptyMarker = & $runWrapped 'sh' @('-c', ': > "$PANGLOSS_PASS_COMPLETE_FILE"')
     Assert-Equal 130 $emptyMarker.ExitCode $emptyMarker.Output
 
-    $nonzero = & $runWrapped 'sh' @('-c', 'exit 7')
+    $staleMarker = Join-Path $f.Root 'stale-marker'
+    Write-LfText $staleMarker "stale`n"
+    $stale = & $runWrapped 'sh' @('-c', 'exit 0') '' @{ PANGLOSS_PASS_COMPLETE_FILE = $staleMarker }
+    Assert-Equal 130 $stale.ExitCode $stale.Output
+    Assert-Equal "stale`n" ([IO.File]::ReadAllText($staleMarker)) 'must ignore pre-existing env marker'
+
+    $nonzeroVoid = Join-Path $f.Root 'void-nonzero'
+    $nonzero = & $runWrapped 'sh' @('-c', 'exit 7') $nonzeroVoid
     Assert-Equal 7 $nonzero.ExitCode $nonzero.Output
+    Assert-True (Test-Path -LiteralPath $nonzeroVoid) 'nonzero without marker marks STILE_RUN_VOID'
 
     $pwshExe = (Get-Process -Id $PID).Path
-    $sigCmd = '[IO.File]::WriteAllText($env:PG_TEST_PID_FILE, "$PID"); try { Start-Sleep -Seconds 30 } finally { }; if ($env:PANGLOSS_PASS_COMPLETE_FILE) { [IO.File]::WriteAllText($env:PANGLOSS_PASS_COMPLETE_FILE, "complete`n") }'
+    # Native external child (/bin/sleep) reproduces pg.ps1 running cargo: SIGINT stops pwsh halfway and exits 0.
+    $sigCmd = '[IO.File]::WriteAllText($env:PG_TEST_PID_FILE, "$PID"); try { & /bin/sleep 30 } finally { }; if ($env:PANGLOSS_PASS_COMPLETE_FILE) { [IO.File]::WriteAllText($env:PANGLOSS_PASS_COMPLETE_FILE, "complete`n") }'
     $sendSigintAndWait = {
         param([string]$Exe, [string[]]$ProcArgs, [string]$PidFile)
         if (Test-Path -LiteralPath $PidFile) { Remove-Item -LiteralPath $PidFile -Force }
@@ -422,7 +431,9 @@ Test-Case 'pg-complete-run.sh requires the completion marker, preserves STILE_RU
         if (-not $innerPid) {
             if (-not $proc.HasExited) { $proc.Kill($true) }
             $proc.WaitForExit()
-            throw "inner pwsh did not write pidfile (exit $($proc.ExitCode)): $($outTask.GetAwaiter().GetResult())$($errTask.GetAwaiter().GetResult())"
+            $out = if ($outTask.Wait(2000)) { $outTask.Result } else { '' }
+            $err = if ($errTask.Wait(2000)) { $errTask.Result } else { '' }
+            throw "inner pwsh did not write pidfile (exit $($proc.ExitCode)): $out$err"
         }
         & kill -INT $innerPid
         if (-not $proc.WaitForExit(15000)) {
@@ -430,20 +441,23 @@ Test-Case 'pg-complete-run.sh requires the completion marker, preserves STILE_RU
             $proc.WaitForExit()
             throw "wrapped process did not exit after SIGINT to pwsh pid $innerPid"
         }
-        [PSCustomObject]@{ ExitCode = $proc.ExitCode; Output = $outTask.GetAwaiter().GetResult() + $errTask.GetAwaiter().GetResult() }
+        $out = if ($outTask.Wait(2000)) { $outTask.Result } else { '' }
+        $err = if ($errTask.Wait(2000)) { $errTask.Result } else { '' }
+        [PSCustomObject]@{ ExitCode = $proc.ExitCode; Output = $out + $err }
     }
 
     $sigintRes = & $sendSigintAndWait 'sh' @($wrapper, $pwshExe, '-NoProfile', '-Command', $sigCmd) (Join-Path $f.Root 'sigint-inner.pid')
-    Assert-True ($sigintRes.ExitCode -ne 0) "SIGINT to inner pwsh must not exit 0: $($sigintRes.Output)"
+    Assert-Equal 130 $sigintRes.ExitCode "SIGINT to inner pwsh must become exit 130: $($sigintRes.Output)"
 
     if (Get-PgStileReuse) {
         $sigKey = "PanGloss:test:sigint-$([guid]::NewGuid().ToString('N'))"
         $stileRes = & $sendSigintAndWait 'stile' @('run', '--class', 'normal', '--name', 'pg-pass-key-sigint-test', '--key', $sigKey, '--reuse-pass', '24h', '--', 'sh', $wrapper, $pwshExe, '-NoProfile', '-Command', $sigCmd) (Join-Path $f.Root 'sigint-stile.pid')
-        Assert-True ($stileRes.ExitCode -ne 0) "stile run must not exit 0 after SIGINT to inner pwsh: $($stileRes.Output)"
+        Assert-Equal 130 $stileRes.ExitCode "stile run must report exit 130 after SIGINT to inner pwsh: $($stileRes.Output)"
         $json = (& stile result $sigKey --json 2>$null | Out-String)
         Assert-False (Test-PgRecordedPass -Key $sigKey -Result { $json }) "interrupted run must not be reusable: $json"
         if ($json.Trim()) {
             $record = $json | ConvertFrom-Json
+            Assert-Equal 130 $record.command_exit_code "stile result command_exit_code: $json"
             Assert-False ([bool]$record.reusable) "stile result reported reusable=true: $json"
         }
     }
