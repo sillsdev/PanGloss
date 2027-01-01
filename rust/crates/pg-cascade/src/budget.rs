@@ -407,4 +407,9 @@ impl BuildMeter {
         self.steps += n;
         Ok(())
     }
+
+    /// Records `n` steps already spent by another meter without failing on the limit.
+    pub fn record_steps(&mut self, n: u64) {
+        self.steps = self.steps.saturating_add(n);
+    }
 }
