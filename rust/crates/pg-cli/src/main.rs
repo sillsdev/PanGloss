@@ -427,6 +427,7 @@ impl ImportCapture {
     }
 }
 
+#[cfg(test)]
 fn load_grammar_impl(
     path: &str,
     capture_metadata: bool,
@@ -457,24 +458,6 @@ pub(crate) fn load_grammar_impl_with_wfi_glosses(
         None,
         include_wfi_glosses,
         false,
-    )
-}
-
-pub(crate) fn load_grammar_capturing(
-    path: &str,
-    capture_metadata: bool,
-    stats_request: StatsIdentityRequest,
-    capture: Option<&mut ImportCapture>,
-    digest: Option<&mut Option<grammar_digest::DigestReport>>,
-) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
-    load_grammar_capturing_with(
-        path,
-        capture_metadata,
-        stats_request,
-        capture,
-        digest,
-        false,
-        true,
     )
 }
 
@@ -692,12 +675,14 @@ fn load_diagnostic_grammar(
         capture_diagnostic_slots: true,
         ..Default::default()
     };
-    let loaded = load_grammar_capturing(
+    let loaded = load_grammar_capturing_with(
         path,
         true,
         StatsIdentityRequest::None,
         Some(&mut capture),
         None,
+        false,
+        false,
     )
     .map_err(|error| diagnostic::error("compile", error))?;
     grammar_health::echo_substrate_report(&loaded.substrate);
@@ -846,10 +831,11 @@ fn run_generate_requests(grammar_path: &str, cli: &cli_args::Parsed) -> Result<(
         ))
     };
     let lexicon_path = cli.value("--lexicon");
-    let loaded = load_grammar_impl(
+    let loaded = load_grammar_impl_with_wfi_glosses(
         grammar_path,
         lexicon_path.is_some(),
         StatsIdentityRequest::None,
+        false,
     )
     .map_err(|error| error.into_command_error())?;
     grammar_health::echo_substrate_report(&loaded.substrate);
