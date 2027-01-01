@@ -1,0 +1,1 @@
+- Add `tier0_diacritic`, `tier0_case`, and `d1_kbd_alpha` suggest buckets (preserving `schemaVersion: 1` and exact RNG determinism for the original five buckets) and `--incumbent-licence <str>` to `pangloss speller-bench`.

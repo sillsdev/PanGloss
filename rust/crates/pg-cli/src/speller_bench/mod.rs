@@ -117,6 +117,7 @@ pub struct SpellerBenchConfig {
     pub corpus_path: String,
     pub never_forms_path: Option<String>,
     pub dictionary_path: Option<String>,
+    pub incumbent_licence: Option<String>,
     pub contextual_path: Option<String>,
     pub dump_cases_path: Option<String>,
     pub lm_units_per_nat: Option<f64>,
@@ -731,7 +732,10 @@ fn build_tier_targets(
             }
             let mutated = match key {
                 "tier0" => corrupt::perturb_tier0(target, &mut rng),
+                "tier0_diacritic" => corrupt::perturb_tier0_diacritic(target),
+                "tier0_case" => corrupt::perturb_tier0_case(target, &mut rng),
                 "d1_kbd" => corrupt::perturb_d1_kbd(target, adj, &mut rng),
+                "d1_kbd_alpha" => corrupt::perturb_d1_kbd_alpha(target, adj, &mut rng),
                 "d1_rand" => corrupt::perturb_d1_rand(target, &alphabet, &mut rng),
                 "d2" => corrupt::perturb_d2(target, &alphabet, &mut rng),
                 "rare_inflected_d1" => corrupt::perturb_d1_kbd(target, adj, &mut rng)
@@ -853,7 +857,7 @@ pub fn run_speller_bench(
     };
     let incumbent = match &config.dictionary_path {
         Some(path) => Some(
-            dictionary::load_incumbent(&config.lang, path)
+            dictionary::load_incumbent(&config.lang, path, config.incumbent_licence.as_deref())
                 .map_err(SpellerBenchError::BadRequest)?,
         ),
         None => None,
@@ -1157,6 +1161,7 @@ mod tests {
             corpus_path: corpus_path.display().to_string(),
             never_forms_path: Some(never_path.display().to_string()),
             dictionary_path: None,
+            incumbent_licence: None,
             contextual_path: None,
             dump_cases_path: None,
             lm_units_per_nat: None,
@@ -1197,6 +1202,7 @@ mod tests {
             corpus_path: "c.txt".to_string(),
             never_forms_path: None,
             dictionary_path: None,
+            incumbent_licence: None,
             contextual_path: None,
             dump_cases_path: None,
             lm_units_per_nat: None,
@@ -1288,6 +1294,7 @@ mod tests {
             corpus_path: corpus_path.display().to_string(),
             never_forms_path: None,
             dictionary_path: None,
+            incumbent_licence: None,
             contextual_path: Some(ctx_path.display().to_string()),
             dump_cases_path: None,
             lm_units_per_nat: Some(0.0),
@@ -1389,6 +1396,57 @@ mod tests {
         assert!(empty_json.get("limitCounts").is_none());
         assert!(empty_json.get("stopReasonCounts").is_none());
         assert!(empty_json.get("morphLmAppliedCount").is_none());
+    }
+
+    #[test]
+    fn build_tier_targets_preserves_original_five_buckets_and_adds_three() {
+        let corpus = vec![
+            ("kat".to_string(), 10),
+            ("caf\u{00E9}".to_string(), 8),
+            ("tak".to_string(), 5),
+        ];
+        let accepted: Vec<String> = corpus.iter().map(|(w, _)| w.clone()).collect();
+        let rare = vec!["tak".to_string()];
+        let adj = corrupt::keyboard_adjacency(None);
+        let alphabet = corrupt::corpus_alphabet(&corpus);
+
+        let full = build_tier_targets(&corpus, &accepted, &rare, &adj, 10, 42);
+        assert_eq!(full.len(), 8);
+        assert_eq!(
+            full["tier0_diacritic"],
+            vec![("cafe".to_string(), "caf\u{00E9}".to_string())]
+        );
+        assert_eq!(full["tier0_case"].len(), 3);
+        for (typo, gold) in &full["d1_kbd_alpha"] {
+            assert_ne!(typo, gold);
+            assert!(typo.chars().all(char::is_alphabetic));
+        }
+
+        // Replaying only the original 5 tiers with the same seed must match bit-for-bit.
+        let mut rng = corrupt::Rng::new(42);
+        for key in ["tier0", "d1_kbd", "d1_rand", "d2", "rare_inflected_d1"] {
+            let source = if key == "rare_inflected_d1" {
+                &rare
+            } else {
+                &accepted
+            };
+            let mut expected = Vec::new();
+            for target in source {
+                let mutated = match key {
+                    "tier0" => corrupt::perturb_tier0(target, &mut rng),
+                    "d1_kbd" => corrupt::perturb_d1_kbd(target, &adj, &mut rng),
+                    "d1_rand" => corrupt::perturb_d1_rand(target, &alphabet, &mut rng),
+                    "d2" => corrupt::perturb_d2(target, &alphabet, &mut rng),
+                    "rare_inflected_d1" => corrupt::perturb_d1_kbd(target, &adj, &mut rng)
+                        .or_else(|| corrupt::perturb_d1_rand(target, &alphabet, &mut rng)),
+                    _ => unreachable!(),
+                };
+                if let Some(typo) = mutated {
+                    expected.push((typo, target.clone()));
+                }
+            }
+            assert_eq!(full[key], expected, "RNG drift detected in bucket {key}");
+        }
     }
 
     fn strip_wall_clock_fields(value: &mut serde_json::Value) {

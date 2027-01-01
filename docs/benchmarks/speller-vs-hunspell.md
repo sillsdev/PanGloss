@@ -109,6 +109,12 @@ Evaluated on 200 frozen contextual cases per language with `lmUnitsPerNat=30` (`
 - **No Hunspell dict for `ceb` and `sme`:** Those two languages are measured standalone above; non-Hunspell incumbent comparisons are tracked separately.
 - **Corpus scope:** Coverage percentages are measured on each grammar's own working corpus (marked `relation: "consulted"` in the JSON outputs), not on held-out text.
 
+### Diagnostic notes (`2865302f3` audit)
+
+- **`tier0` composition and split buckets:** In the `2865302f3` outputs, `tier0` mixes diacritic stripping with case folding, making 83–100% of rows `case_only` (`swh` 200/200, `ceb` 200/200, `isl` 178/200, `tur` 167/200, `sme` 184/200). Because PanGloss accepts case variants as valid (returning 0 suggestions), raw `tier0` reads 0–9% Top-1 even though on actual `diac_only` rows PanGloss scores `isl` **17/22 (77.3% vs. Hunspell 54.5%)**, `tur` **18/21 (85.7% vs. Hunspell 14.3%)**, and `sme` **15/16 (93.8%)**. `speller-bench` now adds `tier0_diacritic` (diacritic-only, returning 0 cases when no non-Indic diacritics exist) and `tier0_case` (case-only) alongside legacy `tier0`.
+- **`d1_kbd` non-alphabetic share:** In the `2865302f3` keyboard-adjacent typos, 30.5–38.5% of rows substitute non-alphabetic neighbors (digits or punctuation, e.g., `3a`→`wa`, `ti;`→`til`, `İs<`→`İsa`). `speller-bench` now adds `d1_kbd_alpha` (restricted strictly to alphabetic characters and alphabetic keyboard neighbors) alongside full `d1_kbd` for alphabetic-only comparisons.
+- **`d1_rand` isolated tie-breaking:** The `d1_rand` gap relative to Hunspell on `swh`, `isl`, and `tur` had zero deadline timeouts; it reflects the `max_suggestions` cap combined with unranked isolated tie-breaking, which contextual `PGMLM1` reranking largely recovers (+11.0 to +27.0pp Top-1 across all 6 languages).
+
 ## Methodology and reproducibility
 
 The `2865302f3` scoreboard is produced with `pangloss speller-bench` (`pangloss.spellerBench` schema v1), using frozen TSV corpora, deterministic `--dump-cases` JSONL dumps for isolated cases, and frozen 200-case JSONL files for `--contextual` evaluation:

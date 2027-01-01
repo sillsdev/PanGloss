@@ -57,7 +57,11 @@ fn resolve_paths(input: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
 }
 
 /// Loads a Spellbook Hunspell pack from a prefix or `.aff`/`.dic` path without requiring a manifest.
-pub(crate) fn load_incumbent(language: &str, input: &str) -> Result<LoadedIncumbent, String> {
+pub(crate) fn load_incumbent(
+    language: &str,
+    input: &str,
+    licence_override: Option<&str>,
+) -> Result<LoadedIncumbent, String> {
     let (prefix, aff_path, dic_path, manifest_path) = resolve_paths(input);
     let name = prefix
         .file_name()
@@ -100,7 +104,10 @@ pub(crate) fn load_incumbent(language: &str, input: &str) -> Result<LoadedIncumb
         .map(|b| format!("{b:02x}"))
         .collect();
     let version = sidecar.version.unwrap_or_else(|| "unknown".to_string());
-    let licence = sidecar.licence.unwrap_or_else(|| "unknown".to_string());
+    let licence = licence_override
+        .map(str::to_owned)
+        .or(sidecar.licence)
+        .unwrap_or_else(|| "unknown".to_string());
     let identity = DictionaryIdentity {
         language: language.to_string(),
         source_id: name.clone(),
@@ -184,5 +191,30 @@ mod tests {
         assert_eq!(d2, d3);
         assert_eq!(m1, m2);
         assert_eq!(m2, m3);
+    }
+
+    #[test]
+    fn load_incumbent_licence_precedence() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let aff = dir.path().join("syn_XX.aff");
+        let dic = dir.path().join("syn_XX.dic");
+        let sidecar = dir.path().join("syn_XX.pgdict.json");
+        std::fs::write(&aff, "SET UTF-8\nTRY atk\n").expect("write aff");
+        std::fs::write(&dic, "2\nkat\ntak\n").expect("write dic");
+        let prefix = dir.path().join("syn_XX").display().to_string();
+
+        // No sidecar and no CLI override -> "unknown".
+        let no_sidecar = load_incumbent("und", &prefix, None).expect("load without sidecar");
+        assert_eq!(no_sidecar.meta.licence, "unknown");
+
+        // Sidecar present and no CLI override -> sidecar licence.
+        std::fs::write(&sidecar, r#"{"licence": "LGPL-3.0"}"#).expect("write sidecar");
+        let from_sidecar = load_incumbent("und", &prefix, None).expect("load with sidecar");
+        assert_eq!(from_sidecar.meta.licence, "LGPL-3.0");
+
+        // Sidecar present and CLI override set -> CLI override wins.
+        let overridden =
+            load_incumbent("und", &prefix, Some("MPL-2.0")).expect("load with override");
+        assert_eq!(overridden.meta.licence, "MPL-2.0");
     }
 }

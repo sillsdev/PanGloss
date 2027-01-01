@@ -37,7 +37,7 @@ pub(crate) const FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--dump-cases",
         takes_value: true,
-        summary: "optional path to write evaluated isolated-word test cases (far, tier0, d1_kbd, d1_rand, d2, rare_inflected_d1) as JSONL",
+        summary: "optional path to write evaluated isolated-word test cases (far, tier0, d1_kbd, d1_rand, d2, rare_inflected_d1, tier0_diacritic, tier0_case, d1_kbd_alpha) as JSONL",
     },
     FlagSpec {
         name: "--lm-units-per-nat",
@@ -93,6 +93,11 @@ pub(crate) const FLAGS: &[FlagSpec] = &[
         name: "--corpus-licence",
         takes_value: true,
         summary: "public-safe corpus licence label (default: unknown)",
+    },
+    FlagSpec {
+        name: "--incumbent-licence",
+        takes_value: true,
+        summary: "public-safe incumbent dictionary licence label (overrides sidecar; default: unknown)",
     },
     FlagSpec {
         name: "--corpus-url",
@@ -195,6 +200,7 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         corpus_path,
         never_forms_path: parsed.value("--never-forms").map(str::to_owned),
         dictionary_path: parsed.value("--dictionary").map(str::to_owned),
+        incumbent_licence: parsed.value("--incumbent-licence").map(str::to_owned),
         contextual_path: parsed.value("--contextual").map(str::to_owned),
         dump_cases_path: parsed.value("--dump-cases").map(str::to_owned),
         lm_units_per_nat,
