@@ -24,8 +24,8 @@ pub enum SurfaceBallStop {
 /// Bitmask controlling how often recursive survivor enumeration polls the caller's stop callback.
 const WALK_POLL_MASK: u32 = 255;
 
-/// Default maximum serialized bytes for a compiled [`SurfaceNfa`] (16 MiB).
-pub const SURFACE_NFA_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Default maximum serialized bytes for a compiled [`SurfaceNfa`] (64 MiB).
+pub const SURFACE_NFA_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Default maximum layer count allowed when compiling a [`SurfaceNfa`].
 pub const SURFACE_NFA_MAX_LAYERS: usize = 128;
@@ -54,8 +54,8 @@ impl Default for SurfaceBuildCaps {
             max_layers: SURFACE_NFA_MAX_LAYERS,
             max_compose_states: 4_000_000,
             max_compose_arcs: 40_000_000,
-            max_eps_free_arcs: 4_000_000,
-            max_bisim_states: 200_000,
+            max_eps_free_arcs: 32_000_000,
+            max_bisim_states: 1_500_000,
         }
     }
 }

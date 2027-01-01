@@ -537,47 +537,141 @@ fn project_eps_free_nfa(
     Ok(Some((0, ffin, frows)))
 }
 
+/// Coarsest partition stable under arc signatures, refining only blocks whose successors moved.
+fn refine_blocks<A: Copy + Ord>(
+    finals: &[bool],
+    rows: &[Vec<A>],
+    to: impl Fn(A) -> u32,
+    retarget: impl Fn(A, u32) -> A,
+) -> (Vec<u32>, usize) {
+    let n = rows.len();
+    let mut block: Vec<u32> = finals.iter().map(|&f| u32::from(f)).collect();
+    let mut members: Vec<Vec<u32>> = vec![Vec::new(), Vec::new()];
+    for (s, &b) in block.iter().enumerate() {
+        members[b as usize].push(s as u32);
+    }
+    let mut pred_off = vec![0u32; n + 1];
+    for row in rows {
+        for &a in row {
+            pred_off[to(a) as usize + 1] += 1;
+        }
+    }
+    for i in 0..n {
+        pred_off[i + 1] += pred_off[i];
+    }
+    let mut fill = pred_off.clone();
+    let mut preds = vec![0u32; pred_off[n] as usize];
+    for (s, row) in rows.iter().enumerate() {
+        for &a in row {
+            let slot = &mut fill[to(a) as usize];
+            preds[*slot as usize] = s as u32;
+            *slot += 1;
+        }
+    }
+    drop(fill);
+    let mut queued = vec![true, true];
+    let mut queue: std::collections::VecDeque<u32> = (0..2).collect();
+    let mut arena: Vec<A> = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    while let Some(b) = queue.pop_front() {
+        queued[b as usize] = false;
+        let mem = std::mem::take(&mut members[b as usize]);
+        if mem.len() < 2 {
+            members[b as usize] = mem;
+            continue;
+        }
+        arena.clear();
+        spans.clear();
+        for &s in &mem {
+            let st = arena.len();
+            arena.extend(
+                rows[s as usize]
+                    .iter()
+                    .map(|&a| retarget(a, block[to(a) as usize])),
+            );
+            arena[st..].sort_unstable();
+            let mut w = st;
+            for r in st..arena.len() {
+                if w == st || arena[r] != arena[w - 1] {
+                    arena[w] = arena[r];
+                    w += 1;
+                }
+            }
+            arena.truncate(w);
+            spans.push((st, w));
+        }
+        let sig = |i: u32| {
+            let (a, z) = spans[i as usize];
+            &arena[a..z]
+        };
+        let mut idx: Vec<u32> = (0..mem.len() as u32).collect();
+        idx.sort_unstable_by(|&i, &j| sig(i).cmp(sig(j)));
+        let mut groups: Vec<Vec<u32>> = vec![vec![mem[idx[0] as usize]]];
+        for w in 1..idx.len() {
+            let fresh = sig(idx[w - 1]) != sig(idx[w]);
+            let s = mem[idx[w] as usize];
+            if fresh {
+                groups.push(vec![s]);
+            } else {
+                groups.last_mut().expect("group").push(s);
+            }
+        }
+        if groups.len() == 1 {
+            members[b as usize] = mem;
+            continue;
+        }
+        // Keep the largest group in `b` so each state moves (and re-queues predecessors) O(log n) times.
+        let keep = groups
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, g)| g.len())
+            .map_or(0, |(i, _)| i);
+        let mut moved: Vec<u32> = Vec::new();
+        for (i, g) in groups.into_iter().enumerate() {
+            if i == keep {
+                members[b as usize] = g;
+                continue;
+            }
+            let id = members.len() as u32;
+            for &s in &g {
+                block[s as usize] = id;
+            }
+            moved.extend_from_slice(&g);
+            members.push(g);
+            queued.push(false);
+        }
+        for &s in &moved {
+            for &p in &preds[pred_off[s as usize] as usize..pred_off[s as usize + 1] as usize] {
+                let pb = block[p as usize];
+                if !queued[pb as usize] && members[pb as usize].len() > 1 {
+                    queued[pb as usize] = true;
+                    queue.push_back(pb);
+                }
+            }
+        }
+    }
+    let mut renumber = vec![u32::MAX; members.len()];
+    let mut count = 0usize;
+    for b in &mut block {
+        let slot = &mut renumber[*b as usize];
+        if *slot == u32::MAX {
+            *slot = count as u32;
+            count += 1;
+        }
+        *b = *slot;
+    }
+    (block, count)
+}
+
 fn bisim_pairs(
     start: u32,
     finals: &[bool],
     rows: Vec<Vec<Pair>>,
 ) -> (u32, Vec<bool>, Vec<Vec<Pair>>) {
-    let n = rows.len();
-    if n == 0 {
+    if rows.is_empty() {
         return (0, Vec::new(), Vec::new());
     }
-    let mut block: Vec<u32> = finals.iter().map(|&f| u32::from(f)).collect();
-    let mut count =
-        usize::from(finals.iter().any(|&f| !f)) + usize::from(finals.iter().any(|&f| f));
-    let mut sigs: Vec<(u32, Vec<Pair>)> = vec![(0, Vec::new()); n];
-    let mut order: Vec<u32> = (0..n as u32).collect();
-    let mut next = vec![0u32; n];
-    loop {
-        for i in 0..n {
-            let v = &mut sigs[i].1;
-            v.clear();
-            for &(x, y, to) in &rows[i] {
-                v.push((x, y, block[to as usize]));
-            }
-            v.sort_unstable();
-            v.dedup();
-            sigs[i].0 = block[i];
-        }
-        order.sort_unstable_by(|&a, &b| sigs[a as usize].cmp(&sigs[b as usize]));
-        let mut distinct = 0u32;
-        for i in 0..n {
-            if i > 0 && sigs[order[i - 1] as usize] != sigs[order[i] as usize] {
-                distinct += 1;
-            }
-            next[order[i] as usize] = distinct;
-        }
-        let c = distinct as usize + 1;
-        std::mem::swap(&mut block, &mut next);
-        if c == count {
-            break;
-        }
-        count = c;
-    }
+    let (block, count) = refine_blocks(finals, &rows, |(_, _, t)| t, |(x, y, _), b| (x, y, b));
     let mut rep = vec![u32::MAX; count];
     for (s, &b) in block.iter().enumerate() {
         if rep[b as usize] == u32::MAX {
@@ -601,42 +695,10 @@ fn bisim_pairs(
 }
 
 fn bisim_nfa(start: u32, finals: &[bool], rows: Vec<Vec<(u32, u32)>>) -> NfaRows {
-    let n = rows.len();
-    if n == 0 {
+    if rows.is_empty() {
         return (0, Vec::new(), Vec::new());
     }
-    let mut block: Vec<u32> = finals.iter().map(|&f| u32::from(f)).collect();
-    let mut count =
-        usize::from(finals.iter().any(|&f| !f)) + usize::from(finals.iter().any(|&f| f));
-    let mut sigs: Vec<(u32, Vec<(u32, u32)>)> = vec![(0, Vec::new()); n];
-    let mut order: Vec<u32> = (0..n as u32).collect();
-    let mut next = vec![0u32; n];
-    loop {
-        for i in 0..n {
-            let v = &mut sigs[i].1;
-            v.clear();
-            for &(c, to) in &rows[i] {
-                v.push((c, block[to as usize]));
-            }
-            v.sort_unstable();
-            v.dedup();
-            sigs[i].0 = block[i];
-        }
-        order.sort_unstable_by(|&a, &b| sigs[a as usize].cmp(&sigs[b as usize]));
-        let mut distinct = 0u32;
-        for i in 0..n {
-            if i > 0 && sigs[order[i - 1] as usize] != sigs[order[i] as usize] {
-                distinct += 1;
-            }
-            next[order[i] as usize] = distinct;
-        }
-        let c = distinct as usize + 1;
-        std::mem::swap(&mut block, &mut next);
-        if c == count {
-            break;
-        }
-        count = c;
-    }
+    let (block, count) = refine_blocks(finals, &rows, |(_, t)| t, |(c, _), b| (c, b));
     let mut rep = vec![u32::MAX; count];
     for (s, &b) in block.iter().enumerate() {
         if rep[b as usize] == u32::MAX {
@@ -657,4 +719,69 @@ fn bisim_nfa(start: u32, finals: &[bool], rows: Vec<Vec<(u32, u32)>>) -> NfaRows
         br[b] = r;
     }
     (block[start as usize], bf, br)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lcg(seed: &mut u64) -> u32 {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (*seed >> 33) as u32
+    }
+
+    fn moore(finals: &[bool], rows: &[Vec<(u32, u32)>]) -> Vec<u32> {
+        let mut block: Vec<u32> = finals.iter().map(|&f| u32::from(f)).collect();
+        loop {
+            let mut ids: FxHashMap<(u32, Vec<(u32, u32)>), u32> = FxHashMap::default();
+            let next: Vec<u32> = (0..rows.len())
+                .map(|s| {
+                    let mut sig: Vec<(u32, u32)> = rows[s]
+                        .iter()
+                        .map(|&(c, t)| (c, block[t as usize]))
+                        .collect();
+                    sig.sort_unstable();
+                    sig.dedup();
+                    let fresh = ids.len() as u32;
+                    *ids.entry((block[s], sig)).or_insert(fresh)
+                })
+                .collect();
+            let stable = ids.len()
+                == block
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
+            block = next;
+            if stable {
+                return block;
+            }
+        }
+    }
+
+    #[test]
+    fn worklist_refinement_matches_moore_partition() {
+        let mut seed = 7u64;
+        for case in 0..200 {
+            let n = 2 + (lcg(&mut seed) % 40) as usize;
+            let finals: Vec<bool> = (0..n).map(|_| lcg(&mut seed).is_multiple_of(4)).collect();
+            let rows: Vec<Vec<(u32, u32)>> = (0..n)
+                .map(|_| {
+                    (0..lcg(&mut seed) % 4)
+                        .map(|_| (lcg(&mut seed) % 3, lcg(&mut seed) % n as u32))
+                        .collect()
+                })
+                .collect();
+            let want = moore(&finals, &rows);
+            let (got, count) = refine_blocks(&finals, &rows, |(_, t)| t, |(c, _), b| (c, b));
+            let classes = want.iter().collect::<std::collections::BTreeSet<_>>().len();
+            assert_eq!(count, classes, "case {case}: class count");
+            for a in 0..n {
+                for b in 0..n {
+                    assert_eq!(want[a] == want[b], got[a] == got[b], "case {case}: {a}~{b}");
+                }
+            }
+        }
+    }
 }
