@@ -163,6 +163,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
             | "--dump-cases",
         ) => PATH,
         ("speller-bench", "--lm-units-per-nat") => typed("number"),
+        ("speller-bench", "--added-word-stress") => NONE,
         ("speller-bench", "--output") => with_schema(PATH, f::SPELLER_BENCH),
         (
             "speller-bench",

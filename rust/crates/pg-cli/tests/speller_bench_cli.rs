@@ -208,6 +208,7 @@ fn speller_bench_help_lists_flags() {
         "--never-forms",
         "--dictionary",
         "--dump-cases",
+        "--added-word-stress",
         "--lang",
         "--seed",
         "--max-candidates",
@@ -361,4 +362,87 @@ fn speller_bench_dump_cases_fails_on_unwritable_path() {
         assert_eq!(err["schema"], "pangloss.error");
         assert_eq!(err["code"], "output_unwritable");
     }
+}
+
+#[test]
+fn speller_bench_added_word_stress_reports_four_buckets_without_changing_legacy_output() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (grammar, corpus) = fixture_paths();
+    let base_args = [
+        "speller-bench",
+        "--grammar",
+        &grammar.display().to_string(),
+        "--corpus",
+        &corpus.display().to_string(),
+        "--lang",
+        "und",
+        "--seed",
+        "42",
+        "--sample-size",
+        "10",
+    ];
+    let baseline_out = Command::new(BIN)
+        .args(base_args)
+        .output()
+        .expect("run baseline speller-bench");
+    assert!(
+        baseline_out.status.success(),
+        "baseline failed: {}",
+        String::from_utf8_lossy(&baseline_out.stderr)
+    );
+    let stress_out = Command::new(BIN)
+        .args(base_args)
+        .arg("--added-word-stress")
+        .output()
+        .expect("run speller-bench --added-word-stress");
+    assert!(
+        stress_out.status.success(),
+        "stress failed: {}",
+        String::from_utf8_lossy(&stress_out.stderr)
+    );
+
+    let raw_stress = String::from_utf8(stress_out.stdout).expect("utf8 stress stdout");
+    let mut baseline: Value = serde_json::from_slice(&baseline_out.stdout).expect("baseline JSON");
+    let mut stress: Value = serde_json::from_str(&raw_stress).expect("stress JSON");
+
+    assert!(baseline.get("addedWordStress").is_none());
+    let block = stress
+        .get("addedWordStress")
+        .expect("addedWordStress present")
+        .clone();
+    for bucket in ["vouchedHijack", "addedStemHijack"] {
+        let b = &block[bucket];
+        assert_eq!(b["cases"].as_u64(), Some(6), "{bucket}: {b}");
+        assert!(b.get("skippedReason").is_none(), "{bucket}: {b}");
+        assert!(b["goldTop1"].is_u64(), "{bucket}: {b}");
+        assert!(b["goldTopK"].is_u64(), "{bucket}: {b}");
+        assert!(b["hijackTop1"].is_u64(), "{bucket}: {b}");
+        assert!(b["hijackTopK"].is_u64(), "{bucket}: {b}");
+        assert!(b["medianMs"].is_number(), "{bucket}: {b}");
+    }
+    for bucket in ["vouchedTypoRecall", "addedStemTypoRecall"] {
+        let b = &block[bucket];
+        assert_eq!(b["cases"].as_u64(), Some(6), "{bucket}: {b}");
+        assert!(b.get("skippedReason").is_none(), "{bucket}: {b}");
+        assert!(b["top1"].is_u64(), "{bucket}: {b}");
+        assert!(b["topK"].is_u64(), "{bucket}: {b}");
+        assert!(b["medianMs"].is_number(), "{bucket}: {b}");
+    }
+
+    // Privacy: no corpus words or local paths appear inside addedWordStress.
+    let block_str = serde_json::to_string(&block).expect("serialize block");
+    for word in ["kat", "tak", "kak", "tata", "katat", "taka"] {
+        assert!(
+            !block_str.contains(word),
+            "addedWordStress leaked corpus word `{word}`: {block_str}"
+        );
+    }
+    assert!(!raw_stress.contains(&dir.path().display().to_string()));
+    assert!(!block_str.contains(&grammar.display().to_string()));
+
+    // Legacy output stays bit-for-bit equal once addedWordStress and wall-clock fields are removed.
+    stress.as_object_mut().unwrap().remove("addedWordStress");
+    strip_wall_clock_fields(&mut baseline);
+    strip_wall_clock_fields(&mut stress);
+    assert_eq!(baseline, stress);
 }
