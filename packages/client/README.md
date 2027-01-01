@@ -12,7 +12,7 @@ dependencies.
 | `@pangloss/client/types` | Types only | Generated service types plus `ServiceOp`, `OpRequest`, `OpParams`, `AnswerMeta`, `OpAnswer`, `OpPartial`, `OpResult`, `PanGlossTransport`, `TransportSendOptions`, `RequestLane`, `TransportErrorCode`, `PanGlossErrorCode` |
 | `@pangloss/client/helpers` | None (pure ESM, DOM-free) | `diffSuggestion`, `splitGraphemes`, `utf16RangeForCodePoint`, `flattenSuggest` |
 | `@pangloss/client/wasm` | None (Web/Worker/Node) | `createWasmTransport`, `openWasmSession` over `pg-wasm` |
-| `@pangloss/client/node` | `node:child_process`, `node:readline`, `node:buffer` | `createServeTransport`, `MAX_REQUEST_LINE_BYTES`, `DEFAULT_SCHEMA_VERSION` |
+| `@pangloss/client/node` | `node:child_process`, `node:buffer` | `createServeTransport`, `MAX_REQUEST_LINE_BYTES`, `DEFAULT_SCHEMA_VERSION` |
 
 ## Build & Test
 

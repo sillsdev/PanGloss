@@ -124,14 +124,23 @@ describe("createWasmTransport", () => {
     );
   });
 
-  it("rejects malformed ready() records", async () => {
-    const transport = createWasmTransport({
+  it("rejects malformed ready() records and schema mismatches", async () => {
+    const badType = createWasmTransport({
       ready: () => JSON.stringify({ type: "nope" }),
       call: () => "{}",
     });
     await assert.rejects(
-      () => transport.start(),
+      () => badType.start(),
       (err) => err instanceof PanGlossError && err.code === "bad_reply",
+    );
+
+    const badSchema = createWasmTransport({
+      ready: () => makeReadyJson({ schemaVersion: 99 }),
+      call: () => "{}",
+    });
+    await assert.rejects(
+      () => badSchema.start(),
+      (err) => err instanceof PanGlossError && err.code === "schema_mismatch",
     );
   });
 });

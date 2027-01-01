@@ -1,6 +1,7 @@
 import { PanGlossError } from "./error.js";
 
 const VALID_FINAL_TYPES = new Set(["result", "error", "bye"]);
+const DEFAULT_SCHEMA_VERSION = 4;
 
 /**
  * Wraps a synchronous `pg-wasm` session (`PanGlossSession` or `PanGlossGrammar`)
@@ -11,6 +12,7 @@ const VALID_FINAL_TYPES = new Set(["result", "error", "bye"]);
  * @returns {import("./types.d.ts").PanGlossTransport}
  */
 export function createWasmTransport(session, opts) {
+  const expectedSchemaVersion = opts?.expectedSchemaVersion ?? DEFAULT_SCHEMA_VERSION;
   /** @type {import("./service-types.d.ts").Ready | undefined} */
   let cachedReady = undefined;
   let disposed = false;
@@ -55,6 +57,12 @@ export function createWasmTransport(session, opts) {
           throw new PanGlossError(
             "bad_reply",
             `Expected WASM ready() type "ready", got "${String(record.type)}"`,
+          );
+        }
+        if (record.schema !== "pangloss.serve" || record.schemaVersion !== expectedSchemaVersion) {
+          throw new PanGlossError(
+            "schema_mismatch",
+            `Expected pangloss.serve schemaVersion ${expectedSchemaVersion}, got ${String(record.schema)}@${String(record.schemaVersion)}`,
           );
         }
         cachedReady = /** @type {import("./service-types.d.ts").Ready} */ (record);

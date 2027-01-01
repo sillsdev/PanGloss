@@ -1,6 +1,5 @@
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { PanGlossError } from "./error.js";
 
 /** Maximum UTF-8 byte length of one request line accepted by `pangloss serve` (1 MiB). */
@@ -21,8 +20,9 @@ const DEFAULT_DISPOSE_GRACE_MS = 5_000;
  * - `ready`/`fatal` startup handshake and `schemaVersion` validation
  * - Serial FIFO dispatch with `interactive` lane ahead of `background`
  * - `AbortSignal` support (drops queued requests with `PanGlossError("cancelled")`
- *   or sends concurrent `op: "cancel"` with id prefix `c<n>` for in-flight work)
- * - `onPartial` delivery (exceptions caught and logged)
+ *   or sends concurrent `op: "cancel"` with a disjoint internal id prefix for in-flight work)
+ * - Strict `0x0A`-byte stdout framing (never splits on unescaped U+2028/U+2029)
+ * - `onPartial` delivery (verifies `id`/`op`; exceptions caught and logged)
  * - `id: null` error recovery (fails the in-flight request and continues)
  * - `MAX_REQUEST_LINE_BYTES` pre-send guard
  * - Graceful `shutdown` with `SIGKILL` fallback after `disposeGraceMs`
@@ -30,6 +30,71 @@ const DEFAULT_DISPOSE_GRACE_MS = 5_000;
  * @param {import("./node.d.ts").ServeTransportOptions} opts
  * @returns {import("./types.d.ts").PanGlossTransport}
  */
+/**
+ * Attaches a strict `0x0A`-byte line framer to a readable stream. Unlike
+ * `node:readline`, this never splits on U+2028/U+2029 (which `serde_json`
+ * emits unescaped inside JSON strings) and concatenates raw byte chunks before
+ * UTF-8 decoding so multi-byte characters split across chunks stay intact.
+ *
+ * @param {import("node:stream").Readable} stream
+ * @param {(line: string) => void} onLine
+ * @returns {() => void}
+ */
+function attachLineReader(stream, onLine) {
+  /** @type {Buffer[]} */
+  let pending = [];
+
+  /** @param {Buffer} lineBuf */
+  function emit(lineBuf) {
+    const end = lineBuf.length > 0 && lineBuf[lineBuf.length - 1] === 0x0d
+      ? lineBuf.length - 1
+      : lineBuf.length;
+    onLine(lineBuf.subarray(0, end).toString("utf8"));
+  }
+
+  /** @param {Buffer | string} chunk */
+  const onData = (chunk) => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    let start = 0;
+    while (start < buf.length) {
+      const nl = buf.indexOf(0x0a, start);
+      if (nl === -1) {
+        pending.push(buf.subarray(start));
+        return;
+      }
+      const slice = buf.subarray(start, nl);
+      if (pending.length === 0) {
+        emit(slice);
+      } else {
+        pending.push(slice);
+        const combined = Buffer.concat(pending);
+        pending = [];
+        emit(combined);
+      }
+      start = nl + 1;
+    }
+  };
+
+  const onEnd = () => {
+    if (pending.length > 0) {
+      const combined = Buffer.concat(pending);
+      pending = [];
+      emit(combined);
+    }
+  };
+
+  stream.on("data", onData);
+  stream.once("end", onEnd);
+  return () => {
+    stream.removeListener("data", onData);
+    stream.removeListener("end", onEnd);
+    pending = [];
+  };
+}
+
+const CANCEL_ID_PREFIX = "__pangloss_cancel_";
+const SHUTDOWN_ID_PREFIX = "__pangloss_shutdown_";
+
 export function createServeTransport(opts) {
   const readyTimeoutMs = opts.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
   const requestTimeoutMs = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -39,10 +104,10 @@ export function createServeTransport(opts) {
 
   /** @type {import("node:child_process").ChildProcessWithoutNullStreams | null} */
   let child = null;
-  /** @type {import("node:readline").Interface | null} */
-  let stdoutRl = null;
-  /** @type {import("node:readline").Interface | null} */
-  let stderrRl = null;
+  /** @type {(() => void) | null} */
+  let closeStdout = null;
+  /** @type {(() => void) | null} */
+  let closeStderr = null;
   /** @type {import("./service-types.d.ts").Ready | undefined} */
   let cachedReady = undefined;
   let started = false;
@@ -70,6 +135,7 @@ export function createServeTransport(opts) {
   /**
    * @typedef {{
    *   id: string;
+   *   op: string;
    *   line: string;
    *   lane: "interactive" | "background";
    *   signal: AbortSignal | undefined;
@@ -106,10 +172,10 @@ export function createServeTransport(opts) {
   }
 
   function closeReaders() {
-    stdoutRl?.close();
-    stderrRl?.close();
-    stdoutRl = null;
-    stderrRl = null;
+    closeStdout?.();
+    closeStderr?.();
+    closeStdout = null;
+    closeStderr = null;
   }
 
   /** @param {string} line */
@@ -144,7 +210,7 @@ export function createServeTransport(opts) {
       return;
     }
     job.cancelSent = true;
-    const cid = `c${nextCancelId++}`;
+    const cid = `${CANCEL_ID_PREFIX}${nextCancelId++}`;
     cancelIds.add(cid);
     const written = writeLine(JSON.stringify({ id: cid, op: "cancel", target: job.id }));
     if (!written) {
@@ -237,9 +303,8 @@ export function createServeTransport(opts) {
     }
 
     if (!writeLine(next.line)) {
-      active = null;
-      cleanupJob(next);
-      next.reject(new PanGlossError("exited", "Failed to write request to serve stdin"));
+      alive = false;
+      failAllJobs(new PanGlossError("exited", "Failed to write request to serve stdin"));
     }
   }
 
@@ -347,8 +412,12 @@ export function createServeTransport(opts) {
       return;
     }
 
-    // Internal cancel acknowledgements.
-    if (typeof msg.id === "string" && cancelIds.has(msg.id)) {
+    // Internal cancel acknowledgements (disjoint prefix + op/type guard).
+    if (
+      typeof msg.id === "string" &&
+      cancelIds.has(msg.id) &&
+      (msg.op === "cancel" || msg.type === "error")
+    ) {
       cancelIds.delete(msg.id);
       return;
     }
@@ -382,6 +451,10 @@ export function createServeTransport(opts) {
     }
 
     if (msg.type === "partial") {
+      if (msg.id !== active.id || msg.op !== active.op) {
+        log(`Ignored mismatched partial frame for active "${active.id}" (${active.op}): ${rawLine}`);
+        return;
+      }
       try {
         active.onPartial?.(
           /** @type {Parameters<NonNullable<import("./types.d.ts").TransportSendOptions["onPartial"]>>[0]} */ (
@@ -471,6 +544,22 @@ export function createServeTransport(opts) {
           }, readyTimeoutMs);
         }
 
+        child.stdin.on("error", (cause) => {
+          log(`stdin error: ${cause.message}`);
+          if (!alive && resolveStart === null) {
+            return;
+          }
+          alive = false;
+          const err = disposed
+            ? new PanGlossError("disposed", "Serve transport disposed", { cause })
+            : new PanGlossError("exited", `serve stdin closed (${cause.message})`, { cause });
+          if (resolveStart !== null) {
+            failStartup(err);
+          } else {
+            failAllJobs(err);
+          }
+        });
+
         child.once("error", (cause) => {
           clearReadyTimer();
           alive = false;
@@ -504,11 +593,8 @@ export function createServeTransport(opts) {
           resolveExit?.();
         });
 
-        stdoutRl = createInterface({ input: child.stdout, crlfDelay: Infinity });
-        stdoutRl.on("line", handleStdoutLine);
-
-        stderrRl = createInterface({ input: child.stderr, crlfDelay: Infinity });
-        stderrRl.on("line", (line) => {
+        closeStdout = attachLineReader(child.stdout, handleStdoutLine);
+        closeStderr = attachLineReader(child.stderr, (line) => {
           log(line);
         });
       });
@@ -523,7 +609,8 @@ export function createServeTransport(opts) {
           new PanGlossError("not_started", "Serve transport must be started before send()"),
         );
       }
-      if (!alive) {
+      if (!alive || child === null || child.stdin.destroyed || !child.stdin.writable) {
+        alive = false;
         return Promise.reject(new PanGlossError("exited", "serve process is not running"));
       }
       if (sendOpts?.signal?.aborted) {
@@ -556,6 +643,7 @@ export function createServeTransport(opts) {
         /** @type {Job} */
         const job = {
           id: request.id,
+          op: request.op,
           line,
           lane,
           signal: sendOpts?.signal,
@@ -614,7 +702,7 @@ export function createServeTransport(opts) {
           if (active !== null) {
             sendCancelFor(active);
           }
-          shutdownId = `s${nextCancelId++}`;
+          shutdownId = `${SHUTDOWN_ID_PREFIX}${nextCancelId++}`;
           writeLine(JSON.stringify({ id: shutdownId, op: "shutdown" }));
 
           /** @type {ReturnType<typeof setTimeout> | null} */

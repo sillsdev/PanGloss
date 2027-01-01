@@ -70,6 +70,8 @@ export interface OpenWasmSessionInputs {
 }
 
 export interface WasmTransportOptions {
+  /** Expected `ready.schemaVersion` (default `4`). */
+  expectedSchemaVersion?: number | undefined;
   /** Shared `Int32Array` view (or getter) polled by `session.callWithCancel`. */
   cancelView?: Int32Array | (() => Int32Array | null | undefined) | null | undefined;
   /** Receives diagnostic messages if an `onPartial` frame fails to parse or throws. */

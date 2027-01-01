@@ -56,7 +56,7 @@ export interface PanGlossTransport {
   dispose(): Promise<void>;
 }
 
-/** Client-side transport error codes beyond the wire `ErrorCode` union. */
+/** Client-side transport and `serve` fatal error codes beyond the wire `ErrorCode` union. */
 export type TransportErrorCode =
   | "already_started"
   | "not_started"
@@ -64,6 +64,8 @@ export type TransportErrorCode =
   | "ready_timeout"
   | "request_timeout"
   | "schema_mismatch"
+  | "usage"
+  | "grammar_load_failed"
   | "exited"
   | "disposed"
   | "cancelled"
