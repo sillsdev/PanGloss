@@ -1,0 +1,1 @@
+- Added dev-split evaluation (`eval_loss`), best-checkpoint restore, early stopping, deterministic epoch shuffling, `MLV1` emission, and direct `.pgpack` `MLM1`/`MLV1` embedding (`--pack`, `--out-pack`, `--emit-mlv1`, `--dev`, `--report`) to `pg-train`.

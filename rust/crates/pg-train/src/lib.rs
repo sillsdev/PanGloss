@@ -5,6 +5,7 @@ pub mod finetune;
 pub mod gate;
 pub mod pack_mlm;
 pub mod pgbase1;
+pub mod pgpack_embed;
 pub mod split;
 
 pub use gate::{

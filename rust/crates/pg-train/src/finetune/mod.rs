@@ -1,5 +1,6 @@
 //! Pure-Rust ADR 0003 fine-tuning core for collapsed `TargetC43` models (zero-count freeze, frequency-adaptive L2 anchor, unseen `root_bias` calibration, anchored AdamW).
 
+mod eval;
 mod model;
 mod ops;
 mod params;
@@ -9,6 +10,7 @@ use thiserror::Error;
 
 use crate::pgbase1::{CollapseError, CollapsedTargetModel};
 
+pub use eval::eval_loss;
 pub use model::TrainableTargetModel;
 use ops::ShuffleRng;
 pub use params::{LayerParams, TargetParams};
@@ -65,6 +67,14 @@ pub struct FinetuneConfig {
     pub root_loss_weight: f32,
     pub excl_loss_weight: f32,
     pub rep_loss_weight: f32,
+    /// Optional validation evaluation cadence in optimizer steps (`None` = end of each epoch).
+    pub eval_every_steps: Option<usize>,
+    /// Optional early-stopping patience counted in consecutive non-improving dev evaluations.
+    pub early_stop_patience: Option<usize>,
+    /// Minimum dev-loss drop required to reset patience and replace the best checkpoint.
+    pub min_delta: f32,
+    /// Shuffle training sequence order deterministically at the start of each epoch.
+    pub shuffle_epochs: bool,
 }
 
 impl Default for FinetuneConfig {
@@ -94,6 +104,10 @@ impl Default for FinetuneConfig {
             root_loss_weight: 1.0,
             excl_loss_weight: 1.0,
             rep_loss_weight: 1.0,
+            eval_every_steps: None,
+            early_stop_patience: None,
+            min_delta: 0.0,
+            shuffle_epochs: true,
         }
     }
 }
@@ -193,6 +207,22 @@ impl FinetuneConfig {
                 "at least one loss weight must be > 0".to_owned(),
             ));
         }
+        if self.eval_every_steps == Some(0) {
+            return Err(FinetuneError::InvalidConfig(
+                "eval_every_steps must be >= 1 when set".to_owned(),
+            ));
+        }
+        if self.early_stop_patience == Some(0) {
+            return Err(FinetuneError::InvalidConfig(
+                "early_stop_patience must be >= 1 when set".to_owned(),
+            ));
+        }
+        if !self.min_delta.is_finite() || self.min_delta < 0.0 {
+            return Err(FinetuneError::InvalidConfig(format!(
+                "min_delta={} must be finite and >= 0",
+                self.min_delta
+            )));
+        }
         Ok(())
     }
 }
@@ -237,7 +267,28 @@ pub struct StepMetrics {
     pub grad_norm: f32,
 }
 
-/// Summary returned by `train_finetune`.
+/// Per-head and total validation losses returned by `eval_loss`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EvalMetrics {
+    pub total_loss: f32,
+    pub task_loss: f32,
+    pub anchor_loss: f32,
+    pub pos_loss: f32,
+    pub root_loss: f32,
+    pub excl_loss: f32,
+    pub rep_loss: f32,
+    pub n_masked_tokens: usize,
+}
+
+/// One validation evaluation recorded during `train_finetune_with_dev`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EvalSnapshot {
+    pub step: usize,
+    pub epoch: usize,
+    pub metrics: EvalMetrics,
+}
+
+/// Summary returned by `train_finetune` / `train_finetune_with_dev`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FinetuneResult {
     pub steps: Vec<StepMetrics>,
@@ -246,7 +297,14 @@ pub struct FinetuneResult {
     pub frozen_roots: usize,
     pub frozen_morphs: usize,
     pub unseen_root_bias: f32,
+    pub best_step: Option<usize>,
+    pub best_dev_loss: Option<f32>,
+    pub stopped_early: bool,
+    pub dev_history: Vec<EvalSnapshot>,
 }
+
+/// Alias for the structured report returned by `train_finetune_with_dev`.
+pub type FinetuneReport = FinetuneResult;
 
 /// Compute frequency-adaptive L2 anchor weights `lambda / (1 + c / tau)` on non-special seen roots (`ADR 0003`).
 pub fn build_root_anchor_weights(
@@ -384,10 +442,18 @@ pub fn validate_sequences(
     model: &TrainableTargetModel,
     sequences: &[TargetSequence],
 ) -> Result<(), FinetuneError> {
+    validate_sequences_labeled(model, sequences, "training corpus")
+}
+
+fn validate_sequences_labeled(
+    model: &TrainableTargetModel,
+    sequences: &[TargetSequence],
+    label: &str,
+) -> Result<(), FinetuneError> {
     if sequences.is_empty() {
-        return Err(FinetuneError::InvalidSequence(
-            "training corpus must be non-empty".to_owned(),
-        ));
+        return Err(FinetuneError::InvalidSequence(format!(
+            "{label} must be non-empty"
+        )));
     }
     let c = &model.config;
     let mut total_masked = 0usize;
@@ -467,14 +533,14 @@ pub fn validate_sequences(
         }
     }
     if total_masked == 0 {
-        return Err(FinetuneError::InvalidSequence(
-            "training corpus must contain at least one masked token".to_owned(),
-        ));
+        return Err(FinetuneError::InvalidSequence(format!(
+            "{label} must contain at least one masked token"
+        )));
     }
     Ok(())
 }
 
-/// Run deterministic ADR 0003 fine-tuning over `sequences` and calibrate unseen `root_bias`.
+/// Run deterministic ADR 0003 fine-tuning over `sequences` without a dev split.
 pub fn train_finetune(
     collapsed: &CollapsedTargetModel,
     excl_slices: Vec<(usize, usize)>,
@@ -482,9 +548,31 @@ pub fn train_finetune(
     feature_seeded_morphs: Option<&[bool]>,
     cfg: &FinetuneConfig,
 ) -> Result<(CollapsedTargetModel, FinetuneResult), FinetuneError> {
+    train_finetune_with_dev(
+        collapsed,
+        excl_slices,
+        sequences,
+        None,
+        feature_seeded_morphs,
+        cfg,
+    )
+}
+
+/// Run deterministic ADR 0003 fine-tuning with optional dev-split evaluation, best-checkpoint restore, and early stopping.
+pub fn train_finetune_with_dev(
+    collapsed: &CollapsedTargetModel,
+    excl_slices: Vec<(usize, usize)>,
+    sequences: &[TargetSequence],
+    dev_sequences: Option<&[TargetSequence]>,
+    feature_seeded_morphs: Option<&[bool]>,
+    cfg: &FinetuneConfig,
+) -> Result<(CollapsedTargetModel, FinetuneReport), FinetuneError> {
     cfg.validate()?;
     let mut model = TrainableTargetModel::from_collapsed(collapsed, excl_slices)?;
-    validate_sequences(&model, sequences)?;
+    validate_sequences_labeled(&model, sequences, "training corpus")?;
+    if let Some(dev) = dev_sequences {
+        validate_sequences_labeled(&model, dev, "dev split")?;
+    }
 
     let (root_counts, morph_counts) =
         compute_corpus_counts(sequences, model.config.n_roots, model.config.n_morph);
@@ -530,51 +618,124 @@ pub fn train_finetune(
     let mut rng = ShuffleRng::new(cfg.seed);
     let mut order: Vec<usize> = (0..sequences.len()).collect();
     let mut steps = Vec::with_capacity(total_steps);
+    let mut dev_history = Vec::new();
+    let mut best_params: Option<TargetParams> = None;
+    let mut best_step: Option<usize> = None;
+    let mut best_dev_loss: Option<f32> = None;
+    let mut no_improve = 0usize;
+    let mut stopped_early = false;
     let mut global_step = 0usize;
 
-    for epoch in 0..cfg.epochs {
-        rng.shuffle(&mut order);
-        for chunk in order.chunks(cfg.batch_size) {
+    // Record step-0 validation baseline so overfitting from step 1 restores the collapsed anchor.
+    if let Some(dev) = dev_sequences {
+        let m = eval::eval_loss(&model, dev, cfg)?;
+        if !m.total_loss.is_finite() {
+            return Err(FinetuneError::NonFinite {
+                step: 0,
+                detail: format!("dev total_loss={}", m.total_loss),
+            });
+        }
+        best_dev_loss = Some(m.total_loss);
+        best_step = Some(0);
+        best_params = Some(model.params.clone());
+        dev_history.push(EvalSnapshot {
+            step: 0,
+            epoch: 0,
+            metrics: m,
+        });
+    }
+
+    'outer: for epoch in 0..cfg.epochs {
+        if cfg.shuffle_epochs {
+            rng.shuffle(&mut order);
+        }
+        let chunks: Vec<&[usize]> = order.chunks(cfg.batch_size).collect();
+        for (ci, chunk) in chunks.iter().enumerate() {
             let batch: Vec<&TargetSequence> = chunk.iter().map(|&idx| &sequences[idx]).collect();
             let batch_masked: usize = batch
                 .iter()
                 .map(|s| s.tokens.iter().filter(|t| t.masked).count())
                 .sum();
-            if batch_masked == 0 {
-                continue;
-            }
-            let (total_loss, task_loss, anchor_loss) =
-                model.forward_backward_batch(&batch, cfg, &root_anchor_w, &morph_anchor_w, true)?;
-            if !total_loss.is_finite() || !task_loss.is_finite() || !anchor_loss.is_finite() {
-                return Err(FinetuneError::NonFinite {
+            let did_step = batch_masked > 0;
+            if did_step {
+                let (total_loss, task_loss, anchor_loss) = model.forward_backward_batch(
+                    &batch,
+                    cfg,
+                    &root_anchor_w,
+                    &morph_anchor_w,
+                    true,
+                )?;
+                if !total_loss.is_finite() || !task_loss.is_finite() || !anchor_loss.is_finite() {
+                    return Err(FinetuneError::NonFinite {
+                        step: global_step,
+                        detail: format!("total={total_loss} task={task_loss} anchor={anchor_loss}"),
+                    });
+                }
+
+                let lr_mult =
+                    schedule_multiplier(global_step, total_steps, cfg.warmup_steps, cfg.schedule);
+                let step_lr = cfg.lr * lr_mult;
+                let step_blr = base_backbone_lr * lr_mult;
+                let grad_norm =
+                    model.adamw_step(cfg, step_lr, step_blr, &frozen_roots, &frozen_morphs);
+                if !grad_norm.is_finite() {
+                    return Err(FinetuneError::NonFinite {
+                        step: global_step,
+                        detail: format!("grad_norm={grad_norm}"),
+                    });
+                }
+
+                steps.push(StepMetrics {
                     step: global_step,
-                    detail: format!("total={total_loss} task={task_loss} anchor={anchor_loss}"),
+                    epoch,
+                    lr: step_lr,
+                    total_loss,
+                    task_loss,
+                    anchor_loss,
+                    grad_norm,
                 });
+                global_step += 1;
             }
 
-            let lr_mult =
-                schedule_multiplier(global_step, total_steps, cfg.warmup_steps, cfg.schedule);
-            let step_lr = cfg.lr * lr_mult;
-            let step_blr = base_backbone_lr * lr_mult;
-            let grad_norm = model.adamw_step(cfg, step_lr, step_blr, &frozen_roots, &frozen_morphs);
-            if !grad_norm.is_finite() {
-                return Err(FinetuneError::NonFinite {
-                    step: global_step,
-                    detail: format!("grad_norm={grad_norm}"),
-                });
+            if let Some(dev) = dev_sequences {
+                let is_epoch_end = ci + 1 == chunks.len();
+                let should_eval = match cfg.eval_every_steps {
+                    Some(every) => (did_step && global_step.is_multiple_of(every)) || is_epoch_end,
+                    None => is_epoch_end,
+                };
+                if should_eval {
+                    let m = eval::eval_loss(&model, dev, cfg)?;
+                    if !m.total_loss.is_finite() {
+                        return Err(FinetuneError::NonFinite {
+                            step: global_step,
+                            detail: format!("dev total_loss={}", m.total_loss),
+                        });
+                    }
+                    dev_history.push(EvalSnapshot {
+                        step: global_step,
+                        epoch,
+                        metrics: m,
+                    });
+                    let prev_best = best_dev_loss.unwrap_or(f32::INFINITY);
+                    if m.total_loss + cfg.min_delta < prev_best {
+                        best_dev_loss = Some(m.total_loss);
+                        best_step = Some(global_step);
+                        best_params = Some(model.params.clone());
+                        no_improve = 0;
+                    } else {
+                        no_improve += 1;
+                        if cfg.early_stop_patience.is_some_and(|p| no_improve >= p) {
+                            stopped_early = true;
+                            break 'outer;
+                        }
+                    }
+                }
             }
-
-            steps.push(StepMetrics {
-                step: global_step,
-                epoch,
-                lr: step_lr,
-                total_loss,
-                task_loss,
-                anchor_loss,
-                grad_norm,
-            });
-            global_step += 1;
         }
+    }
+
+    if let Some(best) = best_params {
+        model.params = best;
     }
 
     let unseen_root_bias = if cfg.calibrate_unseen_bias {
@@ -596,6 +757,10 @@ pub fn train_finetune(
             frozen_roots: n_frozen_roots,
             frozen_morphs: n_frozen_morphs,
             unseen_root_bias,
+            best_step,
+            best_dev_loss,
+            stopped_early,
+            dev_history,
         },
     ))
 }

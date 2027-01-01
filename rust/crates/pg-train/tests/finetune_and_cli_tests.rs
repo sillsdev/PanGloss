@@ -2,17 +2,24 @@
 
 use std::process::Command;
 
-use pg_morphlm::{Backend, MorphLm, Precision, ReadingInput, Workspace};
+use pg_health::health::HealthReport;
+use pg_morphlm::{Archive, Backend, MorphLm, Precision, ReadingInput, Workspace};
+use pg_pack::{
+    fingerprint_v2_hex, read_pack_with_limits, sign, signature, write_pack_v2, PackLimits,
+    PackManifest, PackV2Sections, RequiredRuntimeFeatures, SignatureState, CONTAINER_VERSION,
+    MANIFEST_SCHEMA_VERSION,
+};
 use pg_train::finetune::{
-    build_morph_anchor_weights, build_root_anchor_weights, calibrate_unseen_root_bias,
-    train_finetune, validate_sequences, FinetuneConfig, LrSchedule, TargetSequence, TargetToken,
-    TrainableTargetModel,
+    build_morph_anchor_weights, build_root_anchor_weights, calibrate_unseen_root_bias, eval_loss,
+    train_finetune, train_finetune_with_dev, validate_sequences, FinetuneConfig, FinetuneReport,
+    LrSchedule, TargetSequence, TargetToken, TrainableTargetModel,
 };
 use pg_train::pgbase1::{
     collapse_pgbase1_to_target, export_pgmlm1_bytes, validate_pgbase1, CollapseConfig,
     CollapsedTargetModel, PgMlm1Dtype, PgMlm1ExportOptions, TargetInventory, TargetMorph,
     TargetPos, TargetSlot,
 };
+use pg_train::pgpack_embed::{read_pack_grammar_hash, Mlv1Vocab, PgPackEmbedError};
 use serde_json::json;
 
 const TINY_PGBASE1: &[u8] = include_bytes!("fixtures/tiny_base.pgbase1");
@@ -1038,4 +1045,778 @@ fn finetune_hardening_rejects_bad_slices_shapes_weights_and_zero_masked() {
     // Corrupted tensor shape rejected in from_collapsed.
     collapsed.tensors.get_mut("head.pos_b").unwrap().rows = 99;
     assert!(TrainableTargetModel::from_collapsed(&collapsed, vec![(0, 3)]).is_err());
+}
+
+fn s4_inventory() -> TargetInventory {
+    TargetInventory {
+        pos: vec![
+            TargetPos::new("<PAD>"),
+            TargetPos::new("<UNK>"),
+            TargetPos::new("n"),
+            TargetPos::new("v"),
+        ],
+        roots: vec![
+            "<PAD>".to_owned(),
+            "<UNK>".to_owned(),
+            "seen_a".to_owned(),
+            "seen_b".to_owned(),
+            "unseen_c".to_owned(),
+        ],
+        morphs: vec![
+            TargetMorph::with_feat_ids("<PAD>", vec![]),
+            TargetMorph::with_feat_ids("<UNK>", vec![]),
+            TargetMorph::with_feat_ids("m_pl", vec![2]),
+            TargetMorph::with_feat_ids("m_pst", vec![3, 4]),
+        ],
+        slots: vec![
+            TargetSlot::new("<PAD>"),
+            TargetSlot::with_uslot_id("S-SM|pre", 1),
+            TargetSlot::with_uslot_id("S-NUM|suf", 5),
+        ],
+        excl_slices: vec![(0, 2)],
+        excl_slot_morphs: vec![vec![2]],
+        rep_morphs: vec![3],
+        ord_map: None,
+    }
+}
+
+fn s4_collapsed() -> (CollapsedTargetModel, TargetInventory) {
+    let mut arch = validate_pgbase1(TINY_PGBASE1).expect("fixture validates");
+    let d = 8usize;
+    let d_ff = 12usize;
+    let nh = 2usize;
+    let hd = d / nh;
+    let sd = arch.config.sem_dim;
+    arch.config.d_model = d;
+    arch.config.d_ff = d_ff;
+    arch.config.n_heads = nh;
+
+    let state = std::cell::Cell::new(0xdead_beef_cafe_babeu64);
+    let rvec = |n: usize, base: f32, scale: f32| -> Vec<f32> {
+        (0..n)
+            .map(|_| {
+                let s = state
+                    .get()
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                state.set(s);
+                let u = ((s >> 40) as f32) / ((1u32 << 24) as f32);
+                base + (u * 2.0 - 1.0) * scale
+            })
+            .collect()
+    };
+    let set2 = |arch: &mut pg_train::pgbase1::PgBaseArchive,
+                name: &str,
+                rows: usize,
+                cols: usize,
+                data: Vec<f32>| {
+        let t = arch.tensors.get_mut(name).unwrap();
+        t.rows = rows;
+        t.cols = cols;
+        t.data = data;
+    };
+    let set1 = |arch: &mut pg_train::pgbase1::PgBaseArchive, name: &str, data: Vec<f32>| {
+        let t = arch.tensors.get_mut(name).unwrap();
+        t.rows = data.len();
+        t.cols = 1;
+        t.data = data;
+    };
+
+    let (nu, nf, ns, no) = (
+        arch.config.n_upos,
+        arch.config.n_ufeat,
+        arch.config.n_uslot,
+        arch.config.n_uord,
+    );
+    set2(&mut arch, "emb.w_sem_out", d, sd, rvec(d * sd, 0.0, 0.2));
+    set2(&mut arch, "emb.upos", nu, d, rvec(nu * d, 0.0, 0.25));
+    set2(&mut arch, "emb.root_upos", nu, d, rvec(nu * d, 0.0, 0.25));
+    set2(&mut arch, "emb.ufeat", nf, d, rvec(nf * d, 0.0, 0.25));
+    set2(&mut arch, "emb.uslot", ns, d, rvec(ns * d, 0.0, 0.25));
+    set2(&mut arch, "emb.uord", no, d, rvec(no * d, 0.0, 0.25));
+    set1(&mut arch, "emb.mask", rvec(d, 0.0, 0.25));
+    set1(&mut arch, "emb.norm", rvec(d, 0.9, 0.15));
+    set1(&mut arch, "layer.0.norm1", rvec(d, 0.9, 0.15));
+    set2(
+        &mut arch,
+        "layer.0.qkv",
+        3 * d,
+        d,
+        rvec(3 * d * d, 0.0, 0.25),
+    );
+    set1(&mut arch, "layer.0.q_norm", rvec(hd, 0.9, 0.15));
+    set1(&mut arch, "layer.0.k_norm", rvec(hd, 0.9, 0.15));
+    set2(&mut arch, "layer.0.o_proj", d, d, rvec(d * d, 0.0, 0.25));
+    set1(&mut arch, "layer.0.norm2", rvec(d, 0.9, 0.15));
+    set2(
+        &mut arch,
+        "layer.0.w_gate_up",
+        2 * d_ff,
+        d,
+        rvec(2 * d_ff * d, 0.0, 0.25),
+    );
+    set2(
+        &mut arch,
+        "layer.0.w_down",
+        d,
+        d_ff,
+        rvec(d * d_ff, 0.0, 0.25),
+    );
+    set1(&mut arch, "final_norm", rvec(d, 0.9, 0.15));
+    set2(&mut arch, "head.root_proj_w", d, d, rvec(d * d, 0.0, 0.25));
+    set2(&mut arch, "head.upos_w", nu, d, rvec(nu * d, 0.0, 0.25));
+    set1(&mut arch, "head.upos_b", rvec(nu, 0.0, 0.1));
+    set2(&mut arch, "head.ufeat_w", nf, d, rvec(nf * d, 0.0, 0.25));
+    set1(&mut arch, "head.ufeat_b", rvec(nf, 0.0, 0.1));
+
+    let inv = s4_inventory();
+    let sem_vecs: Vec<Option<Vec<f32>>> = (0..5)
+        .map(|r| {
+            if r == 0 {
+                None
+            } else {
+                Some(rvec(sd, 0.0, 0.2))
+            }
+        })
+        .collect();
+    let cfg = CollapseConfig {
+        max_seq_len: 8,
+        seed: 7,
+        use_ufeat_counts: false,
+        ..CollapseConfig::default()
+    };
+    let collapsed = collapse_pgbase1_to_target(&arch, &inv, &sem_vecs, &cfg).unwrap();
+    (collapsed, inv)
+}
+
+fn seq_pair(root_tgt: usize, pos_tgt: usize, excl_tgt: usize, rep: Vec<usize>) -> TargetSequence {
+    TargetSequence {
+        tokens: vec![
+            TargetToken {
+                root_id: 2,
+                pos_id: 2,
+                root_pos_id: 2,
+                affixes: vec![(2, 2, 9)],
+                excl_targets: vec![1],
+                rep_targets: vec![],
+                masked: false,
+            },
+            TargetToken {
+                root_id: root_tgt,
+                pos_id: pos_tgt,
+                root_pos_id: pos_tgt,
+                affixes: vec![(3, 1, 1)],
+                excl_targets: vec![excl_tgt],
+                rep_targets: rep,
+                masked: true,
+            },
+        ],
+    }
+}
+
+fn signed_v2_pack_with_meta_and_trng(semantic_hash: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let runtime = b"rt-v2-fixture";
+    let foma = b"foma-bytes-fixture";
+    let meta = serde_json::to_vec(&json!({
+        "semanticHash": semantic_hash,
+        "name": "test-pack"
+    }))
+    .unwrap();
+    let trng = br#"{"corpus":"training-fixture-bytes"}"#.to_vec();
+
+    let mut manifest = PackManifest {
+        manifest_schema_version: MANIFEST_SCHEMA_VERSION,
+        grammar_id: "pg1:slice4-test:0.67.0".to_string(),
+        package_fingerprint: fingerprint_v2_hex(runtime, foma, Some(&meta), None, None),
+        required_runtime_features: RequiredRuntimeFeatures {
+            payload_format_version: CONTAINER_VERSION,
+            runtime_operations: vec![],
+            foma_feature_level: 1,
+            hc_port_semver: (0, 67, 0),
+            extensions: vec![],
+        },
+        fst_health: HealthReport::new(vec![]),
+        backend_assessments: vec![],
+        license: None,
+        created_by: "pg-train-embed-test".to_string(),
+        created_at: "2027-01-01T00:00:00Z".to_string(),
+        text_policy: None,
+        signature: None,
+    };
+    let unsigned = manifest.to_canonical_json();
+    let message = signature::domain_separated_signed_bytes_v2(
+        CONTAINER_VERSION,
+        unsigned.as_bytes(),
+        runtime,
+        0,
+        foma,
+        Some(&meta),
+        0,
+        None,
+        0,
+        None,
+    );
+    manifest.signature = Some(sign(&[9u8; 32], &message, Some("embed-key".to_string())));
+
+    let mut sections = PackV2Sections::minimal(runtime, foma);
+    sections.meta_payload = Some(&meta);
+    sections.training_payload = Some(&trng);
+    let pack = write_pack_v2(&manifest, &sections).unwrap();
+    (pack, foma.to_vec(), meta, trng)
+}
+
+#[test]
+fn eval_loss_matches_forward_backward_and_does_not_mutate_model() {
+    let (collapsed, inv) = s4_collapsed();
+    let mut model = TrainableTargetModel::from_collapsed(&collapsed, inv.excl_slices).unwrap();
+    let seqs = vec![seq_pair(3, 3, 0, vec![0]), seq_pair(2, 2, 1, vec![])];
+    let cfg = FinetuneConfig {
+        n_special_roots: 2,
+        ..FinetuneConfig::default()
+    };
+
+    let params_before = model.params.emb_root.clone();
+    let eval = eval_loss(&model, &seqs, &cfg).unwrap();
+    let refs: Vec<&TargetSequence> = seqs.iter().collect();
+    let (fb_total, fb_task, fb_anchor) = model
+        .forward_backward_batch(&refs, &cfg, &[], &[], true)
+        .unwrap();
+
+    assert_eq!(eval.n_masked_tokens, 2);
+    assert!((eval.total_loss - fb_total).abs() < 1e-6);
+    assert!((eval.task_loss - fb_task).abs() < 1e-6);
+    assert!((eval.anchor_loss - fb_anchor).abs() < 1e-6);
+    let head_sum = eval.pos_loss + eval.root_loss + eval.excl_loss + eval.rep_loss;
+    assert!((head_sum - eval.task_loss).abs() < 1e-6);
+    assert_eq!(model.params.emb_root, params_before);
+}
+
+#[test]
+fn dev_early_stopping_restores_best_checkpoint_and_validates_config() {
+    let (collapsed, inv) = s4_collapsed();
+    // Contradictory labels force rapid dev-loss degradation while train loss falls.
+    let train = vec![seq_pair(2, 2, 1, vec![0]), seq_pair(2, 2, 1, vec![0])];
+    let dev = vec![seq_pair(3, 3, 0, vec![]), seq_pair(3, 3, 0, vec![])];
+
+    // Keep default non-zero anchor weights so early-stop task-loss parity is verified.
+    let cfg = FinetuneConfig {
+        epochs: 20,
+        batch_size: 1,
+        lr: 0.08,
+        schedule: LrSchedule::Constant,
+        seed: 5,
+        n_special_roots: 2,
+        n_special_morphs: 2,
+        eval_every_steps: Some(1),
+        early_stop_patience: Some(3),
+        min_delta: 0.0,
+        calibrate_unseen_bias: false,
+        ..FinetuneConfig::default()
+    };
+    assert!(cfg.root_anchor_lambda > 0.0 && cfg.morph_anchor_weight > 0.0);
+
+    let (best_model, report) = train_finetune_with_dev(
+        &collapsed,
+        inv.excl_slices.clone(),
+        &train,
+        Some(&dev),
+        None,
+        &cfg,
+    )
+    .unwrap();
+    assert!(report.stopped_early, "expected early stop: {report:?}");
+    assert!(report.steps.len() < 40, "expected fewer than full 40 steps");
+    assert_eq!(report.best_step, Some(0));
+    assert!(!report.dev_history.is_empty());
+
+    // Restored checkpoint must match pure task eval_loss (zero anchor penalty).
+    let restored_trainable =
+        TrainableTargetModel::from_collapsed(&best_model, inv.excl_slices.clone()).unwrap();
+    let restored_eval = eval_loss(&restored_trainable, &dev, &cfg).unwrap();
+    assert_eq!(restored_eval.anchor_loss, 0.0);
+    assert!((restored_eval.total_loss - report.best_dev_loss.unwrap()).abs() < 1e-5);
+    let last_dev = report.dev_history.last().unwrap().metrics.total_loss;
+    assert!(last_dev > restored_eval.total_loss);
+
+    assert!(FinetuneConfig {
+        eval_every_steps: Some(0),
+        ..cfg.clone()
+    }
+    .validate()
+    .is_err());
+    assert!(FinetuneConfig {
+        early_stop_patience: Some(0),
+        ..cfg.clone()
+    }
+    .validate()
+    .is_err());
+    assert!(FinetuneConfig {
+        min_delta: -0.01,
+        ..cfg
+    }
+    .validate()
+    .is_err());
+}
+
+#[test]
+fn epoch_end_dev_eval_runs_when_last_chunk_is_unmasked() {
+    let (collapsed, inv) = s4_collapsed();
+    let mut unmasked = seq_pair(2, 2, 1, vec![0]);
+    for tok in &mut unmasked.tokens {
+        tok.masked = false;
+    }
+    let train = vec![seq_pair(2, 2, 1, vec![0]), unmasked];
+    let dev = vec![seq_pair(3, 3, 0, vec![])];
+    let cfg = FinetuneConfig {
+        epochs: 3,
+        batch_size: 1,
+        lr: 0.01,
+        shuffle_epochs: false,
+        n_special_roots: 2,
+        n_special_morphs: 2,
+        eval_every_steps: None,
+        early_stop_patience: None,
+        ..FinetuneConfig::default()
+    };
+    let (_, report) =
+        train_finetune_with_dev(&collapsed, inv.excl_slices, &train, Some(&dev), None, &cfg)
+            .unwrap();
+    // Expect step 0 baseline plus 3 epoch-end evaluations.
+    assert_eq!(report.dev_history.len(), 4);
+}
+
+#[test]
+fn epoch_shuffling_is_deterministic_and_respects_shuffle_epochs_flag() {
+    let (collapsed, inv) = s4_collapsed();
+    let train = vec![
+        seq_pair(2, 2, 1, vec![0]),
+        seq_pair(3, 3, 0, vec![]),
+        seq_pair(2, 3, 0, vec![0]),
+    ];
+    let base_cfg = FinetuneConfig {
+        epochs: 2,
+        batch_size: 1,
+        lr: 0.01,
+        n_special_roots: 2,
+        n_special_morphs: 2,
+        ..FinetuneConfig::default()
+    };
+
+    let (_, r1) = train_finetune_with_dev(
+        &collapsed,
+        inv.excl_slices.clone(),
+        &train,
+        None,
+        None,
+        &FinetuneConfig {
+            seed: 10,
+            shuffle_epochs: true,
+            ..base_cfg.clone()
+        },
+    )
+    .unwrap();
+    let (_, r1_dup) = train_finetune_with_dev(
+        &collapsed,
+        inv.excl_slices.clone(),
+        &train,
+        None,
+        None,
+        &FinetuneConfig {
+            seed: 10,
+            shuffle_epochs: true,
+            ..base_cfg.clone()
+        },
+    )
+    .unwrap();
+    let (_, r2) = train_finetune_with_dev(
+        &collapsed,
+        inv.excl_slices.clone(),
+        &train,
+        None,
+        None,
+        &FinetuneConfig {
+            seed: 42,
+            shuffle_epochs: true,
+            ..base_cfg.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(r1.steps, r1_dup.steps);
+    assert_ne!(r1.steps, r2.steps);
+
+    let (_, seq_a) = train_finetune_with_dev(
+        &collapsed,
+        inv.excl_slices.clone(),
+        &train,
+        None,
+        None,
+        &FinetuneConfig {
+            seed: 10,
+            shuffle_epochs: false,
+            ..base_cfg.clone()
+        },
+    )
+    .unwrap();
+    let (_, seq_b) = train_finetune_with_dev(
+        &collapsed,
+        inv.excl_slices,
+        &train,
+        None,
+        None,
+        &FinetuneConfig {
+            seed: 99,
+            shuffle_epochs: false,
+            ..base_cfg
+        },
+    )
+    .unwrap();
+    assert_eq!(seq_a.steps, seq_b.steps);
+}
+
+#[test]
+fn mlv1_vocab_rejects_duplicate_keys() {
+    let mut dup_root = s4_inventory();
+    dup_root.roots.push("seen_a".to_owned());
+    assert!(matches!(
+        Mlv1Vocab::from_inventory(&dup_root),
+        Err(PgPackEmbedError::DuplicateKey { table: "roots", .. })
+    ));
+
+    let mut dup_pos = s4_inventory();
+    dup_pos.pos.push(TargetPos::new("n"));
+    assert!(matches!(
+        Mlv1Vocab::from_inventory(&dup_pos),
+        Err(PgPackEmbedError::DuplicateKey { table: "pos", .. })
+    ));
+
+    let mut dup_morph = s4_inventory();
+    dup_morph
+        .morphs
+        .push(TargetMorph::with_feat_ids("m_pl", vec![2]));
+    assert!(matches!(
+        Mlv1Vocab::from_inventory(&dup_morph),
+        Err(PgPackEmbedError::DuplicateKey {
+            table: "morphs",
+            ..
+        })
+    ));
+
+    let mut dup_slot = s4_inventory();
+    dup_slot.slots.push(TargetSlot::new("S-SM|pre"));
+    assert!(matches!(
+        Mlv1Vocab::from_inventory(&dup_slot),
+        Err(PgPackEmbedError::DuplicateKey { table: "slots", .. })
+    ));
+}
+
+#[test]
+fn read_pack_grammar_hash_supports_pggr_pggt_interned_meta() {
+    let semantic_hex = "ab".repeat(32);
+    let guid_bytes: [u8; 16] = [
+        0x12, 0x34, 0x56, 0x78, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x12, 0x34, 0x56,
+        0x78,
+    ];
+    let mut runt = Vec::new();
+    runt.extend_from_slice(b"PGGT");
+    runt.extend_from_slice(&2u32.to_le_bytes());
+    runt.extend_from_slice(&1u32.to_le_bytes());
+    runt.extend_from_slice(&guid_bytes);
+    runt.extend_from_slice(b"{}");
+
+    let mut meta = Vec::new();
+    meta.extend_from_slice(b"PGGR");
+    meta.extend_from_slice(&2u32.to_le_bytes());
+    meta.extend_from_slice(format!(r#"{{"semanticHash":"{semantic_hex}","id":""#).as_bytes());
+    meta.extend_from_slice(&[0x01, 0, 0, 0]);
+    meta.extend_from_slice(b"\"}");
+
+    let foma = b"";
+    let manifest = PackManifest {
+        manifest_schema_version: MANIFEST_SCHEMA_VERSION,
+        grammar_id: "pg1:pggr-test:0.67.0".to_string(),
+        package_fingerprint: fingerprint_v2_hex(&runt, foma, Some(&meta), None, None),
+        required_runtime_features: RequiredRuntimeFeatures {
+            payload_format_version: CONTAINER_VERSION,
+            runtime_operations: vec![],
+            foma_feature_level: 1,
+            hc_port_semver: (0, 67, 0),
+            extensions: vec![],
+        },
+        fst_health: HealthReport::new(vec![]),
+        backend_assessments: vec![],
+        license: None,
+        created_by: "test".to_string(),
+        created_at: "2027-01-01T00:00:00Z".to_string(),
+        text_policy: None,
+        signature: None,
+    };
+    let mut sections = PackV2Sections::minimal(&runt, foma);
+    sections.meta_payload = Some(&meta);
+    let pack = write_pack_v2(&manifest, &sections).unwrap();
+    assert_eq!(read_pack_grammar_hash(&pack).unwrap(), [0xabu8; 32]);
+}
+
+#[test]
+fn cli_collapse_and_finetune_embed_mlm1_and_mlv1_into_pgpack_preserving_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let semantic_hex = "cd".repeat(32);
+    let vocab_hex = "ef".repeat(32);
+    let (pack_bytes, orig_foma, orig_meta, orig_trng) =
+        signed_v2_pack_with_meta_and_trng(&semantic_hex);
+
+    let base_path = dir.path().join("tiny.pgbase1");
+    let pack_path = dir.path().join("base.pgpack");
+    let inv_path = dir.path().join("inv.json");
+    let emit_mlv1_path = dir.path().join("vocab.mlv1.json");
+    let collapsed_pack_path = dir.path().join("collapsed.pgpack");
+    let ft_pack_path = dir.path().join("finetuned.pgpack");
+    let report_path = dir.path().join("report.json");
+    let train_path = dir.path().join("train.jsonl");
+    let dev_path = dir.path().join("dev.jsonl");
+    let ft_cfg_path = dir.path().join("ft.json");
+
+    std::fs::write(&base_path, TINY_PGBASE1).unwrap();
+    std::fs::write(&pack_path, &pack_bytes).unwrap();
+
+    let inv_json = json!({
+        "pos": [{"key": "<PAD>"}, {"key": "<UNK>"}, {"key": "n"}, {"key": "v"}],
+        "roots": ["<PAD>", "<UNK>", "dog", "run", "unseen"],
+        "morphs": [
+            {"key": "<PAD>", "feat_ids_override": []},
+            {"key": "<UNK>", "feat_ids_override": []},
+            {"key": "m_pl", "gloss": "PL"},
+            {"key": "m_pst", "gloss": "PST"}
+        ],
+        "slots": [
+            {"key": "<PAD>"},
+            {"key": "S-SM|pre", "uslot_id_override": 1},
+            {"key": "S-NUM|suf", "uslot_id_override": 5}
+        ],
+        "excl_slices": [[0, 2]],
+        "excl_slot_morphs": [[2]],
+        "rep_morphs": [3],
+        "sem_vecs": [null, vec![0.05f32; 64], vec![0.1f32; 64], vec![-0.1f32; 64], null]
+    });
+    std::fs::write(&inv_path, serde_json::to_string(&inv_json).unwrap()).unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_pg-train");
+    let col = Command::new(bin)
+        .args([
+            "collapse",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--pack",
+            pack_path.to_str().unwrap(),
+            "--out-pack",
+            collapsed_pack_path.to_str().unwrap(),
+            "--emit-mlv1",
+            emit_mlv1_path.to_str().unwrap(),
+            "--vocab-hash",
+            &vocab_hex,
+            "--quant",
+            "i8",
+            "--verify",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        col.status.success(),
+        "collapse failed: {}",
+        String::from_utf8_lossy(&col.stdout)
+    );
+    let col_json: serde_json::Value = serde_json::from_slice(&col.stdout).unwrap();
+    assert_eq!(col_json["verify"]["verified"], true);
+    assert_eq!(col_json["vocab_hash_source"], "flag");
+
+    let read_col = read_pack_with_limits(
+        &std::fs::read(&collapsed_pack_path).unwrap(),
+        PackLimits::untrusted_native(),
+    )
+    .unwrap();
+    assert_eq!(read_col.signature_state, SignatureState::Valid);
+    assert_eq!(read_col.foma_payload, orig_foma);
+    assert_eq!(read_col.meta_payload.as_deref(), Some(orig_meta.as_slice()));
+    assert_eq!(
+        read_col.training_payload.as_deref(),
+        Some(orig_trng.as_slice())
+    );
+    let mlm_bytes = read_col.morphlm_payload.as_deref().unwrap();
+    let mlv_bytes = read_col.morphlm_vocab_payload.as_deref().unwrap();
+    assert_eq!(mlv_bytes, std::fs::read(&emit_mlv1_path).unwrap());
+    let arch = Archive::from_bytes(mlm_bytes).unwrap();
+    assert_eq!(arch.grammar_hash, [0xcdu8; 32]);
+    assert_eq!(arch.vocab_hash, [0xefu8; 32]);
+    assert!(MorphLm::from_bytes_verified(mlm_bytes, &[0xcdu8; 32], &[0xefu8; 32]).is_ok());
+    let mlv: Mlv1Vocab = serde_json::from_slice(mlv_bytes).unwrap();
+    assert_eq!(mlv.version, 1);
+    assert_eq!(mlv.root_to_id.get("dog"), Some(&2));
+    assert_eq!(mlv.morph_to_id.get("m_pst"), Some(&3));
+
+    // In-place --pack == --out-pack works atomically without corrupting the source pack.
+    let inplace = Command::new(bin)
+        .args([
+            "collapse",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--pack",
+            collapsed_pack_path.to_str().unwrap(),
+            "--out-pack",
+            collapsed_pack_path.to_str().unwrap(),
+            "--vocab-hash",
+            &vocab_hex,
+            "--quant",
+            "i8",
+            "--verify",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        inplace.status.success(),
+        "in-place collapse failed: {}",
+        String::from_utf8_lossy(&inplace.stdout)
+    );
+    let read_inplace = read_pack_with_limits(
+        &std::fs::read(&collapsed_pack_path).unwrap(),
+        PackLimits::untrusted_native(),
+    )
+    .unwrap();
+    assert_eq!(read_inplace.signature_state, SignatureState::Valid);
+
+    // Finetune with --dev, --report, --pack, --out-pack, --vocab-hash.
+    let train_jsonl = format!(
+        "{}\n{}\n",
+        serde_json::to_string(&seq_pair(2, 2, 1, vec![0])).unwrap(),
+        serde_json::to_string(&seq_pair(3, 3, 0, vec![])).unwrap()
+    );
+    let dev_jsonl = format!(
+        "{}\n",
+        serde_json::to_string(&seq_pair(2, 2, 1, vec![0])).unwrap()
+    );
+    std::fs::write(&train_path, train_jsonl).unwrap();
+    std::fs::write(&dev_path, dev_jsonl).unwrap();
+    std::fs::write(
+        &ft_cfg_path,
+        serde_json::to_string(&json!({
+            "epochs": 3,
+            "batch_size": 1,
+            "lr": 0.01,
+            "seed": 7,
+            "n_special_roots": 2,
+            "eval_every_steps": 2,
+            "early_stop_patience": 3
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let ft = Command::new(bin)
+        .args([
+            "finetune",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--corpus",
+            train_path.to_str().unwrap(),
+            "--dev",
+            dev_path.to_str().unwrap(),
+            "--report",
+            report_path.to_str().unwrap(),
+            "--pack",
+            pack_path.to_str().unwrap(),
+            "--out-pack",
+            ft_pack_path.to_str().unwrap(),
+            "--vocab-hash",
+            &vocab_hex,
+            "--quant",
+            "i8",
+            "--config",
+            ft_cfg_path.to_str().unwrap(),
+            "--verify",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ft.status.success(),
+        "finetune failed: {}",
+        String::from_utf8_lossy(&ft.stdout)
+    );
+    let ft_json: serde_json::Value = serde_json::from_slice(&ft.stdout).unwrap();
+    assert_eq!(ft_json["verify"]["verified"], true);
+    assert!(ft_json["best_dev_loss"].is_number());
+
+    let report: FinetuneReport =
+        serde_json::from_slice(&std::fs::read(&report_path).unwrap()).unwrap();
+    assert!(!report.dev_history.is_empty());
+    assert!(report.best_step.is_some());
+
+    let read_ft = read_pack_with_limits(
+        &std::fs::read(&ft_pack_path).unwrap(),
+        PackLimits::untrusted_native(),
+    )
+    .unwrap();
+    assert_eq!(read_ft.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_ft.training_payload.as_deref(),
+        Some(orig_trng.as_slice())
+    );
+    assert_eq!(read_ft.meta_payload.as_deref(), Some(orig_meta.as_slice()));
+    assert_eq!(read_ft.foma_payload, orig_foma);
+    assert!(read_ft.morphlm_payload.is_some());
+    assert!(read_ft.morphlm_vocab_payload.is_some());
+
+    // --out-pack without --pack exits 2.
+    let no_pack = Command::new(bin)
+        .args([
+            "collapse",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--out-pack",
+            ft_pack_path.to_str().unwrap(),
+            "--vocab-hash",
+            &vocab_hex,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(no_pack.status.code(), Some(2));
+
+    // --out-pack without --vocab-hash exits 2 (must match inventory_digest_of(grammar)).
+    let no_vhash = Command::new(bin)
+        .args([
+            "collapse",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--pack",
+            pack_path.to_str().unwrap(),
+            "--out-pack",
+            ft_pack_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(no_vhash.status.code(), Some(2));
+
+    // Colliding output paths exit 2.
+    let same_out = Command::new(bin)
+        .args([
+            "collapse",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--out",
+            emit_mlv1_path.to_str().unwrap(),
+            "--emit-mlv1",
+            emit_mlv1_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(same_out.status.code(), Some(2));
 }

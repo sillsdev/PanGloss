@@ -1,20 +1,32 @@
 //! CLI handlers for `pg-train collapse` and `pg-train finetune` (`PGBASE1` -> `TargetC43` -> `PGMLM1` v1).
 
 use std::fs;
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pg_morphlm::{Backend, MorphLm, Precision, ReadingInput, Workspace};
-use pg_train::finetune::{train_finetune, FinetuneConfig, TargetSequence};
+use pg_pack::{read_pack_with_limits, PackLimits, ReadPack};
+use pg_train::finetune::{train_finetune_with_dev, FinetuneConfig, TargetSequence};
 use pg_train::pgbase1::{
-    collapse_pgbase1_to_target, export_pgmlm1_file, feature_seeded_morphs, validate_pgbase1_file,
+    collapse_pgbase1_to_target, export_pgmlm1_bytes, feature_seeded_morphs, validate_pgbase1_file,
     AffixComposeMode, CollapseConfig, PgMlm1Dtype, PgMlm1ExportOptions, TargetInventory,
     TargetMorph, TargetPos, TargetSlot,
+};
+use pg_train::pgpack_embed::{
+    build_mlv1_and_hash, decode_hex_32, embed_mlm1_and_mlv1_from_read,
+    read_pack_grammar_hash_from_read,
 };
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{read_text_capped, to_json, CliFailure, MAX_CORPUS_BYTES, MAX_JSON_BYTES};
+use crate::{
+    max_pack_bytes, read_file_capped, read_text_capped, same_output_path, to_json, CliFailure,
+    MAX_CORPUS_BYTES, MAX_JSON_BYTES,
+};
 
 const MAX_INVENTORY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_TMP_STEM_BYTES: usize = 120;
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -184,33 +196,11 @@ fn parse_hex32(raw: Option<&str>, flag: &str) -> Result<[u8; 32], CliFailure> {
     let Some(text) = raw else {
         return Ok([0u8; 32]);
     };
-    let hex = text.trim().strip_prefix("sha256:").unwrap_or(text.trim());
-    if hex.len() != 64 {
-        return Err(CliFailure::usage(format!(
+    decode_hex_32(text.trim()).ok_or_else(|| {
+        CliFailure::usage(format!(
             "{flag} must be a 64-hex SHA-256 digest (optional sha256: prefix)"
-        )));
-    }
-    let bytes = hex.as_bytes();
-    let mut out = [0u8; 32];
-    for i in 0..32 {
-        let hi = hex_nibble(bytes[2 * i]).ok_or_else(|| {
-            CliFailure::usage(format!("{flag} contains non-hex digit at {}", 2 * i))
-        })?;
-        let lo = hex_nibble(bytes[2 * i + 1]).ok_or_else(|| {
-            CliFailure::usage(format!("{flag} contains non-hex digit at {}", 2 * i + 1))
-        })?;
-        out[i] = (hi << 4) | lo;
-    }
-    Ok(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+        ))
+    })
 }
 
 type SemVecList = Vec<Option<Vec<f32>>>;
@@ -282,15 +272,13 @@ fn load_collapse_cfg(path: Option<&str>) -> Result<CollapseConfig, CliFailure> {
     }
 }
 
-fn verify_pgmlm1_file(
-    out_path: &str,
+fn verify_pgmlm1_bytes(
+    bytes: &[u8],
     dtype: PgMlm1Dtype,
     g_hash: &[u8; 32],
     v_hash: &[u8; 32],
 ) -> Result<serde_json::Value, CliFailure> {
-    let bytes = fs::read(out_path)
-        .map_err(|e| CliFailure::runtime(format!("verify read {out_path}: {e}")))?;
-    let arch = pg_morphlm::Archive::from_bytes(&bytes)
+    let arch = pg_morphlm::Archive::from_bytes(bytes)
         .map_err(|e| CliFailure::runtime(format!("verify PGMLM1: {e}")))?;
     if arch.grammar_hash != *g_hash {
         return Err(CliFailure::runtime("verify PGMLM1 grammar_hash mismatch"));
@@ -347,6 +335,180 @@ fn verify_pgmlm1_file(
     }))
 }
 
+fn load_sequences_jsonl(path: &str) -> Result<Vec<TargetSequence>, CliFailure> {
+    let text = read_text_capped(path, MAX_CORPUS_BYTES)?;
+    let mut seqs = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let seq: TargetSequence = serde_json::from_str(trimmed)
+            .map_err(|e| CliFailure::runtime(format!("parse {path} line {}: {e}", idx + 1)))?;
+        seqs.push(seq);
+    }
+    Ok(seqs)
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn write_bytes_atomic(path: &str, bytes: &[u8]) -> Result<(), CliFailure> {
+    let p = std::path::Path::new(path);
+    if let Some(parent) = p.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| CliFailure::runtime(format!("mkdir {}: {e}", parent.display())))?;
+        }
+    }
+    let raw_stem = p.file_name().and_then(|n| n.to_str()).unwrap_or("out");
+    let stem = truncate_utf8(raw_stem, MAX_TMP_STEM_BYTES);
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = p.with_file_name(format!(".{stem}.{}.{seq}.tmp", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = fs::File::create(&tmp_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp_path, p)?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CliFailure::runtime(format!("write {path}: {e}")));
+    }
+    Ok(())
+}
+
+fn check_output_paths(
+    outputs: &[(&str, Option<&str>)],
+    inputs: &[(&str, Option<&str>)],
+) -> Result<(), CliFailure> {
+    let present: Vec<(&str, &str)> = outputs
+        .iter()
+        .filter_map(|&(flag, opt)| opt.map(|p| (flag, p)))
+        .collect();
+    for i in 0..present.len() {
+        for j in (i + 1)..present.len() {
+            if same_output_path(present[i].1, present[j].1) {
+                return Err(CliFailure::usage(format!(
+                    "{} and {} must not refer to the same path",
+                    present[i].0, present[j].0
+                )));
+            }
+        }
+        for &(in_flag, in_opt) in inputs {
+            if let Some(in_p) = in_opt {
+                if same_output_path(present[i].1, in_p) {
+                    return Err(CliFailure::usage(format!(
+                        "{} must not overwrite input {}",
+                        present[i].0, in_flag
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+struct ResolvedStamps {
+    g_hash: [u8; 32],
+    v_hash: [u8; 32],
+    v_src: &'static str,
+    mlv1_bytes: Vec<u8>,
+    read_pack: Option<ReadPack>,
+}
+
+fn resolve_stamps_and_pack(
+    pairs: &[(&str, &str)],
+    inv: &TargetInventory,
+    g_hash_flag: Option<[u8; 32]>,
+    v_hash_flag: Option<[u8; 32]>,
+) -> Result<ResolvedStamps, CliFailure> {
+    let read_pack = match get_opt(pairs, "--pack") {
+        Some(p) => {
+            let bytes = read_file_capped(p, max_pack_bytes())?;
+            let read = read_pack_with_limits(&bytes, PackLimits::untrusted_native())
+                .map_err(|e| CliFailure::runtime(format!("read {p}: {e}")))?;
+            Some(read)
+        }
+        None => None,
+    };
+    let g_hash = match g_hash_flag {
+        Some(h) => h,
+        None => match &read_pack {
+            Some(read) => read_pack_grammar_hash_from_read(read).map_err(|e| {
+                CliFailure::runtime(format!("derive grammar_hash from --pack: {e}"))
+            })?,
+            None => [0u8; 32],
+        },
+    };
+    let (mlv1_bytes, _mlv1_sha256) =
+        build_mlv1_and_hash(inv).map_err(|e| CliFailure::runtime(format!("build MLV1: {e}")))?;
+    let (v_hash, v_src) = match v_hash_flag {
+        Some(h) => (h, "flag"),
+        None => ([0u8; 32], "zero"),
+    };
+    Ok(ResolvedStamps {
+        g_hash,
+        v_hash,
+        v_src,
+        mlv1_bytes,
+        read_pack,
+    })
+}
+
+fn build_embedded_pack(
+    out_pack: Option<&str>,
+    read_pack: Option<&ReadPack>,
+    mlm1_bytes: &[u8],
+    mlv1_bytes: &[u8],
+) -> Result<Option<Vec<u8>>, CliFailure> {
+    let Some(op) = out_pack else {
+        return Ok(None);
+    };
+    let read =
+        read_pack.ok_or_else(|| CliFailure::usage("--out-pack requires --pack <in.pgpack>"))?;
+    let embedded = embed_mlm1_and_mlv1_from_read(read, mlm1_bytes, mlv1_bytes)
+        .map_err(|e| CliFailure::runtime(format!("embed MLM1/MLV1 into {op}: {e}")))?;
+    Ok(Some(embedded))
+}
+
+struct PendingOutputs<'a> {
+    out_path: Option<&'a str>,
+    out_pack: Option<&'a str>,
+    emit_mlv1: Option<&'a str>,
+    report_path: Option<&'a str>,
+    mlm1_bytes: &'a [u8],
+    embedded_pack: Option<&'a [u8]>,
+    mlv1_bytes: &'a [u8],
+    report_json: Option<&'a str>,
+}
+
+fn commit_outputs(o: PendingOutputs<'_>) -> Result<(), CliFailure> {
+    if let Some(p) = o.out_path {
+        write_bytes_atomic(p, o.mlm1_bytes)?;
+    }
+    if let Some(p) = o.emit_mlv1 {
+        write_bytes_atomic(p, o.mlv1_bytes)?;
+    }
+    if let (Some(op), Some(bytes)) = (o.out_pack, o.embedded_pack) {
+        write_bytes_atomic(op, bytes)?;
+    }
+    if let (Some(rp), Some(json_text)) = (o.report_path, o.report_json) {
+        write_bytes_atomic(rp, json_text.as_bytes())?;
+    }
+    Ok(())
+}
+
 pub(crate) fn run_collapse(args: &[String]) -> Result<String, CliFailure> {
     let parsed = parse_transfer_flags(
         args,
@@ -354,6 +516,9 @@ pub(crate) fn run_collapse(args: &[String]) -> Result<String, CliFailure> {
             "--base",
             "--inventory",
             "--out",
+            "--pack",
+            "--out-pack",
+            "--emit-mlv1",
             "--quant",
             "--sem-vecs",
             "--grammar-hash",
@@ -363,34 +528,86 @@ pub(crate) fn run_collapse(args: &[String]) -> Result<String, CliFailure> {
     )?;
     let base_path = get_req(&parsed.pairs, "--base")?;
     let inv_path = get_req(&parsed.pairs, "--inventory")?;
-    let out_path = get_req(&parsed.pairs, "--out")?;
+    let out_path = get_opt(&parsed.pairs, "--out");
+    let out_pack = get_opt(&parsed.pairs, "--out-pack");
+    let emit_mlv1 = get_opt(&parsed.pairs, "--emit-mlv1");
+    if out_path.is_none() && out_pack.is_none() {
+        return Err(CliFailure::usage(
+            "expected at least one of --out <path.pgmlm1> or --out-pack <path.pgpack>",
+        ));
+    }
+    if out_pack.is_some() && get_opt(&parsed.pairs, "--pack").is_none() {
+        return Err(CliFailure::usage("--out-pack requires --pack <in.pgpack>"));
+    }
+    if out_pack.is_some() && get_opt(&parsed.pairs, "--vocab-hash").is_none() {
+        return Err(CliFailure::usage(
+            "--out-pack requires explicit --vocab-hash matching inventory_digest_of(grammar)",
+        ));
+    }
+    check_output_paths(
+        &[
+            ("--out", out_path),
+            ("--out-pack", out_pack),
+            ("--emit-mlv1", emit_mlv1),
+        ],
+        &[
+            ("--base", Some(base_path)),
+            ("--inventory", Some(inv_path)),
+            ("--sem-vecs", get_opt(&parsed.pairs, "--sem-vecs")),
+            ("--config", get_opt(&parsed.pairs, "--config")),
+        ],
+    )?;
     let dtype = parse_quant(get_opt(&parsed.pairs, "--quant"))?;
-    let g_hash = parse_hex32(get_opt(&parsed.pairs, "--grammar-hash"), "--grammar-hash")?;
-    let v_hash = parse_hex32(get_opt(&parsed.pairs, "--vocab-hash"), "--vocab-hash")?;
+    let g_hash_flag = get_opt(&parsed.pairs, "--grammar-hash")
+        .map(|raw| parse_hex32(Some(raw), "--grammar-hash"))
+        .transpose()?;
+    let v_hash_flag = get_opt(&parsed.pairs, "--vocab-hash")
+        .map(|raw| parse_hex32(Some(raw), "--vocab-hash"))
+        .transpose()?;
     let cfg = load_collapse_cfg(get_opt(&parsed.pairs, "--config"))?;
     let (inv, sem_vecs) = load_inventory_and_sem(inv_path, get_opt(&parsed.pairs, "--sem-vecs"))?;
+    let ResolvedStamps {
+        g_hash,
+        v_hash,
+        v_src,
+        mlv1_bytes,
+        read_pack,
+    } = resolve_stamps_and_pack(&parsed.pairs, &inv, g_hash_flag, v_hash_flag)?;
 
     let archive = validate_pgbase1_file(base_path)
         .map_err(|e| CliFailure::runtime(format!("load {base_path}: {e}")))?;
     let collapsed = collapse_pgbase1_to_target(&archive, &inv, &sem_vecs, &cfg)
         .map_err(|e| CliFailure::runtime(format!("collapse: {e}")))?;
-    let bytes_written = export_pgmlm1_file(
-        &collapsed,
-        out_path,
-        &PgMlm1ExportOptions::new(dtype, g_hash, v_hash),
-    )
-    .map_err(|e| CliFailure::runtime(format!("export {out_path}: {e}")))?;
-
+    let mlm1_bytes =
+        export_pgmlm1_bytes(&collapsed, &PgMlm1ExportOptions::new(dtype, g_hash, v_hash))
+            .map_err(|e| CliFailure::runtime(format!("export PGMLM1: {e}")))?;
+    let embedded_pack =
+        build_embedded_pack(out_pack, read_pack.as_ref(), &mlm1_bytes, &mlv1_bytes)?;
     let verify_info = if parsed.verify {
-        Some(verify_pgmlm1_file(out_path, dtype, &g_hash, &v_hash)?)
+        Some(verify_pgmlm1_bytes(&mlm1_bytes, dtype, &g_hash, &v_hash)?)
     } else {
         None
     };
+    commit_outputs(PendingOutputs {
+        out_path,
+        out_pack,
+        emit_mlv1,
+        report_path: None,
+        mlm1_bytes: &mlm1_bytes,
+        embedded_pack: embedded_pack.as_deref(),
+        mlv1_bytes: &mlv1_bytes,
+        report_json: None,
+    })?;
 
     to_json(&json!({
         "status": "collapsed",
         "out": out_path,
-        "bytes": bytes_written,
+        "out_pack": out_pack,
+        "out_pack_bytes": embedded_pack.as_ref().map(Vec::len),
+        "emit_mlv1": emit_mlv1,
+        "mlv1_bytes": mlv1_bytes.len(),
+        "vocab_hash_source": v_src,
+        "bytes": mlm1_bytes.len(),
         "quant": match dtype { PgMlm1Dtype::F32 => "f32", PgMlm1Dtype::I8PerRow => "i8" },
         "stats": {
             "n_active_ufeat": collapsed.stats.n_active_ufeat,
@@ -412,7 +629,12 @@ pub(crate) fn run_finetune(args: &[String]) -> Result<String, CliFailure> {
             "--base",
             "--inventory",
             "--corpus",
+            "--dev",
+            "--report",
             "--out",
+            "--pack",
+            "--out-pack",
+            "--emit-mlv1",
             "--quant",
             "--sem-vecs",
             "--grammar-hash",
@@ -424,10 +646,50 @@ pub(crate) fn run_finetune(args: &[String]) -> Result<String, CliFailure> {
     let base_path = get_req(&parsed.pairs, "--base")?;
     let inv_path = get_req(&parsed.pairs, "--inventory")?;
     let corpus_path = get_req(&parsed.pairs, "--corpus")?;
-    let out_path = get_req(&parsed.pairs, "--out")?;
+    let out_path = get_opt(&parsed.pairs, "--out");
+    let out_pack = get_opt(&parsed.pairs, "--out-pack");
+    let emit_mlv1 = get_opt(&parsed.pairs, "--emit-mlv1");
+    let report_path = get_opt(&parsed.pairs, "--report");
+    if out_path.is_none() && out_pack.is_none() {
+        return Err(CliFailure::usage(
+            "expected at least one of --out <path.pgmlm1> or --out-pack <path.pgpack>",
+        ));
+    }
+    if out_pack.is_some() && get_opt(&parsed.pairs, "--pack").is_none() {
+        return Err(CliFailure::usage("--out-pack requires --pack <in.pgpack>"));
+    }
+    if out_pack.is_some() && get_opt(&parsed.pairs, "--vocab-hash").is_none() {
+        return Err(CliFailure::usage(
+            "--out-pack requires explicit --vocab-hash matching inventory_digest_of(grammar)",
+        ));
+    }
+    check_output_paths(
+        &[
+            ("--out", out_path),
+            ("--out-pack", out_pack),
+            ("--emit-mlv1", emit_mlv1),
+            ("--report", report_path),
+        ],
+        &[
+            ("--base", Some(base_path)),
+            ("--inventory", Some(inv_path)),
+            ("--corpus", Some(corpus_path)),
+            ("--dev", get_opt(&parsed.pairs, "--dev")),
+            ("--sem-vecs", get_opt(&parsed.pairs, "--sem-vecs")),
+            (
+                "--collapse-config",
+                get_opt(&parsed.pairs, "--collapse-config"),
+            ),
+            ("--config", get_opt(&parsed.pairs, "--config")),
+        ],
+    )?;
     let dtype = parse_quant(get_opt(&parsed.pairs, "--quant"))?;
-    let g_hash = parse_hex32(get_opt(&parsed.pairs, "--grammar-hash"), "--grammar-hash")?;
-    let v_hash = parse_hex32(get_opt(&parsed.pairs, "--vocab-hash"), "--vocab-hash")?;
+    let g_hash_flag = get_opt(&parsed.pairs, "--grammar-hash")
+        .map(|raw| parse_hex32(Some(raw), "--grammar-hash"))
+        .transpose()?;
+    let v_hash_flag = get_opt(&parsed.pairs, "--vocab-hash")
+        .map(|raw| parse_hex32(Some(raw), "--vocab-hash"))
+        .transpose()?;
     let collapse_cfg = load_collapse_cfg(get_opt(&parsed.pairs, "--collapse-config"))?;
     let ft_cfg: FinetuneConfig = match get_opt(&parsed.pairs, "--config") {
         Some(p) => {
@@ -439,18 +701,18 @@ pub(crate) fn run_finetune(args: &[String]) -> Result<String, CliFailure> {
     };
 
     let (inv, sem_vecs) = load_inventory_and_sem(inv_path, get_opt(&parsed.pairs, "--sem-vecs"))?;
-    let corpus_text = read_text_capped(corpus_path, MAX_CORPUS_BYTES)?;
-    let mut sequences = Vec::new();
-    for (idx, line) in corpus_text.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let seq: TargetSequence = serde_json::from_str(trimmed).map_err(|e| {
-            CliFailure::runtime(format!("parse {corpus_path} line {}: {e}", idx + 1))
-        })?;
-        sequences.push(seq);
-    }
+    let ResolvedStamps {
+        g_hash,
+        v_hash,
+        v_src,
+        mlv1_bytes,
+        read_pack,
+    } = resolve_stamps_and_pack(&parsed.pairs, &inv, g_hash_flag, v_hash_flag)?;
+    let sequences = load_sequences_jsonl(corpus_path)?;
+    let dev_sequences = match get_opt(&parsed.pairs, "--dev") {
+        Some(dp) => Some(load_sequences_jsonl(dp)?),
+        None => None,
+    };
 
     let archive = validate_pgbase1_file(base_path)
         .map_err(|e| CliFailure::runtime(format!("load {base_path}: {e}")))?;
@@ -465,36 +727,58 @@ pub(crate) fn run_finetune(args: &[String]) -> Result<String, CliFailure> {
         )
     };
 
-    let (adapted, result) = train_finetune(
+    let (adapted, result) = train_finetune_with_dev(
         &collapsed,
         inv.excl_slices,
         &sequences,
+        dev_sequences.as_deref(),
         seeded_mask.as_deref(),
         &ft_cfg,
     )
     .map_err(|e| CliFailure::runtime(format!("finetune: {e}")))?;
 
-    let bytes_written = export_pgmlm1_file(
-        &adapted,
-        out_path,
-        &PgMlm1ExportOptions::new(dtype, g_hash, v_hash),
-    )
-    .map_err(|e| CliFailure::runtime(format!("export {out_path}: {e}")))?;
-
+    let report_json = match report_path {
+        Some(_) => Some(to_json(&result)?),
+        None => None,
+    };
+    let mlm1_bytes =
+        export_pgmlm1_bytes(&adapted, &PgMlm1ExportOptions::new(dtype, g_hash, v_hash))
+            .map_err(|e| CliFailure::runtime(format!("export PGMLM1: {e}")))?;
+    let embedded_pack =
+        build_embedded_pack(out_pack, read_pack.as_ref(), &mlm1_bytes, &mlv1_bytes)?;
     let verify_info = if parsed.verify {
-        Some(verify_pgmlm1_file(out_path, dtype, &g_hash, &v_hash)?)
+        Some(verify_pgmlm1_bytes(&mlm1_bytes, dtype, &g_hash, &v_hash)?)
     } else {
         None
     };
+    commit_outputs(PendingOutputs {
+        out_path,
+        out_pack,
+        emit_mlv1,
+        report_path,
+        mlm1_bytes: &mlm1_bytes,
+        embedded_pack: embedded_pack.as_deref(),
+        mlv1_bytes: &mlv1_bytes,
+        report_json: report_json.as_deref(),
+    })?;
 
     to_json(&json!({
         "status": "finetuned",
         "out": out_path,
-        "bytes": bytes_written,
+        "out_pack": out_pack,
+        "out_pack_bytes": embedded_pack.as_ref().map(Vec::len),
+        "emit_mlv1": emit_mlv1,
+        "mlv1_bytes": mlv1_bytes.len(),
+        "vocab_hash_source": v_src,
+        "report": report_path,
+        "bytes": mlm1_bytes.len(),
         "quant": match dtype { PgMlm1Dtype::F32 => "f32", PgMlm1Dtype::I8PerRow => "i8" },
         "steps": result.steps.len(),
         "initial_loss": result.initial_loss,
         "final_loss": result.final_loss,
+        "best_step": result.best_step,
+        "best_dev_loss": result.best_dev_loss,
+        "stopped_early": result.stopped_early,
         "frozen_roots": result.frozen_roots,
         "frozen_morphs": result.frozen_morphs,
         "unseen_root_bias": result.unseen_root_bias,
