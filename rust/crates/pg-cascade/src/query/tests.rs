@@ -584,3 +584,39 @@ fn queryset_table_bytes_counts_distinct_arc_tables() {
         set.plain_stats().table_bytes
     );
 }
+
+#[test]
+fn shared_tables_reuses_session_allocations_and_excludes_them_from_unique_bytes() {
+    let ls = layers();
+    let caps = QueryCaps::default();
+    let reduced = crate::ScreenLayers::build(&ls, caps.reduce);
+    let session_screen = crate::screen::Screen::new(&reduced.refs(), caps.screen);
+    let shared = std::sync::Arc::new(session_screen.shared_tables());
+    assert!(!shared.is_empty());
+
+    let base =
+        QueryBase::new_with_shared(&ls, None, Some(shared.clone()), caps, &Interrupt::never())
+            .unwrap();
+    let specs = [root_mark(), rule_mark(), changed(&[2])];
+    let members: Vec<_> = specs
+        .iter()
+        .map(|s| base.build_query(s, &Interrupt::never()).unwrap())
+        .collect();
+    let mut set = base.build_set(members);
+
+    let total = set.table_bytes();
+    let unique = set.unique_table_bytes(Some(&shared));
+    assert!(
+        unique < total,
+        "shared session tables must be excluded from unique bytes: unique={unique}, total={total}"
+    );
+    assert_eq!(set.unique_table_bytes(None), total);
+
+    for w in [&[0u32][..], &[1], &[0, 1], &[1, 0]] {
+        let got = set.answer(w, |_| true);
+        for (i, spec) in specs.iter().enumerate() {
+            let alone = with_query_screen(&ls, spec, caps, |q| q.answer(w));
+            assert_eq!(got[i], Some(alone), "query {i}, word {w:?}");
+        }
+    }
+}

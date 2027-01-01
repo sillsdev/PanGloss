@@ -1830,6 +1830,7 @@ fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_
         name: "u".to_string(),
         resolved: resolve(&g, &[], &specs[2]),
         refusal: None,
+        refusal_reason: None,
         cells: super::query_run::Cells::All(Cell::Undecided, Some(undecided_id)),
         build_seconds: 0.0,
         run_seconds: 0.0,

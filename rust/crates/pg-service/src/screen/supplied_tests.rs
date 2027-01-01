@@ -423,8 +423,8 @@ fn affix_and_pgl_queries_screen_over_supplied_roots_and_rule_out_misses() {
     };
 
     // Unrelated word is ruled out cleanly as `no`, never `undecided(lexicon.supplied-roots)`.
-    assert_eq!(row("kak")["outcome"], "undecided", "{ans}");
-    assert_eq!(row("kak")["reason"], "screen.not-asked", "{ans}");
+    assert_eq!(row("kak")["outcome"], "no", "{ans}");
+    assert!(row("kak").get("reason").is_none(), "{ans}");
     assert_eq!(row("kak")["affected"], "no", "{ans}");
     assert!(row("kak").get("queryReasons").is_none(), "{ans}");
 

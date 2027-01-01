@@ -11,6 +11,8 @@
 //! an edit or deletion changes the derivations that fired the old rule and the ones the new rule fires
 //! on. A rule the net builds without its environments reads only the inputs where its first site is. Its `no` assumes that where HC fires the rule at a spelled form, the layer can fire there too (#728).
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashSet;
 
 use super::budget::{BuildMeter, Interrupt, InterruptReason};
@@ -19,7 +21,7 @@ use super::layer::{
     LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
 };
 use super::screen::chain::CarrierLayers;
-use super::screen::shared::{CachedTable, TableCache};
+use super::screen::shared::{CachedTable, SharedTables, TableCache};
 use super::screen::trace::UTrace;
 use super::screen::{Scratch, Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
@@ -249,20 +251,31 @@ impl<'l> QueryBase<'l> {
         Self::new_with_extra(layers, None, caps, interrupt)
     }
 
-    /// Like [`Self::new`], also attaching an optional supplied-root overlay layer `S` (#1582).
+    /// Like [`Self::new`], also attaching an optional supplied-root overlay layer `S`.
     pub fn new_with_extra(
         layers: &'l [NfaLayer],
         extra_top: Option<&'l NfaLayer>,
         caps: QueryCaps,
         interrupt: &Interrupt,
     ) -> Result<Self, InterruptReason> {
+        Self::new_with_shared(layers, extra_top, None, caps, interrupt)
+    }
+
+    /// Like [`Self::new_with_extra`], reusing identical `Arc<Table>` allocations from `shared`.
+    pub fn new_with_shared(
+        layers: &'l [NfaLayer],
+        extra_top: Option<&'l NfaLayer>,
+        shared: Option<Arc<SharedTables>>,
+        caps: QueryCaps,
+        interrupt: &Interrupt,
+    ) -> Result<Self, InterruptReason> {
         let screen_caps = screen_caps_for(caps);
         let plain_cache = PlainLayerCache::build(layers, caps.reduce, interrupt)?;
-        let table_cache = TableCache::new(screen_caps.max_bytes);
         let extra_top_table = extra_top.map(|layer| {
             let reduced = layer.reduced(caps.reduce);
-            CachedTable::read(&reduced, screen_caps.max_bytes)
+            CachedTable::read_with_shared(&reduced, screen_caps.max_bytes, shared.as_deref())
         });
+        let table_cache = TableCache::with_shared(screen_caps.max_bytes, shared);
         Ok(QueryBase {
             layers,
             extra_top,

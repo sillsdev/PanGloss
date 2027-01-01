@@ -13,6 +13,55 @@ use super::{
 };
 use crate::layer::Layer;
 
+/// Content-indexed view of a session [`Screen`]'s tables so query screens can reuse identical `Arc<Table>` allocations.
+pub struct SharedTables {
+    by_hash: FxHashMap<u64, Vec<Arc<Table>>>,
+    ptrs: FxHashSet<usize>,
+}
+
+impl SharedTables {
+    fn from_tables(tables: &[Arc<Table>]) -> Self {
+        let mut by_hash: FxHashMap<u64, Vec<Arc<Table>>> = FxHashMap::default();
+        let mut ptrs = FxHashSet::default();
+        for table in tables {
+            if !ptrs.insert(Arc::as_ptr(table) as usize) {
+                continue;
+            }
+            let mut h = FxHasher::default();
+            table.hash(&mut h);
+            by_hash
+                .entry(h.finish())
+                .or_default()
+                .push(Arc::clone(table));
+        }
+        Self { by_hash, ptrs }
+    }
+
+    fn intern(&self, hash: u64, table: Table) -> Arc<Table> {
+        if let Some(slot) = self.by_hash.get(&hash) {
+            if let Some(existing) = slot.iter().find(|t| ***t == table) {
+                return Arc::clone(existing);
+            }
+        }
+        Arc::new(table)
+    }
+
+    /// Marks every shared table allocation as already accounted in `seen`.
+    pub fn seed_seen(&self, seen: &mut FxHashSet<usize>) {
+        seen.extend(self.ptrs.iter().copied());
+    }
+
+    /// Number of distinct table allocations held by the session screen.
+    pub fn len(&self) -> usize {
+        self.ptrs.len()
+    }
+
+    /// Whether the session screen holds no tables.
+    pub fn is_empty(&self) -> bool {
+        self.ptrs.is_empty()
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct CachedTable {
     pub(super) table: Arc<Table>,
@@ -21,14 +70,28 @@ pub(crate) struct CachedTable {
 }
 
 impl CachedTable {
-    /// Reads and hashes a single layer into a shareable [`CachedTable`].
+    #[cfg(test)]
     pub(crate) fn read(layer: &dyn Layer, max_bytes: u64) -> Result<Self, ScreenReason> {
+        Self::read_with_shared(layer, max_bytes, None)
+    }
+
+    /// Reads and hashes a single layer, reusing an identical `Arc<Table>` from `shared` when present.
+    pub(crate) fn read_with_shared(
+        layer: &dyn Layer,
+        max_bytes: u64,
+        shared: Option<&SharedTables>,
+    ) -> Result<Self, ScreenReason> {
         let t = Table::read(layer, max_bytes)?;
         let mut h = FxHasher::default();
         t.hash(&mut h);
+        let hash = h.finish();
+        let table = match shared {
+            Some(s) => s.intern(hash, t),
+            None => Arc::new(t),
+        };
         Ok(CachedTable {
-            table: Arc::new(t),
-            hash: h.finish(),
+            table,
+            hash,
             universe: layer.universe() as usize,
         })
     }
@@ -39,14 +102,28 @@ type TableSlot = Arc<OnceLock<Result<CachedTable, ScreenReason>>>;
 /// Thread-safe cache of `Table::read` results and their hashes, keyed by layer pool id.
 pub(crate) struct TableCache {
     budget: u64,
+    shared: Option<Arc<SharedTables>>,
     by_id: Mutex<Vec<Option<TableSlot>>>,
 }
 
 impl TableCache {
+    #[cfg(test)]
     pub(crate) fn new(budget: u64) -> Self {
+        Self::with_shared(budget, None)
+    }
+
+    pub(crate) fn with_shared(budget: u64, shared: Option<Arc<SharedTables>>) -> Self {
         TableCache {
             budget,
+            shared,
             by_id: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(super) fn intern(&self, hash: u64, table: Table) -> Arc<Table> {
+        match self.shared.as_deref() {
+            Some(s) => s.intern(hash, table),
+            None => Arc::new(table),
         }
     }
 
@@ -66,12 +143,14 @@ impl TableCache {
             }
             Arc::clone(guard[id].get_or_insert_with(|| Arc::new(OnceLock::new())))
         };
-        let res = cell.get_or_init(|| CachedTable::read(layer, self.budget));
+        let res = cell.get_or_init(|| {
+            CachedTable::read_with_shared(layer, self.budget, self.shared.as_deref())
+        });
         match res {
             Ok(ct) if ct.table.bytes() > max_bytes => Err(ScreenReason::ByteCap),
             Ok(ct) => Ok(ct.clone()),
             Err(ScreenReason::ByteCap) if max_bytes > self.budget => {
-                CachedTable::read(layer, max_bytes)
+                CachedTable::read_with_shared(layer, max_bytes, self.shared.as_deref())
             }
             Err(r) => Err(*r),
         }
@@ -116,6 +195,11 @@ fn admit_all(
 }
 
 impl Screen {
+    /// Returns a content-indexed view of this screen's `Arc<Table>` allocations for query table sharing.
+    pub fn shared_tables(&self) -> SharedTables {
+        SharedTables::from_tables(&self.tables)
+    }
+
     /// Builds a plain or carrier screen reading plain tables from `cache`, skipping `block_plan` and `identity_above` (unused by `trace` and `query`).
     pub(crate) fn from_cached(
         plain_ids: &[usize],
@@ -230,13 +314,14 @@ impl Screen {
             let t = Table::read(l, caps.max_bytes)?;
             let mut h = FxHasher::default();
             t.hash(&mut h);
-            let slot = by_key.entry(h.finish()).or_default();
+            let hash = h.finish();
+            let slot = by_key.entry(hash).or_default();
             let id = match slot.iter().copied().find(|&i| *tables[i] == t) {
                 Some(i) => i,
                 None => {
                     table_bytes += t.bytes();
                     let i = tables.len();
-                    tables.push(Arc::new(t));
+                    tables.push(cache.intern(hash, t));
                     slot.push(i);
                     i
                 }
