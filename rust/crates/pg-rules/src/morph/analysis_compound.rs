@@ -854,7 +854,9 @@ fn push_remove_duplicates_compound_pinned(out: &mut Vec<Word>, w: Word) {
         covers(&kept.shape, &dropped.shape)
             && match (kept.current_non_head(), dropped.current_non_head()) {
                 (Some(x), Some(y)) => {
-                    x.root_allomorph == y.root_allomorph && x.trail.same_slots(&y.trail)
+                    x.root_allomorph == y.root_allomorph
+                        && x.root_runtime_id() == y.root_runtime_id()
+                        && x.trail.same_slots(&y.trail)
                 }
                 (x, y) => x.is_none() && y.is_none(),
             }

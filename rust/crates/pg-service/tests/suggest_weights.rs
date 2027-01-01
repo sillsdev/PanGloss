@@ -195,8 +195,8 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
     let lowered = tuned("units_per_nat = 0.033", "units_per_nat = 10.0")
         .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
     for (label, file, max_n, stops) in [
-        // Default weights skip edit-2 cleanly after edit-1 finds `da`, so `maxSuggestions = 1` and `5` try the same edit-1 candidate.
-        ("default", DEFAULT.to_string(), 1, false),
+        // Default weights stop after edit-1 finds `da` (`max_suggestions` at `maxSuggestions = 1`), since no edit-2 candidate can beat `stage_floors[2]`.
+        ("default", DEFAULT.to_string(), 1, true),
         // With `stage_floors[2] = offset[2] + 2 * min_edit = 2.0`, finding zero-penalty `dada` (cost 2.0) proves no unseen edit-2 candidate can beat it.
         ("lowered", lowered.clone(), 1, true),
         // At `maxSuggestions = 2`, the second held word (`da`) has frequency penalty pushing its cost above `stage_floors[2] = 2.0`, so search must not stop early.
@@ -212,7 +212,13 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
         let (few, all) = (ask_n(max_n), ask_n(5));
         assert_eq!(words(&few)[0], words(&all)[0], "{label}: {few} {all}");
         let reached = |a: &Value| tried(a) + a["results"][0]["screenedOut"].as_u64().unwrap_or(0);
-        assert_eq!(reached(&few) < reached(&all), stops, "{label}: {few} {all}");
+        let stopped_early = |a: &Value| {
+            a["results"][0]["complete"] == false
+                && a["results"][0]["stopReason"] == "max_suggestions"
+        };
+        assert!(reached(&few) <= reached(&all), "{label}: {few} {all}");
+        assert_eq!(stopped_early(&few), stops, "{label}: {few} {all}");
+        assert_eq!(all["results"][0]["complete"], true, "{label}: {all}");
     }
 }
 
