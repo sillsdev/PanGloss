@@ -9,7 +9,7 @@ $script:PassKeyEnvPrefix = '^(CARGO_|RUST|NEXTEST_|PANGLOSS_|PG_|HC_|CASCADE_|SP
 $script:PassKeyEnvName = @('PATH', 'HOME', 'LANG', 'TZ', 'CI', 'GITHUB_ACTIONS', 'DOCS_RS', 'UPDATE_GOLDEN',
     'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'PYTHONPATH', 'NODE_OPTIONS', 'BASH_ENV')
 # Per-run job and admission values: hashing them would stop every reuse.
-$script:PassKeyEnvPerRun = @('CARGO_BUILD_JOBS', 'CARGO_MAKEFLAGS', 'PANGLOSS_ADMITTED', 'PANGLOSS_PREFLIGHT_DONE', 'PANGLOSS_PASS_KEY', 'PANGLOSS_PASS_STATE', 'PANGLOSS_TIMINGS_LOG')
+$script:PassKeyEnvPerRun = @('CARGO_BUILD_JOBS', 'CARGO_MAKEFLAGS', 'PANGLOSS_ADMITTED', 'PANGLOSS_PREFLIGHT_DONE', 'PANGLOSS_PASS_KEY', 'PANGLOSS_PASS_STATE', 'PANGLOSS_PASS_COMPLETE_FILE', 'PANGLOSS_TIMINGS_LOG')
 # A set value rewrites an expectation, swaps the compiler or runner, or points a test at other data.
 $script:PassKeyEnvRefuse = '^(UPDATE_GOLDEN|MOTIF_CONTRACT_REGENERATE|PANGLOSS_WRITE_.*|PANGLOSS_EXTRA_ARGS|.*_RUNNER|RUSTC|RUSTC_WORKSPACE_WRAPPER|CARGO_BUILD_RUSTC.*|LD_PRELOAD|NEXTEST_RETRIES|NEXTEST_PROFILE|HC_CONFORMANCE_SUITE|PANGLOSS_FW_PROJECTS_DIR|CI|GITHUB_ACTIONS)$'
 # Ignored paths a tree may hold and still be keyed; `rust/.fetched/` is hashed separately.
@@ -64,8 +64,10 @@ function Get-PgFolderStamp {
     # Path, size and write time of every file under a data folder the tests read; 'absent' when there is none.
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return 'absent' }
-    $items = @(Get-Item -LiteralPath $Path -Force -ErrorAction Stop) + @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction Stop)
-    # A link's size and time are not its target's.
+    # A link's size and time are not its target's; a linked root is refused before anything walks through it.
+    $root = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "symbolic link in a keyed data folder: $($root.FullName)" }
+    $items = @($root) + @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction Stop)
     $link = $items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1
     if ($link) { throw "symbolic link in a keyed data folder: $($link.FullName)" }
     Get-PgTextHash (@($items | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName |
@@ -119,10 +121,10 @@ function Get-PgConfigFiles {
     foreach ($p in $paths) { if (Test-Path -LiteralPath $p -PathType Leaf) { "$p=$((Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash)" } }
 }
 
-function Get-PgStateHash {
+function Get-PgStateParts {
     <#
       .DESCRIPTION
-      The part of the key that can change while a check runs: repository, tree, HEAD, merge bases, side checkouts, data
+      The ordered key-input lines hashed by Get-PgStateHash: repository, tree, HEAD, merge bases, side checkouts, data
       folders, outside config and tools. Throws what cannot be read or keyed.
     #>
     param(
@@ -168,7 +170,22 @@ function Get-PgStateHash {
     foreach ($config in Get-PgConfigFiles -RustRoot $rustRoot -Environment $Environment) { $lines.Add("config:$config") }
     if ($null -eq $ToolFacts) { $ToolFacts = Get-PgToolFacts -RustRoot $rustRoot }
     foreach ($name in ($ToolFacts.Keys | Sort-Object)) { $lines.Add("$name=$($ToolFacts[$name])") }
-    Get-PgTextHash ($lines -join "`n")
+    @($lines)
+}
+
+function Get-PgStateHash {
+    <#
+      .DESCRIPTION
+      The part of the key that can change while a check runs: repository, tree, HEAD, merge bases, side checkouts, data
+      folders, outside config and tools. Throws what cannot be read or keyed.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][hashtable]$Environment,
+        [string]$AffectedBase = '',
+        $ToolFacts = $null
+    )
+    Get-PgTextHash ((Get-PgStateParts -RepoRoot $RepoRoot -Environment $Environment -AffectedBase $AffectedBase -ToolFacts $ToolFacts) -join "`n")
 }
 
 function Get-PgPassKey {
@@ -260,6 +277,12 @@ function Set-PgRunVoid {
     if ($Path) { $null = New-Item -ItemType File -Force -Path $Path }
 }
 
+function Set-PgPassComplete {
+    <# .DESCRIPTION Writes the marker named by PANGLOSS_PASS_COMPLETE_FILE at the very end of a genuine exit-0 run. #>
+    param([string]$Path = "$env:PANGLOSS_PASS_COMPLETE_FILE")
+    if ($Path) { [IO.File]::WriteAllText($Path, "complete`n") }
+}
+
 function Confirm-PgTargetTrust {
     <#
       .DESCRIPTION
@@ -315,8 +338,11 @@ function Get-PgMachineProblem {
         $pin = "$(Invoke-PgKeyGit $RepoRoot @('rev-parse', 'HEAD:machine'))"
         if (-not (Test-Path -LiteralPath (Join-Path $machine '.git'))) { return 'machine/ is not checked out' }
         if ("$(Invoke-PgKeyGit $machine @('rev-parse', 'HEAD'))" -ne $pin) { return "machine/ is not at its pinned commit $pin" }
-        $edits = @(Invoke-PgKeyGit $machine @('--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'))
+        # Ignored edits count too; only the C# build output (bin/, obj/) is let through.
+        $edits = @(Invoke-PgKeyGit $machine @('--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignored', '--ignore-submodules=none') |
+                Where-Object { $_ -notmatch '^!! (.*/)?(bin|obj)/' })
         if ($edits.Count) { return "machine/ has local changes: $($edits[0])" }
+        Assert-PgBytesMatchIndex -Root $machine
         ''
     } catch { "machine/ cannot be read: $($_.Exception.Message)" }
 }

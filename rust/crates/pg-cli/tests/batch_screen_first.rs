@@ -65,7 +65,7 @@ fn refused_grammar() -> String {
     )
 }
 
-/// A lexical-pattern root, the only way HermitCrab guesses, which the cascade refuses.
+/// A lexical-pattern root, the only way HermitCrab guesses.
 fn pattern_grammar() -> String {
     GRAMMAR
         .replace(
@@ -238,7 +238,8 @@ fn the_analyses_sidecar_marks_screened_rows_and_changes_nothing_else() {
 
 #[test]
 fn a_grammar_the_screen_refuses_is_parsed_in_full_with_one_warning() {
-    for grammar in [refused_grammar(), pattern_grammar()] {
+    {
+        let grammar = refused_grammar();
         for threads in ["1", "4"] {
             let dir = tempfile::tempdir().unwrap();
             let (plain, _) = ok(dir.path(), &grammar, WORDS, &["--threads", threads]);

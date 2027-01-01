@@ -16,7 +16,7 @@ Sections: [next to optimize](#next-to-optimize-2026-12-31), [owner policy on mem
 
 The order is set in two epics; this section only points at them. It replaces the 2026-12-21 table and the orders in the [2026-12-08 screen pass](#2026-12-08-screen-pass) and the [2026-11-27 pass](#2026-11-27-prioritisation-pass).
 
-- **Parser and speller, not the screen:** PanGloss #2110. Round 1 is core deepening and parity (#2105, #2106, #2109, #2107). Round 2 is MorphLM and ranking (#1785), core parser (#1878, #1953), synthesis census first (#2108 before #550, #573, #1271) and speller speed (#2073, #2000, #1849). Round 3 is packaging and size. Also open: the compound deletion-filter cost (#2102) and allocator share (#548).
+- **Parser and speller, not the screen:** PanGloss #2110. Round 1 is core deepening and parity (#2105, #2106, #2109, #2107). Round 2 is MorphLM and ranking (#1785), core parser (#1878, #1953), synthesis census first (#2108 before #550, #573, #1271; see the [census](#2026-12-31-synthesis-census)) and speller speed (#2073, #2000, #1849). Round 3 is packaging and size. Also open: the compound deletion-filter cost (#2102) and allocator share (#548).
 - **Screen, parked until the owner unparks it:** PanGloss #2118, the 10x redesign. In order: #2112, #2113, #2116, #2111, #2115, #2114, #2117, each behind its own measurement experiment.
 
 **Where the time went on 2026-12-21**, before the wins landed since (measured on 5,000 random words per grammar, one thread, user CPU, start-up subtracted; Linux on a loaded box, provisional; "query" is a run of single-object queries after #1547):
@@ -136,9 +136,9 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | trail-prefix-synthesis-sharing | idea | variants with a shared trail prefix are synthesised one by one | none yet | [entry](#trail-prefix-synthesis-sharing) |
 | segment-bundle-interning | idea | per-node lane vectors cloned per rewrite call | none yet | [entry](#segment-bundle-interning) |
 | analysis-shape-conformance-in-synthesis | idea (speculative; not exact as stated) | candidates synthesised through every stratum before the surface comparison | none yet | [entry](#analysis-shape-conformance-in-synthesis) |
-| recorded-allomorph-replay | parked, estimate out of date: #1286 already returns before any pattern work when the recorded allomorph is gated out, so repeat the death census before building the pushed branch | 81.6% of synthesis variants on one heavy word die on the recorded allomorph's MPR gate; estimate 7% to 13% of whole-parse work | PanGloss #550 | [entry](#recorded-allomorph-replay) |
-| synthesis-template-walk-index | parked, measured | synthesis template walk overhead: up to 8% of run instructions on mid-weight words | PanGloss #573 | [entry](#synthesis-template-walk-index) |
-| pending-rule-once-per-word | parked, measured | pending rule re-applied once per template, 4.7x to 5.6x inside a variant: at most about 17% of run instructions | PanGloss #573 | [entry](#pending-rule-once-per-word) |
+| recorded-allomorph-replay | parked, measured (2026-12-31: at most 5.8% of parse instructions on mbugwe, under 1% on four others) | 81.6% of synthesis variants on one heavy word die on the recorded allomorph's MPR gate (2026-11-27) | PanGloss #550 | [entry](#recorded-allomorph-replay) |
+| synthesis-template-walk-index | parked, measured (2026-12-31: at most 6.0% of parse instructions) | synthesis template walk overhead | PanGloss #573 | [entry](#synthesis-template-walk-index) |
+| pending-rule-once-per-word | in-progress (2026-12-31: built, -13.9% parse instructions on swh; not merged) | pending rule re-applied once per template, 4.7x to 5.6x inside a variant | PanGloss #573 | [entry](#pending-rule-once-per-word) |
 | synthesis-prefix-table | parked, idea, owner decision needed | variants share rule prefixes 3x to 4.8x | PanGloss #573 | [entry](#synthesis-prefix-table) |
 | wildcard-parser-per-revision | landed (PanGloss #1269, merged 2026-12-14: built once per lexicon revision; 20 one-word requests 5.6 s to 1.3 s; Linux wall time, provisional) | the wildcard parser was rebuilt on every `stems` request | PanGloss #1256 | [entry](#wildcard-parser-per-revision) |
 | stems-recorded-allomorph-gate | landed (#1286, merged 2026-12-15, and #1293, merged 2026-12-19; sweeps identical; prototype measured: guess parse -29%, synthesis -37%, tam, 30 unknown words; callgrind on Linux, provisional; Windows count owed) | earlier allomorphs run their patterns for a class whose recorded allomorph is gated out | PanGloss #1271, PR #1286; sillsdev/machine#697 | [entry](#stems-recorded-allomorph-gate) |
@@ -163,7 +163,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | recorded-allomorph-first | rejected: synthesis 1.56 G to 1.50 G instructions while pattern matching rose from 250 M to 260 M (PanGloss #1271) | pattern matches of allomorphs before the recorded one | PanGloss #1271 | [entry](#recorded-allomorph-first) |
 | stems-lazy-class-synthesis | rejected: no isolated measurement (the default request asks for every class, so trying classes later saves no work) | one synthesis per inflection class per unknown word | PanGloss #1271 | [entry](#stems-lazy-class-synthesis) |
 | rejected-2026-11-27-research | rejected: no isolated measurement for most; each bullet carries its own number or says so | seventeen dead ends with the reason each died | see list | [list](#rejected-2026-11-27-research-do-not-re-propose) |
-| merge-equivalent-allomorphs | landed (Phase 1 in PR #2084, `cd384260b`, 2026-12-31; homophonous roots merged and expanded post-synthesis; Phase 2 rejected at 0/443 = 0.00% equivalent standalone non-template affix rules across 13 grammars, #1951) | homophonous roots across distinct `LexEntry` objects (and identical standalone affixes across rules) run full lookup, alternative expansion, synthesis and phonology once per copy | PanGloss #1951, #2084; sillsdev/machine `origin/mergeEquivalentAllomorphs` (`35cffd4a`) | [entry](#merge-equivalent-allomorphs) |
+| merge-equivalent-allomorphs | landed (Phase 1 in PR #2084, `cd384260b`, 2026-12-31; `ceb` A/B measured -2.42% Ir, -2.41% work steps, -3.32% cost, 0 worse, 0 multiset diffs; Phase 2 rejected at 0/443 = 0.00% across 13 grammars, #1951) | homophonous roots across distinct `LexEntry` objects (and identical standalone affixes across rules) run full lookup, alternative expansion, synthesis and phonology once per copy | PanGloss #1951, #2084; sillsdev/machine `origin/mergeEquivalentAllomorphs` (`35cffd4a`) | [entry](#merge-equivalent-allomorphs) |
 | analysis-exclude-anywhere-cooccurrence | landed (PR #1960, merged 2026-12-29; early analysis and lookup pruning with `ShapeGraph`, twins, trace, and family-blocking soundness guards) | `Exclude + Anywhere` co-occurrence rules checked only at the end of synthesis, so prohibited combinations finish analysis, expand alternatives and run synthesis | PanGloss #1952, #1960; sillsdev/machine#648 (`6c86f7a3`) | [entry](#analysis-exclude-anywhere-cooccurrence) |
 | slot-trie-in-rule-cache | landed (PR #1958, merged 2026-12-29; `RuleCache` builds each stratum's `SlotTrie` once) | `StratumAnalyzer` rebuilds `SlotTrie` via a per-analyzer `OnceCell` on every stratum analysis call instead of once per stratum in `RuleCache::build` | PanGloss #1953, #1958 | [entry](#slot-trie-in-rule-cache) |
 | required-slots-past-impure | landed (PR #1958, merged 2026-12-29; supply-set coverage and per-template budgets scan past bounded impure slots) | required-slot look-ahead breaks unconditionally at the first impure slot, missing unfillable required slots behind impure slots that cannot supply their material | PanGloss #1953, #1958; sillsdev/machine `origin/perf/hc-supply-set-lookahead` (`1afd0155`) | [entry](#required-slots-past-impure) |
@@ -311,6 +311,48 @@ Counts are from the measurement build of 2026-12-08 unless a bullet names anothe
 - **lower-step-cap:** rejected: the 6 accepted words of a 30-word Amharic sample cost 45,000,000 steps on average against the cap of 50,000,000, so a lower cap makes capped words cheaper only by turning decided words into `undecided` (release build counters).
 
 Parked, needs an owner ruling before any work: **batch-trie** (PanGloss #648), screening a word list as one trie. It keeps word-dependent state across words, which the 2026-12-08 ruling on the backward screen excludes. Measured sharing, for scale: a prefix trie holds 0.32 to 0.36 nodes per character on full type lists of 90,000 to 280,000 types (about 3x), but only 1.3x to 1.4x at 1,000 words and 1.7x to 1.9x at 10,000.
+
+## 2026-12-31 synthesis census
+
+PanGloss #2108, at `4a03c1c0f`: release `batch`, one thread, callgrind instruction counts and throwaway counters (not committed), no word capped or timed out. Every prototype gave the same signatures and statuses as the unchanged build; their work columns were not compared.
+
+Synthesis share and where expanded variants end:
+
+| grammar | words parsed | parse instructions | synthesis share | synthesis work steps / all steps | variants | matched | refused before synthesis | no word | invalid | surface mismatch | synthesis steps on dead variants |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| tam | 400 | 212 M | 2.4% | 2.4% | 31 | 26 | 0 | 4 | 1 | 0 | 10% |
+| swh | 273 | 437 M | 37.8% | 35.9% | 533 | 342 | 90 | 80 | 21 | 0 | 14% |
+| sme | 200 | 1,146 M | 9.5% | 11.4% | 704 | 82 | 406 | 79 | 127 | 10 | 69% |
+| sena | 170 | 472 M | 23.6% | 19.0% | 265 | 193 | 0 | 44 | 28 | 0 | 25% |
+| mbugwe | 100 | 27,105 M | 66.1% | 81.3% | 30,125 | 227 | 32 | 25,210 | 505 | 4,151 | 99% |
+
+Measured ceilings, as a share of parse instructions:
+
+| candidate | tam | swh | sme | sena | mbugwe | verdict at the 10% gate |
+|---|---|---|---|---|---|---|
+| recorded-allomorph-replay (PanGloss #550) | 0.0% | 0.0% | 0.7% | 0.0% | 5.8% | park |
+| pending-rule-once-per-word, one call-scoped cell (PanGloss #573) | 0.1% | 12.2% | -0.6% | 4.5% | 6.9% | build |
+| the same, keyed by the whole word within one call | 0.1% | 12.6% | -0.7% | 9.5% | 19.2% | not built: the key must hold every field synthesis reads |
+| synthesis-template-walk-index (all walk self time) | 0.1% | 3.3% | 0.6% | 1.5% | 6.0% | park |
+
+synthesis-input-dedup: no identical synthesis input on four grammars; 3,204 of 30,125 variants (10.6%) on mbugwe, so the ceiling there is about 7% of parse instructions. Park. synthesis-prefix-table: not measured apart; rule applications repeated per word are 80% on mbugwe, of which 77% already repeat inside one template call. Park.
+
+one-pass-wildcard-synthesis (PanGloss #1271): on `stems` for 30 unknown tam words, limit 5, synthesis is 137 M of 232 M parse instructions (59%), 93 M of it phonological. The share is over 25%; the entry's gate is a 25% gain, which is not measured.
+
+The built form of pending-rule-once-per-word (main `754915a38` against the branch) creates the cell only when two templates of the stratum list the pending rule. Without that check sme cost 0.69% more instructions and isl 0.21% more. All ten grammars below gave byte-identical signatures and statuses (`parse_compare.py --multiset`) and the same work steps for every word; `conformance-test -Scope all` passed. The sme list is a 4,968-word sample. The Tamil and main5 grammars of `fst-production-20261103` were not run: their files are gone from the machine.
+
+| grammar | words compared | words counted | parse instructions, after against before |
+|---|---|---|---|
+| swh | 6,346 | 300 | -13.88% |
+| mbugwe | 1,645 | 100 | -8.55% |
+| sena | 6,146 | 300 | -4.48% |
+| aweti | 206 | 194 | -0.30% |
+| tam | 6,959 | 300 | -0.14% |
+| amharic | 673 | 300 | -0.08% |
+| ceb | 10,318 | 300 | -0.27% |
+| indonesian | 70 | 70 | +0.01% |
+| sme | 4,968 | 200 | +0.11% |
+| isl | 15,627 | 300 | +0.13% |
 
 ## Entries
 
@@ -1001,14 +1043,14 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Next step:** slice (a), a byte-identical work-column check, after the #535 PR is up (same file).
 
 ### pending-rule-once-per-word
-- **Status:** parked, measured (2026-11-27 owner stop); census to be repeated after recorded-allomorph-replay.
+- **Status:** in-progress (PanGloss #573). 2026-11-27 parked, measured; 2026-12-31 [census](#2026-12-31-synthesis-census) over the 10% gate.
 - **Blowup it targets:** in an unordered stratum the pending rule is re-applied to the same word once per template (4.7 to 5.6 times inside one variant).
 - **Mechanism:** a call-scoped cell holding the result of applying the pending rule to the input word; templates take clones. No key and no lifetime beyond the call.
-- **Where in PanGloss:** `rust/crates/pg-rules/src/stratum.rs` (`synth_apply_templates`). In C#: `SynthesisAffixTemplatesRule.Apply`.
-- **Expected gain:** at most about 17% of run instructions on mid-weight words before recorded-allomorph-replay (measured bound); unmeasured after it.
+- **Where in PanGloss:** `rust/crates/pg-rules/src/stratum/synthesis_slots.rs` (`PendingRuleCell`). In C#: `SynthesisAffixTemplatesRule.Apply`.
+- **Gain:** -13.9% (swh), -8.6% (mbugwe), -4.5% (sena) parse instructions; at most +0.13% on the grammars with no gain ([census](#2026-12-31-synthesis-census)).
 - **Parity risk:** medium: per-template final flags, trace and stats per attempt must be replayed per template.
 - **Memo/cache?** no (scoped to one call). **Prior art:** machine#601 row 29 (a rule-level memo, rejected as a memo). **Issues:** PanGloss #573.
-- **Next step:** rerun the death census after recorded-allomorph-replay lands, then slice 1 with step replay.
+- **Next step:** file the Machine issue, then the PR. The cell holds one application on the unchanged template input, exists only when two templates list the pending rule, charges its steps again on reuse, and is off under a trace or a statistics run.
 
 ### synthesis-prefix-table
 - **Status:** parked, idea (2026-11-27 owner stop); blocked on an owner decision and on recorded-allomorph-replay.
@@ -1157,16 +1199,20 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Next step:** replay head analyses that differ only in their affixed non-head once (`CascadeTwins::group`); a stress grammar still costs 1.31x there.
 
 ### merge-equivalent-allomorphs
-- **Status:** Phase 1 landed (PR #2084, `cd384260b`, merged 2026-12-31; PanGloss #1951 — homophonous roots merged and expanded post-synthesis). **Phase 2 rejected** (0/443 = 0.00% equivalent standalone non-template affix rules across all 13 grammars). Audit summary: [2026-12-29-machine-maxwell-optimization-audit.md](../2026-12-29-machine-maxwell-optimization-audit.md).
+- **Status:** Phase 1 landed (PR #2084, `cd384260b`, merged 2026-12-31; PanGloss #1951 — homophonous roots merged and expanded post-synthesis) and A/B measured 2026-12-31 on `ceb`. **Phase 2 rejected** (0/443 = 0.00% equivalent standalone non-template affix rules across all 13 grammars; 0/294 across the 6 live grammars). Audit summary: [2026-12-29-machine-maxwell-optimization-audit.md](../2026-12-29-machine-maxwell-optimization-audit.md).
 - **Blowup it targets:** homophonous roots across distinct `LexEntry` objects (same stratum, shape, syntactic FS, MPR features, stem name, boundness and environments, with no family or co-occurrence participation) trigger separate `expand_alternatives`, synthesis, phonology, validity and surface-match passes, including on dead candidates. Identical standalone non-template affix rules across distinct rules multiply analysis ordering paths (up to k! for k rules).
 - **Mechanism:** at load time, partition functionally equivalent allomorphs (ignoring ID, name and gloss) into canonical representatives plus compact `equivalents` lists, skipping non-canonical entries during search/lookup and expanding only surviving final parses via `ExpandEquivalentAllomorphs` (enforcing unmerged per-rule `MaxApplicationCount`). Split into two phases: **Phase 1** merges homophonous roots across distinct `LexEntry`s for head lookup only (avoiding `Linear` rule-ordering, `MergedMaxApplicationCount` and non-head compounding complexity); **Phase 2** merges standalone non-template affix rules (gated behind a census and restricted to `Unordered` strata or adjacent `Linear` rules). Excludes entries with `family.is_some()`, co-occurrence `Others` references, non-free-fluctuating disjunctive siblings, overlay-touched canonical groups, and traced/filtered/stats/partial runs.
 - **Where in PanGloss:** `pg-rules/src/grammar_facts.rs` (built in `RuleCache::build`), `pg-parse/src/morpher/lookup.rs` (`lexical_lookup_filtered`), `pg-parse/src/morpher/parse.rs` (expand final `matches`). In C#: `Morpher.cs` (`MergeEquivalentAllomorphs`, `ExpandEquivalentAllomorphs`, `LexicalLookup`), `AllomorphFunctionalEqualityComparer.cs`, `AnalysisAffixProcessRule.cs`, `SynthesisAffixProcessRule.cs` on `sillsdev/machine` `origin/mergeEquivalentAllomorphs` (`35cffd4a`).
-- **Expected gain:** unmeasured estimate; depends on homophonous root collision rates in real lexicons (skips 100% of dead synthesis work on non-canonical homophones). Phase 1 decision bar: >=5% of synthesis invocations on any live grammar.
-- **Parity risk:** low for Phase 1 when excluding `family`, co-occurrence participants, overlays, partials, filters and tracing; medium for Phase 2 because merging distinct rules across non-adjacent positions in a `Linear` stratum would allow forbidden orderings (must restrict to `Unordered` strata or adjacent `Linear` rules) and `MergedMaxApplicationCount` must be re-checked per original rule on expansion. Unlike [env-split-allomorph-fanout](#env-split-allomorph-fanout) (previously rejected at 0.6% to 2.2% collapse ceiling on within-rule environment splits plus duplicate-analysis count risk) and [state-tabled-continuations](#state-tabled-continuations) (why conditioned twins with different synthesis behaviour cannot be merged in the grammar; `twins.rs` only replays within one battery/step and still synthesises each homophonous root separately), Phase 1 targets functionally identical roots across distinct `LexEntry`s, avoiding affix-merge risks. Phase 2 stays gated behind a census.
+- **Expected gain:** measured 2026-12-31 on `ceb` (`switch-from-3979a5a355/project/ceb.fwdata`, `grammarDigest` `sha256:1dfaa33ab7bfe740733f430119e0284599a4f41c2123b0ddfd10919b22860fc9`, same-commit `03d24040d` fat-LTO release binaries with vs without temporary `PG_EQUIV_ROOT_AB_OFF=1`, `--threads 1 --work-cap 2000000`):
+  - Full corpus (`all-words.txt`, 52,624 words: 52,617 parsed, 7 skipped digit tokens, 0 capped, 0 timed out): `work_steps` 397,962,467 -> 388,368,631 (**-2.41%**; 9,369 words = 17.81% improved, 43,255 unchanged, **0 worse**); on the 9,369 improved words, `work_steps` -7.33% (median -7.55%, p10 -22.63%, min -62.01%) and `cost` -9.56% (median -9.69%, p10 -25.51%, min -55.08%). `pangloss cost-compare`: **`probably better: -3.32% cost over 52617 of 52624 words`** (317,389,684,633 -> 306,843,214,603; parse changes: 0; status changes: 0).
+  - Exact JSON reading multisets (`--analyses`): **0 diffs across all 89,755 readings** (1,673 words changed reading order only, expanded siblings appended).
+  - Callgrind retired instructions (`rust/tools/instruction-count.ps1`, `parse_word_run` only, 500 uniformly spaced words, 97 improved, -2.10% work steps / -2.95% cost): `before` 2,736,979,394 | 2,736,986,135, `after` 2,670,835,089 | 2,670,839,925 (**-2.42%**).
+  - Other live grammars (`tam`, `swh`, `sme`, `tur`, `isl`) were not A/B benchmarked because the Dec 31 census showed only 0.00%-0.04% static collapsed roots and 0.00%-0.02% surviving readings.
+- **Parity risk:** low for Phase 1 when excluding `family`, co-occurrence participants, overlays, partials, filters and tracing; confirmed 0 status/sig/multiset diffs across all 52,624 `ceb` words (78 words with repeated form GUIDs in a reading included). Medium for Phase 2 because merging distinct rules across non-adjacent positions in a `Linear` stratum would allow forbidden orderings (must restrict to `Unordered` strata or adjacent `Linear` rules) and `MergedMaxApplicationCount` must be re-checked per original rule on expansion. Unlike [env-split-allomorph-fanout](#env-split-allomorph-fanout) (previously rejected at 0.6% to 2.2% collapse ceiling on within-rule environment splits plus duplicate-analysis count risk) and [state-tabled-continuations](#state-tabled-continuations) (why conditioned twins with different synthesis behaviour cannot be merged in the grammar; `twins.rs` only replays within one battery/step and still synthesises each homophonous root separately), Phase 1 targets functionally identical roots across distinct `LexEntry`s, avoiding affix-merge risks. Phase 2 stays rejected.
 - **Memo/cache?** no (load-time equivalence table built once inside `RuleCache::build`; zero per-word memo state).
 - **Prior art:** `sillsdev/machine` `origin/mergeEquivalentAllomorphs` (`35cffd4a`, 23 commits, F1-F19, 2026-12-29); contrasts with [env-split-allomorph-fanout](#env-split-allomorph-fanout) and [state-tabled-continuations](state-tabled-continuations.md).
 - **Issues:** sillsdev/PanGloss#1951; `sillsdev/machine` `origin/mergeEquivalentAllomorphs` (`35cffd4a`).
-- **Next step:** none unless a live grammar shows >=5% of synthesis invocations spent on functionally equivalent homophonous roots (or `ceb` is profiled and warrants revisiting Phase 1). Do not revisit Phase 2 without a grammar containing equivalent standalone non-template affix rules.
+- **Next step:** none for Phase 1 (measured and landed; close #1951). Do not revisit Phase 2 without a grammar containing equivalent standalone non-template affix rules.
 
 ### analysis-exclude-anywhere-cooccurrence
 - **Status:** landed (PR #1960, merged 2026-12-29; PanGloss #1952; upstream parity item on `sillsdev/machine` `origin/master`). Audit summary: [2026-12-29-machine-maxwell-optimization-audit.md](../2026-12-29-machine-maxwell-optimization-audit.md).

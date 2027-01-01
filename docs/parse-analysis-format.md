@@ -75,6 +75,19 @@ Default `morphs` stays deduplicated for FieldWorks `HCParser.GetMorphs` / Hermit
 
 Each item carries `form`, `msa`, `inflType`, `guessedString`, optional `entry` (source LexEntry GUID when present, or the `pgl_...` id for a supplied root), optional `suppliedEntry` / `overridesEntry`, optional `application` (0..254; omitted when `NO_APPLICATION = 255` or absent in legacy inputs) and optional `subsumed` (`true` only for `SubsumedChild` records taking their host's range). When `--morph-spans` is also passed, `morphSpans.morphemes[].item` continues to index the deduplicated `morphs` array, not `morphOccurrences`.
 
+## Reading order and score (opt-in, experimental)
+
+`pangloss batch ... --analyses analyses.jsonl --rank-readings` lists each word's readings by their word-shape probability, best first, and adds `shapeScore` to every reading the counts can score. `--training-counts <morpheme-stats.json>` names the counts (a `pangloss.morpheme-stats` 2 document from `pangloss morpheme-stats`, made from this grammar) and implies `--rank-readings`. Without `--training-counts`, the grammar must be a `.pgpack` that carries a `TRNG` section (`pangloss pack --training-counts`); `batch` and `parse` read a `.pgpack` grammar when asked to rank. `--rank-readings` with neither source is refused (`bad_request`), as is a counts file made from another grammar: a run never falls back to unranked output.
+
+- **Same readings.** Ranking changes only the order and adds `shapeScore`; the set of readings is the one an unranked run writes. `shapeScore` is `Shape::reading_probability` of the reading's roots and affixes under the counts, a number in [0, 1] (a very long affix chain can underflow to `0`). Equal scores keep their unranked relative order, so the order is deterministic.
+- **Unscored readings.** A guessed reading, or one that names a morpheme the counts do not have, has no `shapeScore` and is listed after every scored reading in its unranked order.
+- **Default bytes.** Without either flag the rows, the batch TSV and `parse` output keep their exact bytes. The TSV never changes with ranking: its signature is order-independent.
+- **Refused with.** `--rank-readings` and `--training-counts` need `--analyses` on `batch`, and are refused with `--translate`, `--lexicon`, `--partials`, `--without` and a diagnostic run (`parse` also refuses `--trace`, `--rule-costs` and a rejection trace). A counts file that is also `--out` or `--analyses` is refused.
+- **Result cache.** `--rank-readings` is an option token in the key. `--training-counts` enters the key as the SHA-256 of the file's bytes, not its path, so ranked and unranked runs, and runs with different counts, never share rows. A `.pgpack` grammar's `TRNG` is part of the grammar bytes the key covers.
+- **`parse`.** `pangloss parse <grammar> <word> --rank-readings` prints one `reading:<TAB><shapeScore or -><TAB><gloss>` line per reading after the `word<TAB>signature` line, best first, and orders `--gloss` lines the same way.
+
+`schemaVersion` stays 1 (the member is additive and opt-in); a consumer that rejects unknown members must accept `shapeScore` before it passes the flag.
+
 ## Morph spans (opt-in)
 
 `pangloss batch ... --analyses analyses.jsonl --morph-spans` adds `morphSpans` to every reading in `analyses`, beside `morphs`. Without the flag the field is absent and rows are unchanged; the flag is refused without `--analyses` and with `--stats`, `--partials`, `--engine fst`, `--prefilter` or a diagnostic run. A consumer that rejects unknown members must accept `morphSpans` before it passes the flag.

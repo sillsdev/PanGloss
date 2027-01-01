@@ -27,7 +27,6 @@ pub mod construct {
     // Outside W5's feature set, not refused for good: later work items build these.
     pub const PHONOLOGY: &str = "phonology rules";
     pub const INTERIOR: &str = "interior affix allomorph";
-    pub const PATTERN_ROOT: &str = "pattern root allomorph";
     pub const LAYERS: &str = "layer count";
     pub const PHONOLOGY_SHAPE: &str = "phonology rule shape";
 }
@@ -242,19 +241,14 @@ pub fn check_all(g: &Grammar, supplied_roots: bool) -> Vec<Refusal> {
     }
     for entry in &g.entries {
         let table = &g.char_tables[0];
-        let class_node = entry.allomorphs.iter().any(|a| {
+        // A lexical-pattern allomorph is never indexed, as in HC's root trie; only guessing reads it.
+        let class_node = entry.allomorphs.iter().filter(|a| !a.is_pattern).any(|a| {
             pg_grammar::segment::segment(table, &a.shape.text).is_err()
                 || a.shape.shape.interior().any(|(_, _, cd, _)| cd == u32::MAX)
         });
         if class_node {
             out.push(Refusal::new(
                 construct::ROOT_CLASS_NODE,
-                format!("entry {}", entry.authored_id),
-            ));
-        }
-        if entry.allomorphs.iter().any(|a| a.is_pattern) {
-            out.push(Refusal::new(
-                construct::PATTERN_ROOT,
                 format!("entry {}", entry.authored_id),
             ));
         }

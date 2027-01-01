@@ -12,6 +12,7 @@ use super::{BuildLimits, ScreenSession, StageChoice, Verdict, Word};
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
 const STAGE_GRAMMAR: &str = include_str!("../../tests/data/screen-template-stage-grammar.xml");
 const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
+const REFUSED_GRAMMAR: &str = include_str!("../../tests/data/screen-refused-pattern-grammar.xml");
 
 fn grammar(xml: &str) -> Grammar {
     pg_grammar::load(xml).expect("the fixture grammar loads")
@@ -77,9 +78,9 @@ fn a_guess_roots_grammar_without_patterns_builds_and_answers_as_with_guessing_of
     assert!(on.iter().any(|(v, _)| *v == Verdict::No));
 }
 
-/// A GuessRoots-on project with a lexical pattern: HC parses `gad` through a guessed root and the screen build is refused with the pattern-root construct, so no word is a `no`.
+/// A GuessRoots-on project with a lexical pattern: HC parses `gag` through a guessed root and the screen keeps the guessed-root overlay, so no such word is a `no`.
 #[test]
-fn a_pattern_root_grammar_is_refused_so_a_guessed_word_is_never_no() {
+fn a_pattern_root_grammar_keeps_a_guessed_word_out_of_no() {
     let mut g = grammar(PATTERN_GRAMMAR);
     g.guess_roots = true;
     let g = Arc::new(g);
@@ -106,13 +107,18 @@ fn a_pattern_root_grammar_is_refused_so_a_guessed_word_is_never_no() {
         !only_guessed.is_empty(),
         "control: some word parses only through a guessed root"
     );
-    // the cascade has no node for a lexical-pattern root, so the build is refused (undecided, never no)
-    let refused = ScreenSession::build(Arc::clone(&g));
-    let refusal = refused.refusal().expect("a pattern root is refused");
-    assert_eq!(refusal.code, "construct.root-natural-class-node");
-    assert!(answers(&refused, &probe)
-        .iter()
-        .all(|(v, _)| *v == Verdict::Undecided));
+    // the guessed-root overlay keeps every word HC parses through a guessed root out of `no`
+    let screen = ScreenSession::build(Arc::clone(&g));
+    assert!(screen.refusal().is_none(), "a pattern root builds a screen");
+    for (word, (verdict, _)) in probe.iter().zip(answers(&screen, &probe)) {
+        if guessed.contains(word) {
+            assert_ne!(
+                verdict,
+                Verdict::No,
+                "{word}: HC parses it with guessing on"
+            );
+        }
+    }
 
     // without a pattern guessing finds nothing, so the guess-roots project screens with guessing off and a no is a word HC rejects with guessing on or off
     let mut g = grammar(ROOTS_GRAMMAR);
@@ -519,7 +525,7 @@ fn a_refused_query_adds_nothing_to_any_row() {
 
 #[test]
 fn a_refused_build_gives_rows_with_no_query_reasons() {
-    let session = ScreenSession::build(Arc::new(grammar(PATTERN_GRAMMAR)));
+    let session = ScreenSession::build(Arc::new(grammar(REFUSED_GRAMMAR)));
     assert!(session.refusal().is_some());
     let specs = vec![QuerySpec {
         name: "q".to_string(),

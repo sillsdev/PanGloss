@@ -61,6 +61,8 @@ mod morpheme_stats_cli;
 mod motif_contract;
 #[path = "../pack_roundtrip.rs"]
 mod pack_roundtrip;
+#[path = "../rank_readings_cli.rs"]
+mod rank_readings_cli;
 #[cfg(any(unix, windows))]
 #[path = "../result_cache_cli.rs"]
 mod result_cache_cli;

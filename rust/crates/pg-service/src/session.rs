@@ -697,6 +697,7 @@ impl Session {
             screen,
             slot.screens.screen_bytes(),
         );
+        slot.screens.use_guess(slot.config.guess);
         self
     }
 

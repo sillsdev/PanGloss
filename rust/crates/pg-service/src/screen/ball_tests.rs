@@ -16,7 +16,7 @@ use crate::candidates::{edit1, lower_nfd, units, Alphabet};
 
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
 
-const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
+const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-refused-pattern-grammar.xml");
 
 fn grammar() -> Grammar {
     pg_grammar::load(ROOTS_GRAMMAR).expect("the fixture grammar loads")
@@ -139,12 +139,12 @@ fn a_cap_is_undecided_for_the_whole_ball_and_a_refusal_carries_its_code() {
         capped.ball_filter("q", 1, &alphabet, &bounds, wait),
         Ball::Undecided(Undecided::OffAlphabet)
     ));
-    // a grammar with a lexical-pattern root is refused by the build, never answered as a ball
-    let pattern = pg_grammar::load(PATTERN_GRAMMAR).expect("the pattern fixture loads");
+    // a grammar the build refuses, never answered as a ball
+    let pattern = pg_grammar::load(PATTERN_GRAMMAR).expect("the refused fixture loads");
     let refused = ScreenSession::build(Arc::new(pattern));
     assert_eq!(
         refused.survivors("kat", 1, &alphabet, &bounds, wait),
-        Survivors::Undecided("construct.root-natural-class-node".to_string())
+        Survivors::Undecided("construct.several-character-tables".to_string())
     );
 }
 

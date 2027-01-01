@@ -6,7 +6,8 @@
 //! entries of every stratum are in this one layer: a root of a later stratum reaches its stratum's
 //! zone through the earlier zones by identity (every zone contains the identity from its start).
 //! The token string is the shape synthesis seeds: the greedy segmentation of the text. A text that
-//! does not segment (a root with a class node) is refused before this layer is built.
+//! does not segment (a root with a class node) is refused before this layer is built. A lexical-pattern
+//! allomorph has no arc: HC never indexes it, so only guessing (an overlay of the screen) reads it.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -59,6 +60,10 @@ pub fn build_lex_of(
         let stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
         let table = &g.char_tables[g.strata[stratum.0 as usize].table.0 as usize];
         for (ai, allo) in entry.allomorphs.iter().enumerate() {
+            if allo.is_pattern {
+                allomorphs.insert((ei as u32, ai));
+                continue;
+            }
             let mut at = start;
             let Some(tokens) = root_tokens(table, &allo.shape.text) else {
                 return Err(BuildError::Accounting(format!(
@@ -103,7 +108,7 @@ pub fn non_head_lexicon(g: &Grammar) -> Vec<(u32, Vec<u32>)> {
     for (ei, entry) in g.entries.iter().enumerate() {
         let stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
         let table = &g.char_tables[g.strata[stratum.0 as usize].table.0 as usize];
-        for allo in &entry.allomorphs {
+        for allo in entry.allomorphs.iter().filter(|a| !a.is_pattern) {
             if let Some(tokens) = root_tokens(table, &allo.shape.text) {
                 if seen.insert((ei as u32, tokens.clone())) {
                     out.push((ei as u32, tokens));

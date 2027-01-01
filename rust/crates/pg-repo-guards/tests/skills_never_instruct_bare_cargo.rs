@@ -1,5 +1,5 @@
-//! No skill may instruct an agent to run a Cargo subcommand the bare-cargo hook refuses.
-//! Why it reads the hook rather than restating it: docs/design/agent-doc-gates.md
+//! No skill may instruct running a Cargo command `G-CARGO` in `.stile/manifest.toml` refuses.
+//! Rationale for reading the manifest directly: docs/design/agent-doc-gates.md
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,22 +8,101 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-/// The subcommands the hook refuses, read from the hook so the two cannot drift apart.
-fn refused_subcommands() -> Vec<String> {
-    let hook = fs::read_to_string(repo_root().join(".claude/hooks/block-bare-cargo.py"))
-        .expect("block-bare-cargo.py is the source of truth for this gate");
-    let mut out: Vec<String> = ["build", "test", "check", "clippy", "run"]
-        .iter()
-        .filter(|s| hook.contains(*s))
-        .map(|s| (*s).to_string())
-        .collect();
+fn parse_quoted_strings(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '"' || ch == '\'' {
+            let quote = ch;
+            let mut token = String::new();
+            while let Some(c) = chars.next() {
+                if quote == '"' && c == '\\' {
+                    if let Some(esc) = chars.next() {
+                        token.push(esc);
+                    }
+                } else if c == quote {
+                    break;
+                } else {
+                    token.push(c);
+                }
+            }
+            out.push(token);
+        }
+    }
+    out
+}
+
+fn find_matching_bracket(text: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (offset, &b) in text.as_bytes()[open..].iter().enumerate() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if q == b'"' && b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + offset + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_refused_commands(manifest: &str) -> Vec<String> {
+    let wrapped = format!("\n{manifest}");
+    let section = wrapped
+        .split("\n[[guard.rules]]")
+        .skip(1)
+        .map(|s| s.split_once("\n[[").map_or(s, |(head, _)| head))
+        .find(|s| s.lines().any(|line| line.trim() == "id = \"G-CARGO\""))
+        .expect("G-CARGO rule must exist in .stile/manifest.toml");
+    let after_argv = section
+        .split_once("argv_any")
+        .expect("G-CARGO rule must declare argv_any")
+        .1;
+    let start = after_argv.find('[').expect("argv_any must start with '['");
+    let end = find_matching_bracket(after_argv, start).expect("unterminated argv_any array");
+    let array_src = &after_argv[start + 1..end - 1];
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    while let Some(rel_open) = array_src[cursor..].find('[') {
+        let open = cursor + rel_open;
+        let close = find_matching_bracket(array_src, open).expect("unterminated argv_any entry");
+        let tokens = parse_quoted_strings(&array_src[open + 1..close - 1]);
+        if tokens.len() >= 2 && tokens[0] == "cargo" {
+            out.push(tokens[1..].join(" "));
+        }
+        cursor = close;
+    }
     assert!(
         !out.is_empty(),
-        "read no refused subcommands out of block-bare-cargo.py — the hook's shape changed and this \
-         gate would now pass vacuously"
+        "read no refused commands out of G-CARGO in .stile/manifest.toml — the manifest's \
+         shape changed and this gate would now pass vacuously"
     );
     out.sort();
+    out.dedup();
     out
+}
+
+/// The commands `G-CARGO` refuses, read from `.stile/manifest.toml` so the two cannot drift apart.
+fn refused_subcommands() -> Vec<String> {
+    let manifest = fs::read_to_string(repo_root().join(".stile/manifest.toml"))
+        .expect(".stile/manifest.toml is the source of truth for G-CARGO");
+    parse_refused_commands(&manifest)
 }
 
 fn skill_files() -> Vec<PathBuf> {
@@ -77,7 +156,7 @@ fn no_skill_instructs_a_command_the_hook_refuses() {
     }
     assert!(
         offenders.is_empty(),
-        "skill(s) instruct a command `.claude/hooks/block-bare-cargo.py` refuses, or run a built \
+        "skill(s) instruct a command `G-CARGO` in `.stile/manifest.toml` refuses, or run a built \
          binary outside `pg.ps1 -Mode run`'s run slot. Use the managed entry point instead:\n  {}",
         offenders.join("\n  ")
     );
@@ -85,9 +164,13 @@ fn no_skill_instructs_a_command_the_hook_refuses() {
 
 #[test]
 fn the_gate_can_actually_see_an_offending_line() {
-    let refused = vec!["test".to_string()];
+    let refused = vec!["test".to_string(), "nextest run".to_string()];
     assert_eq!(
         offending_lines("```\ncargo test -p pg-parse\n```", &refused).len(),
+        1
+    );
+    assert_eq!(
+        offending_lines("```\ncargo nextest run -p pg-parse\n```", &refused).len(),
         1
     );
     assert_eq!(
@@ -96,4 +179,23 @@ fn the_gate_can_actually_see_an_offending_line() {
     );
     assert!(offending_lines("prose mentioning cargo test inline", &refused).is_empty());
     assert!(offending_lines("```\npg.ps1 -Mode test\n```", &refused).is_empty());
+}
+
+#[test]
+fn parser_handles_key_order_and_multi_token_cargo_commands() {
+    let manifest = r#"
+schema = 1
+[[guard.rules]]
+match = { argv_any = [["cargo", "nextest", "run"], ["cargo", "test"]] }
+id = "G-CARGO"
+[[guard.rules]]
+id = "G-OTHER"
+match = { argv_any = [["cargo", "fmt"]] }
+"#;
+    assert_eq!(
+        parse_refused_commands(manifest),
+        vec!["nextest run".to_string(), "test".to_string()]
+    );
+    let real = refused_subcommands();
+    assert!(real.contains(&"nextest run".to_string()), "got {real:?}");
 }

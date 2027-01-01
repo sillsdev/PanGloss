@@ -228,8 +228,16 @@ impl ScreenSession {
             let mut guard = screen
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.begin_run(bounds.mem_bytes().map(|b| b as u64));
-            let (mut top, unattached) = TopGuard::attach(Some(&mut *guard), supplied);
+            let mut forked;
+            let target: &mut pg_cascade::screen::Screen = if self.guess_overlay {
+                // Non-guessing callers (suggest, classify) never accept guessed roots, so prune without Σ*.
+                forked = guard.fork_without_guess_top();
+                &mut forked
+            } else {
+                &mut guard
+            };
+            target.begin_run(bounds.mem_bytes().map(|b| b as u64));
+            let (mut top, unattached) = TopGuard::attach(Some(target), supplied);
             let (false, Some(guard)) = (unattached, top.screen_mut()) else {
                 let code = ScreenReason::SuppliedRoots.code().to_string();
                 return (Survivors::Undecided(code), None);

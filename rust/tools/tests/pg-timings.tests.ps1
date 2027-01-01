@@ -158,7 +158,7 @@ Test-Case 'the reader gives medians of the new fields by mode and selection, and
 
 Test-Case 'pg.ps1 writes a receipt on slot timeout and the final exit' {
     $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
-    Assert-True ($pg -match '(?s)Save-PgRunReceipt -ExitCode \$code\s+exit \$code\s*$') 'final exit'
+    Assert-True ($pg -match '(?s)Save-PgRunReceipt -ExitCode \$code\s+(?:if \(\$code -eq 0\) \{ Set-PgPassComplete -Path \$passCompleteFile \}\s+)?exit \$code\s*$') 'final exit'
     Assert-True ($pg -match 'Save-PgRunReceipt -ExitCode \$script:ExitCodeBuildSlotTimeout') 'slot timeout'
 }
 

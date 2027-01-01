@@ -498,19 +498,30 @@ mod screen {
     }
 
     #[test]
-    fn a_guessing_session_with_a_pattern_root_has_a_refused_screen_and_edit_one() {
+    fn a_guessing_session_with_a_pattern_root_keeps_its_screen_and_edit_two() {
         let pattern = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
         let session =
             Session::open_hc_xml(pattern, EngineConfig::cli().with_guess(Some(true))).unwrap();
-        let refusal = session
+        assert!(session
             .screen(&Interrupt::never())
             .unwrap()
             .refusal()
-            .expect("a pattern root is refused");
-        assert_eq!(refusal.code, "construct.root-natural-class-node");
+            .is_none());
         let answer = ask(&session, json!({"word": "gad", "maxEdits": 2}));
-        assert_eq!(answer["screen"], json!(ScreenState::Refused), "{answer}");
-        assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+        assert_eq!(answer["screen"], json!(ScreenState::Used), "{answer}");
+        assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
+        // Pruning for suggest runs without the Σ* guess overlay, so a guess-only word is rejected while `ga` is kept.
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let rejected = crate::ops::suggest_screen::screen_rejects_words(
+            &session,
+            0,
+            &bounds,
+            ["ga", "gad", "gag"].into_iter(),
+            3,
+            || false,
+        );
+        assert_eq!(rejected, vec![false, false, true]);
     }
 
     #[test]

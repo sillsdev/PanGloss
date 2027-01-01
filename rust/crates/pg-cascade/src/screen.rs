@@ -685,6 +685,8 @@ pub struct Screen {
     surface: Arc<Option<surface_acceptor::SurfaceNfa>>,
     /// Active top-layer overlay mode (`Base`, `Union(S)`, or `Replace(S)`).
     top_mode: TopMode,
+    /// The guessed-root language kept through every reset of `top_mode`.
+    guess_top: Option<ExtraTop>,
     /// Extra top-layer table index in `self.tables` for `S ∘ Marked(Z)` in query chains (#1582).
     extra_top: Option<usize>,
     /// Marked extra top-layer table index in `self.tables` for `Marked(S) ∘ Z` in query chains (#1582).
@@ -730,6 +732,7 @@ impl Screen {
             coreach: Arc::new(None),
             surface: Arc::new(None),
             top_mode: TopMode::Base,
+            guess_top: None,
             extra_top: None,
             extra_mark: None,
             found: false,

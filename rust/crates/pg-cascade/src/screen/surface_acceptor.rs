@@ -652,6 +652,7 @@ fn enum_flat(
 impl super::Screen {
     fn surface_eligible(&self) -> bool {
         self.top_mode.is_base()
+            && self.guess_top.is_none()
             && self.marks.is_empty()
             && self.extra_top.is_none()
             && self.extra_mark.is_none()
