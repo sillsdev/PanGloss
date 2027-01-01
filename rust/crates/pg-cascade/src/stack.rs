@@ -7,7 +7,7 @@ use pg_grammar::model::PRuleId;
 use crate::budget::{BuildMeter, BuildStop};
 use crate::codec::{decode_cascade_bytes, encode_cascade_into, CodecError, DecodeLimits};
 use crate::layer::{Layer, NfaLayer, ReduceCaps, ScreenLayers, Token};
-use crate::screen::{Screen, ScreenCaps};
+use crate::screen::{Screen, ScreenCaps, SurfaceBuildCaps};
 use crate::{Interrupt, InterruptReason};
 
 /// Magic of the layers-plus-screen envelope; bare layers start with their own magic.
@@ -91,6 +91,11 @@ impl CascadeLayers {
                     _ => {}
                 }
             }
+            let surface_caps = SurfaceBuildCaps {
+                max_bytes: SurfaceBuildCaps::default().max_bytes.min(caps.max_bytes),
+                ..SurfaceBuildCaps::default()
+            };
+            let _ = screen.add_surface_nfa(surface_caps, interrupt)?;
         }
         Ok(screen)
     }

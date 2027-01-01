@@ -76,7 +76,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use rustc_hash::{FxHashMap, FxHasher};
 
 use super::budget::{BuildMeter, BuildRefused};
 use super::layer::{
@@ -117,6 +117,10 @@ mod pin_readout_tests;
 #[cfg(test)]
 mod set_arc_tests;
 pub(crate) mod shared;
+pub mod surface_acceptor;
+pub use surface_acceptor::{SurfaceBallStop, SurfaceBuildCaps, SurfaceNfa};
+#[cfg(test)]
+mod surface_acceptor_tests;
 mod table;
 #[cfg(test)]
 mod table_tests;
@@ -250,6 +254,8 @@ pub struct CompiledScreenCost {
     pub table_bytes: u64,
     /// Maximum state count in any single reduced table.
     pub max_table_states: usize,
+    /// Serialized byte size of the Tier-1 surface NFA when built.
+    pub surface_nfa_bytes: Option<u64>,
 }
 
 /// A test turns one of these on to prove the comparison with the product can go red.
@@ -298,12 +304,7 @@ type Stop = ScreenReason;
 /// Optional cooperative stop callback with decoupled borrow and closure lifetimes.
 pub(super) type StopCb<'a, 'b> = Option<&'a mut (dyn FnMut(u64) -> bool + 'b)>;
 
-pub(super) fn trim_vec<T>(v: &mut Vec<T>, max_elems: usize) {
-    v.clear();
-    if v.capacity() > max_elems {
-        v.shrink_to(max_elems);
-    }
-}
+pub(super) use shared::trim_vec;
 
 /// Scratch of one screen: the raw pre-image, its reduction and the stamped dense node index. Reused by
 /// every pre-image of every word and reset between pre-images (no semantic state survives a pre-image).
@@ -324,6 +325,8 @@ pub(crate) struct Scratch {
     fused: FusedScratch,
     /// The buffers of the top-layer emptiness check.
     top: TopScratch,
+    /// Reusable buffers for the Tier-1 surface NFA, allocated on first use.
+    nfa: Option<surface_acceptor::NfaScratch>,
 }
 
 impl Default for Scratch {
@@ -335,22 +338,15 @@ impl Default for Scratch {
 impl Scratch {
     #[cfg(test)]
     pub(crate) fn with_dense_limit(limit: usize) -> Self {
-        Scratch {
-            reduce: ReduceScratch::default(),
-            labels: LabelTable::default(),
-            parts: Vec::new(),
-            members: Vec::new(),
-            tcache: Vec::new(),
-            dense: DenseIndex::with_limit(limit),
-            nodes: Vec::new(),
-            ids: FxHashMap::default(),
-            fused: FusedScratch::default(),
-            top: TopScratch::default(),
-        }
+        Self::build_scratch(limit)
     }
 
     #[cfg(not(test))]
     fn with_dense_limit(limit: usize) -> Self {
+        Self::build_scratch(limit)
+    }
+
+    fn build_scratch(limit: usize) -> Self {
         Scratch {
             reduce: ReduceScratch::default(),
             labels: LabelTable::default(),
@@ -362,6 +358,7 @@ impl Scratch {
             ids: FxHashMap::default(),
             fused: FusedScratch::default(),
             top: TopScratch::default(),
+            nfa: None,
         }
     }
 
@@ -382,6 +379,9 @@ impl Scratch {
         self.reduce.trim(buf_cap);
         self.fused.trim(buf_cap);
         self.top.trim(buf_cap);
+        if let Some(nfa) = self.nfa.as_mut() {
+            nfa.trim(buf_cap);
+        }
     }
 
     #[cfg(test)]
@@ -681,6 +681,8 @@ pub struct Screen {
     ok_above: Arc<Vec<bool>>,
     /// Which (top, last-layer) pairs of the fused search can reach acceptance whatever the word; built once with the tables.
     coreach: Arc<Option<coreach::CoReach>>,
+    /// Compiled epsilon-free surface NFA for Tier-1 yes/no and edit-ball screening on the base stack.
+    surface: Arc<Option<surface_acceptor::SurfaceNfa>>,
     /// Active top-layer overlay mode (`Base`, `Union(S)`, or `Replace(S)`).
     top_mode: TopMode,
     /// The guessed-root language kept through every reset of `top_mode`.
@@ -728,6 +730,7 @@ impl Screen {
             stats: ScreenStats::default(),
             ok_above: Arc::new(Vec::new()),
             coreach: Arc::new(None),
+            surface: Arc::new(None),
             top_mode: TopMode::Base,
             guess_top: None,
             extra_top: None,
@@ -851,101 +854,6 @@ impl Screen {
         codec::decode_screen_bytes(bytes, limits, caps)
     }
 
-    /// Another screen over the same tables with its own counters, for a second thread; the tables are shared, not copied.
-    pub fn fork(&self) -> Screen {
-        Screen {
-            tables: Arc::clone(&self.tables),
-            ids: Arc::clone(&self.ids),
-            plan: Arc::clone(&self.plan),
-            scratch: Scratch::default(),
-            marks: Arc::clone(&self.marks),
-            source: Arc::clone(&self.source),
-            universe: self.universe,
-            refusal: self.refusal,
-            caps: self.caps,
-            ceiling: self.ceiling,
-            stats: ScreenStats {
-                table_bytes: self.stats.table_bytes,
-                ..ScreenStats::default()
-            },
-            ok_above: Arc::clone(&self.ok_above),
-            coreach: Arc::clone(&self.coreach),
-            top_mode: self.top_mode.clone(),
-            guess_top: self.guess_top.clone(),
-            extra_top: self.extra_top,
-            extra_mark: self.extra_mark,
-            found: false,
-            cur_ok: false,
-            witness_steps: 0,
-            witness_min: self.witness_min,
-            witness_max: self.witness_max,
-            #[cfg(test)]
-            witness_hits: 0,
-            #[cfg(test)]
-            mutation: self.mutation,
-        }
-    }
-
-    /// Adds `other`'s per-word counters to this screen's, as if it had screened those words too.
-    pub fn absorb(&mut self, other: &ScreenStats) {
-        self.stats.preimages += other.preimages;
-        self.stats.cycle_skips += other.cycle_skips;
-        self.stats.peak_states = self.stats.peak_states.max(other.peak_states);
-        self.stats.steps += other.steps;
-        self.stats.yes += other.yes;
-        self.stats.no += other.no;
-        self.stats.undecided += other.undecided;
-    }
-
-    /// Why every word is `Undecided`, if the layers are not supported.
-    pub fn refusal(&self) -> Option<ScreenReason> {
-        self.refusal
-    }
-
-    pub fn stats(&self) -> ScreenStats {
-        self.stats
-    }
-
-    /// Returns deterministic size metrics for this compiled screen's reduced tables.
-    pub fn compiled_cost(&self) -> CompiledScreenCost {
-        CompiledScreenCost {
-            layers: self.ids.len(),
-            table_bytes: self.stats.table_bytes,
-            max_table_states: self
-                .tables
-                .iter()
-                .map(|t| t.finals.len())
-                .max()
-                .unwrap_or(0),
-        }
-    }
-
-    /// Adds bytes of `Arc<Table>` allocations not yet in `seen` (keyed by `Arc::as_ptr` address).
-    pub(crate) fn add_distinct_table_bytes(&self, seen: &mut FxHashSet<usize>) -> u64 {
-        let mut total = 0u64;
-        for table in self.tables.iter() {
-            if seen.insert(Arc::as_ptr(table) as usize) {
-                total += table.bytes();
-            }
-        }
-        total
-    }
-
-    /// The bytes a run may hold, after `begin_run` lowered them to the request's bound.
-    pub fn byte_budget(&self) -> u64 {
-        self.caps.max_bytes
-    }
-
-    /// Starts a run: zeroes every counter but `table_bytes` so the next words are counted alone, and holds each word's automata to `max_bytes` (never above the construction cap).
-    pub fn begin_run(&mut self, max_bytes: Option<u64>) {
-        self.caps.max_bytes = max_bytes.map_or(self.ceiling, |bytes| bytes.min(self.ceiling));
-        self.scratch.trim_excess(self.caps.max_bytes);
-        self.stats = ScreenStats {
-            table_bytes: self.stats.table_bytes,
-            ..ScreenStats::default()
-        };
-    }
-
     pub fn screen(&mut self, word: &[Token]) -> Screened {
         self.screen_inner(word, self.caps.max_steps, None)
             .expect("screen passes no stop callback")
@@ -965,7 +873,7 @@ impl Screen {
         &mut self,
         word: &[Token],
         max_steps: u64,
-        stop: StopCb<'_, '_>,
+        mut stop: StopCb<'_, '_>,
     ) -> Option<Screened> {
         if let Some(r) = self.refusal {
             self.stats.undecided += 1;
@@ -974,6 +882,9 @@ impl Screen {
         if word.iter().any(|&t| t as usize >= self.universe) {
             self.stats.undecided += 1;
             return Some(Screened::Undecided(ScreenReason::TokenOutsideAlphabet));
+        }
+        if let Some(ans) = self.try_surface_screen(word, max_steps, stop.as_deref_mut()) {
+            return ans;
         }
         let saved = self.caps.max_steps;
         self.caps.max_steps = max_steps;
