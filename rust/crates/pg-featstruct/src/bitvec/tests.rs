@@ -105,3 +105,48 @@ fn flat_unify_empty_slices() {
     assert!(flat_unifiable(&[], &[])); // vacuously unifiable
     assert!(flat_unifiable(&[0b101], &[])); // constraint says nothing
 }
+
+#[test]
+fn flat_unify_wide_chunks_remainder_and_tail_zero() {
+    // All 11 overlapping lanes match across two 4-lane chunks plus a 3-lane remainder.
+    let base = [0b11u64; 11];
+    assert!(flat_unifiable(&base, &base));
+
+    // Conflict in every chunk lane (0..4), second chunk (4..8), and remainder (8..11).
+    for idx in 0..base.len() {
+        let mut con = base;
+        con[idx] = 0b100;
+        assert!(!flat_unifiable(&base, &con), "conflict at lane {idx}");
+        assert!(
+            !flat_unifiable(&con, &base),
+            "conflict swapped at lane {idx}"
+        );
+    }
+
+    // Exact chunk boundaries (4, 4) and (8, 8).
+    let four = [0b11u64; 4];
+    let eight = [0b11u64; 8];
+    assert!(flat_unifiable(&four, &four));
+    assert!(flat_unifiable(&eight, &eight));
+    for idx in 0..8 {
+        let mut con = eight;
+        con[idx] = 0b100;
+        assert!(!flat_unifiable(&eight, &con), "8-lane conflict at {idx}");
+        if idx < 4 {
+            let mut con4 = four;
+            con4[idx] = 0b100;
+            assert!(!flat_unifiable(&four, &con4), "4-lane conflict at {idx}");
+        }
+    }
+
+    // Absent lanes are unconstrained (u64::MAX), so a zero lane in the longer tail still conflicts.
+    assert!(!flat_unifiable(&[0], &[]));
+    assert!(!flat_unifiable(&[], &[0]));
+    let short = [0b1u64; 5];
+    let mut with_tail_zero = [0b1u64; 10];
+    assert!(flat_unifiable(&with_tail_zero, &short));
+    assert!(flat_unifiable(&short, &with_tail_zero));
+    with_tail_zero[8] = 0;
+    assert!(!flat_unifiable(&with_tail_zero, &short));
+    assert!(!flat_unifiable(&short, &with_tail_zero));
+}
