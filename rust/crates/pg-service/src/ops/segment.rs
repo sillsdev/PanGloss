@@ -25,6 +25,7 @@ impl ServiceOp for SegmentRequest {
         "spans",
         "offsetMap",
         "hyphens",
+        "sentences",
     ];
     const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
 
@@ -98,6 +99,9 @@ pub struct SegmentRequest {
     /// `words` only. `join` keeps one hyphen (U+002D, U+2010, U+2011) between two word-forming characters inside the word; `end`, the default when absent, ends the word there. A hyphen the writing system lists is a letter either way.
     #[serde(default)]
     pub hyphens: Option<HyphenMode>,
+    /// `words` only. When `true`, emit `sentences` spans and a 0-based `sentence` index on each word using FieldWorks `SegmentBreaker` rules. Absent or `false` omits both.
+    #[serde(default)]
+    pub sentences: Option<bool>,
 }
 
 /// One stretch of the decoded text and the writing system it is in.
@@ -134,6 +138,7 @@ impl OpRequest for SegmentRequest {
         refuse("spans", self.spans.is_some() && char_mode, false)?;
         refuse("offsetMap", self.offset_map.is_some() && char_mode, false)?;
         refuse("hyphens", self.hyphens.is_some() && char_mode, false)?;
+        refuse("sentences", self.sentences.is_some() && char_mode, false)?;
         if let Some(chars) = &self.chars {
             if chars.len() > MAX_CHARS {
                 return Err(format!(
@@ -164,6 +169,16 @@ impl OpRequest for SegmentRequest {
     }
 }
 
+/// One sentence, in the coordinates the request asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SentenceSpan {
+    /// UTF-16 start; raw when the request had an `offsetMap`, decoded otherwise.
+    pub start: usize,
+    pub end: usize,
+}
+
 /// One word, in the coordinates the request asked for.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -177,6 +192,9 @@ pub struct Word {
     pub lang: Option<String>,
     /// The word as it is in the decoded text, not normalized.
     pub text: String,
+    /// Zero-based index into `sentences`; absent unless the request set `sentences: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<usize>,
 }
 
 /// The answer to `segment`: `results` for the character modes, `words` for `words`.
@@ -194,6 +212,9 @@ pub struct SegmentAnswer {
     /// The words of the spans, in text order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<Word>>,
+    /// The sentences of the spans, in text order; absent unless the request set `sentences: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentences: Option<Vec<SentenceSpan>>,
     /// Why the answer is partial: the words (or results) finished so far are kept. Absent when it ran to the end.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
@@ -212,6 +233,7 @@ pub fn describe() -> Value {
         "limits": {"chars": MAX_CHARS, "textBytes": MAX_TEXT_BYTES, "spans": MAX_SPANS},
         "joiners": ["U+0027", "U+2019", "U+200D", "U+200C"],
         "hyphens": {"modes": ["end", "join"], "default": "end", "joiners": HYPHENS.iter().map(|c| format!("U+{:04X}", *c as u32)).collect::<Vec<_>>()},
+        "sentences": {"default": false, "rule": "FieldWorks SegmentBreaker"},
         "profile": "the project's writing system, never the request: the default vernacular writing system's LDML exemplar characters plus the Unicode letters, marks and numbers; any other writing system gets the Unicode set alone",
     })
 }
@@ -260,6 +282,7 @@ pub(crate) fn run(
                 lang: lang.map(str::to_string),
                 results: Some(results),
                 words: None,
+                sentences: None,
                 stop_reason,
             })
         }
@@ -302,7 +325,9 @@ fn words(
         Some(HyphenMode::Join) => Joining::JoinersAndHyphens,
         _ => Joining::Joiners,
     };
+    let want_sentences = request.sentences.unwrap_or(false);
     let mut out = Vec::new();
+    let mut out_sentences = Vec::new();
     let mut floor = 0usize;
     let mut stop_reason = None;
     'spans: for (i, span) in spans.iter().enumerate() {
@@ -330,12 +355,17 @@ fn words(
         let policy = &bounds
             .text_policy_of(policy_slot_for(session, lang))
             .effective;
-        let words = crate::text_policy::segment::segment_words_with_policy(
-            &text[from..to],
-            profile,
-            joining,
-            policy,
-        );
+        let slice = &text[from..to];
+        let words =
+            crate::text_policy::segment::segment_words_with_policy(slice, profile, joining, policy);
+        let raw_sentences = if want_sentences {
+            sentence_spans(slice, profile, &words)
+        } else {
+            Vec::new()
+        };
+        let mut sent_cursor = 0usize;
+        let mut last_raw_sent: Option<usize> = None;
+        let mut last_out_sent = 0usize;
         for word in words {
             if out.len() % 1024 == 1023 {
                 stop_reason = bounds.stop_now(out.len());
@@ -343,11 +373,31 @@ fn words(
                     break 'spans;
                 }
             }
+            let sentence = want_sentences.then(|| {
+                while sent_cursor + 1 < raw_sentences.len()
+                    && raw_sentences[sent_cursor].1 <= word.utf16[0]
+                {
+                    sent_cursor += 1;
+                }
+                if last_raw_sent != Some(sent_cursor) {
+                    let (ss, se) = raw_sentences[sent_cursor];
+                    debug_assert!(ss <= word.utf16[0] && word.utf16[1] <= se);
+                    let s_idx = out_sentences.len();
+                    out_sentences.push(SentenceSpan {
+                        start: map.raw(start + ss),
+                        end: map.raw_end(start + se),
+                    });
+                    last_raw_sent = Some(sent_cursor);
+                    last_out_sent = s_idx;
+                }
+                last_out_sent
+            });
             out.push(Word {
                 start: map.raw(start + word.utf16[0]),
                 end: map.raw_end(start + word.utf16[1]),
                 lang: lang.map(str::to_string),
                 text: word.text,
+                sentence,
             });
         }
     }
@@ -356,6 +406,228 @@ fn words(
         lang: None,
         results: None,
         words: Some(out),
+        sentences: want_sentences.then_some(out_sentences),
         stop_reason,
     })
+}
+
+struct CharInfo {
+    ch: char,
+    u16_start: usize,
+    u16_end: usize,
+    word_forming: bool,
+}
+
+/// Hard line/paragraph breaks: LF, CR, Unicode Line Separator (FieldWorks `kChHardLB`), and Paragraph Separator.
+fn is_hard_line_break(ch: char) -> bool {
+    matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+/// FieldWorks `TsStringUtils.IsEndOfSentenceChar` (`liblcm`) table plus `U+00A7` forced segment break.
+fn is_end_of_sentence_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '!' | '.'
+            | '?'
+            | '\u{055C}'
+            | '\u{055E}'
+            | '\u{0589}'
+            | '\u{061F}'
+            | '\u{06D4}'
+            | '\u{0700}'
+            | '\u{0701}'
+            | '\u{0702}'
+            | '\u{0964}'
+            | '\u{0965}'
+            | '\u{104A}'
+            | '\u{104B}'
+            | '\u{1362}'
+            | '\u{1367}'
+            | '\u{1368}'
+            | '\u{166E}'
+            | '\u{17D4}'
+            | '\u{17D5}'
+            | '\u{1803}'
+            | '\u{1809}'
+            | '\u{1944}'
+            | '\u{1945}'
+            | '\u{203C}'
+            | '\u{203D}'
+            | '\u{2047}'
+            | '\u{2048}'
+            | '\u{2049}'
+            | '\u{3002}'
+            | '\u{FE52}'
+            | '\u{FE56}'
+            | '\u{FE57}'
+            | '\u{FF01}'
+            | '\u{FF0E}'
+            | '\u{FF1F}'
+            | '\u{FF61}'
+            | '\u{00A7}'
+    )
+}
+
+/// FieldWorks `SegmentBreaker.IsSpecialPeriod`: non-leading `.`, exact 3-dot ellipsis `...`, or numeric decimal (`3.14`).
+fn is_special_period(chars: &[CharInfo], i: usize) -> bool {
+    if i > 0 && chars[i - 1].ch == '.' {
+        return true;
+    }
+    if i + 1 >= chars.len() {
+        return false;
+    }
+    if chars[i + 1].ch == '.' {
+        if i + 2 >= chars.len() || chars[i + 2].ch != '.' {
+            return false;
+        }
+        return i + 3 >= chars.len() || chars[i + 3].ch != '.';
+    }
+    i > 0 && chars[i - 1].ch.is_numeric() && chars[i + 1].ch.is_numeric()
+}
+
+fn is_eos_at(chars: &[CharInfo], i: usize) -> bool {
+    let ch = chars[i].ch;
+    if ch == '.' {
+        return !is_special_period(chars, i);
+    }
+    is_end_of_sentence_char(ch)
+}
+
+/// Trimmed UTF-16 `[start, end)` sentences for one host span (FieldWorks `SegmentBreaker`); `words` interiors stay word-forming.
+fn sentence_spans(
+    slice: &str,
+    profile: &pg_analyzer::SegmentationProfile,
+    words: &[pg_analyzer::Occurrence],
+) -> Vec<(usize, usize)> {
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut chars = Vec::new();
+    let mut u16_pos = 0usize;
+    let mut word_idx = 0usize;
+    for ch in slice.chars() {
+        let u16_end = u16_pos + ch.len_utf16();
+        while word_idx < words.len() && words[word_idx].utf16[1] <= u16_pos {
+            word_idx += 1;
+        }
+        let in_word = words
+            .get(word_idx)
+            .is_some_and(|w| w.utf16[0] <= u16_pos && u16_end <= w.utf16[1]);
+        chars.push(CharInfo {
+            ch,
+            u16_start: u16_pos,
+            u16_end,
+            word_forming: in_word || is_word_forming(profile, ch),
+        });
+        u16_pos = u16_end;
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum State {
+        AwaitingFirstWord,
+        Building,
+        FoundEos,
+        AfterEosSpace,
+    }
+
+    let mut out = Vec::new();
+    let mut state = State::AwaitingFirstWord;
+    let mut cand_start: Option<usize> = None;
+    let mut next_start: Option<usize> = None;
+    let mut last_non_ws_end = 0usize;
+    let mut sent_end = 0usize;
+
+    for i in 0..chars.len() {
+        let info = &chars[i];
+        let ch = info.ch;
+        if !info.word_forming && is_hard_line_break(ch) {
+            match state {
+                State::Building => {
+                    if let Some(s) = cand_start {
+                        out.push((s, last_non_ws_end));
+                    }
+                }
+                State::FoundEos | State::AfterEosSpace => {
+                    if let Some(s) = cand_start {
+                        out.push((s, sent_end));
+                    }
+                }
+                State::AwaitingFirstWord => {}
+            }
+            state = State::AwaitingFirstWord;
+            cand_start = None;
+            next_start = None;
+            continue;
+        }
+        let is_ws = !info.word_forming && ch.is_whitespace();
+        match state {
+            State::AwaitingFirstWord => {
+                if !is_ws {
+                    if cand_start.is_none() {
+                        cand_start = Some(info.u16_start);
+                    }
+                    last_non_ws_end = info.u16_end;
+                    if info.word_forming {
+                        state = State::Building;
+                    }
+                }
+            }
+            State::Building => {
+                if !is_ws {
+                    last_non_ws_end = info.u16_end;
+                    if !info.word_forming && is_eos_at(&chars, i) {
+                        state = State::FoundEos;
+                        sent_end = info.u16_end;
+                    }
+                }
+            }
+            State::FoundEos => {
+                if is_ws {
+                    state = State::AfterEosSpace;
+                    next_start = None;
+                } else if info.word_forming {
+                    if let Some(s) = cand_start {
+                        out.push((s, sent_end));
+                    }
+                    cand_start = Some(info.u16_start);
+                    last_non_ws_end = info.u16_end;
+                    state = State::Building;
+                } else {
+                    last_non_ws_end = info.u16_end;
+                    sent_end = info.u16_end;
+                }
+            }
+            State::AfterEosSpace => {
+                if !is_ws {
+                    if info.word_forming {
+                        if let Some(s) = cand_start {
+                            out.push((s, sent_end));
+                        }
+                        cand_start = Some(next_start.unwrap_or(info.u16_start));
+                        next_start = None;
+                        last_non_ws_end = info.u16_end;
+                        state = State::Building;
+                    } else if next_start.is_none() {
+                        next_start = Some(info.u16_start);
+                    }
+                }
+            }
+        }
+    }
+
+    match state {
+        State::Building => {
+            if let Some(s) = cand_start {
+                out.push((s, last_non_ws_end));
+            }
+        }
+        State::FoundEos | State::AfterEosSpace => {
+            if let Some(s) = cand_start {
+                out.push((s, sent_end));
+            }
+        }
+        State::AwaitingFirstWord => {}
+    }
+
+    out
 }

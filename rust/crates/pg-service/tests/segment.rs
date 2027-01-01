@@ -68,6 +68,57 @@ fn words(r: &Value) -> Vec<(u64, u64, String)> {
         .collect()
 }
 
+fn sentences_utf16(r: &Value) -> Vec<(usize, usize)> {
+    r["sentences"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no sentences: {r}"))
+        .iter()
+        .map(|s| {
+            (
+                s["start"].as_u64().unwrap() as usize,
+                s["end"].as_u64().unwrap() as usize,
+            )
+        })
+        .collect()
+}
+
+fn slice_utf16(text: &str, start: usize, end: usize) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    String::from_utf16(&units[start..end]).expect("sentence span must not split surrogate pairs")
+}
+
+fn sentence_texts(text: &str, r: &Value) -> Vec<String> {
+    sentences_utf16(r)
+        .into_iter()
+        .map(|(s, e)| slice_utf16(text, s, e))
+        .collect()
+}
+
+fn assert_sentence_invariants(r: &Value) {
+    let sents = sentences_utf16(r);
+    let ws = r["words"].as_array().expect("words array");
+    let mut prev = 0usize;
+    for (i, w) in ws.iter().enumerate() {
+        let si = w["sentence"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("word[{i}] missing sentence: {w}")) as usize;
+        assert!(
+            si < sents.len(),
+            "word[{i}] sentence {si} out of range 0..{}",
+            sents.len()
+        );
+        assert!(si >= prev, "word[{i}] sentence {si} decreased from {prev}");
+        prev = si;
+        let ws_start = w["start"].as_u64().unwrap() as usize;
+        let ws_end = w["end"].as_u64().unwrap() as usize;
+        let (ss, se) = sents[si];
+        assert!(
+            ss <= ws_start && ws_end <= se,
+            "word[{i}] ({ws_start}..{ws_end}) outside sentence[{si}] ({ss}..{se}): {r}"
+        );
+    }
+}
+
 #[test]
 fn the_profile_of_the_default_writing_system_makes_its_exemplar_characters_word_forming() {
     with_session(project(&["a", "ch", "'"]), |s| {
@@ -424,5 +475,195 @@ fn hyphens_with_a_character_mode_or_an_unknown_value_are_refused() {
             assert_eq!(r["type"], "error", "{r}");
             assert_eq!(r["code"], "bad_request", "{r}");
         }
+    });
+}
+
+#[test]
+fn sentences_default_off_and_false_omit_fields_identically() {
+    with_session(project(&[]), |s| {
+        let text = "Hello world. Next one!";
+        let absent = ask(s, json!({"mode":"words","text":text}));
+        let explicit_false = ask(s, json!({"mode":"words","text":text,"sentences":false}));
+        assert_eq!(absent, explicit_false);
+        assert!(absent.get("sentences").is_none(), "{absent}");
+        for w in absent["words"].as_array().unwrap() {
+            assert!(w.get("sentence").is_none(), "{w}");
+        }
+    });
+}
+
+#[test]
+fn sentences_on_character_modes_or_wrong_type_are_refused() {
+    with_session(project(&[]), |s| {
+        for request in [
+            json!({"mode":"isWordForming","chars":["a"],"sentences":true}),
+            json!({"mode":"isWordForming","chars":["a"],"sentences":false}),
+            json!({"mode":"joinsWords","chars":["'"],"sentences":true}),
+            json!({"mode":"words","text":"a.","sentences":"yes"}),
+        ] {
+            let r = ask(s, request.clone());
+            assert_eq!(r["type"], "error", "{request}: {r}");
+            assert_eq!(r["code"], "bad_request", "{request}: {r}");
+            assert!(
+                r["message"].as_str().unwrap().contains("sentences"),
+                "{request}: {r}"
+            );
+        }
+    });
+}
+
+#[test]
+fn sentences_split_on_terminal_punctuation_quotes_and_trailing_text() {
+    with_session(project(&[]), |s| {
+        let text = "\"Hello.\" Next! Wait?! 'Yes!' (Done.) Trailing";
+        let r = ask(s, json!({"mode":"words","text":text,"sentences":true}));
+        assert_eq!(r["type"], "result", "{r}");
+        assert_sentence_invariants(&r);
+        assert_eq!(
+            sentence_texts(text, &r),
+            [
+                "\"Hello.\"",
+                "Next!",
+                "Wait?!",
+                "'Yes!'",
+                "(Done.)",
+                "Trailing"
+            ]
+        );
+        let word_sents: Vec<u64> = r["words"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["sentence"].as_u64().unwrap())
+            .collect();
+        assert_eq!(word_sents, [0, 1, 2, 3, 4, 5]);
+    });
+}
+
+#[test]
+fn sentences_follow_fieldworks_special_period_rules() {
+    with_session(project(&[]), |s| {
+        for (text, expected) in [
+            ("Wait... really?", vec!["Wait... really?"]),
+            ("Wait\u{2026} really?", vec!["Wait\u{2026} really?"]),
+            ("Pi is 3.14 today.", vec!["Pi is 3.14 today."]),
+            (
+                "Arabic \u{0663}.\u{0661}\u{0664} end.",
+                vec!["Arabic \u{0663}.\u{0661}\u{0664} end."],
+            ),
+            ("Wait.. really?", vec!["Wait..", "really?"]),
+            ("Wait.... really?", vec!["Wait....", "really?"]),
+            ("First.Second", vec!["First.", "Second"]),
+        ] {
+            let r = ask(s, json!({"mode":"words","text":text,"sentences":true}));
+            assert_sentence_invariants(&r);
+            assert_eq!(sentence_texts(text, &r), expected, "for {text:?}: {r}");
+        }
+        // FieldWorks ParagraphParserTests Paragraph 2 style: ellipsis does not break; trailing `! !` starts the next candidate.
+        let fw_text = "alpha beta... \"gamma delta.\"! ! ! epsilon";
+        let r = ask(s, json!({"mode":"words","text":fw_text,"sentences":true}));
+        assert_sentence_invariants(&r);
+        assert_eq!(
+            sentence_texts(fw_text, &r),
+            ["alpha beta... \"gamma delta.\"!", "! ! epsilon"]
+        );
+    });
+}
+
+#[test]
+fn sentences_split_on_unicode_eos_and_section_sign() {
+    with_session(project(&[]), |s| {
+        for (text, expected) in [
+            ("नमस्ते। कैसे हो?", vec!["नमस्ते।", "कैसे हो?"]),
+            ("你好。世界！再见？", vec!["你好。", "世界！", "再见？"]),
+            ("مرحبا؟ كيف حالك؟", vec!["مرحبا؟", "كيف حالك؟"]),
+            ("one \u{00a7} two", vec!["one \u{00a7}", "two"]),
+            ("a॥ b", vec!["a॥", "b"]),
+        ] {
+            let r = ask(s, json!({"mode":"words","text":text,"sentences":true}));
+            assert_sentence_invariants(&r);
+            assert_eq!(sentence_texts(text, &r), expected, "for {text:?}: {r}");
+        }
+    });
+}
+
+#[test]
+fn sentences_split_on_newlines_blank_lines_and_line_separators() {
+    with_session(project(&[]), |s| {
+        let text = "one\ntwo\r\nthree\n\nfour\u{2028}five\u{2029}six";
+        let r = ask(s, json!({"mode":"words","text":text,"sentences":true}));
+        assert_sentence_invariants(&r);
+        assert_eq!(
+            sentence_texts(text, &r),
+            ["one", "two", "three", "four", "five", "six"]
+        );
+    });
+}
+
+#[test]
+fn empty_whitespace_and_punctuation_only_text_emit_no_sentences() {
+    with_session(project(&[]), |s| {
+        for text in ["", "   ", "\n\t \u{200b}", "...", "!?", "§"] {
+            let r = ask(s, json!({"mode":"words","text":text,"sentences":true}));
+            assert_eq!(r["type"], "result", "{r}");
+            assert_eq!(r["words"], json!([]), "{text:?}");
+            assert_eq!(r["sentences"], json!([]), "{text:?}");
+        }
+    });
+}
+
+#[test]
+fn host_spans_are_hard_sentence_boundaries() {
+    with_session(project(&[]), |s| {
+        let text = "one two ... three four";
+        let r = ask(
+            s,
+            json!({
+                "mode": "words",
+                "text": text,
+                "sentences": true,
+                "spans": [
+                    {"start": 0, "end": 3},
+                    {"start": 4, "end": 7},
+                    {"start": 8, "end": 11},
+                    {"start": 12, "end": 22}
+                ]
+            }),
+        );
+        assert_sentence_invariants(&r);
+        assert_eq!(sentence_texts(text, &r), ["one", "two", "three four"]);
+        let word_sents: Vec<u64> = r["words"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["sentence"].as_u64().unwrap())
+            .collect();
+        assert_eq!(word_sents, [0, 1, 2, 2]);
+    });
+}
+
+#[test]
+fn sentences_preserve_utf16_astral_offsets_and_offset_maps() {
+    with_session(project(&[]), |s| {
+        let text = "\u{1d49c}. \u{1f600}e\u{301}!";
+        let r = ask(s, json!({"mode":"words","text":text,"sentences":true}));
+        assert_sentence_invariants(&r);
+        assert_eq!(
+            sentence_texts(text, &r),
+            ["\u{1d49c}.", "\u{1f600}e\u{301}!"]
+        );
+        assert_eq!(sentences_utf16(&r), [(0, 3), (4, 9)]);
+
+        // raw `foo.<b> bar`
+        let r = ask(
+            s,
+            json!({"mode":"words","text":"foo. bar","offsetMap":[[4,7,3]],"sentences":true}),
+        );
+        assert_sentence_invariants(&r);
+        assert_eq!(sentences_utf16(&r), [(0, 4), (8, 11)]);
+        assert_eq!(
+            words(&r),
+            [(0, 3, "foo".to_string()), (8, 11, "bar".to_string())]
+        );
     });
 }

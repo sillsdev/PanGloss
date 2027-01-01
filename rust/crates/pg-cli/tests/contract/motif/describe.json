@@ -3554,8 +3554,13 @@
                   "text",
                   "spans",
                   "offsetMap",
-                  "hyphens"
+                  "hyphens",
+                  "sentences"
                 ],
+                "sentences": {
+                  "default": false,
+                  "rule": "FieldWorks SegmentBreaker"
+                },
                 "stopReasons": [
                   "work_limit",
                   "deadline",

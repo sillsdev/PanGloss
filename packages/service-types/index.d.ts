@@ -357,6 +357,10 @@ export type Request =
        */
       schemaVersion?: number | null;
       /**
+       * `words` only. When `true`, emit `sentences` spans and a 0-based `sentence` index on each word using FieldWorks `SegmentBreaker` rules. Absent or `false` omits both.
+       */
+      sentences?: boolean | null;
+      /**
        * Decoded UTF-16 ranges of `text` to segment, in order, not overlapping. Absent means all of `text`.
        */
       spans?: SpanRequest[] | null;
@@ -4714,6 +4718,10 @@ export interface SegmentAnswer {
    */
   results?: boolean[] | null;
   /**
+   * The sentences of the spans, in text order; absent unless the request set `sentences: true`.
+   */
+  sentences?: SentenceSpan[] | null;
+  /**
    * Why the answer is partial: the words (or results) finished so far are kept. Absent when it ran to the end.
    */
   stopReason?: StopReason | null;
@@ -4721,6 +4729,16 @@ export interface SegmentAnswer {
    * The words of the spans, in text order.
    */
   words?: Word[] | null;
+}
+/**
+ * One sentence, in the coordinates the request asked for.
+ */
+export interface SentenceSpan {
+  end: number;
+  /**
+   * UTF-16 start; raw when the request had an `offsetMap`, decoded otherwise.
+   */
+  start: number;
 }
 /**
  * One word, in the coordinates the request asked for.
@@ -4731,6 +4749,10 @@ export interface Word {
    * The writing system of the span the word is in; absent for a grammar with no writing systems.
    */
   lang?: string | null;
+  /**
+   * Zero-based index into `sentences`; absent unless the request set `sentences: true`.
+   */
+  sentence?: number | null;
   /**
    * UTF-16 start; raw when the request had an `offsetMap`, decoded otherwise.
    */
