@@ -416,3 +416,38 @@ fn stratum_min_root_len_includes_earlier_strata() {
     s0_root.root_allomorph = Some(g.entries[0].allomorphs[0].id);
     assert!(!m.exceeds_compound_split(&s1_word, &s0_root, 2, false));
 }
+
+#[test]
+fn same_len_rule_replacing_boundary_populates_inserted_cds() {
+    let g = load_synth(
+        &[("cp", "p"), ("cc", "c"), ("cq", "q")],
+        "",
+        r#"<BoundaryDefinitions><BoundaryDefinition id="bplus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>"#,
+        r#"<PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative"><Name>bndtoc</Name>
+<PhoneticInput><PhoneticSequence><BoundaryMarker boundary="bplus"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></PhoneticOutput>
+<Environment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="p2" multipleApplicationOrder="leftToRightIterative"><Name>delc</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence/></PhoneticOutput>
+<Environment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="p3" multipleApplicationOrder="leftToRightIterative"><Name>delp</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cp"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence/></PhoneticOutput>
+<Environment><RightContext><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></RightContext></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#,
+        "",
+        "",
+        "p1 p2 p3",
+        r#"<LexicalEntry id="e0" partOfSpeech="posN"><MorphemeId>R0</MorphemeId><Allomorphs><Allomorph id="a0"><PhoneticShape>p+q</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#,
+    );
+    let m = MinSurfaceLen::build(&g);
+    assert!(m.enabled());
+    assert!(entry_min_len(&g, &m, 0) <= 1);
+    assert!(!m.exceeds_candidate(&root_word(&g, 0), 1));
+}

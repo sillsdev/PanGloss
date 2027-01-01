@@ -591,6 +591,12 @@ pub fn phonology_free_valid(g: &Grammar, w: &Word, stats: Option<&StatsCollector
         })
     }
     if w.obligatory.iter().any(|&f| !contains_feat(&w.syn_fs, f)) {
+        if w.collect_partials() {
+            crate::partials::record(
+                crate::partials::FailureKind::RootGate,
+                crate::partials::RejectingObject::Stratum(w.stratum),
+            );
+        }
         return false;
     }
     for m in &w.morphs {
@@ -614,6 +620,9 @@ pub fn phonology_free_valid(g: &Grammar, w: &Word, stats: Option<&StatsCollector
                             crate::stats::GateFeature::StemName(sn.0, false),
                             stem_name_required_for(g, sn, scope.fs, scope.member),
                         ) {
+                            if w.collect_partials() {
+                                record_partial_gate(g, m.allomorph);
+                            }
                             return false;
                         }
                     }
@@ -625,6 +634,9 @@ pub fn phonology_free_valid(g: &Grammar, w: &Word, stats: Option<&StatsCollector
             let allos = &g.entries[le.0 as usize].allomorphs;
             if stem_name_gate_reason(g, allos, idx as usize, stem_name_scope(w, m), stats).is_some()
             {
+                if w.collect_partials() {
+                    record_partial_gate(g, m.allomorph);
+                }
                 return false;
             }
         }

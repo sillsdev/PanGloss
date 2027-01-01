@@ -190,6 +190,9 @@ impl MinSurfaceLen {
                     let r_len = rf.len();
                     if l_len == r_len {
                         for k in 0..l_len {
+                            if contains_non_segment(&lf[k].cds, &is_seg) {
+                                inserted_cds.add(&rf[k].cds);
+                            }
                             sub_edges.push((
                                 lf[k].cds.clone(),
                                 rf[k].cds.clone(),
