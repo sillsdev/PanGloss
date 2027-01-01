@@ -213,3 +213,72 @@ fn non_guessing_reject_pruning_drops_guess_only_words_on_a_guessing_screen() {
         "suggest/classify pruning should run without the Σ* guess overlay"
     );
 }
+
+#[test]
+fn a_prebuilt_pattern_root_screen_attaches_guess_top_when_guessing_is_on() {
+    use pg_cascade::screen::{Screen, ScreenCaps};
+    use pg_cascade::{BuildMeter, CascadeLayers, DecodeLimits};
+
+    let g = grammar(false);
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) = pg_foma::cascade_intersect::build_cascade(&g, false, &mut meter).unwrap();
+    let plain = layers
+        .reduced_screen(
+            Default::default(),
+            ScreenCaps::default(),
+            &mut meter,
+            &Default::default(),
+        )
+        .unwrap();
+    let bytes = layers.encode_with_screen(&plain);
+    let (decoded_layers, decoded_screen) =
+        CascadeLayers::decode_with_screen(&bytes, DecodeLimits::default(), ScreenCaps::default())
+            .unwrap();
+    let prebuilt: Screen =
+        decoded_screen.expect("plain pattern-root screen encodes cleanly for SCRN");
+
+    for (gram, guess, template_stage, expected_stage) in [
+        (
+            Arc::clone(&g),
+            Some(true),
+            StageChoice::Off,
+            StageStatus::Off,
+        ),
+        (
+            grammar(true),
+            None,
+            StageChoice::On,
+            StageStatus::Refused(PATTERN_ROOT_REFUSAL.to_string()),
+        ),
+    ] {
+        let session = ScreenSession::from_precompiled(
+            Arc::clone(&gram),
+            decoded_layers.clone(),
+            Some(prebuilt.fork()),
+            BuildLimits {
+                guess,
+                template_stage,
+                ..BuildLimits::default()
+            },
+        )
+        .expect("an uninterrupted load");
+        assert!(session.refusal().is_none(), "{:?}", session.refusal());
+        assert!(
+            session.guess_overlay,
+            "prebuilt SCRN screen must attach Σ* guess_top on a guessing pattern-root grammar"
+        );
+        assert_eq!(session.stage, expected_stage);
+        let mut guess_only = 0;
+        for (word, verdict) in PROBE.iter().zip(verdicts(&session)) {
+            if parses(&gram, word, true) {
+                assert_ne!(
+                    verdict,
+                    Verdict::No,
+                    "{word}: HC parses it with guessing on"
+                );
+                guess_only += usize::from(!parses(&gram, word, false));
+            }
+        }
+        assert!(guess_only > 0, "control: some word parses only by guessing");
+    }
+}

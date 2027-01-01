@@ -112,7 +112,6 @@ pub enum StageChoice {
 }
 
 impl StageChoice {
-    #[cfg(not(target_arch = "wasm32"))]
     fn pays(self) -> bool {
         match self {
             StageChoice::Off => false,
@@ -370,7 +369,10 @@ impl ScreenSession {
         prebuilt: Option<Screen>,
     ) -> Result<Self, InterruptReason> {
         let guess = limits.guess;
-        Ok(Self::from_layers_plain(grammar, layers, caps, query_caps, limits)?.with_guess(guess))
+        Ok(
+            Self::from_layers_plain(grammar, layers, caps, query_caps, limits, prebuilt)?
+                .with_guess(guess),
+        )
     }
 
     fn from_layers_plain(
@@ -379,7 +381,16 @@ impl ScreenSession {
         caps: ScreenCaps,
         query_caps: QueryCaps,
         limits: BuildLimits,
+        prebuilt: Option<Screen>,
     ) -> Result<Self, InterruptReason> {
+        let guess_skipped_stage = limits.template_stage.pays()
+            && limits.guess.unwrap_or(grammar.guess_roots)
+            && guess::has_pattern_root(&grammar);
+        let stage = if guess_skipped_stage {
+            StageStatus::Refused(guess::PATTERN_ROOT_REFUSAL.to_string())
+        } else {
+            StageStatus::Off
+        };
         let build_limits =
             BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1).limits();
         if layers.supplied_roots {
@@ -448,7 +459,7 @@ impl ScreenSession {
             #[cfg(not(target_arch = "wasm32"))]
             lazy_build: Mutex::new(()),
             refusal,
-            stage: StageStatus::Off,
+            stage,
             answerer,
             build_limits,
             caps,
