@@ -1038,6 +1038,16 @@ const MORPHEME_STATS_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "wall-clock deadline per word; a word it stops is counted as incomplete, and the counts then depend on the machine",
     },
+    FlagSpec {
+        name: "--weighting",
+        takes_value: true,
+        summary: "uniform (default) or em: how an ambiguous word's count divides over its readings; em gives each reading a share in proportion to its probability under the counts so far, so a far-fetched split stops counting as much as a common word (#2150)",
+    },
+    FlagSpec {
+        name: "--em-rounds",
+        takes_value: true,
+        summary: "with --weighting em, the most re-division rounds (1..=100, default 10; stops sooner once the counts settle); the schema is unchanged but the counts of separate texts no longer add to those of the texts together",
+    },
     crate::diagnostics_out::FLAG,
 ];
 

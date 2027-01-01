@@ -494,6 +494,14 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--weighting",
+                  "takes_value": true
+                },
+                {
+                  "name": "--em-rounds",
+                  "takes_value": true
+                },
+                {
                   "name": "--diagnostics-out",
                   "takes_value": true
                 }

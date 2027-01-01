@@ -209,6 +209,8 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("grammar-health", "--out") => with_schema(by_name(flag)?, f::GRAMMAR_HEALTH),
         ("stats", "--json") => with_schema(by_name(flag)?, f::STATS_ROWS),
         ("morpheme-stats", "--out") => with_schema(by_name(flag)?, f::MORPHEME_STATS),
+        ("morpheme-stats", "--weighting") => with_default(choice(&["uniform", "em"]), "uniform"),
+        ("morpheme-stats", "--em-rounds") => with_default(INT, "10"),
         ("readings-histogram", "--json") => with_schema(by_name(flag)?, f::READINGS_HISTOGRAM),
         ("cost-compare", "--json") => with_schema(by_name(flag)?, f::COST_COMPARE),
         ("translate-diff", "--json") => with_schema(by_name(flag)?, f::TRANSLATE_DIFF),

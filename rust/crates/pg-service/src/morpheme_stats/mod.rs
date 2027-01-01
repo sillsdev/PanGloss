@@ -7,6 +7,7 @@
 
 mod count;
 mod document;
+mod em;
 mod inventory;
 pub mod live;
 #[cfg(test)]
@@ -29,6 +30,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::text_policy::segment::segment_words_with_policy;
 
+pub use count::{Weighting, WeightingReport, DEFAULT_EM_ROUNDS, MAX_EM_ROUNDS};
 pub use document::{MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
 pub use live::{
     Coverage, CoverageState, DocumentCounts, DocumentStatsLimits, Documents, LiveError,
@@ -88,7 +90,17 @@ pub fn count_texts<R: std::io::BufRead>(
     texts: impl IntoIterator<Item = R>,
     threads: usize,
 ) -> Result<MorphemeStats, CountError> {
-    count_texts_limited(session, texts, threads, MAX_TYPES_PER_TEXT)
+    count_texts_weighted(session, texts, threads, Weighting::Uniform).map(|(stats, _)| stats)
+}
+
+/// As [`count_texts`], with `weighting` choosing how an ambiguous word's units divide over its readings; `Weighting::Em` also returns what its rounds did.
+pub fn count_texts_weighted<R: std::io::BufRead>(
+    session: &Session,
+    texts: impl IntoIterator<Item = R>,
+    threads: usize,
+    weighting: Weighting,
+) -> Result<(MorphemeStats, Option<WeightingReport>), CountError> {
+    count_texts_limited(session, texts, threads, MAX_TYPES_PER_TEXT, weighting)
 }
 
 fn count_texts_limited<R: std::io::BufRead>(
@@ -96,7 +108,8 @@ fn count_texts_limited<R: std::io::BufRead>(
     texts: impl IntoIterator<Item = R>,
     threads: usize,
     limit: usize,
-) -> Result<MorphemeStats, CountError> {
+    weighting: Weighting,
+) -> Result<(MorphemeStats, Option<WeightingReport>), CountError> {
     let inventory = inventory::Inventory::of(session.grammar()).map_err(CountError::Inventory)?;
     let (_, profile) = session
         .segmentation_profile(None)
@@ -129,5 +142,5 @@ fn count_texts_limited<R: std::io::BufRead>(
             words.entry(word).or_default().push((index, tokens));
         }
     }
-    count::count_words(session, &inventory, &words, count, threads)
+    count::count_words(session, &inventory, &words, count, threads, weighting)
 }

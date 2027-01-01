@@ -65,3 +65,58 @@ fn a_missing_text_or_grammar_is_a_usage_failure() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn em_weighting_is_the_same_bytes_at_any_thread_count_and_keeps_every_type_whole() {
+    let fixture = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "convergent-stemname-mpr-homophones",
+    );
+    let dir = crate::scratch_support::dir("morpheme-stats-cli-em");
+    let text = dir.join("text.txt");
+    std::fs::write(&text, "bolu bolu boluit kelesu keli boluitma xyz\n").unwrap();
+    let grammar = fixture.grammar_path();
+    let args = [
+        std::ffi::OsStr::new("--weighting"),
+        std::ffi::OsStr::new("em"),
+        grammar.as_os_str(),
+        text.as_os_str(),
+    ];
+    let first = run("1", &args);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(String::from_utf8_lossy(&first.stderr).contains("em weighting ran"));
+    assert_eq!(first.stdout, run("4", &args).stdout);
+    let doc: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(doc["schemaVersion"], 2);
+    let mass: u64 = doc["rootTotals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row[1].as_u64().unwrap())
+        .sum();
+    // Five parsed types, one unit each, wherever the readings split them.
+    assert_eq!(mass, 5 * 720_720);
+}
+
+#[test]
+fn a_bad_weighting_flag_is_a_usage_failure() {
+    for args in [
+        &["--weighting", "bogus"][..],
+        &["--em-rounds", "3"][..],
+        &["--weighting", "em", "--em-rounds", "0"][..],
+        &["--weighting", "em", "--em-rounds", "101"][..],
+        &["--weighting", "em", "--em-rounds", "many"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+            .arg("morpheme-stats")
+            .args(args)
+            .args(["grammar.xml", "text.txt"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
