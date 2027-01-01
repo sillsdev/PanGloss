@@ -46,73 +46,92 @@ pub struct TargetParams {
 
 impl TargetParams {
     pub(crate) fn from_collapsed(model: &CollapsedTargetModel) -> Result<Self, FinetuneError> {
-        let take = |name: &str| -> Result<Vec<f32>, FinetuneError> {
-            model
+        let c = &model.config;
+        let d = c.d_model;
+        let hd = c.head_dim();
+        let take_shape = |name: &str,
+                          ndim: u8,
+                          rows: usize,
+                          cols: usize|
+         -> Result<Vec<f32>, FinetuneError> {
+            let t = model
                 .tensors
                 .get(name)
-                .map(|t| t.data.clone())
-                .ok_or_else(|| FinetuneError::MissingTensor(name.to_owned()))
+                .ok_or_else(|| FinetuneError::MissingTensor(name.to_owned()))?;
+            let expected = rows.checked_mul(cols).ok_or_else(|| {
+                FinetuneError::InvalidConfig(format!("tensor {name} shape overflow"))
+            })?;
+            if t.ndim != ndim || t.rows != rows || t.cols != cols || t.data.len() != expected {
+                return Err(FinetuneError::InvalidConfig(format!(
+                    "tensor {name} shape mismatch: expected ndim={ndim} ({rows}, {cols}), got ndim={} ({}, {}) len={}",
+                    t.ndim,
+                    t.rows,
+                    t.cols,
+                    t.data.len()
+                )));
+            }
+            Ok(t.data.clone())
         };
-        let mut layers = Vec::with_capacity(model.config.n_layers);
-        for i in 0..model.config.n_layers {
+        let mut layers = Vec::with_capacity(c.n_layers);
+        for i in 0..c.n_layers {
             let p = format!("layer.{i}");
-            let q_norm = if model.config.qk_norm {
-                Some(take(&format!("{p}.q_norm"))?)
+            let q_norm = if c.qk_norm {
+                Some(take_shape(&format!("{p}.q_norm"), 1, hd, 1)?)
             } else {
                 None
             };
-            let k_norm = if model.config.qk_norm {
-                Some(take(&format!("{p}.k_norm"))?)
+            let k_norm = if c.qk_norm {
+                Some(take_shape(&format!("{p}.k_norm"), 1, hd, 1)?)
             } else {
                 None
             };
             layers.push(LayerParams {
-                norm1: take(&format!("{p}.norm1"))?,
-                qkv: take(&format!("{p}.qkv"))?,
+                norm1: take_shape(&format!("{p}.norm1"), 1, d, 1)?,
+                qkv: take_shape(&format!("{p}.qkv"), 2, 3 * d, d)?,
                 q_norm,
                 k_norm,
-                o_proj: take(&format!("{p}.o_proj"))?,
-                norm2: take(&format!("{p}.norm2"))?,
-                w_gate_up: take(&format!("{p}.w_gate_up"))?,
-                w_down: take(&format!("{p}.w_down"))?,
+                o_proj: take_shape(&format!("{p}.o_proj"), 2, d, d)?,
+                norm2: take_shape(&format!("{p}.norm2"), 1, d, 1)?,
+                w_gate_up: take_shape(&format!("{p}.w_gate_up"), 2, 2 * c.d_ff, d)?,
+                w_down: take_shape(&format!("{p}.w_down"), 2, d, c.d_ff)?,
             });
         }
-        let has_aff = model.config.n_morph > 0;
+        let has_aff = c.n_morph > 0;
         Ok(Self {
-            emb_root: take("emb.root")?,
-            emb_pos: take("emb.pos")?,
-            emb_root_pos: take("emb.root_pos")?,
+            emb_root: take_shape("emb.root", 2, c.n_roots, d)?,
+            emb_pos: take_shape("emb.pos", 2, c.n_pos, d)?,
+            emb_root_pos: take_shape("emb.root_pos", 2, c.n_root_pos, d)?,
             emb_morph: if has_aff {
-                take("emb.morph")?
+                take_shape("emb.morph", 2, c.n_morph, d)?
             } else {
                 Vec::new()
             },
             emb_slot: if has_aff {
-                take("emb.slot")?
+                take_shape("emb.slot", 2, c.n_slot, d)?
             } else {
                 Vec::new()
             },
             emb_ord: if has_aff {
-                take("emb.ord")?
+                take_shape("emb.ord", 2, c.n_ord, d)?
             } else {
                 Vec::new()
             },
-            emb_mask: take("emb.mask")?,
-            emb_norm: take("emb.norm")?,
+            emb_mask: take_shape("emb.mask", 1, d, 1)?,
+            emb_norm: take_shape("emb.norm", 1, d, 1)?,
             layers,
-            final_norm: take("final_norm")?,
-            head_pos_w: take("head.pos_w")?,
-            head_pos_b: take("head.pos_b")?,
-            cond_pos_w1: take("cond_pos.0.weight")?,
-            cond_pos_w2: take("cond_pos.2.weight")?,
-            head_root_proj_w: take("head.root_proj_w")?,
-            head_root_b: take("head.root_b")?,
-            head_cond_aff_w1: take("head.cond_aff_w1")?,
-            head_cond_aff_w2: take("head.cond_aff_w2")?,
-            head_excl_w: take("head.excl_w")?,
-            head_excl_b: take("head.excl_b")?,
-            head_rep_w: take("head.rep_w")?,
-            head_rep_b: take("head.rep_b")?,
+            final_norm: take_shape("final_norm", 1, d, 1)?,
+            head_pos_w: take_shape("head.pos_w", 2, c.n_pos, d)?,
+            head_pos_b: take_shape("head.pos_b", 1, c.n_pos, 1)?,
+            cond_pos_w1: take_shape("cond_pos.0.weight", 2, d, d)?,
+            cond_pos_w2: take_shape("cond_pos.2.weight", 2, d, d)?,
+            head_root_proj_w: take_shape("head.root_proj_w", 2, d, d)?,
+            head_root_b: take_shape("head.root_b", 1, c.n_roots, 1)?,
+            head_cond_aff_w1: take_shape("head.cond_aff_w1", 2, d, 2 * d)?,
+            head_cond_aff_w2: take_shape("head.cond_aff_w2", 2, d, d)?,
+            head_excl_w: take_shape("head.excl_w", 2, c.n_excl_logits, d)?,
+            head_excl_b: take_shape("head.excl_b", 1, c.n_excl_logits, 1)?,
+            head_rep_w: take_shape("head.rep_w", 2, c.n_rep, d)?,
+            head_rep_b: take_shape("head.rep_b", 1, c.n_rep, 1)?,
         })
     }
 

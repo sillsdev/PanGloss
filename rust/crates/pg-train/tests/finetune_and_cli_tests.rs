@@ -4,8 +4,9 @@ use std::process::Command;
 
 use pg_morphlm::{Backend, MorphLm, Precision, ReadingInput, Workspace};
 use pg_train::finetune::{
-    build_morph_anchor_weights, build_root_anchor_weights, train_finetune, FinetuneConfig,
-    LrSchedule, TargetSequence, TargetToken, TrainableTargetModel,
+    build_morph_anchor_weights, build_root_anchor_weights, calibrate_unseen_root_bias,
+    train_finetune, validate_sequences, FinetuneConfig, LrSchedule, TargetSequence, TargetToken,
+    TrainableTargetModel,
 };
 use pg_train::pgbase1::{
     collapse_pgbase1_to_target, export_pgmlm1_bytes, validate_pgbase1, CollapseConfig,
@@ -63,6 +64,13 @@ fn tiny_sem_vecs(sem_dim: usize) -> Vec<Option<Vec<f32>>> {
 }
 
 fn build_tiny_collapsed(qk_norm: bool) -> (CollapsedTargetModel, TargetInventory) {
+    build_tiny_collapsed_layers(qk_norm, 1)
+}
+
+fn build_tiny_collapsed_layers(
+    qk_norm: bool,
+    n_layers: usize,
+) -> (CollapsedTargetModel, TargetInventory) {
     let mut arch = validate_pgbase1(TINY_PGBASE1).expect("fixture validates");
     // Shrink dims so central finite-difference checks run in milliseconds.
     let d = 8usize;
@@ -73,6 +81,7 @@ fn build_tiny_collapsed(qk_norm: bool) -> (CollapsedTargetModel, TargetInventory
     arch.config.d_model = d;
     arch.config.d_ff = d_ff;
     arch.config.n_heads = nh;
+    arch.config.n_layers = n_layers;
     arch.config.qk_norm = qk_norm;
     if qk_norm {
         arch.flags |= pg_train::pgbase1::FLAG_QK_NORM;
@@ -131,25 +140,66 @@ fn build_tiny_collapsed(qk_norm: bool) -> (CollapsedTargetModel, TargetInventory
     set2(&mut arch, "emb.uord", n_uord, d, rvec(n_uord * d, 0.25));
     set1(&mut arch, "emb.mask", rvec(d, 0.25));
     set1(&mut arch, "emb.norm", rvec_base(d, 0.9, 0.15));
-    set1(&mut arch, "layer.0.norm1", rvec_base(d, 0.9, 0.15));
-    set2(&mut arch, "layer.0.qkv", 3 * d, d, rvec(3 * d * d, 0.25));
-    if qk_norm {
-        set1(&mut arch, "layer.0.q_norm", rvec_base(hd, 0.9, 0.15));
-        set1(&mut arch, "layer.0.k_norm", rvec_base(hd, 0.9, 0.15));
-    } else {
+    if !qk_norm {
         arch.tensors.remove("layer.0.q_norm");
         arch.tensors.remove("layer.0.k_norm");
     }
-    set2(&mut arch, "layer.0.o_proj", d, d, rvec(d * d, 0.25));
-    set1(&mut arch, "layer.0.norm2", rvec_base(d, 0.9, 0.15));
-    set2(
-        &mut arch,
-        "layer.0.w_gate_up",
-        2 * d_ff,
-        d,
-        rvec(2 * d_ff * d, 0.25),
-    );
-    set2(&mut arch, "layer.0.w_down", d, d_ff, rvec(d * d_ff, 0.25));
+    for li in 0..n_layers {
+        let p = format!("layer.{li}");
+        if li > 0 {
+            let mut ins = |name: String, ndim: u8, rows: usize, cols: usize| {
+                arch.tensors.insert(
+                    name.clone(),
+                    pg_train::pgbase1::PgBaseTensor {
+                        name,
+                        dtype: pg_train::pgbase1::PgBaseDtype::F32,
+                        ndim,
+                        rows,
+                        cols,
+                        data: vec![0.0; rows * cols],
+                    },
+                );
+            };
+            ins(format!("{p}.norm1"), 1, d, 1);
+            ins(format!("{p}.qkv"), 2, 3 * d, d);
+            if qk_norm {
+                ins(format!("{p}.q_norm"), 1, hd, 1);
+                ins(format!("{p}.k_norm"), 1, hd, 1);
+            }
+            ins(format!("{p}.o_proj"), 2, d, d);
+            ins(format!("{p}.norm2"), 1, d, 1);
+            ins(format!("{p}.w_gate_up"), 2, 2 * d_ff, d);
+            ins(format!("{p}.w_down"), 2, d, d_ff);
+        }
+        set1(&mut arch, &format!("{p}.norm1"), rvec_base(d, 0.9, 0.15));
+        set2(
+            &mut arch,
+            &format!("{p}.qkv"),
+            3 * d,
+            d,
+            rvec(3 * d * d, 0.25),
+        );
+        if qk_norm {
+            set1(&mut arch, &format!("{p}.q_norm"), rvec_base(hd, 0.9, 0.15));
+            set1(&mut arch, &format!("{p}.k_norm"), rvec_base(hd, 0.9, 0.15));
+        }
+        set2(&mut arch, &format!("{p}.o_proj"), d, d, rvec(d * d, 0.25));
+        set1(&mut arch, &format!("{p}.norm2"), rvec_base(d, 0.9, 0.15));
+        set2(
+            &mut arch,
+            &format!("{p}.w_gate_up"),
+            2 * d_ff,
+            d,
+            rvec(2 * d_ff * d, 0.25),
+        );
+        set2(
+            &mut arch,
+            &format!("{p}.w_down"),
+            d,
+            d_ff,
+            rvec(d * d_ff, 0.25),
+        );
+    }
     set1(&mut arch, "final_norm", rvec_base(d, 0.9, 0.15));
     set2(&mut arch, "head.root_proj_w", d, d, rvec(d * d, 0.25));
     set2(&mut arch, "head.upos_w", n_upos, d, rvec(n_upos * d, 0.25));
@@ -249,6 +299,14 @@ fn check_param_slice_fd(
     get_mut: ParamGetter,
 ) {
     let eps = 2e-3f32;
+    let max_abs_grad = {
+        let (_, g) = get_mut(model);
+        g.iter().map(|v| v.abs()).fold(0.0f32, f32::max)
+    };
+    assert!(
+        max_abs_grad > 1e-6,
+        "block {name} had zero/near-zero analytic gradient (max_abs={max_abs_grad})"
+    );
     let mut max_err = 0.0f32;
     let mut max_rel = 0.0f32;
     for &idx in indices {
@@ -292,8 +350,8 @@ fn check_param_slice_fd(
 
 #[test]
 fn finite_difference_gradient_check_covers_every_parameter_block() {
-    for qk_norm in [true, false] {
-        let (collapsed, inv) = build_tiny_collapsed(qk_norm);
+    for (qk_norm, n_layers) in [(true, 2), (false, 1)] {
+        let (collapsed, inv) = build_tiny_collapsed_layers(qk_norm, n_layers);
         let mut model = TrainableTargetModel::from_collapsed(&collapsed, inv.excl_slices).unwrap();
         // Make cond_pos_w2, cond_aff_w2, and emb_root/morph drift non-zero so every block receives live gradients!
         for (i, v) in model.params.cond_pos_w2.iter_mut().enumerate() {
@@ -480,6 +538,46 @@ fn finite_difference_gradient_check_covers_every_parameter_block() {
                 },
             );
         }
+        if n_layers == 2 {
+            let l1_qkv = pick(model.params.layers[1].qkv.len());
+            let l1_wd = pick(model.params.layers[1].w_down.len());
+            let l1_qn = pick(model.params.layers[1].q_norm.as_ref().unwrap().len());
+            check_param_slice_fd(
+                &mut model,
+                &batch,
+                &cfg,
+                &root_w,
+                &morph_w,
+                "layer1.qkv",
+                &l1_qkv,
+                |m| (&mut m.params.layers[1].qkv, &m.grads.layers[1].qkv),
+            );
+            check_param_slice_fd(
+                &mut model,
+                &batch,
+                &cfg,
+                &root_w,
+                &morph_w,
+                "layer1.w_down",
+                &l1_wd,
+                |m| (&mut m.params.layers[1].w_down, &m.grads.layers[1].w_down),
+            );
+            check_param_slice_fd(
+                &mut model,
+                &batch,
+                &cfg,
+                &root_w,
+                &morph_w,
+                "layer1.q_norm",
+                &l1_qn,
+                |m| {
+                    (
+                        m.params.layers[1].q_norm.as_mut().unwrap(),
+                        m.grads.layers[1].q_norm.as_ref().unwrap(),
+                    )
+                },
+            );
+        }
     }
 }
 
@@ -519,6 +617,8 @@ fn adr0003_anchor_weights_zero_count_freeze_and_loss_drop() {
         root_anchor_lambda: 0.05,
         root_anchor_tau: 5.0,
         morph_anchor_weight: 0.05,
+        n_special_roots: 2,
+        n_special_morphs: 2,
         ..FinetuneConfig::default()
     };
     let (adapted, res) =
@@ -598,6 +698,8 @@ fn end_to_end_collapse_finetune_export_improves_pg_morphlm_target_logprob() {
         calibrate_unseen_bias: true,
         root_anchor_lambda: 0.01,
         morph_anchor_weight: 0.01,
+        n_special_roots: 2,
+        n_special_morphs: 2,
         ..FinetuneConfig::default()
     };
     let (adapted, res) = train_finetune(&collapsed, inv.excl_slices, &seqs, None, &cfg).unwrap();
@@ -785,7 +887,8 @@ fn cli_collapse_and_finetune_end_to_end_and_usage_errors() {
             "epochs": 4,
             "batch_size": 2,
             "lr": 0.01,
-            "seed": 5
+            "seed": 5,
+            "n_special_roots": 2
         }))
         .unwrap(),
     )
@@ -861,4 +964,78 @@ fn cli_collapse_and_finetune_end_to_end_and_usage_errors() {
         .output()
         .unwrap();
     assert_eq!(bad_hash.status.code(), Some(2));
+
+    // Unknown field in finetune.json fails closed.
+    let bad_ft_cfg = dir.path().join("bad_ft.json");
+    std::fs::write(&bad_ft_cfg, r#"{"epochs": 2, "lr_typo": 0.01}"#).unwrap();
+    let bad_ft = Command::new(bin)
+        .args([
+            "finetune",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--corpus",
+            corpus_path.to_str().unwrap(),
+            "--out",
+            ft_out.to_str().unwrap(),
+            "--config",
+            bad_ft_cfg.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_ft.status.success());
+}
+
+#[test]
+fn finetune_hardening_rejects_bad_slices_shapes_weights_and_zero_masked() {
+    let (mut collapsed, inv) = build_tiny_collapsed(true);
+
+    // Invalid / overlapping excl_slices rejected.
+    assert!(TrainableTargetModel::from_collapsed(&collapsed, vec![(2, 2)]).is_err());
+    assert!(TrainableTargetModel::from_collapsed(&collapsed, vec![(0, 9)]).is_err());
+    assert!(TrainableTargetModel::from_collapsed(&collapsed, vec![(0, 2), (1, 3)]).is_err());
+
+    // Mismatched root_counts rejected by calibrate_unseen_root_bias.
+    let mut model = TrainableTargetModel::from_collapsed(&collapsed, inv.excl_slices).unwrap();
+    assert!(calibrate_unseen_root_bias(&mut model, &[0, 1], 2).is_err());
+
+    // Zero-masked corpus rejected.
+    let mut unmasked = sample_sequences();
+    for s in &mut unmasked {
+        for t in &mut s.tokens {
+            t.masked = false;
+        }
+    }
+    assert!(validate_sequences(&model, &unmasked).is_err());
+
+    // Loss weight validation.
+    assert!(FinetuneConfig {
+        pos_loss_weight: -0.1,
+        ..FinetuneConfig::default()
+    }
+    .validate()
+    .is_err());
+    assert!(FinetuneConfig {
+        rep_loss_weight: f32::NAN,
+        ..FinetuneConfig::default()
+    }
+    .validate()
+    .is_err());
+    assert!(FinetuneConfig {
+        pos_loss_weight: 0.0,
+        root_loss_weight: 0.0,
+        excl_loss_weight: 0.0,
+        rep_loss_weight: 0.0,
+        ..FinetuneConfig::default()
+    }
+    .validate()
+    .is_err());
+
+    // Default n_special_roots matches SPECIAL_TOKS (6).
+    assert_eq!(FinetuneConfig::default().n_special_roots, 6);
+
+    // Corrupted tensor shape rejected in from_collapsed.
+    collapsed.tensors.get_mut("head.pos_b").unwrap().rows = 99;
+    assert!(TrainableTargetModel::from_collapsed(&collapsed, vec![(0, 3)]).is_err());
 }

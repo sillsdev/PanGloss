@@ -20,8 +20,6 @@ struct LayerCache {
     qkv_raw: Vec<f32>,
     q_inv: Vec<f32>,
     k_inv: Vec<f32>,
-    q_normed: Vec<f32>,
-    k_normed: Vec<f32>,
     q_rot: Vec<f32>,
     k_rot: Vec<f32>,
     attn_probs: Vec<f32>,
@@ -60,7 +58,7 @@ pub struct TrainableTargetModel {
 }
 
 impl TrainableTargetModel {
-    /// Construct from a [`CollapsedTargetModel`] and its exclusive slot slices.
+    /// Construct from a `CollapsedTargetModel` and its exclusive slot slices.
     pub fn from_collapsed(
         model: &CollapsedTargetModel,
         excl_slices: Vec<(usize, usize)>,
@@ -72,6 +70,7 @@ impl TrainableTargetModel {
             ));
         }
         model.config.validate()?;
+        validate_excl_slices(&excl_slices, model.config.n_excl_logits)?;
         let params = TargetParams::from_collapsed(model)?;
         let grads = params.zeros_like();
         let m1 = params.zeros_like();
@@ -92,7 +91,7 @@ impl TrainableTargetModel {
         })
     }
 
-    /// Export current parameters back to a [`CollapsedTargetModel`] ready for `PGMLM1` v1 export.
+    /// Export current parameters back to a `CollapsedTargetModel` ready for `PGMLM1` v1 export.
     pub fn to_collapsed_model(&self) -> Result<CollapsedTargetModel, CollapseError> {
         let c = &self.config;
         let d = c.d_model;
@@ -356,8 +355,6 @@ impl TrainableTargetModel {
 
             let mut q_inv = vec![0.0f32; seq_len * nh];
             let mut k_inv = vec![0.0f32; seq_len * nh];
-            let mut q_normed = vec![0.0f32; seq_len * d];
-            let mut k_normed = vec![0.0f32; seq_len * d];
             let mut q_rot = vec![0.0f32; seq_len * d];
             let mut k_rot = vec![0.0f32; seq_len * d];
 
@@ -366,26 +363,22 @@ impl TrainableTargetModel {
                 let sin = &rope_sin[t * half_hd..(t + 1) * half_hd];
                 for h in 0..nh {
                     let q_src = &qkv_raw[t * 3 * d + h * hd..t * 3 * d + (h + 1) * hd];
-                    let q_n = &mut q_normed[t * d + h * hd..t * d + (h + 1) * hd];
-                    if let Some(qn) = &layer.q_norm {
-                        q_inv[t * nh + h] = rms_norm_forward(q_src, qn, eps, q_n);
-                    } else {
-                        q_n.copy_from_slice(q_src);
-                    }
                     let qr = &mut q_rot[t * d + h * hd..t * d + (h + 1) * hd];
-                    qr.copy_from_slice(q_n);
+                    if let Some(qn) = &layer.q_norm {
+                        q_inv[t * nh + h] = rms_norm_forward(q_src, qn, eps, qr);
+                    } else {
+                        qr.copy_from_slice(q_src);
+                    }
                     apply_rope_inplace(qr, cos, sin);
 
                     let k_off = t * 3 * d + d + h * hd;
                     let k_src = &qkv_raw[k_off..k_off + hd];
-                    let k_n = &mut k_normed[t * d + h * hd..t * d + (h + 1) * hd];
-                    if let Some(kn) = &layer.k_norm {
-                        k_inv[t * nh + h] = rms_norm_forward(k_src, kn, eps, k_n);
-                    } else {
-                        k_n.copy_from_slice(k_src);
-                    }
                     let kr = &mut k_rot[t * d + h * hd..t * d + (h + 1) * hd];
-                    kr.copy_from_slice(k_n);
+                    if let Some(kn) = &layer.k_norm {
+                        k_inv[t * nh + h] = rms_norm_forward(k_src, kn, eps, kr);
+                    } else {
+                        kr.copy_from_slice(k_src);
+                    }
                     apply_rope_inplace(kr, cos, sin);
                 }
             }
@@ -460,8 +453,6 @@ impl TrainableTargetModel {
                 qkv_raw,
                 q_inv,
                 k_inv,
-                q_normed,
-                k_normed,
                 q_rot,
                 k_rot,
                 attn_probs,
@@ -903,8 +894,6 @@ impl TrainableTargetModel {
                     }
                 }
             }
-            let _ = &lc.q_normed;
-            let _ = &lc.k_normed;
 
             // QKV linear + norm1 backward.
             let mut d_h1 = vec![0.0f32; seq_len * d];
@@ -1283,4 +1272,34 @@ impl TrainableTargetModel {
 
         grad_norm
     }
+}
+
+fn validate_excl_slices(
+    excl_slices: &[(usize, usize)],
+    n_excl_logits: usize,
+) -> Result<(), FinetuneError> {
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(excl_slices.len());
+    for (i, &(start, end)) in excl_slices.iter().enumerate() {
+        if start >= end {
+            return Err(FinetuneError::InvalidConfig(format!(
+                "excl_slices[{i}] = ({start}, {end}) must have start < end"
+            )));
+        }
+        if end > n_excl_logits {
+            return Err(FinetuneError::InvalidConfig(format!(
+                "excl_slices[{i}] end {end} exceeds n_excl_logits {n_excl_logits}"
+            )));
+        }
+        ranges.push((start, end));
+    }
+    ranges.sort_unstable();
+    for pair in ranges.windows(2) {
+        if pair[0].1 > pair[1].0 {
+            return Err(FinetuneError::InvalidConfig(format!(
+                "overlapping excl_slices {:?} and {:?}",
+                pair[0], pair[1]
+            )));
+        }
+    }
+    Ok(())
 }

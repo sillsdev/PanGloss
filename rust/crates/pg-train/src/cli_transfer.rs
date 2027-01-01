@@ -17,6 +17,7 @@ use crate::{read_text_capped, to_json, CliFailure, MAX_CORPUS_BYTES, MAX_JSON_BY
 const MAX_INVENTORY_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TargetPosJson {
     key: String,
     #[serde(default)]
@@ -24,6 +25,7 @@ struct TargetPosJson {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TargetMorphJson {
     key: String,
     #[serde(default)]
@@ -35,6 +37,7 @@ struct TargetMorphJson {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TargetSlotJson {
     key: String,
     #[serde(default)]
@@ -42,6 +45,7 @@ struct TargetSlotJson {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TargetInventoryJson {
     pos: Vec<TargetPosJson>,
     roots: Vec<String>,
@@ -62,7 +66,7 @@ struct TargetInventoryJson {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct CollapseConfigJson {
     max_seq_len: Option<usize>,
     seed: Option<u64>,
@@ -286,13 +290,20 @@ fn verify_pgmlm1_file(
 ) -> Result<serde_json::Value, CliFailure> {
     let bytes = fs::read(out_path)
         .map_err(|e| CliFailure::runtime(format!("verify read {out_path}: {e}")))?;
-    let verified = MorphLm::from_bytes_verified(&bytes, g_hash, v_hash)
+    let arch = pg_morphlm::Archive::from_bytes(&bytes)
         .map_err(|e| CliFailure::runtime(format!("verify PGMLM1: {e}")))?;
-    let model = match dtype {
-        PgMlm1Dtype::I8PerRow => verified,
-        PgMlm1Dtype::F32 => MorphLm::from_bytes_with_precision(&bytes, Precision::F32)
-            .map_err(|e| CliFailure::runtime(format!("verify F32 PGMLM1: {e}")))?,
+    if arch.grammar_hash != *g_hash {
+        return Err(CliFailure::runtime("verify PGMLM1 grammar_hash mismatch"));
+    }
+    if arch.vocab_hash != *v_hash {
+        return Err(CliFailure::runtime("verify PGMLM1 vocab_hash mismatch"));
+    }
+    let prec = match dtype {
+        PgMlm1Dtype::I8PerRow => Precision::I8,
+        PgMlm1Dtype::F32 => Precision::F32,
     };
+    let model = MorphLm::from_archive_owned(arch, prec)
+        .map_err(|e| CliFailure::runtime(format!("verify PGMLM1 load: {e}")))?;
     let mut ws = Workspace::new(&model.config);
     let r0 = [ReadingInput {
         root_id: 0,
@@ -303,9 +314,19 @@ fn verify_pgmlm1_file(
     }];
     let seq: [&[ReadingInput<'_>]; 1] = [&r0];
     let masked = [true];
-    let state = model.forward_masked_target(&seq, &masked, 0, &mut ws, Backend::Scalar);
-    if !state.hidden.iter().all(|v| v.is_finite())
-        || !state.pos_logits.iter().all(|v| v.is_finite())
+    model.forward_readings_full(
+        &seq,
+        &masked,
+        Some(&[0]),
+        Some(&[0]),
+        &mut ws,
+        Backend::Scalar,
+    );
+    if !ws.x[..model.config.d_model].iter().all(|v| v.is_finite())
+        || !ws.pos_logits.iter().all(|v| v.is_finite())
+        || !ws.root_logits.iter().all(|v| v.is_finite())
+        || !ws.excl_logits.iter().all(|v| v.is_finite())
+        || !ws.rep_logits.iter().all(|v| v.is_finite())
     {
         return Err(CliFailure::runtime(
             "verify PGMLM1 produced non-finite smoke output",

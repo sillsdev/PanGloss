@@ -40,7 +40,7 @@ pub enum LrSchedule {
 
 /// Hyperparameters for ADR 0003 anchored target-language fine-tuning.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct FinetuneConfig {
     pub epochs: usize,
     pub batch_size: usize,
@@ -87,7 +87,8 @@ impl Default for FinetuneConfig {
             root_anchor_lambda: 0.1,
             root_anchor_tau: 5.0,
             morph_anchor_weight: 0.1,
-            n_special_roots: 2,
+            // Matches PanGloss-transformer `SPECIAL_TOKS` (`<PAD>, <UNK>, <MASK>, <UNPARSED>, <BOS>, <EOS>`).
+            n_special_roots: 6,
             n_special_morphs: 2,
             pos_loss_weight: 1.0,
             root_loss_weight: 1.0,
@@ -171,12 +172,34 @@ impl FinetuneConfig {
                 self.adam_eps
             )));
         }
+        for (name, w) in [
+            ("pos_loss_weight", self.pos_loss_weight),
+            ("root_loss_weight", self.root_loss_weight),
+            ("excl_loss_weight", self.excl_loss_weight),
+            ("rep_loss_weight", self.rep_loss_weight),
+        ] {
+            if !w.is_finite() || w < 0.0 {
+                return Err(FinetuneError::InvalidConfig(format!(
+                    "{name}={w} must be finite and >= 0"
+                )));
+            }
+        }
+        if self.pos_loss_weight == 0.0
+            && self.root_loss_weight == 0.0
+            && self.excl_loss_weight == 0.0
+            && self.rep_loss_weight == 0.0
+        {
+            return Err(FinetuneError::InvalidConfig(
+                "at least one loss weight must be > 0".to_owned(),
+            ));
+        }
         Ok(())
     }
 }
 
-/// One tokenized morphological word reading inside a [`TargetSequence`].
+/// One tokenized morphological word reading inside a `TargetSequence`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TargetToken {
     pub root_id: usize,
     pub pos_id: usize,
@@ -197,6 +220,7 @@ pub struct TargetToken {
 
 /// One training sequence for pure-Rust ADR 0003 fine-tuning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TargetSequence {
     pub tokens: Vec<TargetToken>,
 }
@@ -213,7 +237,7 @@ pub struct StepMetrics {
     pub grad_norm: f32,
 }
 
-/// Summary returned by [`train_finetune`].
+/// Summary returned by `train_finetune`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FinetuneResult {
     pub steps: Vec<StepMetrics>,
@@ -321,7 +345,14 @@ pub fn calibrate_unseen_root_bias(
     model: &mut TrainableTargetModel,
     root_counts: &[u64],
     n_special: usize,
-) -> f32 {
+) -> Result<f32, FinetuneError> {
+    if root_counts.len() != model.params.head_root_b.len() {
+        return Err(FinetuneError::InvalidConfig(format!(
+            "root_counts length {} != head_root_b length {}",
+            root_counts.len(),
+            model.params.head_root_b.len()
+        )));
+    }
     let mut seen_vals: Vec<f32> = root_counts
         .iter()
         .enumerate()
@@ -329,7 +360,7 @@ pub fn calibrate_unseen_root_bias(
         .map(|(i, _)| model.params.head_root_b[i])
         .collect();
     if seen_vals.is_empty() {
-        return 0.0;
+        return Ok(0.0);
     }
     seen_vals.sort_by(|a, b| a.total_cmp(b));
     let mid = seen_vals.len() / 2;
@@ -345,11 +376,7 @@ pub fn calibrate_unseen_root_bias(
             updated_any = true;
         }
     }
-    if updated_any {
-        med
-    } else {
-        0.0
-    }
+    Ok(if updated_any { med } else { 0.0 })
 }
 
 /// Validate every sequence index and target length against model dimensions and `excl_slices`.
@@ -363,6 +390,7 @@ pub fn validate_sequences(
         ));
     }
     let c = &model.config;
+    let mut total_masked = 0usize;
     for (si, seq) in sequences.iter().enumerate() {
         if seq.tokens.len() > c.max_seq_len {
             return Err(FinetuneError::InvalidSequence(format!(
@@ -372,6 +400,9 @@ pub fn validate_sequences(
             )));
         }
         for (ti, tok) in seq.tokens.iter().enumerate() {
+            if tok.masked {
+                total_masked += 1;
+            }
             if tok.root_id >= c.n_roots {
                 return Err(FinetuneError::InvalidSequence(format!(
                     "seq {si} tok {ti}: root_id {} >= n_roots {}",
@@ -434,6 +465,11 @@ pub fn validate_sequences(
                 }
             }
         }
+    }
+    if total_masked == 0 {
+        return Err(FinetuneError::InvalidSequence(
+            "training corpus must contain at least one masked token".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -500,6 +536,13 @@ pub fn train_finetune(
         rng.shuffle(&mut order);
         for chunk in order.chunks(cfg.batch_size) {
             let batch: Vec<&TargetSequence> = chunk.iter().map(|&idx| &sequences[idx]).collect();
+            let batch_masked: usize = batch
+                .iter()
+                .map(|s| s.tokens.iter().filter(|t| t.masked).count())
+                .sum();
+            if batch_masked == 0 {
+                continue;
+            }
             let (total_loss, task_loss, anchor_loss) =
                 model.forward_backward_batch(&batch, cfg, &root_anchor_w, &morph_anchor_w, true)?;
             if !total_loss.is_finite() || !task_loss.is_finite() || !anchor_loss.is_finite() {
@@ -535,7 +578,7 @@ pub fn train_finetune(
     }
 
     let unseen_root_bias = if cfg.calibrate_unseen_bias {
-        calibrate_unseen_root_bias(&mut model, &root_counts, cfg.n_special_roots)
+        calibrate_unseen_root_bias(&mut model, &root_counts, cfg.n_special_roots)?
     } else {
         0.0
     };
