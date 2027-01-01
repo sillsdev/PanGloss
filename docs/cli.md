@@ -135,6 +135,21 @@ pangloss import <project.fwdata> --out <out.json>
 This writes the intermediate pg-snapshot JSON for inspection or faster reloads. See
 [Grammar inputs](grammar-inputs.md) for how the three grammar forms are loaded.
 
+## Find occurrences with context
+
+```
+pangloss find <grammar> (--text <text> | --file <path>) [--query [name=]kind:id]... [--wordform [name=]word]... [--queries-file <path>] [--context-unit words|sentence] [--before N] [--after N] [--no-confirm] [--max-per-wordform N] [--limit N] [--case-policy written-then-lower|exact] [--hyphens end|join] [--no-screen] [--out <path>] [--json]
+```
+
+Searches text for grammar queries (the `screen` query object kinds) or literal wordforms using
+`segment` sentence boundaries, optional FST `screen` prefiltering (falling back cleanly to parse
+when disabled or refused), and parse confirmation. Object-wrapped `--queries-file` inputs are
+validated strictly as `pangloss.screen-queries` v1 (`schema`, `schemaVersion`, and no unknown
+fields). Pass `--json` to emit `pangloss.find-row` v1 JSON Lines followed by a trailing
+`{"type":"find-summary","counts":...,"truncated":...,"screenStatus":...,"stopReason"?:...}`
+line; without `--json`, emits tab-separated KWIC concordance lines and prints the summary on
+stderr.
+
 ## Optimize a grammar with stats
 
 The default HermitCrab engine can collect opt-in statistics over a representative word list. The

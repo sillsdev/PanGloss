@@ -150,6 +150,9 @@ fn dispatch_facts(args: &[String]) -> ExitCode {
 fn dispatch_screen(args: &[String]) -> ExitCode {
     dispatch("screen", args, crate::screen_cmd::run_screen)
 }
+fn dispatch_find(args: &[String]) -> ExitCode {
+    dispatch("find", args, crate::find_cmd::run_find)
+}
 fn dispatch_grammar_health(args: &[String]) -> ExitCode {
     dispatch(
         "grammar-health",
@@ -1262,6 +1265,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["grammar", "wordforms.tsv"],
         flags: crate::screen_cmd::SCREEN_FLAGS,
         handler: dispatch_screen,
+    },
+    CommandSpec {
+        name: "find",
+        summary: "Find occurrences of grammar queries or wordforms in text with surrounding context and optional parse confirmation.",
+        hidden: false,
+        positionals: &["grammar"],
+        flags: crate::find_cmd::FIND_FLAGS,
+        handler: dispatch_find,
     },
     CommandSpec {
         name: "grammar-health",

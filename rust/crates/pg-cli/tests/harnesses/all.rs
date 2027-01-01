@@ -128,6 +128,8 @@ mod export_fwmd_cli;
 mod export_hc_xml;
 #[path = "../facts_command.rs"]
 mod facts_command;
+#[path = "../find_cli.rs"]
+mod find_cli;
 
 #[path = "../reserved_word_boundary.rs"]
 mod reserved_word_boundary;

@@ -334,6 +334,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/FindAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "find",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/CheckAnswer"
             }
           ],
@@ -2924,6 +2941,14 @@
       ],
       "type": "object"
     },
+    "ContextUnit": {
+      "description": "Unit for surrounding context in `find`.",
+      "enum": [
+        "words",
+        "sentence"
+      ],
+      "type": "string"
+    },
     "CoreMood": {
       "description": "Core mood (distinct from outer `ModalOp` / `EvidOp` wrappers).",
       "enum": [
@@ -4399,6 +4424,214 @@
         "name",
         "id",
         "values"
+      ],
+      "type": "object"
+    },
+    "FindAnswer": {
+      "description": "The answer to `find`.",
+      "properties": {
+        "counts": {
+          "$ref": "#/definitions/FindCounts"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/definitions/FindRow"
+          },
+          "type": "array"
+        },
+        "screenStatus": {
+          "description": "Screen prefilter status when grammar queries ran: `built`, `refused`, `disabled`, or `not_needed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when a bound or cancellation ended the search before completion."
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rows",
+        "counts",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "FindContext": {
+      "additionalProperties": false,
+      "description": "Surrounding context window requested for each emitted `find` row.",
+      "properties": {
+        "after": {
+          "default": 0,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "before": {
+          "default": 0,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "$ref": "#/definitions/ContextUnit"
+        }
+      },
+      "required": [
+        "unit"
+      ],
+      "type": "object"
+    },
+    "FindCounts": {
+      "description": "Returned row counts by outcome.",
+      "properties": {
+        "confirmed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maybe": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "undecided": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "confirmed",
+        "maybe",
+        "undecided"
+      ],
+      "type": "object"
+    },
+    "FindOutcome": {
+      "description": "Confirmation outcome for one `find` row.",
+      "enum": [
+        "confirmed",
+        "maybe",
+        "undecided"
+      ],
+      "type": "string"
+    },
+    "FindQuery": {
+      "additionalProperties": false,
+      "description": "One `find` query: either grammar `objects` (`screen` query shape) or a literal `wordform`.",
+      "properties": {
+        "name": {
+          "description": "Unique among the request's queries; echoed on each matching row's `query`.",
+          "type": "string"
+        },
+        "objects": {
+          "description": "Grammar objects (`docs/formats/screen.md`). Exclusive with `wordform`.",
+          "items": {
+            "$ref": "#/definitions/ScreenQueryObject"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "wordform": {
+          "default": null,
+          "description": "Literal wordform to match in the text. Exclusive with `objects`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "FindRange": {
+      "description": "UTF-16 half-open range of an occurrence in `text`.",
+      "properties": {
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "FindRow": {
+      "description": "One `pangloss.find-row` v1 row.",
+      "properties": {
+        "left": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "outcome": {
+          "$ref": "#/definitions/FindOutcome"
+        },
+        "query": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/definitions/FindRange"
+        },
+        "right": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sentence": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signature": {
+          "description": "Canonical parse signature of matching analyses when confirmed by parse; omitted otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "wordform": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "query",
+        "wordform",
+        "range",
+        "sentence",
+        "left",
+        "right",
+        "outcome"
       ],
       "type": "object"
     },
@@ -9701,6 +9934,161 @@
           "required": [
             "op",
             "mode",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `find` request: text, optional spans, one or more queries, and context/confirmation controls.",
+          "properties": {
+            "casePolicy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CasePolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Case policy matching `check`; absent inherits the active text policy (or `written-then-lower` by default)."
+            },
+            "confirm": {
+              "default": true,
+              "description": "Confirm candidate occurrences via parse (default `true`). When `false`, returns screen `maybe`/`undecided` without parsing.",
+              "type": "boolean"
+            },
+            "context": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/FindContext"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Context window around each occurrence. Absent defaults to `{unit: \"words\", before: 5, after: 5}`."
+            },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hyphens": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/HyphenMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Hyphen rule passed to `segment` (`end` default or `join`)."
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "limit": {
+              "default": null,
+              "description": "Optional cap on total emitted rows; sets `truncated: true` when cut off.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxPerWordform": {
+              "default": null,
+              "description": "Optional cap on emitted rows per distinct wordform per query.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "find",
+              "type": "string"
+            },
+            "queries": {
+              "description": "One or more named queries (grammar `objects` or literal `wordform`).",
+              "items": {
+                "$ref": "#/definitions/FindQuery"
+              },
+              "type": "array"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "spans": {
+              "description": "Optional decoded UTF-16 ranges of `text` to search (same shape as `segment`).",
+              "items": {
+                "$ref": "#/definitions/SpanRequest"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Decoded UTF-8 text to search (at most 1,048,576 UTF-8 bytes).",
+              "type": "string"
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "text",
+            "queries",
             "id"
           ],
           "type": "object"

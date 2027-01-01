@@ -167,6 +167,7 @@ define_service_ops! {
     Match(crate::ops::match_::MatchRequest) -> crate::ops::match_::MatchAnswer,
     Effects(crate::ops::effects::EffectsRequest) -> crate::ops::effects::EffectsAnswer,
     Segment(crate::ops::segment::SegmentRequest) -> crate::ops::segment::SegmentAnswer,
+    Find(crate::ops::find::FindRequest) -> crate::ops::find::FindAnswer,
     Check(crate::ops::check::CheckRequest) -> crate::ops::check::CheckAnswer,
     Classify(crate::ops::classify::ClassifyRequest) -> crate::ops::classify::ClassifyAnswer,
     ClassifyDelta(crate::ops::classify::ClassifyDeltaRequest) -> Box<crate::ops::classify::ClassifyDeltaAnswer>,

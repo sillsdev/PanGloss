@@ -304,7 +304,7 @@ fn is_guid(text: &str) -> bool {
     true
 }
 
-fn entry_key(entry: &LexEntryDef) -> &str {
+pub(crate) fn entry_key(entry: &LexEntryDef) -> &str {
     entry.source_guid.as_deref().unwrap_or(&entry.authored_id)
 }
 
