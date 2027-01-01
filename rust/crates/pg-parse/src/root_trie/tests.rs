@@ -15,6 +15,7 @@ fn tiny_trie() -> RootAllomorphTrie {
         feat_width: 1,
         featureless: false,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -293,6 +294,7 @@ fn zero_phon_feature_discrimination_is_by_char_def() {
         feat_width: 0,
         featureless: false,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -329,6 +331,7 @@ fn pattern_trie() -> RootAllomorphTrie {
         feat_width: 0,
         featureless: false,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -390,6 +393,7 @@ fn distinct_class_edges_do_not_merge() {
         feat_width: 0,
         featureless: false,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -455,6 +459,7 @@ fn a_char_def_less_query_node_with_an_identity_takes_only_member_edges() {
         feat_width: 1,
         featureless: true,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -483,6 +488,7 @@ fn a_pinned_copy_on_a_featured_trie_takes_only_pinned_edges_and_charges_no_other
         feat_width: 1,
         featureless: false,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -510,6 +516,7 @@ fn a_pinned_copy_on_a_featured_trie_takes_only_pinned_edges_and_charges_no_other
         feat_width: 1,
         featureless: false,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -527,6 +534,7 @@ fn a_pinned_copy_on_a_featured_trie_still_takes_a_natural_class_edge() {
         feat_width: 1,
         featureless: false,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -589,6 +597,7 @@ fn has_eligible_prefix_stops_at_first_matching_root() {
         feat_width: 1,
         featureless: false,
         featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::empty(),
         defined_cds: CdBits::empty(),
         allomorph_count: 0,
     };
@@ -681,6 +690,7 @@ fn prefix_roots_equal_searching_each_slice() {
             feat_width: 1,
             featureless: false,
             featureless_cds: CdBits::empty(),
+            provisional_cds: CdBits::empty(),
             defined_cds: CdBits::empty(),
             allomorph_count: 0,
         };
@@ -834,18 +844,19 @@ fn fuzzy_prefix_walk_handles_sub_ins_del_trans_and_exact_first() {
 #[test]
 fn distinct_segments_match_by_definition_status() {
     use pg_grammar_model::membership::{ALL, DEFINED, FEATURELESS, PROVISIONAL};
-    let kind = |featureless, defined| SegmentKind {
+    let kind = |featureless, provisional, defined| SegmentKind {
         featureless,
+        provisional,
         defined,
     };
-    let defined = (kind(false, true), [0b01, DEFINED]);
-    let other_defined = (kind(false, true), [0b10, DEFINED]);
-    let featureless = (kind(true, false), [ALL, FEATURELESS]);
-    let provisional = (kind(false, false), [ALL, PROVISIONAL]);
+    let defined = (kind(false, false, true), [0b01, DEFINED]);
+    let other_defined = (kind(false, false, true), [0b10, DEFINED]);
+    let featureless = (kind(true, false, false), [ALL, FEATURELESS]);
+    let provisional = (kind(false, true, false), [ALL, PROVISIONAL]);
     for (a, b, want) in [
         (provisional, defined, false),
         (provisional, featureless, false),
-        (provisional, provisional, true),
+        (provisional, provisional, false),
         (featureless, defined, true),
         (featureless, featureless, false),
         (defined, defined, true),
@@ -859,6 +870,66 @@ fn distinct_segments_match_by_definition_status() {
             );
         }
     }
+}
+
+#[test]
+fn distinct_provisional_edges_stay_apart_while_same_matches() {
+    use pg_grammar_model::membership::{ALL, PROVISIONAL};
+    let mut trie = tiny_trie();
+    trie.provisional_cds.insert(20);
+    trie.provisional_cds.insert(21);
+    let edge = TrieEdge {
+        char_def: 20,
+        lanes: vec![ALL, PROVISIONAL],
+        cd_set: CdSet::Unrestricted,
+        target: 0,
+    };
+    // Row 20 admits 21 in the closure so `distinct_segments_match` is what separates them.
+    let mut closure = vec![CdBits::empty(); 22];
+    closure[20] = CdBits::from_ids([20, 21]);
+    closure[21] = CdBits::from_ids([20, 21]);
+    assert!(trie.edge_matches(&edge, 20, &[ALL, PROVISIONAL], Some(&closure)));
+    assert!(!trie.edge_matches(&edge, 21, &[ALL, PROVISIONAL], Some(&closure)));
+}
+
+#[test]
+fn a_pinned_provisional_copy_rejects_a_distinct_provisional_or_defined_edge() {
+    use pg_grammar_model::membership::{ALL, DEFINED, PROVISIONAL};
+    let mut t = RootAllomorphTrie {
+        nodes: vec![TrieNode::default()],
+        table: TableId(0),
+        feat_width: 1,
+        featureless: false,
+        featureless_cds: CdBits::empty(),
+        provisional_cds: CdBits::from_ids([1, 2]),
+        defined_cds: CdBits::from_ids([3]),
+        allomorph_count: 0,
+    };
+    t.add_path(
+        &concrete(&[(1, vec![ALL, PROVISIONAL])]),
+        AllomorphId(1),
+        LexEntryId(0),
+    );
+    t.add_path(
+        &concrete(&[(2, vec![ALL, PROVISIONAL])]),
+        AllomorphId(2),
+        LexEntryId(1),
+    );
+    t.add_path(
+        &concrete(&[(3, vec![1, DEFINED])]),
+        AllomorphId(3),
+        LexEntryId(2),
+    );
+    let mut closure = vec![CdBits::empty(); 4];
+    for row in closure.iter_mut().skip(1) {
+        *row = CdBits::from_ids([1, 2, 3]);
+    }
+    let query = [(NO_CHAR_DEF, vec![ALL, PROVISIONAL], false)];
+    let pin = [Some(CdBits::from_ids([1]))];
+    assert_eq!(
+        t.search_segs_ident(&query, Some(&closure), Some(&pin), None),
+        vec![(AllomorphId(1), LexEntryId(0))]
+    );
 }
 
 #[test]

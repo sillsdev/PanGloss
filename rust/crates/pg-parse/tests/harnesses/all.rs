@@ -163,6 +163,8 @@ mod partials_preservation;
 mod perf_cold_warm_probe;
 #[path = "../phonology_gate.rs"]
 mod phonology_gate;
+#[path = "../provisional_letters.rs"]
+mod provisional_letters;
 #[path = "../reduplication_gate.rs"]
 mod reduplication_gate;
 #[path = "../refuse_listed_stem_guesses.rs"]

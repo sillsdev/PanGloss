@@ -143,9 +143,11 @@ pub(crate) fn matching_reps_for_node<'t>(
                 pg_shape::CdSet::Members(b) => b.contains(id.0),
             }
         } else if feature_bearing_table {
-            // Feature-bearing tables match by features except distinct featureless segments stay apart.
+            let src = table.get(CharDefId(char_def));
+            // Feature-bearing tables match by features except distinct featureless or provisional segments stay apart.
             id.0 == char_def
-                || !(table.get(CharDefId(char_def)).is_featureless() && cd.is_featureless())
+                || !(src.is_featureless() && cd.is_featureless())
+                    && !(src.is_provisional() && cd.is_provisional())
         } else {
             // Zero-feature table, or `char_def` names a foreign index this table can't resolve at all: identity is the only signal available.
             id.0 == char_def

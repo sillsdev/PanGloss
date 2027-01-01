@@ -98,16 +98,17 @@ struct TrieEdge {
 #[derive(Clone, Copy)]
 pub(crate) struct SegmentKind {
     pub(crate) featureless: bool,
+    pub(crate) provisional: bool,
     pub(crate) defined: bool,
 }
 
-/// Lane match of two different char-defs: featureless segments stay apart from each other, and match a defined segment on phonological lanes alone.
+/// Lane match of two different char-defs: distinct featureless or provisional pairs stay apart, and featureless matches defined on phonological lanes alone.
 pub(crate) fn distinct_segments_match(
     (a, a_lanes): (SegmentKind, &[u64]),
     (b, b_lanes): (SegmentKind, &[u64]),
     feat_width: usize,
 ) -> bool {
-    if a.featureless && b.featureless {
+    if (a.featureless && b.featureless) || (a.provisional && b.provisional) {
         return false;
     }
     if (a.featureless && b.defined) || (a.defined && b.featureless) {
@@ -131,6 +132,8 @@ pub struct RootAllomorphTrie {
     featureless: bool,
     /// Segments with neither authored features nor provisional status.
     featureless_cds: CdBits,
+    /// Compiler-supplied provisional segments.
+    provisional_cds: CdBits,
     /// Segments with authored features.
     defined_cds: CdBits,
     /// Number of root allomorphs indexed (C# `_shapeCount`).
@@ -167,10 +170,14 @@ impl RootAllomorphTrie {
         let feat_width = grammar.phon_features.len();
 
         let mut featureless_cds = CdBits::empty();
+        let mut provisional_cds = CdBits::empty();
         let mut defined_cds = CdBits::empty();
         for (id, cd) in table_ref.iter() {
             if cd.is_featureless() {
                 featureless_cds.insert(id.0);
+            }
+            if cd.is_provisional() {
+                provisional_cds.insert(id.0);
             }
             if cd.is_defined() {
                 defined_cds.insert(id.0);
@@ -182,6 +189,7 @@ impl RootAllomorphTrie {
             feat_width,
             featureless: grammar.phon_features.is_empty(),
             featureless_cds,
+            provisional_cds,
             defined_cds,
             allomorph_count: 0,
         };
@@ -274,7 +282,7 @@ impl RootAllomorphTrie {
     ) -> bool {
         !self.featureless
             && e.char_def != NO_CHAR_DEF
-            && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure))
+            && ident.is_some_and(|q| !self.edge_in_identity(e, q, closure))
     }
 
     /// Whether edge `e` accepts query segment `(cd, lanes)` (see docs/research/pg-parse-root-trie-design-notes.md for `NO_CHAR_DEF`).
@@ -302,6 +310,7 @@ impl RootAllomorphTrie {
         }
         let kind = |cd| SegmentKind {
             featureless: self.featureless_cds.contains(cd),
+            provisional: self.provisional_cds.contains(cd),
             defined: self.defined_cds.contains(cd),
         };
         distinct_segments_match(
@@ -312,10 +321,18 @@ impl RootAllomorphTrie {
     }
 
     /// Whether a query node limited to the char-defs `q` may take edge `e` (C# StrRep set unification).
-    fn edge_in_identity(e: &TrieEdge, q: &CdBits, closure: Option<&[CdBits]>) -> bool {
+    fn edge_in_identity(&self, e: &TrieEdge, q: &CdBits, closure: Option<&[CdBits]>) -> bool {
         if e.char_def != NO_CHAR_DEF {
-            return q.contains(e.char_def)
-                || closure.is_some_and(|c| c[e.char_def as usize].intersect(q).count() > 0);
+            if q.contains(e.char_def) {
+                return true;
+            }
+            if self.provisional_cds.contains(e.char_def) {
+                return false;
+            }
+            return closure.is_some_and(|c| {
+                let shared = c[e.char_def as usize].intersect(q);
+                shared.count() > 0 && !shared.is_subset(&self.provisional_cds)
+            });
         }
         match &e.cd_set {
             CdSet::Unrestricted => true,

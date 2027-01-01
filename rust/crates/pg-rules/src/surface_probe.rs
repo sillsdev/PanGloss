@@ -153,8 +153,13 @@ pub(crate) fn matching_cd_ids(
                 CdSet::Members(bits) => bits.contains(id.0),
                 CdSet::Unrestricted => true,
             }
+        } else if feature_bearing_table {
+            let src = table.get(CharDefId(char_def));
+            id.0 == char_def
+                || !(src.is_featureless() && cd.is_featureless())
+                    && !(src.is_provisional() && cd.is_provisional())
         } else {
-            feature_bearing_table || id.0 == char_def
+            id.0 == char_def
         };
         if member && flat_unifiable(lanes, &cd.matching_lanes()) {
             out.push(id);
@@ -186,4 +191,65 @@ pub fn matching_reps(
         .into_iter()
         .flat_map(|id| table.get(id).representations().iter().cloned())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_grammar_model::chardef::{RawCharDef, RawFeatureValue};
+    use pg_grammar_model::featsys::{PhonFeatureSystem, RawFeature};
+
+    #[test]
+    fn matching_cd_ids_keeps_distinct_provisional_segments_apart() {
+        let feat_sys = PhonFeatureSystem::from_raw(vec![RawFeature {
+            xml_id: "f_voi".into(),
+            name: "voi".into(),
+            symbols: vec![("sym_p".into(), "+".into()), ("sym_m".into(), "-".into())],
+            default_symbol: None,
+        }])
+        .unwrap();
+        let mut table = CharDefTable::from_raw(
+            "t".into(),
+            None,
+            ["v", "t", "q", "g"]
+                .into_iter()
+                .map(|rep| RawCharDef {
+                    xml_id: rep.into(),
+                    source_guid: None,
+                    kind: CharDefKind::Segment,
+                    representations: vec![rep.into()],
+                    feature_values: if rep == "v" {
+                        vec![RawFeatureValue {
+                            feature_xml_id: "f_voi".into(),
+                            symbol_xml_ids: vec!["sym_p".into()],
+                        }]
+                    } else {
+                        Vec::new()
+                    },
+                })
+                .collect(),
+            &feat_sys,
+        )
+        .unwrap();
+        let q = table.lookup_nfd("q").unwrap();
+        let g = table.lookup_nfd("g").unwrap();
+        let t = table.lookup_nfd("t").unwrap();
+        table.mark_provisional(q);
+        table.mark_provisional(g);
+        let q_lanes = table.get(q).matching_lanes();
+        let g_lanes = table.get(g).matching_lanes();
+        let t_lanes = table.get(t).matching_lanes();
+        assert_eq!(
+            matching_cd_ids(&table, q.0, &CdSet::Unrestricted, &q_lanes),
+            vec![q]
+        );
+        assert_eq!(
+            matching_cd_ids(&table, g.0, &CdSet::Unrestricted, &g_lanes),
+            vec![g]
+        );
+        assert_eq!(
+            matching_cd_ids(&table, t.0, &CdSet::Unrestricted, &t_lanes),
+            vec![t]
+        );
+    }
 }
