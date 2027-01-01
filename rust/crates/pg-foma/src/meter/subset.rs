@@ -12,6 +12,7 @@ use foma::constructions::{fsm_concat, fsm_count, fsm_merge_sigma};
 use foma::options::FomaOptions;
 #[cfg(test)]
 use foma::sigma::{sigma_add_special, sigma_find_number};
+use foma::structures::fsm_empty_set;
 use foma::types::Fsm;
 #[cfg(test)]
 use foma::types::EPSILON;
@@ -19,14 +20,17 @@ use nets::{Dfa, Nfa, Rows};
 use rustc_hash::FxHasher;
 use std::hash::Hasher;
 
-/// Nets up to this many states plus arcs go to foma unchanged.
+/// Nets up to this many states plus arcs go to foma unchanged in `concat`.
+#[cfg(test)]
 const SMALL: usize = 2_000;
 /// Units the forward construction makes, as a multiple of the net it reads, before the reverse one gets its try.
 const HEAD_START: u64 = 4;
 /// Arcs read and subset members written that the reverse construction may spend, as a multiple of the net it reads.
 const REVERSE_TRY: u64 = 16;
-/// Units the forward construction makes between two looks at the meter.
-const TURN: u64 = 1 << 16;
+/// Expanded states between two interrupt polls and meter flushes while headroom remains.
+const POLL_STRIDE: u32 = 64;
+/// Units made between two meter flushes when fewer than `POLL_STRIDE` high-out-degree states exceed this bound.
+const FLUSH_UNITS: u64 = 1 << 16;
 const NONE: u32 = u32::MAX;
 
 /// A subset construction that can stop between states and go on later.
@@ -189,6 +193,7 @@ impl<'a> Subsets<'a> {
     }
 
     /// Expands states until `units` more are made or none is left; true when none is left.
+    #[cfg(test)]
     fn run(&mut self, units: u64) -> bool {
         let stop = self.made().saturating_add(units);
         while !self.done() && self.made() < stop {
@@ -197,12 +202,47 @@ impl<'a> Subsets<'a> {
         self.done()
     }
 
-    /// Expands states until the construction has cost `work` or none is left; true when none is left.
-    fn run_within(&mut self, work: u64) -> bool {
-        while !self.done() && self.work() < work {
+    /// Expands states while `keep_going(self)` holds, charging `meter` and stopping on the first state past the budget.
+    fn run_while_metered(
+        &mut self,
+        meter: &Meter,
+        already_charged: u64,
+        mut keep_going: impl FnMut(&Self) -> bool,
+    ) -> Result<bool, AdmissionRefusal> {
+        let mut before = already_charged;
+        let mut remaining = meter.remaining();
+        let flush_limit = meter.flush_limit(FLUSH_UNITS);
+        let mut checks = 0u32;
+        while !self.done() && keep_going(self) {
+            let prev = self.made();
+            if prev - before > remaining {
+                meter.charge_before(prev - before)?;
+                before = prev;
+                remaining = meter.remaining();
+            }
             self.expand();
+            let now = self.made();
+            let delta = now - before;
+            checks += 1;
+            if delta > remaining || delta > flush_limit {
+                let settled = prev - before;
+                if settled > 0 {
+                    meter.charge_before(settled)?;
+                    before = prev;
+                }
+                meter.charge_before(now - before)?;
+                before = now;
+                remaining = meter.remaining();
+                checks = 0;
+            } else if checks >= POLL_STRIDE || delta == flush_limit {
+                meter.charge_before(delta)?;
+                before = now;
+                remaining = meter.remaining();
+                checks = 0;
+            }
         }
-        self.done()
+        meter.charge_before(self.made() - before)?;
+        Ok(self.done())
     }
 
     fn finish(self) -> Dfa {
@@ -230,31 +270,23 @@ enum Ended {
     Reverse(Dfa),
 }
 
-/// Charges what a construction made since `before`; `Err` when that is past the budget.
-fn charge(meter: &Meter, subsets: &Subsets, before: u64) -> Result<(), AdmissionRefusal> {
-    let made = subsets.made() - before;
-    meter.charge_before(made)
-}
-
 fn construct(meter: &Meter, nfa: &Nfa) -> Result<Ended, AdmissionRefusal> {
     let mut forward = Subsets::new(nfa);
-    let done = forward.run(nfa.size().saturating_mul(HEAD_START));
-    charge(meter, &forward, 0)?;
+    let head = forward
+        .made()
+        .saturating_add(nfa.size().saturating_mul(HEAD_START));
+    let done = forward.run_while_metered(meter, 0, |s| s.made() < head)?;
     if !done {
+        meter.charge_before(nfa.size())?;
         let reversed = nfa.reversed();
         let mut reverse = Subsets::new(&reversed);
-        let ended = reverse.run_within(nfa.size().saturating_mul(REVERSE_TRY));
-        // The try is charged whether it ends or not: the reversed net and what its construction made are work done.
-        let made = nfa.size() + reverse.made();
-        meter.charge_before(made)?;
+        let work_limit = nfa.size().saturating_mul(REVERSE_TRY);
+        let ended = reverse.run_while_metered(meter, 0, |s| s.work() < work_limit)?;
         if ended {
             return Ok(Ended::Reverse(reverse.finish()));
         }
-    }
-    while !forward.done() {
-        let before = forward.made();
-        forward.run(TURN);
-        charge(meter, &forward, before)?;
+        let already_charged = forward.made();
+        forward.run_while_metered(meter, already_charged, |_| true)?;
     }
     Ok(Ended::Forward(forward.finish()))
 }
@@ -275,27 +307,20 @@ fn minimal(meter: &Meter, nfa: Nfa) -> Result<Option<Dfa>, AdmissionRefusal> {
             let back = dfa.reversed();
             drop(dfa);
             let mut subsets = Subsets::new(&back);
-            subsets.run(u64::MAX);
-            charge(meter, &subsets, 0)?;
+            subsets.run_while_metered(meter, 0, |_| true)?;
             Ok(Some(subsets.finish()))
         }
     }
 }
 
-/// The minimal net of a counted non-deterministic `net`, charging what the subset constructions made, or `Err` past the budget; small nets and nets with an empty language go to `plain`, foma's own minimizing.
-pub(super) fn minimize(
-    meter: &Meter,
-    net: Fsm,
-    plain: impl FnOnce(Fsm) -> Result<Fsm, AdmissionRefusal>,
-) -> Result<Fsm, AdmissionRefusal> {
-    let small = net.statecount.max(0) as usize + net.arccount.max(0) as usize <= SMALL;
-    if small || net.finalcount == 0 {
-        return plain(net);
+/// The minimal net of a counted non-deterministic `net`, charging what the subset constructions made, or `Err` past the budget.
+pub(super) fn minimize(meter: &Meter, net: Fsm) -> Result<Fsm, AdmissionRefusal> {
+    if net.finalcount == 0 {
+        return Ok(fsm_empty_set());
     }
     let (nfa, pairs) = Nfa::read(&net);
     match minimal(meter, nfa)? {
-        // foma decides what the net of an empty language looks like.
-        None => plain(net),
+        None => Ok(fsm_empty_set()),
         Some(dfa) => Ok(dfa.write(net, &pairs)),
     }
 }

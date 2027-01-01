@@ -269,48 +269,50 @@ fn minimizing_charges_what_foma_determinizing_would_and_returns_the_same_net() {
     fsm_count(&mut determinized);
     let size = (determinized.statecount + determinized.arccount) as u64;
     let meter = Meter::default();
-    let ours = minimize(&meter, net.clone(), |_| {
-        panic!("a large net does not go to foma")
-    })
-    .expect("fits");
+    let ours = minimize(&meter, net.clone()).expect("fits");
     assert_eq!(meter.units(), size);
     assert_fomas_minimal(&ours, &net);
 }
 
 #[test]
-fn small_nets_and_nets_that_accept_nothing_go_to_foma() {
+fn small_nets_are_metered_and_no_final_nets_return_empty_directly() {
     let opts = FomaOptions::default();
     let mut small = fsm_kleene_plus(&opts, regex("a b | a c"));
     fsm_count(&mut small);
     let meter = Meter::default();
-    let ours = minimize(&meter, small.clone(), |net| Ok(fsm_minimize(&opts, net))).expect("fits");
+    let ours = minimize(&meter, small.clone()).expect("fits");
     assert_fomas_minimal(&ours, &small);
-    assert_eq!(
-        meter.units(),
-        0,
-        "foma's minimizing is charged by the caller"
+    assert!(
+        meter.units() > 0,
+        "small nets go through the metered subset path"
     );
     let [mut never, _, _, _] = loose();
     never.finalcount = 0;
-    let marker = minimize(&meter, never, |_| Ok(fsm_empty_set())).expect("fits");
-    assert_eq!(marker.statecount, 1);
+    let empty_meter = Meter::default();
+    let marker = minimize(&empty_meter, never).expect("fits");
+    assert_eq!(
+        (marker.statecount, marker.arccount, marker.finalcount),
+        (1, 0, 0)
+    );
+    assert_eq!(empty_meter.units(), 0);
 }
 
 #[test]
-fn a_refused_minimization_returns_err_and_stops_within_a_turn() {
+fn a_refused_minimization_returns_err_and_stops_within_the_budget() {
     let [_, net, _, _] = loose();
     let size = (net.statecount + net.arccount) as u64;
-    let meter = Meter::within(size / 2);
-    let refused = minimize(&meter, net, |_| panic!("a large net does not go to foma"));
+    let budget = size / 2;
+    let meter = Meter::within(budget);
+    let refused = minimize(&meter, net);
     assert!(matches!(
         refused,
         Err(AdmissionRefusal::ConstructionBudget { .. })
     ));
     assert!(meter.refused());
-    assert_eq!(
-        meter.units(),
-        0,
-        "a construction that did not fit is not counted"
+    assert!(
+        meter.units() > 0 && meter.units() <= budget,
+        "stopped promptly within budget: {} of {budget}",
+        meter.units()
     );
 }
 

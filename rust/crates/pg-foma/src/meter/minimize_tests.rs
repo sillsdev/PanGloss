@@ -10,7 +10,7 @@ use foma::dynarray::{
 use foma::options::FomaOptions;
 use foma::types::{Fsm, Tern};
 
-/// The size above which `subset::minimize` hands a net to foma.
+/// Upper bound of the historical small-net bypass size exercised by these tests.
 const SMALL: i32 = 2_000;
 
 /// An eight-letter word over `c`, `d`, `e`, picked by `number`; padding that keeps the net past the size that goes to foma.
@@ -219,8 +219,7 @@ fn a_net_whose_reverse_is_small_is_minimized_within_a_budget_below_its_determini
 }
 
 #[test]
-fn the_forward_construction_is_checked_in_turns_not_per_state() {
-    // CONTRADICTS PLAN: TEST 18 (granularity): the plan says "refuses per created subset state".
+fn the_forward_construction_stops_promptly_at_the_budget() {
     let big = net(Core::BothEnds, 14, true);
     let determinized = determinized_weight(&big);
     // Past the head start and the reverse try, well inside what the forward construction needs.
@@ -237,20 +236,20 @@ fn the_forward_construction_is_checked_in_turns_not_per_state() {
         assert!(meter.units() <= budget);
         gaps.push(budget - meter.units());
     }
-    // One state's row is at most three units here; a refusal per state would stop within that of the budget.
+    // Over a two-letter alphabet one expanded state adds at most two arcs and two new target subsets (4 units).
     assert!(
-        gaps.iter().any(|gap| *gap > 1_000),
-        "refused only at a turn boundary, leaving unspent budget: {gaps:?}"
+        gaps.iter().all(|gap| *gap < 4),
+        "refused per expanded state without leaving unspent budget: {gaps:?}"
     );
 }
 
 #[test]
-fn a_small_net_is_determinized_whole_and_unmetered_even_with_minimal() {
-    // CONTRADICTS PLAN: TEST 18: the plan says minimize determinises through the metered subset tables when `opts.minimal` is set.
+fn a_small_net_is_metered_and_stopped_before_determinizing_whole() {
     let small = net(Core::FromEnd, 14, false);
     let determinized = determinized_weight(&small);
     assert!(small.statecount + small.arccount <= SMALL);
     let budget = 1_000;
+    assert!(determinized > 10 * budget);
     let meter = Meter::within(budget);
     let result = meter.minimize(&minimal(), small);
     assert!(matches!(
@@ -259,11 +258,196 @@ fn a_small_net_is_determinized_whole_and_unmetered_even_with_minimal() {
     ));
     assert!(meter.refused());
     assert!(
-        meter.units() >= determinized,
-        "the whole determinized net ({determinized}) was built, then charged: {}",
+        meter.units() <= budget,
+        "stopped within budget instead of building the full determinized net ({determinized}): {}",
         meter.units()
     );
-    assert!(meter.units() > 10 * budget);
+    assert!(
+        budget - meter.units() < 4,
+        "stopped promptly at the budget boundary: {} of {budget}",
+        meter.units()
+    );
+}
+
+#[test]
+fn small_tiny_and_no_final_nets_match_foma_minimize_when_budget_is_ample() {
+    let opts = FomaOptions::default();
+
+    // Small non-deterministic net.
+    let small = net(Core::FromEnd, 6, false);
+    assert!(small.statecount + small.arccount <= SMALL);
+    let expected = foma::minimize::fsm_minimize(&opts, small.clone());
+    let meter = Meter::default();
+    let got = meter.minimize(&minimal(), small).expect("fits");
+    assert_eq!(
+        (got.statecount, got.arccount, got.finalcount),
+        (expected.statecount, expected.arccount, expected.finalcount)
+    );
+    assert_eq!(got.is_deterministic, Tern::Yes);
+    assert!(foma::constructions::fsm_equivalent(&opts, got, expected));
+
+    // Tiny non-deterministic net accepting only the empty string.
+    let mut handle = fsm_construct_init("tiny_eps");
+    fsm_construct_set_initial(&mut handle, 0);
+    fsm_construct_add_arc(
+        &mut handle,
+        0,
+        1,
+        "@_EPSILON_SYMBOL_@",
+        "@_EPSILON_SYMBOL_@",
+    );
+    fsm_construct_set_final(&mut handle, 1);
+    let mut tiny = fsm_construct_done(handle);
+    fsm_count(&mut tiny);
+    tiny.is_deterministic = Tern::No;
+    tiny.is_minimized = Tern::No;
+    let expected_tiny = foma::minimize::fsm_minimize(&opts, tiny.clone());
+    let got_tiny = Meter::default().minimize(&minimal(), tiny).expect("fits");
+    assert_eq!(
+        (got_tiny.statecount, got_tiny.arccount),
+        (expected_tiny.statecount, expected_tiny.arccount)
+    );
+    assert!(foma::constructions::fsm_equivalent(
+        &opts,
+        got_tiny,
+        expected_tiny
+    ));
+
+    // Exponential-shape net with no final states: clear finals after construction so fsm_construct_done keeps all states/arcs.
+    let mut handle = fsm_construct_init("no_final");
+    fsm_construct_add_arc(&mut handle, 0, 0, "a", "a");
+    fsm_construct_add_arc(&mut handle, 0, 0, "b", "b");
+    fsm_construct_add_arc(&mut handle, 0, 1, "a", "a");
+    for state in 1..14i32 {
+        fsm_construct_add_arc(&mut handle, state, state + 1, "a", "a");
+        fsm_construct_add_arc(&mut handle, state, state + 1, "b", "b");
+    }
+    fsm_construct_set_initial(&mut handle, 0);
+    fsm_construct_set_final(&mut handle, 14);
+    let mut no_final = fsm_construct_done(handle);
+    {
+        let mut rows = no_final.states.rows_mut();
+        for row in rows.iter_mut() {
+            if row.state_no == -1 {
+                break;
+            }
+            row.final_state = 0;
+        }
+    }
+    fsm_count(&mut no_final);
+    assert!(no_final.statecount == 15 && no_final.arccount > 0);
+    assert_eq!(no_final.finalcount, 0);
+    no_final.is_deterministic = Tern::No;
+    no_final.is_minimized = Tern::No;
+    let budget = weight(&no_final) + 1;
+    let no_final_meter = Meter::within(budget);
+    let got_empty = no_final_meter
+        .minimize(&minimal(), no_final.clone())
+        .expect("empty language returns immediately");
+    assert!(is_the_empty_net(&got_empty));
+    assert_eq!(got_empty.finalcount, 0);
+    assert_eq!(no_final_meter.units(), budget);
+    let expected_empty = foma::minimize::fsm_minimize(&opts, no_final);
+    assert!(foma::constructions::fsm_equivalent(
+        &opts,
+        got_empty,
+        expected_empty
+    ));
+}
+
+#[test]
+fn small_and_empty_transducers_match_foma_minimize() {
+    let opts = FomaOptions::default();
+
+    // Small non-deterministic transducer (arity 2).
+    let mut handle = fsm_construct_init("small_transducer");
+    fsm_construct_set_initial(&mut handle, 0);
+    fsm_construct_add_arc(&mut handle, 0, 1, "a", "x");
+    fsm_construct_add_arc(&mut handle, 0, 2, "a", "y");
+    fsm_construct_add_arc(&mut handle, 1, 3, "b", "b");
+    fsm_construct_add_arc(&mut handle, 2, 3, "b", "b");
+    fsm_construct_add_arc(&mut handle, 0, 3, "a", "x");
+    fsm_construct_set_final(&mut handle, 3);
+    let mut fst = fsm_construct_done(handle);
+    fsm_count(&mut fst);
+    assert_eq!(fst.arity, 2);
+    assert!(fst.statecount + fst.arccount <= SMALL);
+    fst.is_deterministic = Tern::No;
+    fst.is_minimized = Tern::No;
+    let expected = foma::minimize::fsm_minimize(&opts, fst.clone());
+    let meter = Meter::default();
+    let got = meter.minimize(&minimal(), fst).expect("fits");
+    assert_eq!(
+        (got.statecount, got.arccount, got.arity),
+        (expected.statecount, expected.arccount, expected.arity)
+    );
+    assert!(foma::constructions::fsm_equivalent(&opts, got, expected));
+
+    // Empty transducer (arity 2, finalcount == 0): clear final_state after construction so fsm_construct_done keeps all arcs.
+    let mut handle = fsm_construct_init("empty_transducer");
+    fsm_construct_set_initial(&mut handle, 0);
+    fsm_construct_add_arc(&mut handle, 0, 1, "a", "x");
+    fsm_construct_add_arc(&mut handle, 1, 0, "b", "y");
+    fsm_construct_set_final(&mut handle, 1);
+    let mut empty_fst = fsm_construct_done(handle);
+    {
+        let mut rows = empty_fst.states.rows_mut();
+        for row in rows.iter_mut() {
+            if row.state_no == -1 {
+                break;
+            }
+            row.final_state = 0;
+        }
+    }
+    fsm_count(&mut empty_fst);
+    assert!(empty_fst.statecount == 2 && empty_fst.arccount == 2);
+    assert_eq!(empty_fst.arity, 2);
+    assert_eq!(empty_fst.finalcount, 0);
+    empty_fst.is_deterministic = Tern::No;
+    empty_fst.is_minimized = Tern::No;
+    let expected_empty = foma::minimize::fsm_minimize(&opts, empty_fst.clone());
+    let got_empty = Meter::within(weight(&empty_fst) + 1)
+        .minimize(&minimal(), empty_fst)
+        .expect("empty transducer returns immediately");
+    assert!(is_the_empty_net(&got_empty));
+    assert_eq!(got_empty.finalcount, 0);
+    assert!(foma::constructions::fsm_equivalent(
+        &opts,
+        got_empty,
+        expected_empty
+    ));
+}
+
+#[test]
+fn reverse_try_stops_per_state_and_flushes_respect_op_cap() {
+    // Budget lands inside the reverse try (past the head start and reversed-net charge).
+    let both = net(Core::BothEnds, 12, false);
+    let n = weight(&both);
+    let budget = n + 4 * n + n + 40;
+    let meter = Meter::within(budget);
+    let result = meter.minimize(&minimal(), both);
+    assert!(matches!(
+        result,
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
+    assert!(meter.refused());
+    assert!(meter.units() <= budget);
+    assert!(
+        budget - meter.units() < 4,
+        "reverse try refused promptly at budget boundary: {} of {budget}",
+        meter.units()
+    );
+
+    // Without op_cap-bounded flushing, 64 states (~192 units) would exceed op_cap (~31) even though each state adds <= 4 units.
+    let small = net(Core::FromEnd, 8, false);
+    let op_cap = weight(&small) + 5;
+    let capped = Meter::default().with_caps(op_cap, u64::MAX);
+    let got = capped
+        .minimize(&minimal(), small.clone())
+        .expect("flush_limit keeps each batch within op_cap");
+    let opts = FomaOptions::default();
+    let expected = foma::minimize::fsm_minimize(&opts, small);
+    assert!(foma::constructions::fsm_equivalent(&opts, got, expected));
 }
 
 #[test]
