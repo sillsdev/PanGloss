@@ -524,6 +524,31 @@ fn unknown_command_prints_a_usage_document_under_json() {
     let doc = error_document(&removed, "describe");
     assert_eq!(doc["code"], "usage");
     assert_eq!(doc["hint"], "run `pangloss --help` for usage");
+
+    let removed_after_sep = run(&["describe", "--", "--json"]);
+    assert_eq!(removed_after_sep.status.code(), Some(2));
+    assert!(stdout(&removed_after_sep).is_empty());
+
+    let describe_extra = run(&["--describe", "extra", "--json"]);
+    assert_eq!(describe_extra.status.code(), Some(2));
+    let doc = error_document(&describe_extra, "--describe");
+    assert_eq!(doc["code"], "usage");
+    assert_eq!(doc["message"], "--describe takes no arguments, got `extra`");
+    assert_eq!(doc["hint"], "run `pangloss --help` for usage");
+
+    let describe_json = run(&["--describe", "--json"]);
+    assert_eq!(describe_json.status.code(), Some(2));
+    let doc = error_document(&describe_json, "--describe");
+    assert_eq!(doc["code"], "usage");
+    assert_eq!(
+        doc["message"],
+        "--describe takes no arguments, got `--json`"
+    );
+    assert_eq!(doc["hint"], "run `pangloss --help` for usage");
+
+    let describe_after_sep = run(&["--describe", "--", "--json"]);
+    assert_eq!(describe_after_sep.status.code(), Some(2));
+    assert!(stdout(&describe_after_sep).is_empty());
 }
 
 #[test]

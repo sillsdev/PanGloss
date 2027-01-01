@@ -747,7 +747,7 @@ struct GenerateAnswers {
     generated: Vec<String>,
 }
 
-/// Why the gate cannot compare a reading, each with a ratchet pinned to the suite at `conformance.commit`: a new one fails the gate.
+/// Why the gate cannot compare a reading, each pinned to an exact count for the suite at `conformance.commit`: rising above or falling below the bound fails the gate.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Exclusion {
     /// More than one assignment of non-head roots to compounding steps generates the reading's surface, and the assignments give the morphs different spans, so none is the reading's own.
@@ -765,6 +765,7 @@ impl Exclusion {
         Exclusion::AffixedNonHead,
     ];
 
+    /// Exact expected exclusion count; `assert_eq!` fails on both increases and decreases.
     const fn bound(self) -> usize {
         match self {
             Exclusion::AmbiguousCompounds => 0,
