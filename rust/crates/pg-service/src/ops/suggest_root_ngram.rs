@@ -36,8 +36,10 @@ const MAX_BIGRAM_POSTINGS: usize = 4_096;
 const MAX_TRIGRAM_POSTINGS: usize = 16_384;
 /// Most deduplicated finite prefix or suffix shapes retained for affix-margin re-attachment.
 const MAX_AFFIX_MARGINS: usize = 512;
-/// Most Pass C affix-margin candidates generated from a single root match.
+/// Most Pass C single-margin affix candidates generated per root per distance bucket (d=1, d=2).
 const PER_ROOT_PASS_C_CAP: usize = 32;
+/// Most Pass C dual-margin (prefix + suffix) candidates generated from a single root match.
+const PER_ROOT_DUAL_MARGIN_CAP: usize = 32;
 /// Fixed-point numerator used for deterministic integer IDF weighting.
 const IDF_NUMERATOR: u32 = 1 << 16;
 
@@ -407,35 +409,9 @@ impl RootNgramIndex {
             };
         }
         let readings = candidates::readings(typed_nfd, locale);
-        let readings_ref = &readings;
-        // Priority key: (distance, tier, root_rank, start_offset).
-        let mut best: HashMap<String, (u8, u8, usize, usize)> = HashMap::new();
-        let mut best_capped = false;
+        let mut pool = CandidatePool::new(&readings, seen, max_candidates);
         let mut capped = false;
         let mut stopped = false;
-        let mut consider = |cand: String, key: (u8, u8, usize, usize)| {
-            if cand.is_empty() || readings_ref.iter().any(|r| r == &cand) || seen.contains(&cand) {
-                return false;
-            }
-            if let Some(prev) = best.get_mut(&cand) {
-                if key < *prev {
-                    *prev = key;
-                }
-                return true;
-            }
-            // Keep generation bounded without letting wide-affix Pass C starve Pass A or Pass B.
-            let cap = if key.1 >= 2 {
-                max_candidates.saturating_mul(4)
-            } else {
-                max_candidates.saturating_mul(16)
-            };
-            if best.len() < cap {
-                best.insert(cand, key);
-                return true;
-            }
-            best_capped = true;
-            false
-        };
 
         let mut rows: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         'readings: for reading in &readings {
@@ -465,7 +441,7 @@ impl RootNgramIndex {
                     continue;
                 }
                 if let Some(d) = osa_distance_le(&q_base, &root.base, max_edits, &mut rows) {
-                    consider(root.nfd.clone(), (d as u8, 0, root_rank, 0));
+                    pool.consider(root.nfd.clone(), (d as u8, 0, root_rank, 0));
                 }
             }
 
@@ -508,7 +484,7 @@ impl RootNgramIndex {
                         let prefix = &reading[..pre_end];
                         let suffix = &reading[suf_start..];
                         let cand = candidates::join_nfd(&[prefix, &root.nfd, suffix]);
-                        consider(cand, (d_root as u8, 1, root_rank, s));
+                        pool.consider(cand, (d_root as u8, 1, root_rank, s));
                         if d_root < max_edits {
                             pass_c_spans.push((d_root, root_rank, root_ref, s, e));
                         }
@@ -516,19 +492,20 @@ impl RootNgramIndex {
                 }
             }
 
-            // Pass C: affix-margin stripping and re-attachment, lower root distance first and capped per root.
+            // Pass C: affix-margin repair, prioritizing d=1 single-margin before dual-margin d=2 and single-margin d=2.
             pass_c_spans.sort_unstable();
-            let mut per_root_c: HashMap<RootRef, usize> = HashMap::new();
+            let mut per_root_c1: HashMap<RootRef, usize> = HashMap::new();
+            let mut per_root_c2: HashMap<RootRef, usize> = HashMap::new();
+            let mut per_root_dual: HashMap<RootRef, usize> = HashMap::new();
+            let mut pre_d1: Vec<usize> = Vec::new();
+            let mut pre_d2: Vec<usize> = Vec::new();
+            let mut suf_d1: Vec<usize> = Vec::new();
+            let mut suf_d2: Vec<usize> = Vec::new();
             let mut affix_checks = 0u64;
             for (d_root, root_rank, root_ref, s, e) in pass_c_spans {
                 if stop_now() {
                     stopped = true;
                     break 'readings;
-                }
-                let count = per_root_c.entry(root_ref).or_insert(0);
-                if *count >= PER_ROOT_PASS_C_CAP {
-                    capped = true;
-                    continue;
                 }
                 let root = self.root_entry(overlay, root_ref);
                 let rem = max_edits - d_root;
@@ -538,83 +515,213 @@ impl RootNgramIndex {
                 let suffix = &reading[suf_start..];
                 let pre_len = s;
                 let suf_len = q_len - e;
-                if pre_len > 0 && pre_len <= rem {
-                    let stripped = candidates::join_nfd(&[&root.nfd, suffix]);
-                    if consider(stripped, ((d_root + pre_len) as u8, 2, root_rank, s)) {
-                        *count += 1;
-                    }
+
+                let c1 = per_root_c1.entry(root_ref).or_insert(0);
+                let c2 = per_root_c2.entry(root_ref).or_insert(0);
+                let dual = per_root_dual.entry(root_ref).or_insert(0);
+
+                let c1_has_room = *c1 < PER_ROOT_PASS_C_CAP;
+                let dual_has_room =
+                    rem >= 2 && pre_len > 0 && suf_len > 0 && *dual < PER_ROOT_DUAL_MARGIN_CAP;
+                let c2_has_room = rem >= 2 && *c2 < PER_ROOT_PASS_C_CAP;
+                let c1_open = c1_has_room && pool.has_room(2);
+                let dual_open = dual_has_room && pool.has_room(3);
+                let c2_open = c2_has_room && pool.has_room(2);
+                if (c1_has_room && !c1_open)
+                    || (dual_has_room && !dual_open)
+                    || (c2_has_room && !c2_open)
+                {
+                    capped = true;
                 }
-                if *count >= PER_ROOT_PASS_C_CAP {
-                    if (suf_len > 0 && suf_len <= rem)
-                        || (pre_len > 0 && !self.prefixes.is_empty())
-                        || (suf_len > 0 && !self.suffixes.is_empty())
-                    {
-                        capped = true;
-                    }
+                if !c1_open && !dual_open && !c2_open {
+                    capped = true;
                     continue;
                 }
-                if suf_len > 0 && suf_len <= rem {
-                    let stripped = candidates::join_nfd(&[prefix, &root.nfd]);
-                    if consider(stripped, ((d_root + suf_len) as u8, 2, root_rank, s)) {
-                        *count += 1;
-                    }
-                }
+                let scan_rem = if c2_open { rem } else { 1 };
+
+                // Scan margins first so d=1 hits are never starved behind alphabetically earlier d=2 noise.
+                pre_d1.clear();
+                pre_d2.clear();
                 if pre_len > 0 && !self.prefixes.is_empty() {
                     if self.prefixes_capped {
                         capped = true;
                     }
-                    for p in &self.prefixes {
-                        if affix_checks.is_multiple_of(16) && stop_now() {
-                            stopped = true;
-                            break 'readings;
-                        }
-                        affix_checks += 1;
-                        if *count >= PER_ROOT_PASS_C_CAP {
-                            capped = true;
-                            break;
-                        }
-                        if let Some(d_pre) = osa_distance_le(&q_base[..s], &p.base, rem, &mut rows)
-                        {
-                            if d_pre == 0 {
-                                continue;
-                            }
-                            let reattached = candidates::join_nfd(&[&p.nfd, &root.nfd, suffix]);
-                            if consider(reattached, ((d_root + d_pre) as u8, 2, root_rank, s)) {
-                                *count += 1;
-                            }
-                        }
+                    if scan_margin_edits(
+                        &self.prefixes,
+                        &q_base[..s],
+                        scan_rem,
+                        &mut rows,
+                        &mut affix_checks,
+                        stop_now,
+                        &mut pre_d1,
+                        &mut pre_d2,
+                    ) {
+                        stopped = true;
+                        break 'readings;
                     }
                 }
+                suf_d1.clear();
+                suf_d2.clear();
                 if suf_len > 0 && !self.suffixes.is_empty() {
                     if self.suffixes_capped {
                         capped = true;
                     }
-                    for sf in &self.suffixes {
-                        if affix_checks.is_multiple_of(16) && stop_now() {
-                            stopped = true;
-                            break 'readings;
-                        }
-                        affix_checks += 1;
-                        if *count >= PER_ROOT_PASS_C_CAP {
-                            capped = true;
-                            break;
-                        }
-                        if let Some(d_suf) = osa_distance_le(&q_base[e..], &sf.base, rem, &mut rows)
-                        {
-                            if d_suf == 0 {
+                    if scan_margin_edits(
+                        &self.suffixes,
+                        &q_base[e..],
+                        scan_rem,
+                        &mut rows,
+                        &mut affix_checks,
+                        stop_now,
+                        &mut suf_d1,
+                        &mut suf_d2,
+                    ) {
+                        stopped = true;
+                        break 'readings;
+                    }
+                }
+
+                // Single-margin d=1 strips and interleaved replacements.
+                let d1_key = ((d_root + 1) as u8, 2, root_rank, s);
+                if pre_len == 1 {
+                    let _ = pool.emit_capped(c1, PER_ROOT_PASS_C_CAP, d1_key, &mut capped, || {
+                        candidates::join_nfd(&[&root.nfd, suffix])
+                    });
+                }
+                if suf_len == 1 {
+                    let _ = pool.emit_capped(c1, PER_ROOT_PASS_C_CAP, d1_key, &mut capped, || {
+                        candidates::join_nfd(&[prefix, &root.nfd])
+                    });
+                }
+                if self.emit_margin_replacements(
+                    &mut pool,
+                    &pre_d1,
+                    &suf_d1,
+                    prefix,
+                    &root.nfd,
+                    suffix,
+                    c1,
+                    d1_key,
+                    &mut capped,
+                    &mut affix_checks,
+                    stop_now,
+                ) {
+                    stopped = true;
+                    break 'readings;
+                }
+
+                // Dual-margin d=2 (strip+d1, d1+strip, d1+d1), round-robin across modes for fairness.
+                if dual_open {
+                    let dual_key = ((d_root + 2) as u8, 3, root_rank, s);
+                    let mut strip_pre_idx = if pre_len == 1 { 0 } else { suf_d1.len() };
+                    let mut strip_suf_idx = if suf_len == 1 { 0 } else { pre_d1.len() };
+                    let mut pair_pi = 0usize;
+                    let mut pair_si = 0usize;
+                    'dual_emit: while *dual < PER_ROOT_DUAL_MARGIN_CAP {
+                        let mut progressed = false;
+                        for slot in 0..3 {
+                            let has_next = match slot {
+                                0 => strip_pre_idx < suf_d1.len(),
+                                1 => strip_suf_idx < pre_d1.len(),
+                                _ => pair_pi < pre_d1.len() && pair_si < suf_d1.len(),
+                            };
+                            if !has_next {
                                 continue;
                             }
-                            let reattached = candidates::join_nfd(&[prefix, &root.nfd, &sf.nfd]);
-                            if consider(reattached, ((d_root + d_suf) as u8, 2, root_rank, s)) {
-                                *count += 1;
+                            if *dual >= PER_ROOT_DUAL_MARGIN_CAP || !pool.has_room(3) {
+                                capped = true;
+                                break 'dual_emit;
+                            }
+                            if affix_checks.is_multiple_of(16) && stop_now() {
+                                stopped = true;
+                                break 'readings;
+                            }
+                            affix_checks += 1;
+                            progressed = true;
+                            let emitted = pool.emit_capped(
+                                dual,
+                                PER_ROOT_DUAL_MARGIN_CAP,
+                                dual_key,
+                                &mut capped,
+                                || match slot {
+                                    0 => {
+                                        let si = suf_d1[strip_pre_idx];
+                                        strip_pre_idx += 1;
+                                        candidates::join_nfd(&[&root.nfd, &self.suffixes[si].nfd])
+                                    }
+                                    1 => {
+                                        let pi = pre_d1[strip_suf_idx];
+                                        strip_suf_idx += 1;
+                                        candidates::join_nfd(&[&self.prefixes[pi].nfd, &root.nfd])
+                                    }
+                                    _ => {
+                                        let pi = pre_d1[pair_pi];
+                                        let si = suf_d1[pair_si];
+                                        pair_si += 1;
+                                        if pair_si == suf_d1.len() {
+                                            pair_si = 0;
+                                            pair_pi += 1;
+                                        }
+                                        candidates::join_nfd(&[
+                                            &self.prefixes[pi].nfd,
+                                            &root.nfd,
+                                            &self.suffixes[si].nfd,
+                                        ])
+                                    }
+                                },
+                            );
+                            if !emitted {
+                                break 'dual_emit;
                             }
                         }
+                        if !progressed {
+                            break;
+                        }
+                    }
+                    if *dual >= PER_ROOT_DUAL_MARGIN_CAP
+                        && (strip_pre_idx < suf_d1.len()
+                            || strip_suf_idx < pre_d1.len()
+                            || (pair_pi < pre_d1.len() && pair_si < suf_d1.len()))
+                    {
+                        capped = true;
+                    }
+                }
+
+                // Single-margin d=2 strips and replacements (kept separate so d=2 noise cannot starve d=1).
+                if c2_open {
+                    let d2_key = ((d_root + 2) as u8, 2, root_rank, s);
+                    if pre_len == 2 {
+                        let _ =
+                            pool.emit_capped(c2, PER_ROOT_PASS_C_CAP, d2_key, &mut capped, || {
+                                candidates::join_nfd(&[&root.nfd, suffix])
+                            });
+                    }
+                    if suf_len == 2 {
+                        let _ =
+                            pool.emit_capped(c2, PER_ROOT_PASS_C_CAP, d2_key, &mut capped, || {
+                                candidates::join_nfd(&[prefix, &root.nfd])
+                            });
+                    }
+                    if self.emit_margin_replacements(
+                        &mut pool,
+                        &pre_d2,
+                        &suf_d2,
+                        prefix,
+                        &root.nfd,
+                        suffix,
+                        c2,
+                        d2_key,
+                        &mut capped,
+                        &mut affix_checks,
+                        stop_now,
+                    ) {
+                        stopped = true;
+                        break 'readings;
                     }
                 }
             }
         }
-        drop(consider);
-        capped |= best_capped;
+        capped |= pool.capped;
         if stopped {
             return GenerateResult {
                 candidates: Vec::new(),
@@ -623,7 +730,8 @@ impl RootNgramIndex {
             };
         }
 
-        let mut scored: Vec<(u8, u8, usize, usize, String, SuggestionKind)> = best
+        let mut scored: Vec<(u8, u8, usize, usize, String, SuggestionKind)> = pool
+            .best
             .into_iter()
             .filter_map(|(cand, (_, tier, root_rank, start))| {
                 let (kind, exact_edits) = classify(typed_nfd, &cand, locale);
@@ -899,6 +1007,173 @@ impl Search<'_> {
         self.budget_stage = prev_budget_stage;
         run
     }
+}
+
+impl RootNgramIndex {
+    #[allow(clippy::too_many_arguments)]
+    fn emit_margin_replacements(
+        &self,
+        pool: &mut CandidatePool<'_>,
+        pre_hits: &[usize],
+        suf_hits: &[usize],
+        prefix: &str,
+        root_nfd: &str,
+        suffix: &str,
+        count: &mut usize,
+        key: (u8, u8, usize, usize),
+        capped: &mut bool,
+        affix_checks: &mut u64,
+        stop_now: &dyn Fn() -> bool,
+    ) -> bool {
+        let max_len = pre_hits.len().max(suf_hits.len());
+        for i in 0..max_len {
+            for (is_pre, opt) in [(true, pre_hits.get(i)), (false, suf_hits.get(i))] {
+                let Some(&idx) = opt else {
+                    continue;
+                };
+                if *count >= PER_ROOT_PASS_C_CAP || !pool.has_room(key.1) {
+                    *capped = true;
+                    return false;
+                }
+                if affix_checks.is_multiple_of(16) && stop_now() {
+                    return true;
+                }
+                *affix_checks += 1;
+                let emitted = pool.emit_capped(count, PER_ROOT_PASS_C_CAP, key, capped, || {
+                    if is_pre {
+                        candidates::join_nfd(&[&self.prefixes[idx].nfd, root_nfd, suffix])
+                    } else {
+                        candidates::join_nfd(&[prefix, root_nfd, &self.suffixes[idx].nfd])
+                    }
+                });
+                if !emitted {
+                    return false;
+                }
+            }
+        }
+        false
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConsiderOutcome {
+    Inserted,
+    Duplicate,
+    CapReached,
+}
+
+/// Bounded candidate map keyed by NFD word with priority `(distance, tier, root_rank, start_offset)`.
+struct CandidatePool<'a> {
+    best: HashMap<String, (u8, u8, usize, usize)>,
+    capped: bool,
+    readings: &'a [String],
+    seen: &'a HashSet<String>,
+    tier01_cap: usize,
+    tier2_cap: usize,
+    tier3_cap: usize,
+}
+
+impl<'a> CandidatePool<'a> {
+    fn new(readings: &'a [String], seen: &'a HashSet<String>, max_candidates: usize) -> Self {
+        Self {
+            best: HashMap::new(),
+            capped: false,
+            readings,
+            seen,
+            tier01_cap: max_candidates.saturating_mul(16),
+            tier2_cap: max_candidates.saturating_mul(4),
+            tier3_cap: max_candidates.saturating_mul(3),
+        }
+    }
+
+    fn tier_cap(&self, tier: u8) -> usize {
+        // Keep generation bounded without letting Pass C starve Pass A/B, or dual-margin starve single-margin.
+        match tier {
+            0 | 1 => self.tier01_cap,
+            2 => self.tier2_cap,
+            _ => self.tier3_cap,
+        }
+    }
+
+    fn has_room(&self, tier: u8) -> bool {
+        self.best.len() < self.tier_cap(tier)
+    }
+
+    fn consider(&mut self, cand: String, key: (u8, u8, usize, usize)) -> ConsiderOutcome {
+        if cand.is_empty() || self.readings.iter().any(|r| r == &cand) || self.seen.contains(&cand)
+        {
+            return ConsiderOutcome::Duplicate;
+        }
+        if let Some(prev) = self.best.get_mut(&cand) {
+            if key < *prev {
+                *prev = key;
+            }
+            return ConsiderOutcome::Duplicate;
+        }
+        if self.best.len() < self.tier_cap(key.1) {
+            self.best.insert(cand, key);
+            return ConsiderOutcome::Inserted;
+        }
+        self.capped = true;
+        ConsiderOutcome::CapReached
+    }
+
+    fn emit_capped(
+        &mut self,
+        count: &mut usize,
+        cap: usize,
+        key: (u8, u8, usize, usize),
+        capped: &mut bool,
+        make: impl FnOnce() -> String,
+    ) -> bool {
+        if *count >= cap || !self.has_room(key.1) {
+            *capped = true;
+            return false;
+        }
+        match self.consider(make(), key) {
+            ConsiderOutcome::Inserted => {
+                *count += 1;
+                true
+            }
+            ConsiderOutcome::CapReached => {
+                *capped = true;
+                false
+            }
+            ConsiderOutcome::Duplicate => true,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_margin_edits(
+    margins: &[ShapeEntry],
+    query_slice: &[char],
+    rem: usize,
+    rows: &mut [Vec<usize>; 3],
+    affix_checks: &mut u64,
+    stop_now: &dyn Fn() -> bool,
+    out_d1: &mut Vec<usize>,
+    out_d2: &mut Vec<usize>,
+) -> bool {
+    let q_len = query_slice.len();
+    for (idx, shape) in margins.iter().enumerate() {
+        if affix_checks.is_multiple_of(16) && stop_now() {
+            return true;
+        }
+        *affix_checks += 1;
+        if q_len.abs_diff(shape.base.len()) > rem {
+            continue;
+        }
+        if let Some(d) = osa_distance_le(query_slice, &shape.base, rem, rows) {
+            match d {
+                0 => {}
+                1 => out_d1.push(idx),
+                2 => out_d2.push(idx),
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 fn has_sentinel(s: &str) -> bool {

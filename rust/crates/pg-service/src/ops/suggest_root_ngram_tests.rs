@@ -1348,3 +1348,298 @@ fn costed_fallback_skips_root_ngram_after_uncapped_complete_tier2() {
         nm_complete.found
     );
 }
+
+#[test]
+fn dual_margin_recovers_prefix_and_suffix_d2_typos_verified_by_hc() {
+    let session = open_too_costly(&["kitabu", "samaki", "baraka"]);
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+
+    // 1 edit in prefix (`wa` -> `xa`) + 1 edit in suffix (`ni` -> `nx`).
+    let both = ask(&session, json!({"word": "xakitabunx", "maxEdits": 2}));
+    assert_eq!(both["screen"], "tooCostly", "{both}");
+    assert!(
+        suggested_words(&both).iter().any(|w| w == "wakitabuni"),
+        "expected dual-margin prefix+suffix recovery: {both}"
+    );
+    let hit = both["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["word"] == "wakitabuni")
+        .unwrap();
+    assert_eq!(hit["edits"], 2, "{hit}");
+
+    // Stray 1-char prefix (`x`) + 1 edit in suffix (`ni` -> `nx`).
+    let strip_pre = ask(&session, json!({"word": "xkitabunx", "maxEdits": 2}));
+    assert!(
+        suggested_words(&strip_pre).iter().any(|w| w == "kitabuni"),
+        "expected strip-prefix + suffix-edit recovery: {strip_pre}"
+    );
+
+    // 1 edit in prefix (`wa` -> `xa`) + stray 1-char suffix (`z`).
+    let strip_suf = ask(&session, json!({"word": "xakitabuz", "maxEdits": 2}));
+    assert!(
+        suggested_words(&strip_suf).iter().any(|w| w == "wakitabu"),
+        "expected prefix-edit + strip-suffix recovery: {strip_suf}"
+    );
+
+    // Every emitted suggestion verifies as Accepted through HermitCrab.
+    for resp in [&both, &strip_pre, &strip_suf] {
+        for word in suggested_words(resp) {
+            assert_eq!(
+                session.check_word_bounded_of(0, &word, &bounds).status,
+                crate::verdict::Status::Accepted,
+                "unverified dual-margin suggestion: {word}"
+            );
+        }
+    }
+
+    // maxEdits: 1 must not trigger dual-margin recovery.
+    let ed1 = ask(&session, json!({"word": "xakitabunx", "maxEdits": 1}));
+    assert!(
+        !suggested_words(&ed1).iter().any(|w| w == "wakitabuni"),
+        "{ed1}"
+    );
+}
+
+#[test]
+fn pass_c_d1_affix_and_suffix_are_not_starved_by_earlier_d2_prefixes() {
+    let mut index = RootNgramIndex::default();
+    index.roots.push(ShapeEntry {
+        nfd: "kitabu".to_string(),
+        base: "kitabu".chars().collect(),
+    });
+    let mut grams = HashSet::new();
+    collect_grams(&index.roots[0].base, &mut grams);
+    for g in grams {
+        index.postings.entry(g).or_default().push(0);
+    }
+    // 40 alphabetically earlier prefixes at edit distance 2 from `xa` (`ab`..`bo`).
+    for i in 0..40u8 {
+        let first = (b'a' + (i / 20)) as char;
+        let second = (b'b' + (i % 20)) as char;
+        let pre = format!("{first}{second}");
+        if pre == "wa" || pre == "xa" {
+            continue;
+        }
+        index.prefixes.push(ShapeEntry {
+            base: pre.chars().collect(),
+            nfd: pre,
+        });
+    }
+    index.prefixes.push(ShapeEntry {
+        nfd: "wa".to_string(),
+        base: "wa".chars().collect(),
+    });
+    index.suffixes.push(ShapeEntry {
+        nfd: "ni".to_string(),
+        base: "ni".chars().collect(),
+    });
+
+    // Both single-margin d=1 prefix (`wa`) and dual-margin (`wa` + `ni`) survive despite >32 d=2 prefixes.
+    let gen_dual =
+        index.generate_candidates(None, "xakitabunx", None, 2, &HashSet::new(), 64, &|| false);
+    assert!(
+        gen_dual
+            .candidates
+            .iter()
+            .any(|(w, _, e)| w == "wakitabunx" && *e == 1),
+        "d=1 prefix starved by earlier d=2 prefixes: {gen_dual:?}"
+    );
+    assert!(
+        gen_dual
+            .candidates
+            .iter()
+            .any(|(w, _, e)| w == "xakitabuni" && *e == 1),
+        "d=1 suffix starved by earlier d=2 prefixes: {gen_dual:?}"
+    );
+    assert!(
+        gen_dual
+            .candidates
+            .iter()
+            .any(|(w, _, e)| w == "wakitabuni" && *e == 2),
+        "dual-margin pair missing: {gen_dual:?}"
+    );
+    assert!(
+        gen_dual.capped,
+        "expected d=2 prefix bucket cap to mark capped"
+    );
+
+    // Root-edit (d_root=1: `kixabu` -> `kitabu`) + margin-edit (d_pre=1: `xa` -> `wa`) survives too.
+    let gen_root_margin =
+        index.generate_candidates(None, "xakixabu", None, 2, &HashSet::new(), 64, &|| false);
+    assert!(
+        gen_root_margin
+            .candidates
+            .iter()
+            .any(|(w, _, e)| w == "wakitabu" && *e == 2),
+        "root-edit + margin-edit missing: {gen_root_margin:?}"
+    );
+}
+
+#[test]
+fn dual_margin_respects_per_root_cap_and_marks_capped() {
+    let mut index = RootNgramIndex::default();
+    index.roots.push(ShapeEntry {
+        nfd: "keta".to_string(),
+        base: "keta".chars().collect(),
+    });
+    let mut grams = HashSet::new();
+    collect_grams(&index.roots[0].base, &mut grams);
+    for g in grams {
+        index.postings.entry(g).or_default().push(0);
+    }
+    // 10 d=1 prefixes and 10 d=1 suffixes => 100 dual-margin pairs (> PER_ROOT_DUAL_MARGIN_CAP).
+    for i in 0..10u8 {
+        let ch = (b'a' + i) as char;
+        let pre = format!("p{ch}");
+        let suf = format!("s{ch}");
+        index.prefixes.push(ShapeEntry {
+            base: pre.chars().collect(),
+            nfd: pre,
+        });
+        index.suffixes.push(ShapeEntry {
+            base: suf.chars().collect(),
+            nfd: suf,
+        });
+    }
+    let gen = index.generate_candidates(None, "pzketasz", None, 2, &HashSet::new(), 256, &|| false);
+    assert!(gen.capped, "dual-margin cap must mark capped: {gen:?}");
+    let dual_count = gen
+        .candidates
+        .iter()
+        .filter(|(w, _, e)| {
+            *e == 2
+                && w.len() == 8
+                && w.starts_with('p')
+                && w.as_bytes()[1].is_ascii_lowercase()
+                && w[2..6] == *"keta"
+                && w.as_bytes()[6] == b's'
+                && w.as_bytes()[7] <= b'j'
+        })
+        .count();
+    assert_eq!(
+        dual_count, PER_ROOT_DUAL_MARGIN_CAP,
+        "dual-margin count must respect PER_ROOT_DUAL_MARGIN_CAP: {gen:?}"
+    );
+}
+
+#[test]
+fn dual_margin_stops_when_best_saturated_and_respects_stop_now() {
+    let mut index = RootNgramIndex::default();
+    index.roots.push(ShapeEntry {
+        nfd: "keta".to_string(),
+        base: "keta".chars().collect(),
+    });
+    let mut grams = HashSet::new();
+    collect_grams(&index.roots[0].base, &mut grams);
+    for g in grams {
+        index.postings.entry(g).or_default().push(0);
+    }
+    // Many 1-char d=1 prefixes and suffixes => >1,600 potential dual-margin pairs.
+    for ch in 'a'..='z' {
+        let s = ch.to_string();
+        index.prefixes.push(ShapeEntry {
+            base: vec![ch],
+            nfd: s.clone(),
+        });
+        index.suffixes.push(ShapeEntry {
+            base: vec![ch],
+            nfd: s,
+        });
+    }
+    for d in '0'..='9' {
+        let pre = format!("a{d}");
+        let suf = format!("z{d}");
+        index.prefixes.push(ShapeEntry {
+            base: pre.chars().collect(),
+            nfd: pre,
+        });
+        index.suffixes.push(ShapeEntry {
+            base: suf.chars().collect(),
+            nfd: suf,
+        });
+    }
+
+    // max_candidates = 4 => tier3_cap = 12, tier2_cap = 16. Single-margin d=1 fills `best` past 12 immediately.
+    let checks = std::cell::Cell::new(0usize);
+    let gen = index.generate_candidates(None, "xketay", None, 2, &HashSet::new(), 4, &|| {
+        checks.set(checks.get() + 1);
+        false
+    });
+    assert!(gen.capped, "saturated best must mark capped: {gen:?}");
+    assert!(
+        checks.get() < 32,
+        "emission loop must exit immediately instead of spinning pairs: checks={}",
+        checks.get()
+    );
+
+    // Cancelling inside Pass C emission returns `stopped = true`.
+    let stop_checks = std::cell::Cell::new(0usize);
+    let gen_stopped =
+        index.generate_candidates(None, "xketay", None, 2, &HashSet::new(), 64, &|| {
+            let n = stop_checks.get() + 1;
+            stop_checks.set(n);
+            n >= 6
+        });
+    assert!(gen_stopped.stopped, "expected stop_now to abort Pass C");
+}
+
+#[test]
+fn dual_margin_interleaves_strip_and_pair_modes_fairly() {
+    let mut index = RootNgramIndex::default();
+    index.roots.push(ShapeEntry {
+        nfd: "keta".to_string(),
+        base: "keta".chars().collect(),
+    });
+    let mut grams = HashSet::new();
+    collect_grams(&index.roots[0].base, &mut grams);
+    for g in grams {
+        index.postings.entry(g).or_default().push(0);
+    }
+    // 40 1-char suffixes (exceeding PER_ROOT_DUAL_MARGIN_CAP) and 10 1-char prefixes.
+    for i in 0..40u8 {
+        let ch = if i < 26 {
+            (b'a' + i) as char
+        } else {
+            (b'A' + (i - 26)) as char
+        };
+        if ch == 'y' {
+            continue;
+        }
+        let s = ch.to_string();
+        index.suffixes.push(ShapeEntry {
+            base: vec![ch],
+            nfd: s,
+        });
+    }
+    for ch in ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] {
+        let s = ch.to_string();
+        index.prefixes.push(ShapeEntry {
+            base: vec![ch],
+            nfd: s,
+        });
+    }
+
+    // pre_len == 1, suf_len == 1: all three modes (`strip+d1`, `d1+strip`, `d1+d1`) must appear.
+    let gen = index.generate_candidates(None, "xketay", None, 2, &HashSet::new(), 256, &|| false);
+    assert!(gen.capped, "expected dual-margin cap to mark capped");
+    let has_strip_pre = gen
+        .candidates
+        .iter()
+        .any(|(w, _, e)| *e == 2 && w.len() == 5 && w.starts_with("keta"));
+    let has_strip_suf = gen
+        .candidates
+        .iter()
+        .any(|(w, _, e)| *e == 2 && w.len() == 5 && w.ends_with("keta"));
+    let has_pair = gen.candidates.iter().any(|(w, _, e)| {
+        *e == 2 && w.len() == 6 && w[1..5] == *"keta" && !w.starts_with('x') && !w.ends_with('y')
+    });
+    assert!(
+        has_strip_pre,
+        "missing strip+d1 dual-margin candidates: {gen:?}"
+    );
+    assert!(has_strip_suf, "d1+strip starved by strip+d1: {gen:?}");
+    assert!(has_pair, "d1+d1 starved by strip+d1: {gen:?}");
+}
