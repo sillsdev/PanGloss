@@ -2,48 +2,16 @@
 
 use crate::gemm::{pad_stride_32, quantize_matrix_i8, Backend};
 use crate::model::{CondPos, FactoredHead, Linear, MorphLm, ReadingInput, Workspace};
+use crate::ops_simd::{
+    add_inplace_f32, axpy_f32, dot_f32, rms_norm_inplace, rms_norm_row, sigmoid_inplace,
+    silu_inplace, softmax_inplace, swiglu_row,
+};
 
 /// Cached backbone output and POS logits at one masked target position for repeated cloze scoring.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaskedTargetState {
     pub hidden: Vec<f32>,
     pub pos_logits: Vec<f32>,
-}
-
-#[inline]
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
-
-#[inline]
-fn silu(x: f32) -> f32 {
-    x * sigmoid(x)
-}
-
-#[inline]
-fn rms_norm_row(src: &[f32], weight: &[f32], eps: f32, dst: &mut [f32]) {
-    let n = src.len();
-    let mut sum_sq = 0.0f32;
-    for &v in src {
-        sum_sq += v * v;
-    }
-    let inv = (sum_sq / (n as f32) + eps).sqrt().recip();
-    for i in 0..n {
-        dst[i] = src[i] * inv * weight[i];
-    }
-}
-
-#[inline]
-fn rms_norm_inplace(x: &mut [f32], weight: &[f32], eps: f32) {
-    let n = x.len();
-    let mut sum_sq = 0.0f32;
-    for &v in x.iter() {
-        sum_sq += v * v;
-    }
-    let inv = (sum_sq / (n as f32) + eps).sqrt().recip();
-    for i in 0..n {
-        x[i] = x[i] * inv * weight[i];
-    }
 }
 
 #[inline]
@@ -56,26 +24,6 @@ fn apply_rope_inplace(vec: &mut [f32], cos: &[f32], sin: &[f32]) {
         let x1 = vec[2 * j + 1];
         vec[2 * j] = x0 * c - x1 * s;
         vec[2 * j + 1] = x0 * s + x1 * c;
-    }
-}
-
-#[inline]
-fn softmax_inplace(scores: &mut [f32]) {
-    let mut max_v = f32::NEG_INFINITY;
-    for &v in scores.iter() {
-        if v > max_v {
-            max_v = v;
-        }
-    }
-    let mut sum = 0.0f32;
-    for v in scores.iter_mut() {
-        let e = (*v - max_v).exp();
-        *v = e;
-        sum += e;
-    }
-    let inv = sum.recip();
-    for v in scores.iter_mut() {
-        *v *= inv;
     }
 }
 
@@ -113,7 +61,7 @@ impl MorphLm {
             let dst = &mut ws.x[t * d..(t + 1) * d];
             self.emb_root.dequant_row_into(root_ids[t], dst);
             self.emb_pos.add_dequant_row_into(pos_ids[t], dst);
-            rms_norm_inplace(dst, &self.emb_norm, eps);
+            rms_norm_inplace(dst, &self.emb_norm, eps, backend);
         }
 
         self.run_transformer_layers(seq_len, ws, backend);
@@ -182,7 +130,7 @@ impl MorphLm {
                         e[j] += aff[j] * inv_sqrt;
                     }
                 }
-                rms_norm_inplace(e, &self.emb_norm, eps);
+                rms_norm_inplace(e, &self.emb_norm, eps, backend);
                 let w = rd.weight;
                 for j in 0..d {
                     dst[j] += e[j] * w;
@@ -217,6 +165,7 @@ impl MorphLm {
                     &layer.norm1,
                     eps,
                     &mut ws.norm_buf[t * d..(t + 1) * d],
+                    backend,
                 );
             }
 
@@ -259,9 +208,7 @@ impl MorphLm {
                     &mut ws.gate_buf[..seq_len * nh],
                     backend,
                 );
-                for g in &mut ws.gate_buf[..seq_len * nh] {
-                    *g = sigmoid(*g);
-                }
+                sigmoid_inplace(&mut ws.gate_buf[..seq_len * nh], backend);
             }
             if let Some(wl) = &layer.w_lambda {
                 wl.forward_batch(
@@ -274,9 +221,7 @@ impl MorphLm {
                     &mut ws.lambda_buf[..seq_len * nh],
                     backend,
                 );
-                for lam in &mut ws.lambda_buf[..seq_len * nh] {
-                    *lam = sigmoid(*lam);
-                }
+                sigmoid_inplace(&mut ws.lambda_buf[..seq_len * nh], backend);
             }
 
             // QK-Norm + interleaved RoPE
@@ -287,7 +232,7 @@ impl MorphLm {
                 for h in 0..qh {
                     let qh_slice = &mut row[h * hd..(h + 1) * hd];
                     if let Some(qn) = &layer.q_norm {
-                        rms_norm_inplace(qh_slice, qn, eps);
+                        rms_norm_inplace(qh_slice, qn, eps, backend);
                     }
                     apply_rope_inplace(qh_slice, cos, sin);
                 }
@@ -295,7 +240,7 @@ impl MorphLm {
                     let off = q_dim + h * hd;
                     let kh_slice = &mut row[off..off + hd];
                     if let Some(kn) = &layer.k_norm {
-                        rms_norm_inplace(kh_slice, kn, eps);
+                        rms_norm_inplace(kh_slice, kn, eps, backend);
                     }
                     apply_rope_inplace(kh_slice, cos, sin);
                 }
@@ -311,17 +256,11 @@ impl MorphLm {
                         for s in 0..seq_len {
                             let k_off = s * qkv_dim + q_dim + h * hd;
                             let ks = &ws.qkv[k_off..k_off + hd];
-                            let mut dot1 = 0.0f32;
-                            let mut dot2 = 0.0f32;
-                            for j in 0..hd {
-                                dot1 += q1[j] * ks[j];
-                                dot2 += q2[j] * ks[j];
-                            }
-                            ws.scores1[s] = dot1 * scale;
-                            ws.scores2[s] = dot2 * scale;
+                            ws.scores1[s] = dot_f32(q1, ks, backend) * scale;
+                            ws.scores2[s] = dot_f32(q2, ks, backend) * scale;
                         }
-                        softmax_inplace(&mut ws.scores1[..seq_len]);
-                        softmax_inplace(&mut ws.scores2[..seq_len]);
+                        softmax_inplace(&mut ws.scores1[..seq_len], backend);
+                        softmax_inplace(&mut ws.scores2[..seq_len], backend);
                         let lam = ws.lambda_buf[t * nh + h];
                         let gate = if c.attn_gate {
                             ws.gate_buf[t * nh + h]
@@ -334,9 +273,7 @@ impl MorphLm {
                             let w = (ws.scores1[s] - lam * ws.scores2[s]) * gate;
                             let v_off = s * qkv_dim + q_dim + kv_dim + h * hd;
                             let vs = &ws.qkv[v_off..v_off + hd];
-                            for j in 0..hd {
-                                out_h[j] += w * vs[j];
-                            }
+                            axpy_f32(out_h, w, vs, backend);
                         }
                     }
                 }
@@ -348,13 +285,9 @@ impl MorphLm {
                         for s in 0..seq_len {
                             let k_off = s * qkv_dim + q_dim + h * hd;
                             let ks = &ws.qkv[k_off..k_off + hd];
-                            let mut dot = 0.0f32;
-                            for j in 0..hd {
-                                dot += q[j] * ks[j];
-                            }
-                            ws.scores1[s] = dot * scale;
+                            ws.scores1[s] = dot_f32(q, ks, backend) * scale;
                         }
-                        softmax_inplace(&mut ws.scores1[..seq_len]);
+                        softmax_inplace(&mut ws.scores1[..seq_len], backend);
                         let gate = if c.attn_gate {
                             ws.gate_buf[t * nh + h]
                         } else {
@@ -366,9 +299,7 @@ impl MorphLm {
                             let w = ws.scores1[s] * gate;
                             let v_off = s * qkv_dim + q_dim + kv_dim + h * hd;
                             let vs = &ws.qkv[v_off..v_off + hd];
-                            for j in 0..hd {
-                                out_h[j] += w * vs[j];
-                            }
+                            axpy_f32(out_h, w, vs, backend);
                         }
                     }
                 }
@@ -395,9 +326,11 @@ impl MorphLm {
                 &mut ws.proj_out[..seq_len * d],
                 backend,
             );
-            for i in 0..(seq_len * d) {
-                ws.x[i] += ws.proj_out[i];
-            }
+            add_inplace_f32(
+                &mut ws.x[..seq_len * d],
+                &ws.proj_out[..seq_len * d],
+                backend,
+            );
 
             // Pre-FFN RMSNorm
             for t in 0..seq_len {
@@ -406,6 +339,7 @@ impl MorphLm {
                     &layer.norm2,
                     eps,
                     &mut ws.norm_buf[t * d..(t + 1) * d],
+                    backend,
                 );
             }
 
@@ -434,9 +368,7 @@ impl MorphLm {
             for t in 0..seq_len {
                 let gu = &ws.ffn_gu[t * gu_dim..(t + 1) * gu_dim];
                 let act = &mut ws.ffn_act[t * c.d_ff..(t + 1) * c.d_ff];
-                for j in 0..c.d_ff {
-                    act[j] = silu(gu[j]) * gu[c.d_ff + j];
-                }
+                swiglu_row(&gu[..c.d_ff], &gu[c.d_ff..], act, backend);
             }
             if matches!(layer.w_down, Linear::I8(_)) {
                 quantize_matrix_i8(
@@ -458,14 +390,21 @@ impl MorphLm {
                 &mut ws.proj_out[..seq_len * d],
                 backend,
             );
-            for i in 0..(seq_len * d) {
-                ws.x[i] += ws.proj_out[i];
-            }
+            add_inplace_f32(
+                &mut ws.x[..seq_len * d],
+                &ws.proj_out[..seq_len * d],
+                backend,
+            );
         }
 
         // Final RMSNorm.
         for t in 0..seq_len {
-            rms_norm_inplace(&mut ws.x[t * d..(t + 1) * d], &self.final_norm, eps);
+            rms_norm_inplace(
+                &mut ws.x[t * d..(t + 1) * d],
+                &self.final_norm,
+                eps,
+                backend,
+            );
         }
     }
 
@@ -606,6 +545,80 @@ impl MorphLm {
         );
     }
 
+    /// Computes `ws.root_logits[..pos_ids.len() * n_roots]` in one batched `matmul_i8` pass (`pos_ids.len() <= ws.max_len`).
+    pub fn forward_root_logits_batch_from_hidden(
+        &self,
+        hidden: &[f32],
+        pos_ids: &[usize],
+        ws: &mut Workspace,
+        backend: Backend,
+    ) {
+        let c = &self.config;
+        let d = c.d_model;
+        let m = pos_ids.len();
+        assert_eq!(hidden.len(), d);
+        assert!(m <= ws.max_len, "pos_ids.len() exceeds ws.max_len");
+        if m == 0 {
+            return;
+        }
+        let d_stride = pad_stride_32(d);
+        // `ws.head_aff_in` has capacity `max_len * 2 * d` and is unused by `compute_root_logits`.
+        for t in 0..m {
+            ws.head_aff_in[t * d..(t + 1) * d].copy_from_slice(hidden);
+        }
+        compute_root_logits(
+            &self.head,
+            &self.emb_pos,
+            &self.emb_root,
+            &ws.head_aff_in[..m * d],
+            m,
+            d,
+            d_stride,
+            c.n_pos,
+            c.n_roots,
+            Some(pos_ids),
+            &ws.pos_logits,
+            &mut ws.pred_pos,
+            &mut ws.head_e_pos,
+            &mut ws.x_q,
+            &mut ws.x_scales,
+            &mut ws.head_buf1,
+            &mut ws.head_buf2,
+            &mut ws.root_logits,
+            backend,
+        );
+    }
+
+    /// Batched root logits for arbitrarily many `pos_ids`, chunked into `ws.max_len` slices and written to `out[..pos_ids.len() * n_roots]`.
+    pub fn forward_root_logits_batch_from_hidden_into(
+        &self,
+        hidden: &[f32],
+        pos_ids: &[usize],
+        ws: &mut Workspace,
+        out: &mut [f32],
+        backend: Backend,
+    ) {
+        let n_roots = self.config.n_roots;
+        let need = pos_ids
+            .len()
+            .checked_mul(n_roots)
+            .expect("root logits batch output overflow");
+        assert!(
+            out.len() >= need,
+            "out shorter than pos_ids.len() * n_roots"
+        );
+        if pos_ids.is_empty() {
+            return;
+        }
+        let chunk_max = ws.max_len.max(1);
+        for (ci, chunk) in pos_ids.chunks(chunk_max).enumerate() {
+            self.forward_root_logits_batch_from_hidden(hidden, chunk, ws, backend);
+            let start = ci * chunk_max * n_roots;
+            let len = chunk.len() * n_roots;
+            out[start..start + len].copy_from_slice(&ws.root_logits[..len]);
+        }
+    }
+
     /// Computes `ws.pos_logits[..n_pos]` and `ws.root_logits[..n_roots]` for `pos_id` from `hidden`, skipping affix heads.
     pub fn forward_head_pos_root_at(
         &self,
@@ -702,9 +715,7 @@ impl MorphLm {
             &mut ws.head_buf1[..seq_len * d],
             backend,
         );
-        for v in &mut ws.head_buf1[..seq_len * d] {
-            *v = silu(*v);
-        }
+        silu_inplace(&mut ws.head_buf1[..seq_len * d], backend);
         if matches!(h.cond_aff_w2, Linear::I8(_)) {
             quantize_matrix_i8(
                 &ws.head_buf1[..seq_len * d],
@@ -725,9 +736,11 @@ impl MorphLm {
             &mut ws.head_buf2[..seq_len * d],
             backend,
         );
-        for i in 0..(seq_len * d) {
-            ws.head_buf2[i] += ws.x[start * d + i];
-        }
+        add_inplace_f32(
+            &mut ws.head_buf2[..seq_len * d],
+            &ws.x[start * d..(start + seq_len) * d],
+            backend,
+        );
         if h.excl_w.is_i8() || h.rep_w.is_i8() {
             quantize_matrix_i8(
                 &ws.head_buf2[..seq_len * d],
@@ -873,9 +886,7 @@ fn compute_root_logits(
                 &mut head_buf2[..seq_len * d],
                 backend,
             );
-            for v in &mut head_buf2[..seq_len * d] {
-                *v = silu(*v);
-            }
+            silu_inplace(&mut head_buf2[..seq_len * d], backend);
             if matches!(w2, Linear::I8(_)) {
                 quantize_matrix_i8(
                     &head_buf2[..seq_len * d],
@@ -898,9 +909,11 @@ fn compute_root_logits(
             );
         }
     }
-    for i in 0..(seq_len * d) {
-        head_buf1[i] += hidden[i];
-    }
+    add_inplace_f32(
+        &mut head_buf1[..seq_len * d],
+        &hidden[..seq_len * d],
+        backend,
+    );
     if matches!(head.root_proj_w, Linear::I8(_)) {
         quantize_matrix_i8(
             &head_buf1[..seq_len * d],

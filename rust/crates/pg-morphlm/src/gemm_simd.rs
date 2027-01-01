@@ -160,6 +160,22 @@ pub fn matvec_i8_simd128_4x16(
 }
 
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[inline]
+fn dot16_ext_acc(
+    acc: core::arch::wasm32::v128,
+    a_lo: core::arch::wasm32::v128,
+    a_hi: core::arch::wasm32::v128,
+    b_lo: core::arch::wasm32::v128,
+    b_hi: core::arch::wasm32::v128,
+) -> core::arch::wasm32::v128 {
+    use core::arch::wasm32::{i32x4_add, i32x4_dot_i16x8};
+    i32x4_add(
+        acc,
+        i32x4_add(i32x4_dot_i16x8(a_lo, b_lo), i32x4_dot_i16x8(a_hi, b_hi)),
+    )
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 pub fn matmul_i8_simd128_4x16(
     w: &PackedI8Matrix,
     x_q: &[i8],
@@ -170,8 +186,7 @@ pub fn matmul_i8_simd128_4x16(
     out: &mut [f32],
 ) {
     use core::arch::wasm32::{
-        i16x8_extend_high_i8x16, i16x8_extend_low_i8x16, i32x4_add, i32x4_dot_i16x8, i32x4_splat,
-        v128, v128_load,
+        i16x8_extend_high_i8x16, i16x8_extend_low_i8x16, i32x4_splat, v128, v128_load,
     };
     w.assert_invariants();
     let stride = w.row_stride;
@@ -208,7 +223,74 @@ pub fn matmul_i8_simd128_4x16(
             let p2 = wp.add((r0 + 2) * stride);
             let p3 = wp.add((r0 + 3) * stride);
 
-            for t in 0..m {
+            // 2 tokens x 4 weight rows register tile: halves weight loads and sign-extends.
+            let mut t = 0;
+            while t + 1 < m {
+                let xp0 = x_q.as_ptr().add(t * x_stride);
+                let xp1 = x_q.as_ptr().add((t + 1) * x_stride);
+                let xs0 = x_scales[t];
+                let xs1 = x_scales[t + 1];
+
+                let mut a00 = i32x4_splat(0);
+                let mut a10 = i32x4_splat(0);
+                let mut a20 = i32x4_splat(0);
+                let mut a30 = i32x4_splat(0);
+                let mut a01 = i32x4_splat(0);
+                let mut a11 = i32x4_splat(0);
+                let mut a21 = i32x4_splat(0);
+                let mut a31 = i32x4_splat(0);
+
+                let mut k = 0;
+                while k < stride {
+                    let vx0 = v128_load(xp0.add(k) as *const v128);
+                    let a0_lo = i16x8_extend_low_i8x16(vx0);
+                    let a0_hi = i16x8_extend_high_i8x16(vx0);
+                    let vx1 = v128_load(xp1.add(k) as *const v128);
+                    let a1_lo = i16x8_extend_low_i8x16(vx1);
+                    let a1_hi = i16x8_extend_high_i8x16(vx1);
+
+                    let vb0 = v128_load(p0.add(k) as *const v128);
+                    let b0_lo = i16x8_extend_low_i8x16(vb0);
+                    let b0_hi = i16x8_extend_high_i8x16(vb0);
+                    a00 = dot16_ext_acc(a00, a0_lo, a0_hi, b0_lo, b0_hi);
+                    a01 = dot16_ext_acc(a01, a1_lo, a1_hi, b0_lo, b0_hi);
+
+                    let vb1 = v128_load(p1.add(k) as *const v128);
+                    let b1_lo = i16x8_extend_low_i8x16(vb1);
+                    let b1_hi = i16x8_extend_high_i8x16(vb1);
+                    a10 = dot16_ext_acc(a10, a0_lo, a0_hi, b1_lo, b1_hi);
+                    a11 = dot16_ext_acc(a11, a1_lo, a1_hi, b1_lo, b1_hi);
+
+                    let vb2 = v128_load(p2.add(k) as *const v128);
+                    let b2_lo = i16x8_extend_low_i8x16(vb2);
+                    let b2_hi = i16x8_extend_high_i8x16(vb2);
+                    a20 = dot16_ext_acc(a20, a0_lo, a0_hi, b2_lo, b2_hi);
+                    a21 = dot16_ext_acc(a21, a1_lo, a1_hi, b2_lo, b2_hi);
+
+                    let vb3 = v128_load(p3.add(k) as *const v128);
+                    let b3_lo = i16x8_extend_low_i8x16(vb3);
+                    let b3_hi = i16x8_extend_high_i8x16(vb3);
+                    a30 = dot16_ext_acc(a30, a0_lo, a0_hi, b3_lo, b3_hi);
+                    a31 = dot16_ext_acc(a31, a1_lo, a1_hi, b3_lo, b3_hi);
+
+                    k += 16;
+                }
+
+                let base0 = t * rows + r0;
+                out[base0] = (hsum_i32_simd128(a00) as f32) * (s0 * xs0) + b0;
+                out[base0 + 1] = (hsum_i32_simd128(a10) as f32) * (s1 * xs0) + b1;
+                out[base0 + 2] = (hsum_i32_simd128(a20) as f32) * (s2 * xs0) + b2;
+                out[base0 + 3] = (hsum_i32_simd128(a30) as f32) * (s3 * xs0) + b3;
+
+                let base1 = (t + 1) * rows + r0;
+                out[base1] = (hsum_i32_simd128(a01) as f32) * (s0 * xs1) + b0;
+                out[base1 + 1] = (hsum_i32_simd128(a11) as f32) * (s1 * xs1) + b1;
+                out[base1 + 2] = (hsum_i32_simd128(a21) as f32) * (s2 * xs1) + b2;
+                out[base1 + 3] = (hsum_i32_simd128(a31) as f32) * (s3 * xs1) + b3;
+
+                t += 2;
+            }
+            if t < m {
                 let xp = x_q.as_ptr().add(t * x_stride);
                 let xs = x_scales[t];
                 let mut acc0 = i32x4_splat(0);
@@ -222,36 +304,36 @@ pub fn matmul_i8_simd128_4x16(
                     let a_hi = i16x8_extend_high_i8x16(va);
 
                     let vb0 = v128_load(p0.add(k) as *const v128);
-                    acc0 = i32x4_add(
+                    acc0 = dot16_ext_acc(
                         acc0,
-                        i32x4_add(
-                            i32x4_dot_i16x8(a_lo, i16x8_extend_low_i8x16(vb0)),
-                            i32x4_dot_i16x8(a_hi, i16x8_extend_high_i8x16(vb0)),
-                        ),
+                        a_lo,
+                        a_hi,
+                        i16x8_extend_low_i8x16(vb0),
+                        i16x8_extend_high_i8x16(vb0),
                     );
                     let vb1 = v128_load(p1.add(k) as *const v128);
-                    acc1 = i32x4_add(
+                    acc1 = dot16_ext_acc(
                         acc1,
-                        i32x4_add(
-                            i32x4_dot_i16x8(a_lo, i16x8_extend_low_i8x16(vb1)),
-                            i32x4_dot_i16x8(a_hi, i16x8_extend_high_i8x16(vb1)),
-                        ),
+                        a_lo,
+                        a_hi,
+                        i16x8_extend_low_i8x16(vb1),
+                        i16x8_extend_high_i8x16(vb1),
                     );
                     let vb2 = v128_load(p2.add(k) as *const v128);
-                    acc2 = i32x4_add(
+                    acc2 = dot16_ext_acc(
                         acc2,
-                        i32x4_add(
-                            i32x4_dot_i16x8(a_lo, i16x8_extend_low_i8x16(vb2)),
-                            i32x4_dot_i16x8(a_hi, i16x8_extend_high_i8x16(vb2)),
-                        ),
+                        a_lo,
+                        a_hi,
+                        i16x8_extend_low_i8x16(vb2),
+                        i16x8_extend_high_i8x16(vb2),
                     );
                     let vb3 = v128_load(p3.add(k) as *const v128);
-                    acc3 = i32x4_add(
+                    acc3 = dot16_ext_acc(
                         acc3,
-                        i32x4_add(
-                            i32x4_dot_i16x8(a_lo, i16x8_extend_low_i8x16(vb3)),
-                            i32x4_dot_i16x8(a_hi, i16x8_extend_high_i8x16(vb3)),
-                        ),
+                        a_lo,
+                        a_hi,
+                        i16x8_extend_low_i8x16(vb3),
+                        i16x8_extend_high_i8x16(vb3),
                     );
                     k += 16;
                 }
@@ -273,6 +355,47 @@ pub fn matmul_i8_simd128_4x16(
             let acc = dot_i8_simd128(xt, row);
             out[t * rows + r] = (acc as f32) * (sr * x_scales[t]) + br;
         }
+    }
+}
+
+/// Bit-exact `wasm32 +simd128` quantization pass `(v * inv).round_ties_even().clamp(-127.0, 127.0) as i8`.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+pub fn quantize_scale_i8_simd128(src: &[f32], inv: f32, dst: &mut [i8]) {
+    use core::arch::wasm32::{
+        f32x4_max, f32x4_min, f32x4_mul, f32x4_nearest, f32x4_splat, i16x8_narrow_i32x4,
+        i32x4_trunc_sat_f32x4, i8x16_narrow_i16x8, v128, v128_load, v128_store64_lane,
+    };
+    let n = src.len();
+    debug_assert!(dst.len() >= n);
+    let vinv = f32x4_splat(inv);
+    let vmin = f32x4_splat(-127.0);
+    let vmax = f32x4_splat(127.0);
+    let sp = src.as_ptr();
+    let dp = dst.as_mut_ptr();
+    let mut i = 0;
+    // Safety: loop checks `i + 8 <= n` and caller guarantees `dst.len() >= n`.
+    unsafe {
+        while i + 8 <= n {
+            let v0 = v128_load(sp.add(i) as *const v128);
+            let v1 = v128_load(sp.add(i + 4) as *const v128);
+            let q0 = i32x4_trunc_sat_f32x4(f32x4_max(
+                f32x4_min(f32x4_nearest(f32x4_mul(v0, vinv)), vmax),
+                vmin,
+            ));
+            let q1 = i32x4_trunc_sat_f32x4(f32x4_max(
+                f32x4_min(f32x4_nearest(f32x4_mul(v1, vinv)), vmax),
+                vmin,
+            ));
+            let p16 = i16x8_narrow_i32x4(q0, q1);
+            let p8 = i8x16_narrow_i16x8(p16, p16);
+            v128_store64_lane::<0>(p8, dp.add(i) as *mut u64);
+            i += 8;
+        }
+    }
+    while i < n {
+        let q = (src[i] * inv).round_ties_even().clamp(-127.0, 127.0);
+        dst[i] = q as i8;
+        i += 1;
     }
 }
 
@@ -599,5 +722,46 @@ pub unsafe fn matmul_i8_avx2_4x32(
             let acc = dot_i8_avx2(xt, row);
             out[t * rows + r] = (acc as f32) * (sr * x_scales[t]) + br;
         }
+    }
+}
+
+/// Bit-exact AVX2 quantization pass `(v * inv).round_ties_even().clamp(-127.0, 127.0) as i8`.
+/// # Safety
+/// SAFETY: Caller ensures AVX2 support, finite `src`, finite positive `inv`, and `dst.len() >= src.len()`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub unsafe fn quantize_scale_i8_avx2(src: &[f32], inv: f32, dst: &mut [i8]) {
+    use core::arch::x86_64::{
+        __m128i, _mm256_castsi256_si128, _mm256_cvtps_epi32, _mm256_extracti128_si256,
+        _mm256_loadu_ps, _mm256_max_ps, _mm256_min_ps, _mm256_mul_ps, _mm256_round_ps,
+        _mm256_set1_ps, _mm_packs_epi16, _mm_packs_epi32, _mm_storel_epi64, _MM_FROUND_NO_EXC,
+        _MM_FROUND_TO_NEAREST_INT,
+    };
+    let n = src.len();
+    debug_assert!(dst.len() >= n);
+    let vinv = _mm256_set1_ps(inv);
+    let vmin = _mm256_set1_ps(-127.0);
+    let vmax = _mm256_set1_ps(127.0);
+    let sp = src.as_ptr();
+    let dp = dst.as_mut_ptr();
+    let mut i = 0;
+    while i + 8 <= n {
+        let v = _mm256_loadu_ps(sp.add(i));
+        let r = _mm256_round_ps::<{ _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC }>(
+            _mm256_mul_ps(v, vinv),
+        );
+        let c = _mm256_max_ps(_mm256_min_ps(r, vmax), vmin);
+        let q = _mm256_cvtps_epi32(c);
+        let lo = _mm256_castsi256_si128(q);
+        let hi = _mm256_extracti128_si256::<1>(q);
+        let p16 = _mm_packs_epi32(lo, hi);
+        let p8 = _mm_packs_epi16(p16, p16);
+        _mm_storel_epi64(dp.add(i) as *mut __m128i, p8);
+        i += 8;
+    }
+    while i < n {
+        let q = (src[i] * inv).round_ties_even().clamp(-127.0, 127.0);
+        dst[i] = q as i8;
+        i += 1;
     }
 }
