@@ -15,16 +15,119 @@ use crate::candidates;
 use crate::cost_table::CostTable;
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::morpheme_stats::{CoverageState, LiveShape, Training};
-use crate::ranking::{self, CandidateScorer, SurfaceWordCounts, WeightedLinearScorer};
+use crate::ranking::{
+    self, CandidateScorer, ContextSignals, MorphLmToken, SurfaceWordCounts, WeightedLinearScorer,
+};
 use crate::session::{Session, SpellingSource};
 use crate::suggest_weights::{SuggestWeights, Weights};
 use crate::Source;
+
+pub(super) struct PreparedContext {
+    // `None` means the target slot itself; `Some((verdict, is_punct))` holds a parsed neighbor.
+    #[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
+    slots: Vec<Option<(Option<Arc<crate::verdict::WordVerdict>>, bool)>>,
+    #[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
+    pub(super) target_idx: usize,
+}
+
+impl PreparedContext {
+    pub(super) fn tokens(&self) -> Vec<MorphLmToken<'_>> {
+        self.slots
+            .iter()
+            .map(|slot| match slot {
+                None => MorphLmToken {
+                    readings: &[],
+                    is_punct: false,
+                },
+                Some((None, is_punct)) => MorphLmToken {
+                    readings: &[],
+                    is_punct: *is_punct,
+                },
+                Some((Some(verdict), is_punct)) => {
+                    let readings = if verdict.status == crate::verdict::Status::Accepted {
+                        verdict.structured.as_slice()
+                    } else {
+                        &[]
+                    };
+                    MorphLmToken {
+                        readings,
+                        is_punct: *is_punct,
+                    }
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
+const MAX_CONTEXT_SIDE: usize = 16;
+
+#[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
+fn token_is_punct(word: &str) -> bool {
+    !word.is_empty() && !word.chars().any(char::is_alphanumeric)
+}
+
+pub(super) fn prepare_morphlm_context(
+    session: &Session,
+    slot_idx: usize,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+) -> Option<PreparedContext> {
+    #[cfg(feature = "morphlm")]
+    {
+        if request.context_left.is_empty() && request.context_right.is_empty() {
+            return None;
+        }
+        let runtime = session.morphlm_of(slot_idx)?;
+        if ranking::effective_lm_units_per_nat(request.lm_units_per_nat) <= 0.0 {
+            return None;
+        }
+        let max_seq_len = runtime.model().config.max_seq_len;
+        if max_seq_len == 0 {
+            return None;
+        }
+        let left_cap = MAX_CONTEXT_SIDE.min(max_seq_len / 2);
+        let left_start = request.context_left.len().saturating_sub(left_cap);
+        let left_slice = &request.context_left[left_start..];
+        let right_cap = MAX_CONTEXT_SIDE.min(max_seq_len.saturating_sub(left_slice.len() + 1));
+        let right_slice = &request.context_right[..request.context_right.len().min(right_cap)];
+
+        let parse_word = |word: &str| {
+            let is_punct = token_is_punct(word);
+            if is_punct || word.is_empty() {
+                return Some((None, is_punct));
+            }
+            let nfd: String = word.nfd().collect();
+            Some((
+                Some(session.check_word_bounded_of(slot_idx, &nfd, bounds)),
+                false,
+            ))
+        };
+
+        let mut slots = Vec::with_capacity(left_slice.len() + 1 + right_slice.len());
+        for word in left_slice {
+            slots.push(parse_word(word));
+        }
+        let target_idx = slots.len();
+        slots.push(None);
+        for word in right_slice {
+            slots.push(parse_word(word));
+        }
+        Some(PreparedContext { slots, target_idx })
+    }
+    #[cfg(not(feature = "morphlm"))]
+    {
+        let _ = (session, slot_idx, request, bounds);
+        None
+    }
+}
 
 /// Re-applies frequency ranking (training + optional live document) to a cached unranked answer.
 #[allow(clippy::too_many_arguments)]
 fn rerank_cached_answer(
     session: &Session,
     answer: &mut SuggestAnswer,
+    request: &SuggestRequest,
     bounds: &Bounds,
     doc_owner: Option<usize>,
     doc: Option<&LiveShape>,
@@ -51,7 +154,9 @@ fn rerank_cached_answer(
         });
         let active_doc_wc =
             doc_word_counts.filter(|_| doc_wc_active && doc_owner == Some(slot_idx));
-        let signals = ranking::suggest_signals(
+        let prepared_ctx = prepare_morphlm_context(session, slot_idx, request, bounds);
+        let ctx_tokens = prepared_ctx.as_ref().map(PreparedContext::tokens);
+        let mut signals = ranking::suggest_signals(
             session,
             slot_idx,
             bounds,
@@ -66,9 +171,22 @@ fn rerank_cached_answer(
             max_cost,
             scorer.cheapest_flat_edit(),
         );
-        ranking::with_slot_scorer(session, slot_idx, scorer, |active| {
-            ranking::rerank_suggest_group(session, slot_idx, group, bounds, active, &signals);
-        });
+        if let (Some(prepared), Some(tokens)) = (prepared_ctx.as_ref(), ctx_tokens.as_deref()) {
+            signals = signals.with_context(ContextSignals {
+                sentence_tokens: tokens,
+                target_idx: Some(prepared.target_idx),
+                ..Default::default()
+            });
+        }
+        ranking::with_slot_scorer_with_lm(
+            session,
+            slot_idx,
+            scorer,
+            request.lm_units_per_nat,
+            |active| {
+                ranking::rerank_suggest_group(session, slot_idx, group, bounds, active, &signals);
+            },
+        );
     }
 }
 
@@ -169,6 +287,7 @@ pub(super) fn run_with_training(
             rerank_cached_answer(
                 session,
                 &mut answer,
+                request,
                 bounds,
                 doc_owner,
                 doc_shape.as_ref(),
@@ -357,19 +476,25 @@ fn run_pooled_with_doc(
                     .filter(|_| scorer.uses_word_shape_document() && doc_owner == Some(slot_idx));
                 let active_doc_wc = doc_word_counts
                     .filter(|_| scorer.uses_doc_word_counts() && doc_owner == Some(slot_idx));
-                ranking::with_slot_scorer(session, slot_idx, scorer, |active| {
-                    search_grammar_slot(
-                        (session, slot_idx),
-                        request,
-                        bounds,
-                        (slot_screen, use_ball, stage.as_ref()),
-                        (started, timeout),
-                        language,
-                        (costing.as_ref(), pool_cap),
-                        (slot_training, active_doc, active_doc_wc),
-                        active,
-                    )
-                })
+                ranking::with_slot_scorer_with_lm(
+                    session,
+                    slot_idx,
+                    scorer,
+                    request.lm_units_per_nat,
+                    |active| {
+                        search_grammar_slot(
+                            (session, slot_idx),
+                            request,
+                            bounds,
+                            (slot_screen, use_ball, stage.as_ref()),
+                            (started, timeout),
+                            language,
+                            (costing.as_ref(), pool_cap),
+                            (slot_training, active_doc, active_doc_wc),
+                            active,
+                        )
+                    },
+                )
             }
             SpellingSource::Dictionary(pack) => suggest_dictionary::search_dictionary(
                 pack,

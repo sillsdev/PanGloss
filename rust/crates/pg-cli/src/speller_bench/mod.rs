@@ -23,7 +23,7 @@ use pg_service::{
     AnswerBody, CallCtx, CancelToken, GrammarInput, GrammarSource, LoadReport, Op, Request,
     Response, Session, Status,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
@@ -97,6 +97,13 @@ pub fn validate_config(config: &SpellerBenchConfig) -> Result<(), SpellerBenchEr
             config.corpus.relation
         )));
     }
+    if let Some(weight) = config.lm_units_per_nat {
+        if !weight.is_finite() || weight < 0.0 {
+            return Err(SpellerBenchError::BadRequest(format!(
+                "lmUnitsPerNat must be a finite number >= 0, got {weight}"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -107,6 +114,8 @@ pub struct SpellerBenchConfig {
     pub corpus_path: String,
     pub never_forms_path: Option<String>,
     pub dictionary_path: Option<String>,
+    pub contextual_path: Option<String>,
+    pub lm_units_per_nat: Option<f64>,
     pub lang: String,
     pub seed: u64,
     pub max_candidates: u64,
@@ -206,6 +215,82 @@ pub struct SpellerBenchReport {
     pub incumbent: Option<IncumbentMeta>,
     pub grammar: EngineReport,
     pub incumbent_results: Option<EngineReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lm_units_per_nat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contextual: Option<BTreeMap<String, SuggestTierReport>>,
+}
+
+/// One row from a `--contextual <jsonl>` evaluation file.
+#[derive(Debug, Clone, Deserialize)]
+struct ContextualRowRaw {
+    #[serde(default)]
+    sentence: Option<Vec<String>>,
+    #[serde(default)]
+    target_idx: Option<usize>,
+    #[serde(default)]
+    left: Option<Vec<String>>,
+    #[serde(default)]
+    right: Option<Vec<String>>,
+    typo: String,
+    gold: String,
+    #[serde(default)]
+    bucket: Option<String>,
+}
+
+struct ContextualCase {
+    bucket: String,
+    left: Vec<String>,
+    right: Vec<String>,
+    typo: String,
+    gold: String,
+}
+
+fn load_contextual_cases(text: &str) -> Result<Vec<ContextualCase>, String> {
+    let mut out = Vec::new();
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let row: ContextualRowRaw = serde_json::from_str(line)
+            .map_err(|e| format!("contextual line {}: invalid JSON: {e}", idx + 1))?;
+        let (left, right) = match (row.sentence, row.target_idx, row.left, row.right) {
+            (Some(sentence), Some(target_idx), _, _) => {
+                if target_idx >= sentence.len() {
+                    return Err(format!(
+                        "contextual line {}: target_idx {} out of bounds for sentence len {}",
+                        idx + 1,
+                        target_idx,
+                        sentence.len()
+                    ));
+                }
+                (
+                    sentence[..target_idx].to_vec(),
+                    sentence[target_idx + 1..].to_vec(),
+                )
+            }
+            (None, None, left, right) => (left.unwrap_or_default(), right.unwrap_or_default()),
+            _ => {
+                return Err(format!(
+                    "contextual line {}: provide both sentence and target_idx, or left/right",
+                    idx + 1
+                ));
+            }
+        };
+        let bucket = row
+            .bucket
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "contextual".to_string());
+        out.push(ContextualCase {
+            bucket,
+            left,
+            right,
+            typo: row.typo,
+            gold: row.gold,
+        });
+    }
+    Ok(out)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -448,6 +533,8 @@ fn suggest_grammar_word(
     word: &str,
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
+    context_left: &[String],
+    context_right: &[String],
 ) -> Result<(Vec<String>, bool, bool, Option<String>), String> {
     let token = CancelToken::new();
     let ctx = CallCtx {
@@ -474,6 +561,9 @@ fn suggest_grammar_word(
             suggest_weights_path: None,
             document_id: None,
             include_analyses: false,
+            lm_units_per_nat: config.lm_units_per_nat,
+            context_left: context_left.to_vec(),
+            context_right: context_right.to_vec(),
         }),
     };
     match pg_service::handle(session, req, &ctx) {
@@ -744,13 +834,84 @@ pub fn run_speller_bench(
     let mut screen_states_set = BTreeSet::new();
     let grammar_suggest = evaluate_suggest_tiers(&tiers, |typo| {
         let (suggestions, complete, _, state) =
-            suggest_grammar_word(&session, typo, config, cost_table.as_ref())?;
+            suggest_grammar_word(&session, typo, config, cost_table.as_ref(), &[], &[])?;
         if let Some(s) = state {
             screen_states_set.insert(s);
         }
         Ok((suggestions, complete))
     })
     .map_err(SpellerBenchError::Internal)?;
+
+    let contextual = match config.contextual_path.as_deref() {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| {
+                SpellerBenchError::BadRequest(format!("read contextual {path}: {e}"))
+            })?;
+            let cases = load_contextual_cases(&text).map_err(SpellerBenchError::BadRequest)?;
+            let mut by_bucket: BTreeMap<String, Vec<ContextualCase>> = BTreeMap::new();
+            for case in cases {
+                by_bucket.entry(case.bucket.clone()).or_default().push(case);
+            }
+            let mut report = BTreeMap::new();
+            for (bucket, rows) in by_bucket {
+                let mut top1 = 0usize;
+                let mut top3 = 0usize;
+                let mut top5 = 0usize;
+                let mut complete_count = 0usize;
+                let mut latencies = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    let gold_nfc: String = row.gold.nfc().collect();
+                    let started = Instant::now();
+                    let (suggestions, complete, _, state) = suggest_grammar_word(
+                        &session,
+                        &row.typo,
+                        config,
+                        cost_table.as_ref(),
+                        &row.left,
+                        &row.right,
+                    )
+                    .map_err(SpellerBenchError::Internal)?;
+                    latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+                    if let Some(s) = state {
+                        screen_states_set.insert(s);
+                    }
+                    if complete {
+                        complete_count += 1;
+                    }
+                    if let Some(pos) = suggestions.iter().position(|s| s == &gold_nfc) {
+                        if pos < 1 {
+                            top1 += 1;
+                        }
+                        if pos < 3 {
+                            top3 += 1;
+                        }
+                        if pos < 5 {
+                            top5 += 1;
+                        }
+                    }
+                }
+                let count = rows.len();
+                report.insert(
+                    bucket,
+                    SuggestTierReport {
+                        count,
+                        top1,
+                        top3,
+                        top5,
+                        top1_pct: opt_pct(top1, count),
+                        top3_pct: opt_pct(top3, count),
+                        top5_pct: opt_pct(top5, count),
+                        complete_count,
+                        complete_pct: opt_pct(complete_count, count),
+                        latency_p50_ms: percentile_ms(&mut latencies, 0.50),
+                        latency_p95_ms: percentile_ms(&mut latencies, 0.95),
+                    },
+                );
+            }
+            Some(report)
+        }
+        None => None,
+    };
 
     let grammar_fuzz = fuzz::run_fuzz(|word| {
         if word.is_empty() || word.chars().any(char::is_whitespace) {
@@ -839,6 +1000,8 @@ pub fn run_speller_bench(
             fuzz: grammar_fuzz,
         },
         incumbent_results,
+        lm_units_per_nat: config.lm_units_per_nat,
+        contextual,
     })
 }
 
@@ -888,6 +1051,8 @@ mod tests {
             corpus_path: corpus_path.display().to_string(),
             never_forms_path: Some(never_path.display().to_string()),
             dictionary_path: None,
+            contextual_path: None,
+            lm_units_per_nat: None,
             lang: "und".to_string(),
             seed: 42,
             max_candidates: 20_000,
@@ -925,6 +1090,8 @@ mod tests {
             corpus_path: "c.txt".to_string(),
             never_forms_path: None,
             dictionary_path: None,
+            contextual_path: None,
+            lm_units_per_nat: None,
             lang: "und".to_string(),
             seed: 42,
             max_candidates: 1,
@@ -958,6 +1125,72 @@ mod tests {
             validate_config(&cfg),
             Err(SpellerBenchError::BadRequest(_))
         ));
+        cfg.corpus.relation = "consulted".to_string();
+        cfg.lm_units_per_nat = Some(-0.5);
+        assert!(matches!(
+            validate_config(&cfg),
+            Err(SpellerBenchError::BadRequest(_))
+        ));
+        cfg.lm_units_per_nat = Some(f64::NAN);
+        assert!(matches!(
+            validate_config(&cfg),
+            Err(SpellerBenchError::BadRequest(_))
+        ));
+        cfg.lm_units_per_nat = Some(10.0);
+        assert!(validate_config(&cfg).is_ok());
+    }
+
+    #[test]
+    fn contextual_loader_and_bench_smoke_test() {
+        let jsonl = "\
+{\"sentence\": [\"kat\", \"tak\", \"kat\"], \"target_idx\": 1, \"typo\": \"tok\", \"gold\": \"tak\"}\n\
+{\"left\": [\"kat\"], \"right\": [\"tak\"], \"typo\": \"kot\", \"gold\": \"kat\", \"bucket\": \"d1\"}\n";
+        let cases = load_contextual_cases(jsonl).expect("contextual cases parse");
+        assert_eq!(cases.len(), 2);
+        assert_eq!(cases[0].bucket, "contextual");
+        assert_eq!(cases[0].left, vec!["kat"]);
+        assert_eq!(cases[0].right, vec!["kat"]);
+        assert_eq!(cases[1].bucket, "d1");
+        assert!(load_contextual_cases(
+            r#"{"sentence": ["kat"], "target_idx": 1, "typo": "k", "gold": "kat"}"#
+        )
+        .is_err());
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let grammar_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/speller_measure_fixture.xml");
+        let corpus_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/speller_measure_fixture_types.txt");
+        let ctx_path = dir.path().join("ctx.jsonl");
+        std::fs::write(&ctx_path, jsonl).expect("write ctx jsonl");
+
+        let cfg = SpellerBenchConfig {
+            grammar_path: grammar_path.display().to_string(),
+            corpus_path: corpus_path.display().to_string(),
+            never_forms_path: None,
+            dictionary_path: None,
+            contextual_path: Some(ctx_path.display().to_string()),
+            lm_units_per_nat: Some(0.0),
+            lang: "und".to_string(),
+            seed: 42,
+            max_candidates: 20_000,
+            sample_size: 2,
+            suggest_budget_ms: 0,
+            max_edits: 2,
+            top_k: 5,
+            corpus: CorpusMeta {
+                id: "fixture".to_string(),
+                name: "fixture".to_string(),
+                licence: "CC0-1.0".to_string(),
+                url: None,
+                relation: "consulted".to_string(),
+            },
+        };
+        let report = run_speller_bench(&cfg).expect("contextual bench run");
+        assert_eq!(report.lm_units_per_nat, Some(0.0));
+        let ctx = report.contextual.expect("contextual report present");
+        assert_eq!(ctx.get("contextual").expect("default bucket").count, 1);
+        assert_eq!(ctx.get("d1").expect("named bucket").count, 1);
     }
 
     fn strip_wall_clock_fields(value: &mut serde_json::Value) {

@@ -144,6 +144,7 @@ fn build_pack_bytes(grammar: &pg_grammar::model::Grammar, source: &GrammarSource
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .expect("write pack v2")
@@ -573,7 +574,7 @@ fn morphlm_loader_rejects_oversized_payload_and_suggest_key_tracks_model() {
 
     let (_, _, session_a) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
     let (_, _, session_b) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
-    assert_eq!(crate::ranking::morphlm_cache_key(&session_a), 0);
+    assert_eq!(crate::ranking::morphlm_cache_key(&session_a, None), 0);
     let (rt_ok, ok_report) = crate::ranking::load_verified_morphlm(
         &good_mlm,
         good_mlm.len(),
@@ -583,8 +584,12 @@ fn morphlm_loader_rejects_oversized_payload_and_suggest_key_tracks_model() {
     assert_eq!(ok_report.status, MorphLmStatus::Loaded);
     session_b.set_morphlm_of(0, rt_ok.expect("runtime"));
     assert_ne!(
-        crate::ranking::morphlm_cache_key(&session_a),
-        crate::ranking::morphlm_cache_key(&session_b)
+        crate::ranking::morphlm_cache_key(&session_a, None),
+        crate::ranking::morphlm_cache_key(&session_b, None)
+    );
+    assert_ne!(
+        crate::ranking::morphlm_cache_key(&session_b, Some(0.0)),
+        crate::ranking::morphlm_cache_key(&session_b, Some(10.0))
     );
 
     // Cached reranking must fetch readings when `needs_readings()` is true even without TRNG/doc counts.
@@ -904,4 +909,318 @@ fn scorer_uses_context_only_when_a_target_slot_is_named() {
     assert_eq!(cost(None), without_context);
     assert_eq!(cost(Some(2)), without_context, "slot outside the sentence");
     assert_ne!(cost(Some(1)), without_context);
+}
+
+#[test]
+fn mlv1_vocab_parses_and_rejects_bad_versions_or_json() {
+    let valid = json!({
+        "version": 1,
+        "root_to_id": {"entry-1:msa-1": 6},
+        "pos_to_id": {"n": 6},
+        "morph_to_id": {"entry-2:msa-2": 2},
+        "slot_to_id": {"S-NC|pre": 2, "<unslotted:suffix>": 3}
+    });
+    let parsed =
+        crate::ranking::MorphLmVocab::from_json_bytes(&serde_json::to_vec(&valid).unwrap())
+            .expect("valid MLV1");
+    assert_eq!(parsed.version, 1);
+    assert_eq!(parsed.root_to_id.get("entry-1:msa-1"), Some(&6));
+    assert_eq!(parsed.pos_to_id.get("n"), Some(&6));
+    assert_eq!(parsed.morph_to_id.get("entry-2:msa-2"), Some(&2));
+    assert_eq!(parsed.slot_to_id.get("<unslotted:suffix>"), Some(&3));
+
+    let bad_ver = json!({"version": 2});
+    let err = crate::ranking::MorphLmVocab::from_json_bytes(&serde_json::to_vec(&bad_ver).unwrap())
+        .expect_err("version 2 rejected");
+    assert!(err.contains("version 2"), "{err}");
+    assert!(crate::ranking::MorphLmVocab::from_json_bytes(b"{not-json").is_err());
+}
+
+#[test]
+fn mlv1_dense_tables_map_keys_firing_order_and_fallbacks() {
+    use pg_grammar_model::model::{SynFeatureKind, TemplateSlotZone};
+
+    let (grammar, source, _) = load_fixture_session("tests/data/screen-template-stage-grammar.xml");
+    let expected_grammar = morphlm_grammar_hash(&source.semantic_hash);
+    let expected_vocab = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let cfg = ModelConfig {
+        max_seq_len: 16,
+        n_roots: 16,
+        n_pos: 12,
+        n_root_pos: 12,
+        n_morph: 16,
+        n_slot: 12,
+        n_ord: 17,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 53, Precision::I8);
+    model.grammar_hash = expected_grammar;
+    model.vocab_hash = expected_vocab;
+    let mlm_bytes = model.to_bytes(true).expect("serialize PGMLM1");
+
+    let key_for = |morph_id: usize| {
+        let info = &grammar.morphemes[morph_id];
+        let entry = info
+            .owner
+            .as_ref()
+            .map_or("-", |owner| owner.entry_guid.as_str());
+        let msa = info.source_msa_guid.as_deref().unwrap_or("-");
+        format!("{entry}:{msa}")
+    };
+
+    let root_entry = &grammar.entries[0];
+    let root_id = root_entry.morpheme.0;
+    let root_key = key_for(root_id as usize);
+    let (pos_label, raw_pos_id) = match grammar
+        .syn_features
+        .features
+        .get(grammar.syn_features.pos.0 as usize)
+        .map(|f| &f.kind)
+    {
+        Some(SynFeatureKind::Symbolic { symbols, .. }) => (symbols[0].1.clone(), 0u32),
+        _ => panic!("expected symbolic pos feature"),
+    };
+
+    let mut slotted: Option<(u32, String, String)> = None;
+    for slot in grammar.templates.iter().flat_map(|t| &t.slots) {
+        let side = match slot.zone {
+            TemplateSlotZone::Prefix => "pre",
+            TemplateSlotZone::Suffix => "suf",
+            TemplateSlotZone::LegacyUnspecified => "other",
+        };
+        let name = slot
+            .name
+            .as_deref()
+            .or(slot.source_guid.as_deref())
+            .unwrap_or("");
+        for rule in &slot.rules {
+            if let Some(m) = grammar
+                .mrules
+                .get(rule.0 as usize)
+                .and_then(|r| r.morpheme())
+            {
+                slotted = Some((m.0, key_for(m.0 as usize), format!("{name}|{side}")));
+                break;
+            }
+        }
+        if slotted.is_some() {
+            break;
+        }
+    }
+    let (affix_id, affix_key, slot_key) = slotted.expect("fixture has at least one slotted affix");
+    let unslotted_id = grammar.morphemes.len() as u32;
+
+    let mlv_json = serde_json::to_vec(&json!({
+        "version": 1,
+        "root_to_id": { root_key: 9 },
+        "pos_to_id": { pos_label: 7 },
+        "morph_to_id": { affix_key: 5 },
+        "slot_to_id": {
+            slot_key: 4,
+            "<unslotted:prefix>": 2,
+            "<unslotted:suffix>": 3,
+            "<unslotted:clitic>": 8
+        }
+    }))
+    .unwrap();
+
+    let (rt_opt, report) = crate::ranking::load_verified_morphlm_with_vocab(
+        &mlm_bytes,
+        mlm_bytes.len(),
+        Some(&mlv_json),
+        mlv_json.len(),
+        &source.semantic_hash,
+        &grammar,
+    );
+    assert_eq!(report.status, MorphLmStatus::Loaded);
+    let rt = rt_opt.expect("loaded runtime with MLV1");
+    assert_eq!(rt.root_pos_id(root_id as usize, 0), 7);
+
+    // Prefix innermost-first (1, 2) followed by suffix outward (9), with ID_UNK fallback on unmapped morphs.
+    let reading = analysis(
+        &[unslotted_id, affix_id, root_id, unslotted_id],
+        2,
+        raw_pos_id,
+    );
+    assert_eq!(
+        rt.affixes_of(&reading),
+        vec![(5, 4, 1), (1, 2, 2), (1, 3, 9)]
+    );
+
+    // Oversized or malformed MLV1 payload reports Ignored with the specific reason.
+    let (rt_big, rep_big) = crate::ranking::load_verified_morphlm_with_vocab(
+        &mlm_bytes,
+        mlm_bytes.len(),
+        Some(&mlv_json),
+        8,
+        &source.semantic_hash,
+        &grammar,
+    );
+    assert!(rt_big.is_none());
+    assert_eq!(rep_big.status, MorphLmStatus::Ignored);
+    assert_eq!(rep_big.reason.as_deref(), Some("vocab_too_large"));
+
+    let (rt_bad, rep_bad) = crate::ranking::load_verified_morphlm_with_vocab(
+        &mlm_bytes,
+        mlm_bytes.len(),
+        Some(br#"{"version": 99}"#),
+        1024,
+        &source.semantic_hash,
+        &grammar,
+    );
+    assert!(rt_bad.is_none());
+    assert_eq!(rep_bad.status, MorphLmStatus::Ignored);
+    assert_eq!(rep_bad.reason.as_deref(), Some("vocab_format"));
+
+    // Unmapped root still scores via ID_UNK fallback (never dropped as None).
+    let missing_root = analysis(&[u32::MAX - 1], 0, raw_pos_id);
+    assert!(rt.score_readings_nll(&[missing_root]).is_some());
+    // Unparsed context word maps to ID_UNPARSED and still scores.
+    let candidate = [analysis(&[root_id], 0, raw_pos_id)];
+    assert!(rt
+        .score_readings_nll_ctx(&[word(&[]), word(&[])], 1, &candidate)
+        .is_some());
+    // Punctuation context token maps to ID_UNK cleanly.
+    let punct = MorphLmToken {
+        readings: &[],
+        is_punct: true,
+    };
+    assert!(rt
+        .score_readings_nll_ctx(&[punct, word(&[])], 1, &candidate)
+        .is_some());
+}
+
+#[test]
+fn suggest_request_validates_lm_units_per_nat_and_isolates_cache_keys() {
+    use crate::envelope::OpRequest;
+    let base: SuggestRequest = serde_json::from_value(json!({
+        "word": "vxm",
+        "maxEdits": 1
+    }))
+    .unwrap();
+    assert!(base.validate().is_ok());
+    let zero = SuggestRequest {
+        lm_units_per_nat: Some(0.0),
+        ..base.clone()
+    };
+    assert!(zero.validate().is_ok());
+    let pos = SuggestRequest {
+        lm_units_per_nat: Some(15.5),
+        ..base.clone()
+    };
+    assert!(pos.validate().is_ok());
+    let neg = SuggestRequest {
+        lm_units_per_nat: Some(-1.0),
+        ..base.clone()
+    };
+    assert!(neg.validate().is_err());
+    let nan = SuggestRequest {
+        lm_units_per_nat: Some(f64::NAN),
+        ..base.clone()
+    };
+    assert!(nan.validate().is_err());
+    let inf = SuggestRequest {
+        lm_units_per_nat: Some(f64::INFINITY),
+        ..base.clone()
+    };
+    assert!(inf.validate().is_err());
+
+    // Wire serialization omits empty context vectors.
+    let ctx_empty_json = serde_json::to_value(json!({
+        "word": "vxm",
+        "contextLeft": [],
+        "contextRight": []
+    }))
+    .unwrap();
+    let ctx_req: SuggestRequest = serde_json::from_value(ctx_empty_json).unwrap();
+    assert!(ctx_req.context_left.is_empty());
+    assert!(ctx_req.context_right.is_empty());
+
+    // Surrounding context shifts costs when lmUnitsPerNat > 0, and weight 0 matches baseline.
+    let (grammar, source, session) =
+        load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let expected_grammar = morphlm_grammar_hash(&source.semantic_hash);
+    let expected_vocab = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let cfg = ModelConfig {
+        max_seq_len: 16,
+        n_roots: 16,
+        n_pos: 12,
+        n_root_pos: 12,
+        n_morph: 16,
+        n_slot: 12,
+        n_ord: 17,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 61, Precision::I8);
+    model.grammar_hash = expected_grammar;
+    model.vocab_hash = expected_vocab;
+    let rt = Arc::new(
+        MorphLmRuntime::from_model(Arc::new(model))
+            .expect("runtime")
+            .with_lexicon(&grammar),
+    );
+    session.set_morphlm_of(0, rt);
+
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let run_costs = |req: &SuggestRequest| -> Vec<(String, u64)> {
+        let ans = crate::ops::suggest::run(&session, req, &bounds).expect("suggest::run");
+        ans.results[0]
+            .suggestions
+            .iter()
+            .map(|s| (s.word.clone(), s.cost_units))
+            .collect()
+    };
+
+    let req_no_ctx = SuggestRequest {
+        lm_units_per_nat: Some(0.0),
+        ..base.clone()
+    };
+    let req_zero_with_ctx = SuggestRequest {
+        lm_units_per_nat: Some(0.0),
+        context_left: vec!["vxm".to_string()],
+        ..base.clone()
+    };
+    assert_eq!(run_costs(&req_no_ctx), run_costs(&req_zero_with_ctx));
+
+    let req_ctx_a = SuggestRequest {
+        lm_units_per_nat: Some(10.0),
+        context_left: vec!["vxm".to_string()],
+        ..base.clone()
+    };
+    let req_ctx_b = SuggestRequest {
+        lm_units_per_nat: Some(10.0),
+        context_left: vec![".".to_string()],
+        ..base.clone()
+    };
+    let req_no_ctx_w = SuggestRequest {
+        lm_units_per_nat: Some(10.0),
+        ..base
+    };
+    let costs_a = run_costs(&req_ctx_a);
+    let costs_b = run_costs(&req_ctx_b);
+    let costs_no_ctx_w = run_costs(&req_no_ctx_w);
+    assert!(!costs_a.is_empty());
+    assert_ne!(costs_a, costs_no_ctx_w, "context must invoke cloze pass");
+    assert_ne!(
+        costs_a, costs_b,
+        "different contexts must not collide in cache"
+    );
+
+    // Verify `SuggestKey` directly separates contexts and weights.
+    let weights = crate::suggest_weights::Weights::Shipped;
+    let k_a =
+        crate::ops::suggest::stage::key_of(&session, &req_ctx_a, &bounds, 0, vec![], &weights);
+    let k_b =
+        crate::ops::suggest::stage::key_of(&session, &req_ctx_b, &bounds, 0, vec![], &weights);
+    let k_0 = crate::ops::suggest::stage::key_of(
+        &session,
+        &req_zero_with_ctx,
+        &bounds,
+        0,
+        vec![],
+        &weights,
+    );
+    assert_ne!(k_a.context_hash, k_b.context_hash);
+    assert_ne!(k_a.morphlm, k_0.morphlm);
 }

@@ -575,6 +575,14 @@ export type Request =
     }
   | {
       /**
+       * Optional tokens immediately preceding the target word for contextual Morph-LM scoring (bounded to +/-16 tokens / `max_seq_len`).
+       */
+      contextLeft?: string[];
+      /**
+       * Optional tokens immediately following the target word for contextual Morph-LM scoring (bounded to +/-16 tokens / `max_seq_len`).
+       */
+      contextRight?: string[];
+      /**
        * A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
        */
       costTable?: CostTableWire | null;
@@ -598,6 +606,10 @@ export type Request =
        * The ordered language set, as in `check`. Absent means the session's own language.
        */
       languages?: string[] | null;
+      /**
+       * Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).
+       */
+      lmUnitsPerNat?: number | null;
       /**
        * A work bound that does not depend on the clock: the search stops with `work_limit` once it has verified (or tried in tier 0) this many candidates (screened-out misses do not charge it), and a fallback `costTable` search stops making edit-2 candidates once it has made this many unique edit candidates. 1 to 1000000000; absent is no bound. The deterministic counterpart of `timeoutMs`: the same request gives the same answer on every run, which the clock cannot promise. `maxWork` is not this bound; it bounds each candidate's verification.
        */

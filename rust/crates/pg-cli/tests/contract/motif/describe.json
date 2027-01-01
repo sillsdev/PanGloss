@@ -342,6 +342,14 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--contextual",
+                  "takes_value": true
+                },
+                {
+                  "name": "--lm-units-per-nat",
+                  "takes_value": true
+                },
+                {
                   "name": "--lang",
                   "takes_value": true
                 },
@@ -861,6 +869,14 @@
                 },
                 {
                   "name": "--corpus-rights",
+                  "takes_value": true
+                },
+                {
+                  "name": "--attach-mlm",
+                  "takes_value": true
+                },
+                {
+                  "name": "--attach-mlv",
                   "takes_value": true
                 },
                 {
@@ -3710,7 +3726,10 @@
                   "suggestWeights",
                   "suggestWeightsPath",
                   "documentId",
-                  "includeAnalyses"
+                  "includeAnalyses",
+                  "lmUnitsPerNat",
+                  "contextLeft",
+                  "contextRight"
                 ],
                 "screenPrefilter": true,
                 "sources": [

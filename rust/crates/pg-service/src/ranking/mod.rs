@@ -32,10 +32,14 @@ use crate::ops::suggest::SuggestGroup;
 use crate::verdict::Status;
 use crate::Session;
 
-#[cfg(feature = "morphlm")]
+#[cfg(all(test, feature = "morphlm"))]
 pub(crate) use morphlm::load_verified_morphlm;
 #[cfg(feature = "morphlm")]
-pub use morphlm::{morphlm_grammar_hash, morphlm_vocab_hash, MorphLmRuntime, MorphLmScorer};
+pub(crate) use morphlm::load_verified_morphlm_with_vocab;
+#[cfg(feature = "morphlm")]
+pub use morphlm::{
+    morphlm_grammar_hash, morphlm_vocab_hash, MorphLmRuntime, MorphLmScorer, MorphLmVocab,
+};
 pub(crate) use scorer::SettleAdapter;
 pub use scorer::{
     CachedSuggestFeatures, CandidateOrigin, CandidateScorer, PredictFeatures, StemFeatures,
@@ -84,11 +88,23 @@ impl Session {
     }
 }
 
+/// Effective LM penalty weight in edit `UNIT`s per nat, sanitizing non-finite or negative values to `0.0`.
+#[cfg(feature = "morphlm")]
+pub(crate) fn effective_lm_units_per_nat(override_value: Option<f64>) -> f64 {
+    let raw = override_value.unwrap_or(DEFAULT_LM_UNITS_PER_NAT);
+    if raw.is_finite() && raw > 0.0 {
+        raw
+    } else {
+        0.0
+    }
+}
+
 /// Returns a deterministic cache-key digest of loaded `MLM1` models and `lm_units_per_nat` (`0` when absent).
-pub(crate) fn morphlm_cache_key(session: &Session) -> u64 {
+pub(crate) fn morphlm_cache_key(session: &Session, lm_units_per_nat: Option<f64>) -> u64 {
     #[cfg(feature = "morphlm")]
     {
         use std::hash::{Hash, Hasher};
+        let weight = effective_lm_units_per_nat(lm_units_per_nat);
         let mut found = false;
         let mut h = std::hash::DefaultHasher::new();
         for slot_idx in 0..session.grammar_count() {
@@ -97,7 +113,7 @@ pub(crate) fn morphlm_cache_key(session: &Session) -> u64 {
                 slot_idx.hash(&mut h);
                 rt.model().grammar_hash().hash(&mut h);
                 rt.model().vocab_hash().hash(&mut h);
-                DEFAULT_LM_UNITS_PER_NAT.to_bits().hash(&mut h);
+                weight.to_bits().hash(&mut h);
             }
         }
         if found {
@@ -105,7 +121,7 @@ pub(crate) fn morphlm_cache_key(session: &Session) -> u64 {
         }
     }
     #[cfg(not(feature = "morphlm"))]
-    let _ = session;
+    let _ = (session, lm_units_per_nat);
     0
 }
 
@@ -120,13 +136,26 @@ pub(crate) fn with_slot_scorer<R>(
     scorer: WeightedLinearScorer,
     f: impl FnOnce(&dyn CandidateScorer) -> R,
 ) -> R {
+    with_slot_scorer_with_lm(session, slot_idx, scorer, None, f)
+}
+
+/// Runs `f` with `MorphLmScorer` (using `lm_units_per_nat` when given) if slot `slot_idx` holds a verified `MLM1` model.
+pub(crate) fn with_slot_scorer_with_lm<R>(
+    session: &Session,
+    slot_idx: usize,
+    scorer: WeightedLinearScorer,
+    lm_units_per_nat: Option<f64>,
+    f: impl FnOnce(&dyn CandidateScorer) -> R,
+) -> R {
     #[cfg(feature = "morphlm")]
     if let Some(runtime) = session.morphlm_of(slot_idx) {
-        let lm_scorer = MorphLmScorer::new(scorer, std::sync::Arc::clone(runtime));
+        let weight = effective_lm_units_per_nat(lm_units_per_nat);
+        let lm_scorer = MorphLmScorer::new(scorer, std::sync::Arc::clone(runtime))
+            .with_lm_units_per_nat(weight);
         return f(&lm_scorer);
     }
     #[cfg(not(feature = "morphlm"))]
-    let _ = (session, slot_idx);
+    let _ = (session, slot_idx, lm_units_per_nat);
     f(&scorer)
 }
 

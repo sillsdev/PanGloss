@@ -98,6 +98,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
             tier0_payload: Some(&tier0),
             training_payload: Some(trng_a),
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -114,6 +115,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
             tier0_payload: Some(&tier0),
             training_payload: Some(trng_b),
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -229,6 +231,7 @@ fn v2_pack_limits_match_buckets_lead_sign_off() {
     assert_eq!(native.max_tier0_bytes, 2 * 1024 * 1024);
     assert_eq!(native.max_training_bytes, 16 * 1024 * 1024);
     assert_eq!(native.max_morphlm_bytes, 16 * 1024 * 1024);
+    assert_eq!(native.max_morphlm_vocab_bytes, 8 * 1024 * 1024);
     assert_eq!(native.max_screen_bytes, 128 * 1024 * 1024);
     assert_eq!(native.max_total_bytes, 200 * 1024 * 1024);
 
@@ -238,6 +241,7 @@ fn v2_pack_limits_match_buckets_lead_sign_off() {
     assert_eq!(wasm.max_tier0_bytes, 2 * 1024 * 1024);
     assert_eq!(wasm.max_training_bytes, 8 * 1024 * 1024);
     assert_eq!(wasm.max_morphlm_bytes, 8 * 1024 * 1024);
+    assert_eq!(wasm.max_morphlm_vocab_bytes, 4 * 1024 * 1024);
     assert_eq!(wasm.max_screen_bytes, 48 * 1024 * 1024);
     assert_eq!(wasm.max_total_bytes, 64 * 1024 * 1024);
     assert_eq!(
@@ -290,6 +294,7 @@ fn v2_rejects_gzip_flag_on_non_compressible_sections() {
         (TAG_T0AC, b"a\n".as_slice()),
         (TAG_TRNG, b"{}".as_slice()),
         (TAG_MLM1, b"MLM1".as_slice()),
+        (TAG_MLV1, b"{}".as_slice()),
     ] {
         let mut entries = vec![(
             TAG_MNFT,
@@ -404,6 +409,7 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -430,6 +436,7 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -529,6 +536,7 @@ fn replace_training_section_v2_preserves_signature_and_fingerprint() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -698,6 +706,7 @@ fn v2_gzip_refusals_name_the_section_that_failed() {
                 tier0_payload: None,
                 training_payload: None,
                 morphlm_payload: None,
+                morphlm_vocab_payload: None,
             },
         )
         .unwrap();
@@ -764,6 +773,7 @@ fn v2_mlm1_round_trips_and_stays_outside_signature_and_fingerprint() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -789,6 +799,7 @@ fn v2_mlm1_round_trips_and_stays_outside_signature_and_fingerprint() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: Some(mlm_a),
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -959,6 +970,153 @@ fn v2_mlm1_enforces_limits_v1_rejection_and_disallows_gzip() {
 }
 
 #[test]
+fn v2_mlv1_unsigned_roundtrip_coexistence_and_limits() {
+    let runtime = b"runt-mlv1";
+    let meta = b"meta-mlv1";
+    let fp = fingerprint_v2_hex(runtime, b"", Some(meta), None, None);
+    let mut manifest = v2_manifest(runtime, b"", Some(meta), None, None);
+    assert_eq!(manifest.package_fingerprint, fp);
+    let unsigned = manifest.to_canonical_json();
+    let msg = signature::domain_separated_signed_bytes_v2(
+        2,
+        unsigned.as_bytes(),
+        runtime,
+        0,
+        b"",
+        Some(meta),
+        0,
+        None,
+        0,
+        None,
+    );
+    manifest.signature = Some(signature::sign(&[23u8; 32], &msg, Some("mlv1-k".into())));
+
+    let original = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: runtime,
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: Some(meta),
+            meta_flags: 0,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+            morphlm_payload: None,
+            morphlm_vocab_payload: None,
+        },
+    )
+    .unwrap();
+    let limits = PackLimits::untrusted_native().with_require_valid_signature(true);
+
+    let mlm = b"MLM1\x01\x00\x00\x00weights";
+    let trng = br#"{"counts":1}"#;
+    let mlv_a = br#"{"version":1,"root_to_id":{},"pos_to_id":{},"morph_to_id":{},"slot_to_id":{}}"#;
+    let mlv_b = br#"{"version":1,"root_to_id":{"a:b":6},"pos_to_id":{"n":6},"morph_to_id":{},"slot_to_id":{}}"#;
+
+    let with_mlv = replace_morphlm_vocab_section_v2(&original, Some(mlv_a), limits).unwrap();
+    let read_mlv = read_pack_with_limits(&with_mlv, limits).unwrap();
+    assert_eq!(read_mlv.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_mlv.manifest.package_fingerprint,
+        manifest.package_fingerprint
+    );
+    assert_eq!(read_mlv.morphlm_vocab_payload.as_deref(), Some(&mlv_a[..]));
+
+    // Coexistence across TRNG, MLM1, and MLV1.
+    let with_trng = replace_training_section_v2(&with_mlv, Some(trng), limits).unwrap();
+    let with_all = replace_morphlm_section_v2(&with_trng, Some(mlm), limits).unwrap();
+    let read_all = read_pack_with_limits(&with_all, limits).unwrap();
+    assert_eq!(read_all.signature_state, SignatureState::Valid);
+    assert_eq!(read_all.training_payload.as_deref(), Some(&trng[..]));
+    assert_eq!(read_all.morphlm_payload.as_deref(), Some(&mlm[..]));
+    assert_eq!(read_all.morphlm_vocab_payload.as_deref(), Some(&mlv_a[..]));
+
+    let replaced_mlv = replace_morphlm_vocab_section_v2(&with_all, Some(mlv_b), limits).unwrap();
+    let read_replaced = read_pack_with_limits(&replaced_mlv, limits).unwrap();
+    assert_eq!(read_replaced.signature_state, SignatureState::Valid);
+    assert_eq!(read_replaced.training_payload.as_deref(), Some(&trng[..]));
+    assert_eq!(read_replaced.morphlm_payload.as_deref(), Some(&mlm[..]));
+    assert_eq!(
+        read_replaced.morphlm_vocab_payload.as_deref(),
+        Some(&mlv_b[..])
+    );
+
+    let stripped_mlv = replace_morphlm_vocab_section_v2(&replaced_mlv, None, limits).unwrap();
+    let read_stripped = read_pack_with_limits(&stripped_mlv, limits).unwrap();
+    assert_eq!(read_stripped.signature_state, SignatureState::Valid);
+    assert_eq!(read_stripped.training_payload.as_deref(), Some(&trng[..]));
+    assert_eq!(read_stripped.morphlm_payload.as_deref(), Some(&mlm[..]));
+    assert_eq!(read_stripped.morphlm_vocab_payload, None);
+
+    // Declared MLV1 exceeding 8 MiB native / 4 MiB WASM caps is rejected zero-alloc before SHA-256.
+    let manifest_bytes = manifest.to_canonical_json().into_bytes();
+    let craft_mlv1_len = |declared: u64| {
+        let count = 3u32;
+        let header_end = (V2_HEADER_PREFIX_LEN + (count as usize) * SECTION_DIR_ENTRY_LEN) as u64;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&MAGIC);
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&count.to_le_bytes());
+        let mnft_off = header_end;
+        let runt_off = mnft_off + manifest_bytes.len() as u64;
+        let mlv1_off = runt_off + 1;
+        for (tag, off, len) in [
+            (TAG_MNFT, mnft_off, manifest_bytes.len() as u64),
+            (TAG_RUNT, runt_off, 1u64),
+            (TAG_MLV1, mlv1_off, declared),
+        ] {
+            buf.extend_from_slice(&tag);
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            buf.extend_from_slice(&off.to_le_bytes());
+            buf.extend_from_slice(&len.to_le_bytes());
+        }
+        buf.extend_from_slice(&manifest_bytes);
+        buf.extend_from_slice(b"r");
+        buf.extend_from_slice(&[0u8; 32]);
+        buf
+    };
+    let native_limit = PackLimits::untrusted_native()
+        .version
+        .max_morphlm_vocab_bytes;
+    assert_eq!(native_limit, 8 * 1024 * 1024);
+    assert_eq!(
+        read_pack_with_limits(
+            &craft_mlv1_len(native_limit + 1),
+            PackLimits::untrusted_native()
+        ),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "morphlm vocab payload",
+            declared: native_limit + 1,
+            limit: native_limit,
+        })
+    );
+    let wasm_limit = PackLimits::untrusted_wasm().version.max_morphlm_vocab_bytes;
+    assert_eq!(wasm_limit, 4 * 1024 * 1024);
+    assert_eq!(
+        read_pack_with_limits(
+            &craft_mlv1_len(wasm_limit + 1),
+            PackLimits::untrusted_wasm()
+        ),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "morphlm vocab payload",
+            declared: wasm_limit + 1,
+            limit: wasm_limit,
+        })
+    );
+    let too_big = vec![0u8; native_limit as usize + 1];
+    assert_eq!(
+        replace_morphlm_vocab_section_v2(&original, Some(&too_big), PackLimits::untrusted_native()),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "morphlm vocab payload",
+            declared: native_limit + 1,
+            limit: native_limit,
+        })
+    );
+}
+
+#[test]
 fn total_unpacked_limit_defaults_and_overflow_safety() {
     let wasm = PackLimits::untrusted_wasm();
     assert_eq!(wasm.max_total_unpacked_bytes, Some(128 * 1024 * 1024));
@@ -1077,6 +1235,7 @@ fn v2_gzip_total_unpacked_rejects_sum_over_limit_when_sections_fit() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();

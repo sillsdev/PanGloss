@@ -820,6 +820,7 @@ fn attach_training_counts_preserves_signature_and_handles_edits_and_mismatch() {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         },
     )
     .unwrap();
@@ -1139,4 +1140,102 @@ fn pack_word_counts_trng_v2_lifts_attested_candidates_only_when_weighted() {
         json!([["kal", 900], ["tal", 2]])
     );
     assert!(attached_env["wordCountsSha256"].is_string());
+}
+
+#[test]
+fn attach_mlm_and_mlv_preserves_signature_and_fingerprint() {
+    let dir = tempfile::tempdir().unwrap();
+    let snap_path = dir.path().join("mlm.snapshot.json");
+    std::fs::write(&snap_path, training_snapshot("sen", "go", true).to_json()).unwrap();
+
+    let key_path = dir.path().join("ed25519.key");
+    std::fs::write(&key_path, "0b".repeat(32)).unwrap();
+
+    let base_pack = dir.path().join("base.pgpack");
+    let status = Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap_path)
+        .args(["--out"])
+        .arg(&base_pack)
+        .args(["--sign-key"])
+        .arg(&key_path)
+        .args(["--key-id", "mlm-k1", "--no-screen"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let mlm_path = dir.path().join("dummy.pgmlm1");
+    let mlm_bytes = b"PGMLM1-test-placeholder-bytes";
+    std::fs::write(&mlm_path, mlm_bytes).unwrap();
+
+    let mlv_path = dir.path().join("vocab.mlv1.json");
+    let mlv_json = serde_json::to_vec(&json!({
+        "version": 1,
+        "root_to_id": {"entry-kal:msa-kal": 6},
+        "pos_to_id": {"v": 6},
+        "morph_to_id": {},
+        "slot_to_id": {}
+    }))
+    .unwrap();
+    std::fs::write(&mlv_path, &mlv_json).unwrap();
+
+    let out_pack = dir.path().join("with-mlm-mlv.pgpack");
+    let attach_out = Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(&out_pack)
+        .args(["--attach-mlm"])
+        .arg(&mlm_path)
+        .args(["--attach-mlv"])
+        .arg(&mlv_path)
+        .args(["--json"])
+        .output()
+        .unwrap();
+    assert!(
+        attach_out.status.success(),
+        "attach mlm+mlv failed: stderr={}",
+        String::from_utf8_lossy(&attach_out.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&attach_out.stdout).unwrap();
+    assert_eq!(summary["hasMorphLm"], json!(true));
+    assert_eq!(summary["hasMorphLmVocab"], json!(true));
+    assert_eq!(summary["sections"]["morphlmBytes"], json!(mlm_bytes.len()));
+    assert_eq!(
+        summary["sections"]["morphlmVocabBytes"],
+        json!(mlv_json.len())
+    );
+
+    let limits = pg_pack::PackLimits::untrusted_native().with_require_valid_signature(true);
+    let base_read = pg_pack::read_pack_with_limits(&std::fs::read(&base_pack).unwrap(), limits)
+        .expect("read base pack");
+    let out_read = pg_pack::read_pack_with_limits(&std::fs::read(&out_pack).unwrap(), limits)
+        .expect("read attached pack");
+    assert_eq!(out_read.signature_state, pg_pack::SignatureState::Valid);
+    assert_eq!(
+        out_read.manifest.package_fingerprint,
+        base_read.manifest.package_fingerprint
+    );
+    assert_eq!(
+        out_read.morphlm_payload.as_deref(),
+        Some(mlm_bytes.as_slice())
+    );
+    assert_eq!(
+        out_read.morphlm_vocab_payload.as_deref(),
+        Some(mlv_json.as_slice())
+    );
+
+    // Invalid MLV1 version must be refused before writing.
+    let bad_mlv = dir.path().join("bad-mlv.json");
+    std::fs::write(&bad_mlv, r#"{"version": 2}"#).unwrap();
+    let bad_status = Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(dir.path().join("bad.pgpack"))
+        .args(["--attach-mlv"])
+        .arg(&bad_mlv)
+        .status()
+        .unwrap();
+    assert!(!bad_status.success());
 }

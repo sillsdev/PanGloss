@@ -40,6 +40,7 @@ pub const TAG_SCRN: [u8; 4] = *b"SCRN";
 pub const TAG_T0AC: [u8; 4] = *b"T0AC";
 pub const TAG_TRNG: [u8; 4] = *b"TRNG";
 pub const TAG_MLM1: [u8; 4] = *b"MLM1";
+pub const TAG_MLV1: [u8; 4] = *b"MLV1";
 
 /// Borrowed v2 sections passed to [`write_pack_v2`].
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +55,7 @@ pub struct PackV2Sections<'a> {
     pub tier0_payload: Option<&'a [u8]>,
     pub training_payload: Option<&'a [u8]>,
     pub morphlm_payload: Option<&'a [u8]>,
+    pub morphlm_vocab_payload: Option<&'a [u8]>,
 }
 
 impl<'a> PackV2Sections<'a> {
@@ -69,6 +71,7 @@ impl<'a> PackV2Sections<'a> {
             tier0_payload: None,
             training_payload: None,
             morphlm_payload: None,
+            morphlm_vocab_payload: None,
         }
     }
 }
@@ -83,6 +86,7 @@ enum TagSlot {
     T0ac = 5,
     Trng = 6,
     MorphLm = 7,
+    MorphLmVocab = 8,
 }
 
 const fn tag_slot(tag: [u8; 4]) -> Option<TagSlot> {
@@ -95,6 +99,7 @@ const fn tag_slot(tag: [u8; 4]) -> Option<TagSlot> {
         b"T0AC" => Some(TagSlot::T0ac),
         b"TRNG" => Some(TagSlot::Trng),
         b"MLM1" => Some(TagSlot::MorphLm),
+        b"MLV1" => Some(TagSlot::MorphLmVocab),
         _ => None,
     }
 }
@@ -123,6 +128,7 @@ fn tag_label(slot: TagSlot) -> &'static str {
         TagSlot::T0ac => "tier0 payload",
         TagSlot::Trng => "training payload",
         TagSlot::MorphLm => "morphlm payload",
+        TagSlot::MorphLmVocab => "morphlm vocab payload",
     }
 }
 
@@ -166,7 +172,7 @@ fn write_pack_v2_with_limits(
     let manifest_json = manifest.to_canonical_json();
     let manifest_bytes = manifest_json.as_bytes();
 
-    // Canonical section list (stack-allocated, <= 8 entries).
+    // Canonical section list (stack-allocated, <= 9 entries).
     struct SectionSpec<'a> {
         tag: [u8; 4],
         flags: u32,
@@ -174,7 +180,7 @@ fn write_pack_v2_with_limits(
         label: &'static str,
         limit: u64,
     }
-    let mut entries: Vec<SectionSpec<'_>> = Vec::with_capacity(8);
+    let mut entries: Vec<SectionSpec<'_>> = Vec::with_capacity(9);
     let mut push = |tag, flags, data, label, limit| {
         entries.push(SectionSpec {
             tag,
@@ -246,6 +252,15 @@ fn write_pack_v2_with_limits(
             limits.max_morphlm_bytes,
         );
     }
+    if let Some(morphlm_vocab) = sections.morphlm_vocab_payload {
+        push(
+            TAG_MLV1,
+            0,
+            morphlm_vocab,
+            "morphlm vocab payload",
+            limits.max_morphlm_vocab_bytes,
+        );
+    }
 
     let section_count = entries.len() as u32;
     let header_end = (V2_HEADER_PREFIX_LEN as u64)
@@ -298,6 +313,7 @@ fn write_pack_v2_with_limits(
 enum UnsignedSection<'a> {
     Training(Option<&'a [u8]>),
     MorphLm(Option<&'a [u8]>),
+    MorphLmVocab(Option<&'a [u8]>),
 }
 
 fn replace_unsigned_section_v2(
@@ -363,6 +379,10 @@ fn replace_unsigned_section_v2(
             .version
             .max_morphlm_bytes
             .min(version_limits.max_morphlm_bytes),
+        max_morphlm_vocab_bytes: limits
+            .version
+            .max_morphlm_vocab_bytes
+            .min(version_limits.max_morphlm_vocab_bytes),
         max_total_bytes: limits
             .version
             .max_total_bytes
@@ -383,13 +403,35 @@ fn replace_unsigned_section_v2(
                 effective_limits.max_morphlm_bytes,
             )?;
         }
-        UnsignedSection::Training(None) | UnsignedSection::MorphLm(None) => {}
+        UnsignedSection::MorphLmVocab(Some(morphlm_vocab)) => {
+            check_section_limit(
+                "morphlm vocab payload",
+                morphlm_vocab.len() as u64,
+                effective_limits.max_morphlm_vocab_bytes,
+            )?;
+        }
+        UnsignedSection::Training(None)
+        | UnsignedSection::MorphLm(None)
+        | UnsignedSection::MorphLmVocab(None) => {}
     }
 
     let read = read_pack_v2(pack_bytes, limits)?;
-    let (training_payload, morphlm_payload) = match replacement {
-        UnsignedSection::Training(training) => (training, read.morphlm_payload.as_deref()),
-        UnsignedSection::MorphLm(morphlm) => (read.training_payload.as_deref(), morphlm),
+    let (training_payload, morphlm_payload, morphlm_vocab_payload) = match replacement {
+        UnsignedSection::Training(training) => (
+            training,
+            read.morphlm_payload.as_deref(),
+            read.morphlm_vocab_payload.as_deref(),
+        ),
+        UnsignedSection::MorphLm(morphlm) => (
+            read.training_payload.as_deref(),
+            morphlm,
+            read.morphlm_vocab_payload.as_deref(),
+        ),
+        UnsignedSection::MorphLmVocab(morphlm_vocab) => (
+            read.training_payload.as_deref(),
+            read.morphlm_payload.as_deref(),
+            morphlm_vocab,
+        ),
     };
     write_pack_v2_with_limits(
         &read.manifest,
@@ -404,6 +446,7 @@ fn replace_unsigned_section_v2(
             tier0_payload: read.tier0_payload.as_deref(),
             training_payload,
             morphlm_payload,
+            morphlm_vocab_payload,
         },
         effective_limits,
     )
@@ -425,7 +468,7 @@ pub fn replace_training_section_v2(
 }
 
 /// Attaches, replaces, or removes the optional `MLM1` section in a container v2 `.pgpack`
-/// without mutating `MNFT` (`package_fingerprint` or Ed25519 `signature`), `TRNG`, or any
+/// without mutating `MNFT` (`package_fingerprint` or Ed25519 `signature`), `TRNG`, `MLV1`, or any
 /// analyzer section. Recomputes only the directory offsets and the trailing outer SHA-256 digest.
 pub fn replace_morphlm_section_v2(
     pack_bytes: &[u8],
@@ -435,6 +478,21 @@ pub fn replace_morphlm_section_v2(
     replace_unsigned_section_v2(
         pack_bytes,
         UnsignedSection::MorphLm(morphlm_payload),
+        limits,
+    )
+}
+
+/// Attaches, replaces, or removes the optional `MLV1` section in a container v2 `.pgpack`
+/// without mutating `MNFT` (`package_fingerprint` or Ed25519 `signature`), `TRNG`, `MLM1`, or any
+/// analyzer section. Recomputes only the directory offsets and the trailing outer SHA-256 digest.
+pub fn replace_morphlm_vocab_section_v2(
+    pack_bytes: &[u8],
+    morphlm_vocab_payload: Option<&[u8]>,
+    limits: PackLimits,
+) -> Result<Vec<u8>, PgPackError> {
+    replace_unsigned_section_v2(
+        pack_bytes,
+        UnsignedSection::MorphLmVocab(morphlm_vocab_payload),
         limits,
     )
 }
@@ -493,7 +551,7 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
     // Zero-alloc directory walk: track seen tags with a bitmask and store slices in a fixed array.
     let mut seen_mask: u16 = 0;
     let mut expected_offset = header_end_usize as u64;
-    let mut slices: [Option<SectionSlice<'_>>; 8] = [None; 8];
+    let mut slices: [Option<SectionSlice<'_>>; 9] = [None; 9];
 
     for i in 0..(section_count as usize) {
         let entry_pos = V2_HEADER_PREFIX_LEN + i * SECTION_DIR_ENTRY_LEN;
@@ -554,6 +612,10 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
                 .version
                 .max_morphlm_bytes
                 .min(version_limits.max_morphlm_bytes),
+            TagSlot::MorphLmVocab => limits
+                .version
+                .max_morphlm_vocab_bytes
+                .min(version_limits.max_morphlm_vocab_bytes),
         };
         check_section_limit(tag_label(slot), len, section_limit)?;
 
@@ -605,6 +667,7 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
     let t0ac_slice = slices[TagSlot::T0ac as usize];
     let trng_slice = slices[TagSlot::Trng as usize];
     let mlm1_slice = slices[TagSlot::MorphLm as usize];
+    let mlv1_slice = slices[TagSlot::MorphLmVocab as usize];
 
     // Sum non-gzipped section sizes before digest/parse/decompression.
     let foma_gzip_check = foma_bytes.starts_with(&GZIP_MAGIC)
@@ -642,6 +705,9 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
     }
     if let Some(mlm1) = mlm1_slice {
         add_raw(mlm1.bytes.len())?;
+    }
+    if let Some(mlv1) = mlv1_slice {
+        add_raw(mlv1.bytes.len())?;
     }
 
     // Structural-integrity digest over borrowed bytes before any heap allocation.
@@ -804,6 +870,7 @@ pub(super) fn read_pack_v2(bytes: &[u8], limits: PackLimits) -> Result<ReadPack,
         tier0_payload: t0ac_slice.map(|s| s.bytes.to_vec()),
         training_payload: trng_slice.map(|s| s.bytes.to_vec()),
         morphlm_payload: mlm1_slice.map(|s| s.bytes.to_vec()),
+        morphlm_vocab_payload: mlv1_slice.map(|s| s.bytes.to_vec()),
         signature_state,
         total_unpacked_bytes: total_unpacked,
     })

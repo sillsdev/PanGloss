@@ -1,0 +1,1 @@
+- Add optional unsigned `.pgpack` v2 `MLV1` vocabulary-index section with dense O(1) Morph-LM table lookup (`pangloss pack --attach-mlm`/`--attach-mlv`), Phase B `suggest` context fields (`lmUnitsPerNat`, `contextLeft`, `contextRight`), and `pangloss speller-bench --contextual` / `--lm-units-per-nat`.

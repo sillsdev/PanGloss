@@ -30,6 +30,16 @@ pub(crate) const FLAGS: &[FlagSpec] = &[
         summary: "optional Hunspell dictionary (<prefix>, .aff, or .dic) for Spellbook incumbent comparison",
     },
     FlagSpec {
+        name: "--contextual",
+        takes_value: true,
+        summary: "optional JSONL file of {sentence, target_idx, typo, gold} contextual suggest cases",
+    },
+    FlagSpec {
+        name: "--lm-units-per-nat",
+        takes_value: true,
+        summary: "optional Morph-LM penalty weight in edit units per nat (>= 0.0)",
+    },
+    FlagSpec {
         name: "--lang",
         takes_value: true,
         summary: "BCP 47 language tag (default: und); selects CLDR keyboard layout when available",
@@ -120,6 +130,21 @@ fn parse_u64_flag(flag: &str, value: Option<&str>, default: u64) -> Result<u64, 
         .map_err(|_| crate::cli_error::usage(format!("{flag} expects an integer, got `{raw}`")))
 }
 
+fn parse_f64_flag(flag: &str, value: Option<&str>) -> Result<Option<f64>, String> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let parsed = raw
+        .parse::<f64>()
+        .map_err(|_| crate::cli_error::usage(format!("{flag} expects a number, got `{raw}`")))?;
+    if !parsed.is_finite() || parsed < 0.0 {
+        return Err(crate::cli_error::usage(format!(
+            "{flag} must be a finite number >= 0, got `{raw}`"
+        )));
+    }
+    Ok(Some(parsed))
+}
+
 fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), String> {
     let parsed = crate::cli_args::parse("speller-bench", args)?;
     let grammar_path = parsed
@@ -153,6 +178,8 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         DEFAULT_MAX_EDITS,
     )?;
     let top_k = parse_u64_flag("--top-k", parsed.value("--top-k"), DEFAULT_TOP_K as u64)? as usize;
+    let lm_units_per_nat =
+        parse_f64_flag("--lm-units-per-nat", parsed.value("--lm-units-per-nat"))?;
     let relation = parsed
         .value("--corpus-relation")
         .unwrap_or("consulted")
@@ -163,6 +190,8 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         corpus_path,
         never_forms_path: parsed.value("--never-forms").map(str::to_owned),
         dictionary_path: parsed.value("--dictionary").map(str::to_owned),
+        contextual_path: parsed.value("--contextual").map(str::to_owned),
+        lm_units_per_nat,
         lang,
         seed,
         max_candidates,
