@@ -4,19 +4,17 @@ use pg_analyzer::rewrite::lowercase_for_locale;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use pg_analyzer::Joining;
 use pg_lexicon::Revision;
 use serde::{Deserialize, Serialize};
-use unicode_normalization::UnicodeNormalization;
 
 use super::count::{extract_readings, shares, ReadingShape};
 use super::document::{MorphemeStats, Totals};
 use super::inventory::Inventory;
+use super::recency::RecentWindow;
 use super::shape::{Shape, ShapeCounts};
 use super::training::LiveShape;
+use super::{segment_nfc, to_nfc};
 use crate::ranking::SurfaceWordCounts;
-use crate::text_policy::segment::segment_words_with_policy;
-use crate::text_policy::EffectiveTextPolicy;
 use crate::{Bounds, CancelToken, Session, StopReason};
 
 /// Fixed per-entry overhead in [`DocumentCounts::words`] (`HashMap` bucket + `Box<str>` heap header).
@@ -326,6 +324,7 @@ pub struct DocumentCounts {
     recount: bool,
     uncounted_types: u64,
     uncounted_tokens: u64,
+    pub(super) recency: RecentWindow,
 }
 
 impl DocumentCounts {
@@ -346,6 +345,7 @@ impl DocumentCounts {
             recount: false,
             uncounted_types: 0,
             uncounted_tokens: 0,
+            recency: RecentWindow::default(),
         }
     }
 
@@ -390,7 +390,11 @@ impl DocumentCounts {
 
     /// Tracked upper-bound memory bytes held for this document.
     pub fn bytes(&self) -> usize {
-        DOC_OVERHEAD + self.id_len + self.words_bytes + self.shape.tracked_bytes()
+        DOC_OVERHEAD
+            + self.id_len
+            + self.words_bytes
+            + self.shape.tracked_bytes()
+            + self.recency.bytes()
     }
 
     /// Totals of counted words in this document.
@@ -504,6 +508,7 @@ impl DocumentCounts {
         self.recount = false;
         self.uncounted_types = 0;
         self.uncounted_tokens = 0;
+        self.recency.clear();
     }
 
     fn invalidate_for_revision(&mut self, revision: Revision) {
@@ -556,6 +561,7 @@ impl DocumentCounts {
             return Ok(());
         }
         let removed = self.words.remove(word).expect("word existed");
+        self.recency.remove_word(word);
         self.words_bytes -= entry_bytes(word, &removed.record);
         self.totals.tokens -= u64::from(removed.occurrences);
         self.totals.types -= 1;
@@ -701,9 +707,9 @@ pub(crate) struct RankSnapshot {
 
 /// Per-session container of live counted documents under a shared memory and document cap.
 pub struct Documents {
-    limits: DocumentStatsLimits,
+    pub(super) limits: DocumentStatsLimits,
     next_doc_generation: u64,
-    docs: BTreeMap<String, DocumentCounts>,
+    pub(super) docs: BTreeMap<String, DocumentCounts>,
     bytes: usize,
     inventories: HashMap<usize, Result<Arc<Inventory>, String>>,
 }
@@ -1100,8 +1106,8 @@ impl Documents {
                 .effective,
         );
         let mut added: BTreeMap<String, u32> = BTreeMap::new();
-        for w in words {
-            let entry = added.entry(w).or_default();
+        for w in &words {
+            let entry = added.entry(w.clone()).or_default();
             *entry = entry
                 .checked_add(1)
                 .ok_or_else(|| LiveError::Overflow("word occurrences overflowed".into()))?;
@@ -1129,6 +1135,7 @@ impl Documents {
             max_checks,
             bounds,
         );
+        self.record_recent_words(&mut doc, other_docs_bytes, &words);
         self.bytes += doc.bytes();
         let coverage = doc.coverage();
         self.docs.insert(doc_id.to_string(), doc);
@@ -1229,8 +1236,12 @@ impl Documents {
         self.ensure_can_open(doc_id, slot_idx)?;
         let inventory = self.inventory(session, slot_idx)?;
 
+        let mut recent_added = Vec::new();
         let net = {
             let existing = self.docs.get(doc_id);
+            let batches = batches
+                .into_iter()
+                .inspect(|(_, add)| recent_added.extend(add.iter().cloned()));
             validate_and_merge_batches(doc_id, existing, batches)?
         };
 
@@ -1285,6 +1296,7 @@ impl Documents {
             max_checks,
             bounds,
         );
+        self.record_recent_words(&mut doc, other_docs_bytes, &recent_added);
 
         self.bytes += doc.bytes();
         let coverage = doc.coverage();
@@ -1464,23 +1476,4 @@ fn check_word_record(
             &readings,
         ))))
     }
-}
-
-fn to_nfc(word: &str) -> std::borrow::Cow<'_, str> {
-    if unicode_normalization::is_nfc(word) {
-        word.into()
-    } else {
-        word.nfc().collect::<String>().into()
-    }
-}
-
-fn segment_nfc(
-    text: &str,
-    profile: &pg_analyzer::SegmentationProfile,
-    policy: &EffectiveTextPolicy,
-) -> Vec<String> {
-    segment_words_with_policy(text, profile, Joining::Joiners, policy)
-        .into_iter()
-        .map(|occ| occ.text.nfc().collect())
-        .collect()
 }

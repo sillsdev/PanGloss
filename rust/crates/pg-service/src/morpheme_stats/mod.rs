@@ -14,6 +14,7 @@ pub mod live;
 mod live_tests;
 pub mod pack;
 pub mod reading_rank;
+pub mod recency;
 mod shape;
 #[cfg(test)]
 mod shape_real_tests;
@@ -42,6 +43,11 @@ pub use pack::{
     load_pack_training_for_grammar, PackMorphemeStats, PackMorphemeStatsSource,
     TrainingCountsOrigin, TrainingCountsReport, TrainingCountsSource, TrainingCountsStatus,
     TrainingMismatch, PACK_STATS_SCHEMA, PACK_STATS_SCHEMA_VERSION, PACK_STATS_SCHEMA_VERSION_V2,
+};
+pub use recency::{
+    idf_gate, idf_gate_from_counts, idf_gated_recency, IdfGateConfig, RecentWindow,
+    DEFAULT_FULL_IC_NATS, DEFAULT_HALF_LIFE_TOKENS, DEFAULT_MIN_IC_NATS, DEFAULT_WINDOW_CAPACITY,
+    MAX_WINDOW_CAPACITY,
 };
 pub use shape::{Shape, ShapeCounts, ShapeError, ShapeLexicon, ShapeReading, ShapeRoot};
 pub use training::{
@@ -143,4 +149,23 @@ fn count_texts_limited<R: std::io::BufRead>(
         }
     }
     count::count_words(session, &inventory, &words, count, threads, weighting)
+}
+
+pub(super) fn to_nfc(word: &str) -> std::borrow::Cow<'_, str> {
+    if unicode_normalization::is_nfc(word) {
+        word.into()
+    } else {
+        word.nfc().collect::<String>().into()
+    }
+}
+
+pub(super) fn segment_nfc(
+    text: &str,
+    profile: &pg_analyzer::SegmentationProfile,
+    policy: &crate::text_policy::EffectiveTextPolicy,
+) -> Vec<String> {
+    segment_words_with_policy(text, profile, Joining::Joiners, policy)
+        .into_iter()
+        .map(|occ| occ.text.nfc().collect())
+        .collect()
 }
