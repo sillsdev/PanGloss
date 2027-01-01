@@ -1077,6 +1077,16 @@ fn a_mark_on_the_wrong_copy_goes_red() {
 }
 
 #[test]
+fn an_output_side_skip_goes_red() {
+    assert!(red(&strict_gate(MarkFault::OutputSideSkip, &keep)));
+}
+
+#[test]
+fn a_skip_dropped_from_the_wrapped_start_goes_red() {
+    assert!(red(&strict_gate(MarkFault::SkipNotFromStart, &keep)));
+}
+
+#[test]
 fn a_root_query_without_its_non_head_tags_goes_red() {
     let t = strict_gate(MarkFault::None, &|spec, mark| {
         if !spec.roots.is_empty() && !spec.compound {
@@ -1139,134 +1149,6 @@ fn a_phonological_query_leaves_words_its_rule_could_not_fire_on_unmarked() {
         t.phon_nos,
         t.phon_checks
     );
-}
-
-fn deleted_rule_xml(xml: &str, id: &str) -> String {
-    let open = format!("<PhonologicalRule id=\"{id}\"");
-    let start = xml.find(&open).expect("the rule is in the grammar");
-    let end =
-        start + xml[start..].find("</PhonologicalRule>").unwrap() + "</PhonologicalRule>".len();
-    let mut out = format!("{}{}", &xml[..start], &xml[end..]);
-    // the stratum lists the rule by id
-    let lists = out
-        .match_indices("phonologicalRules=\"")
-        .map(|(i, m)| i + m.len())
-        .collect::<Vec<_>>();
-    for at in lists.into_iter().rev() {
-        let close = at + out[at..].find('"').unwrap();
-        let kept: Vec<&str> = out[at..close].split(' ').filter(|r| *r != id).collect();
-        out.replace_range(at..close, &kept.join(" "));
-    }
-    out
-}
-
-/// What a deletion run saw: the words it could compare, and every thing it skipped, so a green run states how much evidence it carried.
-#[derive(Default, Debug)]
-struct DeletionTally {
-    changed: u64,
-    misses: Vec<String>,
-    /// Words whose HermitCrab run did not finish in one of the two grammars.
-    hc_incomplete: u64,
-    /// Rules whose grammar without the rule did not load.
-    load_skipped: u64,
-    /// Rules whose query is `undecided` (the deletion-with-partial-rules guard).
-    guard_skipped: u64,
-}
-
-/// Deleting a rewrite rule changes the HermitCrab parses of some words, those it fired on and those it would have changed once gone; every one is `maybe` for the rule in the Baseline run.
-fn deletion_tally(fault: MarkFault) -> DeletionTally {
-    let mut tally = DeletionTally::default();
-    for c in corpora() {
-        if c.layers.phonology.is_empty() {
-            continue;
-        }
-        let generated = generate(&Plan::for_seed(c.seed));
-        let morpher = hc::morpher(c.grammar, &generated.morpher);
-        for p in &c.layers.phonology {
-            let PhonRuleDef::Rewrite(r) = &c.grammar.prules[p.rule.0 as usize] else {
-                continue;
-            };
-            let after_xml = deleted_rule_xml(&generated.xml, &r.xml_id);
-            let after_gen = Generated {
-                xml: after_xml,
-                ..generated.clone()
-            };
-            let Ok(after) = hc::load(&after_gen) else {
-                tally.load_skipped += 1;
-                continue;
-            };
-            let after = std::sync::Arc::new(after);
-            let after_morpher = hc::morpher(&after, &generated.morpher);
-            let mut words: BTreeSet<String> = c.words.iter().map(|w| w.0.clone()).collect();
-            words.extend(hc::generated_words(&after_morpher, &after, &after_gen, 40));
-            let spec = GateSpec {
-                name: r.xml_id.clone(),
-                phon_rules: vec![r.xml_id.clone()],
-                ..GateSpec::default()
-            };
-            let resolved = resolve_gate(c.grammar, &c.layers.phonology, &spec);
-            if resolved.undecided.is_some() {
-                tally.guard_skipped += 1;
-                continue;
-            }
-            let mut changed_words: Vec<(String, Vec<Token>)> = Vec::new();
-            for w in &words {
-                let (a, b) = (
-                    hc::parse(&morpher, c.grammar, w),
-                    hc::parse(&after_morpher, &after, w),
-                );
-                if a.status != hc::Status::Complete || b.status != hc::Status::Complete {
-                    tally.hc_incomplete += 1;
-                    continue;
-                }
-                if a.multiset == b.multiset {
-                    continue;
-                }
-                let tokens: Option<Vec<Token>> = pg_grammar::nfd::nfd(w)
-                    .chars()
-                    .map(|ch| c.layers.char_ids.get(&ch).copied())
-                    .collect();
-                if let Some(tokens) = tokens {
-                    changed_words.push((w.clone(), tokens));
-                }
-            }
-            with_query_screen_fault(
-                &c.layers.layers,
-                &resolved.mark,
-                QueryCaps::default(),
-                fault,
-                |screen| {
-                    for (w, tokens) in &changed_words {
-                        tally.changed += 1;
-                        if screen.answer(tokens) == QueryAnswer::No {
-                            tally
-                                .misses
-                                .push(format!("seed {} rule {} word {w:?}", c.seed, r.xml_id));
-                        }
-                    }
-                },
-            );
-        }
-    }
-    tally
-}
-
-#[test]
-fn deleting_a_phonological_rule_changes_only_words_marked_for_it() {
-    let t = deletion_tally(MarkFault::None);
-    println!("rule deletion tally {t:?}");
-    assert!(
-        t.misses.is_empty(),
-        "{:?}",
-        &t.misses[..t.misses.len().min(10)]
-    );
-    assert!(t.changed > 5, "the gate saw too few changed words: {t:?}");
-}
-
-#[test]
-fn a_phonological_query_without_its_skip_track_misses_a_deleted_rules_words() {
-    let t = deletion_tally(MarkFault::NoSkipTrack);
-    assert!(!t.misses.is_empty(), "{t:?}: none missed");
 }
 
 /// What one conformance pass saw: HC-changed words, how many passed through a rule whose layer carries a sites layer, and the misses.

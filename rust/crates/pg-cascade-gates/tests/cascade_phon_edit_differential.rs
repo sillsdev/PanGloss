@@ -99,6 +99,8 @@ enum EditKind {
     DropLeft,
     DropRight,
     DropBoth,
+    AddLeft,
+    AddRight,
     RhsEmpty,
     RhsOther,
     Reorder,
@@ -110,6 +112,7 @@ impl EditKind {
         match self {
             EditKind::Delete => ("delete", "insert"),
             EditKind::DropLeft | EditKind::DropRight | EditKind::DropBoth => ("widen", "narrow"),
+            EditKind::AddLeft | EditKind::AddRight => ("add-env", "widen"),
             EditKind::RhsEmpty | EditKind::RhsOther => ("rhs", "rhs"),
             EditKind::Reorder => ("reorder", "reorder"),
         }
@@ -137,6 +140,64 @@ fn without_element(block: &str, tag: &str) -> Option<String> {
 
 const OUTPUT_CLOSE: &str = "</PhoneticOutput>";
 const EMPTY_OUTPUT: &str = "<PhoneticOutput><PhoneticSequence></PhoneticSequence></PhoneticOutput>";
+
+/// The span of the first `<PhonologicalSubrule>` element of `block`.
+fn first_subrule(block: &str) -> Option<(usize, usize)> {
+    let mut from = 0;
+    let s = loop {
+        let i = from + block[from..].find("<PhonologicalSubrule")?;
+        let next = block.as_bytes().get(i + "<PhonologicalSubrule".len())?;
+        if matches!(next, b'>' | b' ' | b'\t' | b'\r' | b'\n') {
+            break i;
+        }
+        from = i + "<PhonologicalSubrule".len();
+    };
+    let close = "</PhonologicalSubrule>";
+    Some((s, s + block[s..].find(close)? + close.len()))
+}
+
+/// First non-`Any` natural class id declared in `xml`, falling back to any declared class.
+fn first_natural_class(xml: &str) -> Option<&str> {
+    let scope = match xml.find("<NaturalClasses>") {
+        Some(s) => {
+            let e = s + xml[s..].find("</NaturalClasses>")?;
+            &xml[s..e]
+        }
+        None => xml,
+    };
+    let mut hits: Vec<(usize, &str)> = Vec::new();
+    for (tag, close) in [
+        ("<FeatureNaturalClass ", "</FeatureNaturalClass>"),
+        ("<SegmentNaturalClass ", "</SegmentNaturalClass>"),
+    ] {
+        for (i, _) in scope.match_indices(tag) {
+            hits.push((i, close));
+        }
+    }
+    hits.sort_by_key(|&(i, _)| i);
+    let mut fallback = None;
+    for (i, close) in hits {
+        let end = i + scope[i..].find('>')?;
+        let Some(id) = attr_value(&scope[i..end], "id") else {
+            continue;
+        };
+        if fallback.is_none() {
+            fallback = Some(id);
+        }
+        let body_end = if scope[i..end].ends_with('/') {
+            end + 1
+        } else {
+            scope[i..]
+                .find(close)
+                .map_or(scope.len(), |off| i + off + close.len())
+        };
+        let is_any = id == "ncAny" || scope[i..body_end].contains("<Name>Any</Name>");
+        if !is_any {
+            return Some(id);
+        }
+    }
+    fallback
+}
 
 /// The span of the first `<PhoneticOutput>` element of `block`.
 fn first_output(block: &str) -> Option<(usize, usize)> {
@@ -214,6 +275,39 @@ fn edits(xml: &str, id: &str) -> Vec<(EditKind, String)> {
     ] {
         if let Some(b) = without_element(block, tag) {
             out.push((kind, splice(&b)));
+        }
+    }
+    if let (Some(nc), Some((sr_s, sr_e))) = (first_natural_class(xml), first_subrule(block)) {
+        let sub = &block[sr_s..sr_e];
+        for (tag, is_left, kind) in [
+            ("LeftEnvironment", true, EditKind::AddLeft),
+            ("RightEnvironment", false, EditKind::AddRight),
+        ] {
+            if sub.contains(&format!("<{tag}>")) {
+                continue;
+            }
+            let frag = format!(
+                "<{tag}><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass=\"{nc}\" /></PhoneticSequence></PhoneticTemplate></{tag}>"
+            );
+            let mut edited = block.to_owned();
+            if let Some(env_pos) = sub.find("<Environment>") {
+                let insert_at = if is_left {
+                    sr_s + env_pos + "<Environment>".len()
+                } else {
+                    let Some(rel_end) = sub[env_pos..].find("</Environment>") else {
+                        continue;
+                    };
+                    sr_s + env_pos + rel_end
+                };
+                edited.insert_str(insert_at, &frag);
+            } else {
+                let close_len = "</PhonologicalSubrule>".len();
+                edited.insert_str(
+                    sr_e - close_len,
+                    &format!("<Environment>{frag}</Environment>"),
+                );
+            }
+            out.push((kind, splice(&edited)));
         }
     }
     // RHS: emptied, and swapped for the output of another rule.
@@ -822,17 +916,22 @@ fn check(source: Source, floors: &[Floor], edits: &[&str], min_units: u64) {
 
 #[test]
 fn editing_a_fuzz_grammars_rule_changes_only_words_marked_before_or_after() {
-    check(Source::Fuzz, FUZZ_FLOORS, &["delete", "widen", "rhs"], 20);
+    check(
+        Source::Fuzz,
+        FUZZ_FLOORS,
+        &["delete", "widen", "add-env", "rhs"],
+        20,
+    );
 }
 
 /// The conformance sweep costs about a minute, so it runs in the nightly workflow (`--run-ignored only`), not in the merge queue.
 #[test]
-#[ignore = "nightly: the conformance sweep"]
+#[ignore = "nightly: the conformance sweep; runner: cargo nextest run -p pg-cascade-gates --test cascade --run-ignored only editing_a_conformance_grammars_rule_changes_only_words_marked_before_or_after"]
 fn editing_a_conformance_grammars_rule_changes_only_words_marked_before_or_after() {
     check(
         Source::Conformance,
         CONFORMANCE_FLOORS,
-        &["delete", "widen", "rhs", "reorder"],
+        &["delete", "widen", "add-env", "rhs", "reorder"],
         60,
     );
 }
@@ -863,6 +962,70 @@ fn a_skip_track_missing_from_both_runs_is_caught() {
         true,
     );
     assert!(!t.misses().is_empty(), "no miss: {t:?}");
+}
+
+/// Planted: the skip track reads the output side (`id(range N)`) instead of the input side (`id(dom N)`).
+#[test]
+fn an_output_side_skip_is_caught() {
+    let t = run_all(
+        Source::Fuzz,
+        Faults {
+            before: MarkFault::OutputSideSkip,
+            after: MarkFault::OutputSideSkip,
+        },
+        true,
+    );
+    assert!(!t.misses().is_empty(), "no miss: {t:?}");
+}
+
+/// Planted: the wrapped start omits the epsilon arc into the skip track.
+#[test]
+fn a_skip_dropped_from_the_wrapped_start_is_caught() {
+    let t = run_all(
+        Source::Fuzz,
+        Faults {
+            before: MarkFault::SkipNotFromStart,
+            after: MarkFault::SkipNotFromStart,
+        },
+        true,
+    );
+    assert!(!t.misses().is_empty(), "no miss: {t:?}");
+}
+
+#[test]
+fn add_env_inserts_left_and_right_using_non_any_class() {
+    let xml = r#"<HermitCrabInput><Language><NaturalClasses>
+<FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+<SegmentNaturalClass id="ncVowel"><Name>Vowel</Name></SegmentNaturalClass>
+</NaturalClasses><PhonologicalRuleDefinitions>
+<PhonologicalRule id="rBare"><PhoneticInput><PhoneticSequence><Segment segment="a"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="b"/></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="rLeft"><PhoneticInput><PhoneticSequence><Segment segment="a"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="b"/></PhoneticSequence></PhoneticOutput><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="c"/></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="rBoth"><PhoneticInput><PhoneticSequence><Segment segment="a"/></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="b"/></PhoneticSequence></PhoneticOutput><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="c"/></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="d"/></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+</PhonologicalRuleDefinitions><Strata><Stratum phonologicalRules="rBare rLeft rBoth"/></Strata></Language></HermitCrabInput>"#;
+    let bare = edits(xml, "rBare");
+    let left_doc = bare
+        .iter()
+        .find_map(|(k, d)| (*k == EditKind::AddLeft).then_some(d))
+        .expect("AddLeft on rBare");
+    let right_doc = bare
+        .iter()
+        .find_map(|(k, d)| (*k == EditKind::AddRight).then_some(d))
+        .expect("AddRight on rBare");
+    assert!(left_doc.contains("<Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass=\"ncVowel\" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></PhonologicalSubrule>"));
+    assert!(right_doc.contains("<Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass=\"ncVowel\" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule>"));
+
+    let partial = edits(xml, "rLeft");
+    assert!(partial.iter().all(|(k, _)| *k != EditKind::AddLeft));
+    let added_r = partial
+        .iter()
+        .find_map(|(k, d)| (*k == EditKind::AddRight).then_some(d))
+        .expect("AddRight on rLeft");
+    assert!(added_r.contains("<LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment=\"c\"/></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass=\"ncVowel\" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>"));
+
+    let both = edits(xml, "rBoth");
+    assert!(both
+        .iter()
+        .all(|(k, _)| !matches!(k, EditKind::AddLeft | EditKind::AddRight)));
 }
 
 #[test]

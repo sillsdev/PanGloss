@@ -546,8 +546,17 @@ pub(crate) fn affixed_fault(_: ()) -> bool {
 /// Every `(entry, token string)` of the lexicon's allomorphs: what a non-head can be.
 pub type NhLexicon = Vec<(u32, Vec<u32>)>;
 
-/// The most states one zone's skeleton may hold before it is built (it is not metered until emitted).
+/// The most states one zone's skeleton may hold before it is built.
 const SKELETON_STATE_LIMIT: usize = 8_000_000;
+
+/// Fixed nominal byte weights (platform-independent across 32-bit/WASM and 64-bit).
+const VEC_HEADER_BYTES: u64 = 24;
+const INDEX_BYTES: u64 = 8;
+const STATE_ID_BYTES: u64 = 8;
+const NH_STATE_BYTES: u64 = 72;
+const NH_ARC_BYTES: u64 = 64;
+const CLOSURE_NODE_BYTES: u64 = 8;
+const CLOSURE_SCRATCH_BYTES: u64 = 24;
 
 /// A rule (or a template slot) in a chain: applied `copies` times at most; `looping` replaces
 /// the unrolled copies by a plain loop.
@@ -763,11 +772,20 @@ impl Skel {
         }
     }
 
-    /// Epsilon closure of `s`.
-    fn closure(&self, s: usize, eps_from: &[Vec<usize>]) -> Vec<usize> {
+    /// Epsilon closure of `s`, charging retained `out` and transient `seen`/`stack` plus traversed edges.
+    fn closure(
+        &self,
+        s: usize,
+        eps_from: &[Vec<usize>],
+        meter: &mut BuildMeter,
+        what: &str,
+    ) -> Result<Vec<usize>, BuildRefused> {
         if eps_from[s].is_empty() {
-            return vec![s];
+            meter.charge_bytes(CLOSURE_NODE_BYTES, what)?;
+            return Ok(vec![s]);
         }
+        let node_total = CLOSURE_NODE_BYTES + CLOSURE_SCRATCH_BYTES;
+        meter.charge_bytes(node_total, what)?;
         let mut seen = std::collections::HashSet::new();
         let mut stack = vec![s];
         seen.insert(s);
@@ -775,12 +793,15 @@ impl Skel {
         while let Some(x) = stack.pop() {
             out.push(x);
             for &b in &eps_from[x] {
-                if seen.insert(b) {
+                meter.charge_steps(1, what)?;
+                if !seen.contains(&b) {
+                    meter.charge_bytes(node_total, what)?;
+                    seen.insert(b);
                     stack.push(b);
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     /// Emits `tokens` from `from` to `to`, tagging the first arc and duplicating boundary tokens with same-tagged `Eps/Eps` skip edges.
@@ -1074,6 +1095,7 @@ fn build_affixed_nh_block(
 }
 
 /// A non-head block from `from` to `to`: tagged entering arc, `before`, optional `P_{<=2}`, trie, optional `S_{<=2}`, `after`.
+#[allow(clippy::too_many_arguments)]
 fn nh_block(
     sk: &mut Skel,
     from: usize,
@@ -1082,6 +1104,7 @@ fn nh_block(
     tag: Tag,
     boundaries: &[u32],
     cache: &mut TrieCache,
+    meter: &mut BuildMeter,
 ) -> Result<(), BuildRefused> {
     let lexicon: &NhLexicon = &nh.lexicon;
     let trie_states: usize = lexicon.iter().map(|(_, t)| t.len()).sum::<usize>() + 2;
@@ -1119,8 +1142,23 @@ fn nh_block(
         affixed_key,
     );
     let root = match cache.get(&key) {
-        Some(&r) => r,
+        Some(&r) => {
+            if !nh.before.is_empty() {
+                meter.charge_bytes(
+                    (nh.before.len() as u64).saturating_mul(NH_STATE_BYTES),
+                    "compounding non-head trie copies",
+                )?;
+            }
+            r
+        }
         None => {
+            // Charge skeleton states plus per-entry non-head tag arcs and `ends` set entries before copying.
+            let est_states = trie_states.saturating_add(extra) as u64;
+            let est_nh_arcs = lexicon.len() as u64;
+            let nh_bytes = est_states
+                .saturating_mul(NH_STATE_BYTES)
+                .saturating_add(est_nh_arcs.saturating_mul(NH_ARC_BYTES));
+            meter.charge_bytes(nh_bytes, "compounding non-head trie copies")?;
             let r = match &nh.affixed {
                 Some(aff) => {
                     let after_entry = if nh.after.is_empty() {
@@ -1216,7 +1254,16 @@ pub fn build_zone(
                     }
                     if let Some(nh) = &a.nonhead {
                         let side = if nh.prefix { start } else { suffix };
-                        nh_block(&mut sk, side, side, nh, tag, boundaries, &mut cache)?;
+                        nh_block(
+                            &mut sk,
+                            side,
+                            side,
+                            nh,
+                            tag,
+                            boundaries,
+                            &mut cache,
+                            b.meter_mut(),
+                        )?;
                     }
                 }
             }
@@ -1244,7 +1291,16 @@ pub fn build_zone(
                         }
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| n.prefix) {
                             let to = if p.looping { cur } else { next };
-                            nh_block(&mut sk, cur, to, nh, tag, boundaries, &mut cache)?;
+                            nh_block(
+                                &mut sk,
+                                cur,
+                                to,
+                                nh,
+                                tag,
+                                boundaries,
+                                &mut cache,
+                                b.meter_mut(),
+                            )?;
                         }
                     }
                     cur = next;
@@ -1273,7 +1329,16 @@ pub fn build_zone(
                         if let Some(nh) = a.nonhead.as_ref().filter(|n| !n.prefix) {
                             let to = if p.looping { r } else { next };
                             let tag = Tag::rule(a.rule.0);
-                            nh_block(&mut sk, r, to, nh, tag, boundaries, &mut cache)?;
+                            nh_block(
+                                &mut sk,
+                                r,
+                                to,
+                                nh,
+                                tag,
+                                boundaries,
+                                &mut cache,
+                                b.meter_mut(),
+                            )?;
                         }
                     }
                     r = next;
@@ -1290,17 +1355,33 @@ pub fn build_zone(
 
 /// Epsilon-removes the skeleton by copying closure arcs (no subset construction).
 fn emit(sk: Skel, start: usize, b: &mut NfaBuilder) -> Result<(), BuildRefused> {
+    let n = sk.finals.len() as u64;
+    let meter = b.meter_mut();
+    // Charge by_from, eps_from, closures, and ids before allocating them.
+    meter.charge_bytes(
+        n.saturating_mul(VEC_HEADER_BYTES)
+            .saturating_add((sk.arcs.len() as u64).saturating_mul(INDEX_BYTES)),
+        "zone emit by_from",
+    )?;
     let mut by_from: Vec<Vec<usize>> = vec![Vec::new(); sk.finals.len()];
     for (i, a) in sk.arcs.iter().enumerate() {
         by_from[a.from].push(i);
     }
+    meter.charge_bytes(
+        n.saturating_mul(VEC_HEADER_BYTES)
+            .saturating_add((sk.eps.len() as u64).saturating_mul(INDEX_BYTES)),
+        "zone emit eps_from",
+    )?;
     let mut eps_from: Vec<Vec<usize>> = vec![Vec::new(); sk.finals.len()];
     for &(a, c) in &sk.eps {
         eps_from[a].push(c);
     }
-    let closures: Vec<Vec<usize>> = (0..sk.finals.len())
-        .map(|s| sk.closure(s, &eps_from))
-        .collect();
+    meter.charge_bytes(n.saturating_mul(VEC_HEADER_BYTES), "zone emit closures")?;
+    let mut closures: Vec<Vec<usize>> = Vec::with_capacity(sk.finals.len());
+    for s in 0..sk.finals.len() {
+        closures.push(sk.closure(s, &eps_from, meter, "zone emit closures")?);
+    }
+    meter.charge_bytes(n.saturating_mul(STATE_ID_BYTES), "zone emit ids")?;
     let mut ids: Vec<Option<u32>> = vec![None; sk.finals.len()];
     let mut queue = Vec::new();
     let intern = |s: usize,
@@ -1331,3 +1412,6 @@ fn emit(sk: Skel, start: usize, b: &mut NfaBuilder) -> Result<(), BuildRefused> 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod meter_tests;

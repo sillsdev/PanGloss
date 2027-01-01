@@ -764,6 +764,11 @@ impl<'m> NfaBuilder<'m> {
         }
     }
 
+    /// Exposes the builder's meter so callers can charge temporary structures before allocating them.
+    pub fn meter_mut(&mut self) -> &mut BuildMeter {
+        self.meter
+    }
+
     pub fn add_state(&mut self, is_final: bool) -> Result<StateId, BuildRefused> {
         self.meter.charge_bytes(STATE_BUILD_BYTES, &self.name)?;
         self.layer.states.push(NState {
