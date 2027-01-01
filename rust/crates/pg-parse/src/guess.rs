@@ -1,7 +1,7 @@
 //! The guesser's node matcher (P11 §4.3): a faithful, literal port of C#
 //! `Morpher.MatchNodesWithPattern` (`Morpher.cs:597-625`) + the rendering half of
 //! `Morpher.LexicalGuess` (`Morpher.cs:522-590` step 3, `match.ToString(table, false)`,
-//! `HermitCrabExtensions.cs:317-335`).
+//! `HermitCrabExtensions.cs:251-270`).
 //!
 //! **Why not `pg-fst`.** C# itself does not route this through its `Matcher`/`Pattern` engine
 //! — "the Matcher doesn't preserve the unifications of the nodes" (`Morpher.cs:138-140`) — and
@@ -36,9 +36,10 @@ use pg_rules::trace::{TraceHandle, TraceSink};
 use pg_rules::word::{GuessedRoot, MorphRecord, SuppliedRootData, Word};
 use pg_shape::{CdSet, NodeKind, Shape, NO_CHAR_DEF};
 use rustc_hash::FxHashSet as HashSet;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::morpher::{root_applies, supplied_word};
-use crate::surface::matching_reps_for_node;
+use crate::surface::{matching_cd_reps_for_node, matching_reps_for_node};
 
 /// A resolved, table-independent view of one shape node — the `(kind, char_def, lanes, cd_set,
 /// optional, iterative, deleted)` tuple §4.3 calls for. Built from a `Shape`'s interior nodes by
@@ -245,30 +246,46 @@ fn match_rec(
     results
 }
 
-/// How a guessed stem is spelled where its character definition has several spellings. Every ordinary parse uses
-/// [`GuessSpelling::FIRST_REPRESENTATION`], C#'s rule. Only a `stems` guess parse (an overlay with wildcard roots) spells
-/// as typed, and only this crate can build that value, so no other caller can switch a parse to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GuessSpelling<'a>(Option<&'a str>);
+enum GuessSpellingMode<'a> {
+    FirstRepresentation,
+    AsTyped(&'a str),
+    RecoverUnderspecified(&'a str),
+}
+
+/// How a guessed stem is spelled where a node matches multiple character definitions or spellings.
+/// Ordinary parses use `GuessSpelling::recover_underspecified` (or `GuessSpelling::FIRST_REPRESENTATION`
+/// for direct callers seeking C#'s exact `FirstOrDefault()` rule). Only a `stems` guess parse (an
+/// overlay with wildcard roots) spells as typed, and only this crate can build the non-default modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuessSpelling<'a>(GuessSpellingMode<'a>);
 
 impl GuessSpelling<'static> {
-    /// The first representation of the first matching character definition (`HermitCrabExtensions.cs:317-335`).
-    pub const FIRST_REPRESENTATION: Self = GuessSpelling(None);
+    /// The first representation of the first matching character definition (`HermitCrabExtensions.cs:251-270`).
+    pub const FIRST_REPRESENTATION: Self = GuessSpelling(GuessSpellingMode::FirstRepresentation);
 }
 
 impl<'a> GuessSpelling<'a> {
     /// The representation the typed `word` uses wins, so a proposed stem is written the way the word was (a dependent
     /// vowel sign stays a sign). A stems guess in this mode also leaves out the analysis word's optional nodes.
     pub(crate) fn as_typed(word: &'a str) -> Self {
-        GuessSpelling(Some(word))
+        GuessSpelling(GuessSpellingMode::AsTyped(word))
     }
 
-    fn typed(self) -> Option<&'a str> {
-        self.0
+    /// Recover the input surface segment's matching `CharDef` **only** for underspecified nodes
+    /// (those matching multiple distinct `CharDefId`s, e.g. left by vowel-harmony un-application),
+    /// emitting that `CharDef`'s first authored representation. Single-`CharDef` nodes (including
+    /// multi-representation ones) keep `GuessSpelling::FIRST_REPRESENTATION`.
+    pub(crate) fn recover_underspecified(word: &'a str) -> Self {
+        GuessSpelling(GuessSpellingMode::RecoverUnderspecified(word))
+    }
+
+    fn is_as_typed(self) -> bool {
+        matches!(self.0, GuessSpellingMode::AsTyped(_))
     }
 }
 
-/// §1.3 step 3: `match.ToString(table, false)` (`HermitCrabExtensions.cs:317-335`, `includeBdry =
+/// §1.3 step 3: `match.ToString(table, false)` (`HermitCrabExtensions.cs:251-270`, `includeBdry =
 /// false`) — skip boundary and deleted nodes; per remaining node, the FIRST representation of the
 /// FIRST table char-def whose kind/identity/lanes match (table document order). Delegates to
 /// `surface::matching_reps_for_node`, the node-view-generalized core of `surface::
@@ -276,15 +293,24 @@ impl<'a> GuessSpelling<'a> {
 /// batch signature's surface column uses — no separate/duplicated predicate.
 ///
 /// With `GuessSpelling::as_typed` the representation the typed word uses wins instead of the first, read left to
-/// right through the typed word.
+/// right through the typed word. With `GuessSpelling::recover_underspecified`, nodes that match multiple distinct
+/// `CharDefId`s recover the matching `CharDef` from an anchored NFD alignment against the input word and emit that
+/// `CharDef`'s first authored representation; single-`CharDef` nodes keep `FIRST_REPRESENTATION`.
 pub fn render_match(
     table: &CharDefTable,
     matched: &[GuessNode],
     spelling: GuessSpelling<'_>,
 ) -> String {
+    let typed = match spelling.0 {
+        GuessSpellingMode::RecoverUnderspecified(word) => {
+            return render_recover_underspecified(table, matched, word);
+        }
+        GuessSpellingMode::AsTyped(word) => Some(word),
+        GuessSpellingMode::FirstRepresentation => None,
+    };
     let mut out = String::new();
     // The typed text not yet matched: each node takes the spelling that occurs earliest in it (the longer on a tie, so a base letter never shadows its accented spelling), and the cursor moves past it.
-    let mut rest = spelling.typed().unwrap_or("");
+    let mut rest = typed.unwrap_or("");
     for node in matched {
         if node.kind == NodeKind::Boundary || node.deleted {
             continue;
@@ -297,19 +323,332 @@ pub fn render_match(
             &node.lanes,
             false,
         );
-        let typed = reps
+        let picked_typed = reps
             .iter()
             .filter_map(|rep| rest.find(*rep).map(|at| (at, *rep)))
             .min_by_key(|&(at, rep)| (at, std::cmp::Reverse(rep.len())));
-        if let Some((at, rep)) = typed {
+        if let Some((at, rep)) = picked_typed {
             rest = &rest[at + rep.len()..];
         }
-        let pick = typed.map(|(_, rep)| rep).or_else(|| reps.first().copied());
+        let pick = picked_typed
+            .map(|(_, rep)| rep)
+            .or_else(|| reps.first().copied());
         if let Some(rep) = pick {
             out.push_str(rep);
         }
     }
     out
+}
+
+/// Maximum DP cell count (`nodes.len() * char_count`) for skip-allowing fallback alignment.
+const RECOVER_DP_CELL_LIMIT: usize = 16_384;
+
+struct AlignCandidate<'t> {
+    char_def: CharDefId,
+    rep: &'t str,
+    rep_chars: usize,
+}
+
+struct AlignNode<'t> {
+    first_rep: &'t str,
+    multi_cd: bool,
+    reps: Vec<AlignCandidate<'t>>,
+}
+
+fn first_authored_rep(table: &CharDefTable, cd: CharDefId) -> Option<&str> {
+    table.get(cd).representations().first().map(String::as_str)
+}
+
+fn render_recover_underspecified(
+    table: &CharDefTable,
+    matched: &[GuessNode],
+    word: &str,
+) -> String {
+    let mut out = String::new();
+    let mut has_multi_cd = false;
+    for node in matched {
+        if node.kind == NodeKind::Boundary || node.deleted {
+            continue;
+        }
+        let (nfd_pairs, multi_cd) = matching_cd_reps_for_node(
+            table,
+            node.kind,
+            node.char_def,
+            &node.cd_set,
+            &node.lanes,
+            true,
+        );
+        let Some(&(first_cd, _)) = nfd_pairs.first() else {
+            continue;
+        };
+        let Some(first_rep) = first_authored_rep(table, first_cd) else {
+            continue;
+        };
+        if multi_cd {
+            has_multi_cd = true;
+            break;
+        }
+        out.push_str(first_rep);
+    }
+    if !has_multi_cd {
+        return out;
+    }
+
+    let mut nodes: Vec<AlignNode<'_>> = Vec::with_capacity(matched.len());
+    for node in matched {
+        if node.kind == NodeKind::Boundary || node.deleted {
+            continue;
+        }
+        let (nfd_pairs, multi_cd) = matching_cd_reps_for_node(
+            table,
+            node.kind,
+            node.char_def,
+            &node.cd_set,
+            &node.lanes,
+            true,
+        );
+        let Some(&(first_cd, _)) = nfd_pairs.first() else {
+            continue;
+        };
+        let Some(first_rep) = first_authored_rep(table, first_cd) else {
+            continue;
+        };
+        let mut reps: Vec<AlignCandidate<'_>> = nfd_pairs
+            .into_iter()
+            .map(|(char_def, rep)| AlignCandidate {
+                char_def,
+                rep,
+                rep_chars: rep.chars().count(),
+            })
+            .collect();
+        // Longest rep first so a base letter never shadows an accented/digraph form; stable sort preserves table order.
+        reps.sort_by_key(|cand| std::cmp::Reverse(cand.rep.len()));
+        nodes.push(AlignNode {
+            first_rep,
+            multi_cd,
+            reps,
+        });
+    }
+
+    let input: String = word.nfd().collect();
+    let aligned = match align_exact(&input, &nodes) {
+        ExactAlign::Matched(picks) => Some(picks),
+        ExactAlign::NoMatch => align_with_skips(&input, &nodes),
+        ExactAlign::Stopped => None,
+    };
+
+    out.clear();
+    for (i, node) in nodes.iter().enumerate() {
+        let rep = if node.multi_cd {
+            aligned
+                .as_deref()
+                .and_then(|picks| picks.get(i).copied().flatten())
+                .and_then(|cd| first_authored_rep(table, cd))
+                .unwrap_or(node.first_rep)
+        } else {
+            node.first_rep
+        };
+        out.push_str(rep);
+    }
+    out
+}
+
+enum ExactAlign {
+    Matched(Vec<Option<CharDefId>>),
+    NoMatch,
+    Stopped,
+}
+
+/// Exact contiguous substring alignment of `nodes` inside NFD `input`, memoizing failed `(ipos, npos)` states.
+fn align_exact(input: &str, nodes: &[AlignNode<'_>]) -> ExactAlign {
+    let bytes = input.as_bytes();
+    let mut failed: HashSet<(usize, usize)> = HashSet::default();
+    let mut chosen: Vec<Option<CharDefId>> = Vec::with_capacity(nodes.len());
+
+    for (start, _) in input.char_indices() {
+        chosen.clear();
+        let mut stopped = false;
+        if match_exact_from(
+            bytes,
+            nodes,
+            start,
+            0,
+            &mut failed,
+            &mut chosen,
+            &mut stopped,
+        ) {
+            return ExactAlign::Matched(chosen);
+        }
+        if stopped {
+            return ExactAlign::Stopped;
+        }
+    }
+    ExactAlign::NoMatch
+}
+
+fn match_exact_from(
+    input: &[u8],
+    nodes: &[AlignNode<'_>],
+    ipos: usize,
+    npos: usize,
+    failed: &mut HashSet<(usize, usize)>,
+    chosen: &mut Vec<Option<CharDefId>>,
+    stopped: &mut bool,
+) -> bool {
+    if !pg_fst::work::consume() {
+        *stopped = true;
+        return false;
+    }
+    if npos == nodes.len() {
+        return true;
+    }
+    if failed.contains(&(ipos, npos)) {
+        return false;
+    }
+    for cand in &nodes[npos].reps {
+        let rb = cand.rep.as_bytes();
+        if input[ipos..].starts_with(rb) {
+            chosen.push(Some(cand.char_def));
+            if match_exact_from(
+                input,
+                nodes,
+                ipos + rb.len(),
+                npos + 1,
+                failed,
+                chosen,
+                stopped,
+            ) {
+                return true;
+            }
+            chosen.pop();
+            if *stopped {
+                return false;
+            }
+        }
+    }
+    if failed.len() >= RECOVER_DP_CELL_LIMIT {
+        *stopped = true;
+        return false;
+    }
+    failed.insert((ipos, npos));
+    false
+}
+
+#[derive(Clone, Copy)]
+enum SkipStep {
+    Done,
+    SkipNode,
+    SkipChar,
+    Match { cd: CharDefId, next_ci: usize },
+}
+
+/// Bounded semi-global DP fallback minimizing `(node_skips + char_skips, char_skips)` with free leading/trailing input chars.
+fn align_with_skips(input: &str, nodes: &[AlignNode<'_>]) -> Option<Vec<Option<CharDefId>>> {
+    let m = nodes.len();
+    let mut bounds: Vec<usize> = input.char_indices().map(|(i, _)| i).collect();
+    let c = bounds.len();
+    bounds.push(input.len());
+    if m == 0 || c == 0 || m.saturating_mul(c) > RECOVER_DP_CELL_LIMIT {
+        return None;
+    }
+
+    let bytes = input.as_bytes();
+    let cols = c + 1;
+    let size = (m + 1) * cols;
+    let mut started = vec![(0usize, 0usize); size];
+    let mut choice = vec![SkipStep::Done; size];
+
+    for r in (0..m).rev() {
+        for k in (0..=c).rev() {
+            if !pg_fst::work::consume() {
+                return None;
+            }
+            let mut best = (usize::MAX, usize::MAX);
+            let mut step = SkipStep::SkipNode;
+
+            for cand in &nodes[r].reps {
+                if !pg_fst::work::consume() {
+                    return None;
+                }
+                let next_ci = k + cand.rep_chars;
+                if next_ci <= c && bytes[bounds[k]..].starts_with(cand.rep.as_bytes()) {
+                    let cost = started[(r + 1) * cols + next_ci];
+                    if cost < best {
+                        best = cost;
+                        step = SkipStep::Match {
+                            cd: cand.char_def,
+                            next_ci,
+                        };
+                    }
+                }
+            }
+
+            let skip_node_tail = started[(r + 1) * cols + k];
+            let skip_node_cost = (skip_node_tail.0 + 1, skip_node_tail.1);
+            if skip_node_cost < best {
+                best = skip_node_cost;
+                step = SkipStep::SkipNode;
+            }
+
+            if k < c {
+                let skip_char_tail = started[r * cols + (k + 1)];
+                let skip_char_cost = (skip_char_tail.0 + 1, skip_char_tail.1 + 1);
+                if skip_char_cost < best {
+                    best = skip_char_cost;
+                    step = SkipStep::SkipChar;
+                }
+            }
+
+            started[r * cols + k] = best;
+            choice[r * cols + k] = step;
+        }
+    }
+
+    let mut best = (m, 0usize);
+    let mut best_entry: Option<(usize, CharDefId, usize)> = None;
+    for r in 0..m {
+        for k in 0..c {
+            if !pg_fst::work::consume() {
+                return None;
+            }
+            for cand in &nodes[r].reps {
+                if !pg_fst::work::consume() {
+                    return None;
+                }
+                let next_ci = k + cand.rep_chars;
+                if next_ci <= c && bytes[bounds[k]..].starts_with(cand.rep.as_bytes()) {
+                    let tail = started[(r + 1) * cols + next_ci];
+                    let total = (r + tail.0, tail.1);
+                    if total < best {
+                        best = total;
+                        best_entry = Some((r, cand.char_def, next_ci));
+                    }
+                }
+            }
+        }
+    }
+
+    let (start_r, start_cd, mut k) = best_entry?;
+    let mut picks = vec![None; m];
+    picks[start_r] = Some(start_cd);
+    let mut r = start_r + 1;
+    while r < m {
+        match choice[r * cols + k] {
+            SkipStep::Done => break,
+            SkipStep::SkipNode => {
+                r += 1;
+            }
+            SkipStep::SkipChar => {
+                k += 1;
+            }
+            SkipStep::Match { cd, next_ci } => {
+                picks[r] = Some(cd);
+                r += 1;
+                k = next_ci;
+            }
+        }
+    }
+    Some(picks)
 }
 
 /// C# `Morpher.LexicalGuess` (`Morpher.cs:522-590`), §1.3 steps 1-7. Per lexical pattern (flat
@@ -349,7 +688,8 @@ pub fn render_match(
 /// override — the real dedup is the per-pattern `shape_set` here); duplicates across different
 /// patterns are real and survive, matching C#.
 ///
-/// `spelling` is [`GuessSpelling::FIRST_REPRESENTATION`] in every ordinary parse, C#'s behaviour. In a `stems` guess
+/// `spelling` is `GuessSpelling::recover_underspecified` in ordinary parses (`GuessSpelling::FIRST_REPRESENTATION`
+/// remains available to direct callers seeking C#'s exact `FirstOrDefault()` rule). In a `stems` guess
 /// parse it is `GuessSpelling::as_typed`: the guess is spelled as typed and leaves out the analysis word's optional
 /// nodes, exactly as a wildcard stem does, so the authored and wildcard guesses of one parse agree on the stem.
 pub fn lexical_guess(
@@ -370,7 +710,7 @@ pub fn lexical_guess(
     let table = &g.char_tables[g.strata[aw.stratum.0 as usize].table.0 as usize];
     let feat_width = g.phon_features.len();
     let mut input_nodes = nodes_of(&aw.shape, table, feat_width);
-    if spelling.typed().is_some() {
+    if spelling.is_as_typed() {
         input_nodes.retain(|node| !node.optional);
     }
 
