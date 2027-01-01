@@ -550,4 +550,75 @@ mod tests {
         assert_eq!(ann.affixed_non_head_kinds.slots.len(), 2);
         assert_eq!(ann.affixed_non_head_kinds.tables.len(), 2);
     }
+
+    #[test]
+    fn shared_affixed_non_head_kinds_produces_bit_identical_parses() {
+        let mut g = crate::integration::compound_head_gate::gated_grammar();
+        let first_mrid = g.strata[0]
+            .mrules
+            .iter()
+            .copied()
+            .find(|m| {
+                matches!(
+                    g.mrules[m.0 as usize],
+                    pg_grammar_model::model::MorphRuleDef::Compounding(_)
+                )
+            })
+            .expect("compounding rule");
+        let pg_grammar_model::model::MorphRuleDef::Compounding(ref mut first_rule) =
+            g.mrules[first_mrid.0 as usize]
+        else {
+            unreachable!();
+        };
+        first_rule.inflect_before_compounding = true;
+        let dup_rule: pg_grammar_model::model::CompoundingRuleDef =
+            serde_json::from_value(serde_json::to_value(&*first_rule).unwrap()).unwrap();
+        let dup_mrid = MRuleId(g.mrules.len() as u32);
+        g.mrules
+            .push(pg_grammar_model::model::MorphRuleDef::Compounding(dup_rule));
+        g.strata[0].mrules.push(dup_mrid);
+
+        let g = std::sync::Arc::new(g);
+        let shared = crate::Morpher::new(std::sync::Arc::clone(&g), 100_000);
+        assert_eq!(
+            shared.root_annotations.affixed_non_head_kinds.slots.len(),
+            2
+        );
+        assert_eq!(
+            shared.root_annotations.affixed_non_head_kinds.tables.len(),
+            1
+        );
+        assert!(std::ptr::eq(
+            shared
+                .root_annotations
+                .affixed_non_head_kinds(StratumId(0), first_mrid)
+                .unwrap(),
+            shared
+                .root_annotations
+                .affixed_non_head_kinds(StratumId(0), dup_mrid)
+                .unwrap(),
+        ));
+
+        let unfiltered = crate::engine_config::EngineConfig::cli()
+            .with_work_cap(100_000)
+            .with_switches(crate::engine_config::EngineSwitches {
+                cache: pg_rules::cache::CacheSwitches {
+                    affixed_non_head_filter: false,
+                    ..pg_rules::cache::CacheSwitches::default()
+                },
+                ..Default::default()
+            })
+            .build(g);
+
+        for word in ["bakist", "bakists", "badu", "badust", "kidus"] {
+            let a = shared.parse_word(word);
+            let b = unfiltered.parse_word(word);
+            assert_eq!(a.analyses, b.analyses, "analyses differ for {word}");
+            assert_eq!(a.capped, b.capped, "capped differs for {word}");
+            assert_eq!(
+                a.depth_capped, b.depth_capped,
+                "depth_capped differs for {word}"
+            );
+        }
+    }
 }

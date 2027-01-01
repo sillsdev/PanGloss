@@ -548,7 +548,7 @@ impl Chains {
     }
 
     /// Whether 1 to `depth` unapplications from `state` can leave a stem that some root of the grammar fits.
-    fn leads_on(&self, state: usize, depth: usize) -> bool {
+    pub(super) fn leads_on(&self, state: usize, depth: usize) -> bool {
         depth > 0
             && (0..self.rules)
                 .filter_map(|rule| self.after(state, rule))

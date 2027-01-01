@@ -401,6 +401,12 @@ impl<'a> Filter<'a> {
         depth: usize,
         first: Option<&RootEnds>,
     ) -> Option<Vec<IndexSet>> {
+        if !self.plan.chains.leads_on(state, depth) {
+            let seg_count = (0..shape.len())
+                .filter(|&i| shape.kind(i) == pg_shape::NodeKind::Segment)
+                .count();
+            return Some(vec![IndexSet::default(); seg_count + 1]);
+        }
         let (segs, _) = segs_of(self.g, self.plan.affixes.table, shape, false);
         self.plan.affixes.outermost(
             &segs,
@@ -418,6 +424,9 @@ impl<'a> Filter<'a> {
 
     /// The rules worth unapplying from `w`, which is in `state`, when at most `depth` more can follow, or `None` for all of them.
     fn worth_undoing(&self, w: &Word, state: usize, depth: usize) -> Option<IndexSet> {
+        if !self.plan.chains.leads_on(state, depth) {
+            return Some(IndexSet::default());
+        }
         self.outermost(&w.shape, state, depth, None)?.pop()
     }
 }
@@ -452,12 +461,21 @@ pub(super) fn first_member_ends(
     lookup: SelectedLookup,
 ) -> Option<Rc<FirstMemberEnds>> {
     let filter = Filter::new(g, ctx, stratum, active_strata, lookup)?;
-    let key = (NonHeadSpec::from_rule(rule), stratum, probe.clone());
     let memo = ctx.and_then(|c| c.memo);
-    if let Some(kept) = memo.and_then(|memo| memo.ends(&key)) {
+    let key = memo.map(|_| (NonHeadSpec::from_rule(rule), stratum, probe.clone()));
+    if let Some(kept) = memo
+        .zip(key.as_ref())
+        .and_then(|(memo, key)| memo.ends(key))
+    {
         return pg_fst::work::consume().then_some(kept);
     }
-    let found = filter.root_ends(probe, 0, u64::MAX)?;
+    let wanted = filter.plan.chains.within(0, filter.allowed.longest)
+        | if rule.require_affixed_non_head {
+            0
+        } else {
+            1u64 << BARE
+        };
+    let found = filter.root_ends(probe, 0, wanted)?;
     let outermost = found
         .all_roots
         .then(|| filter.outermost(probe, 0, filter.allowed.longest, Some(&found)))
@@ -471,7 +489,7 @@ pub(super) fn first_member_ends(
             Some(found.ends.iter().map(bare).collect())
         },
     });
-    if let Some(memo) = memo {
+    if let Some((memo, key)) = memo.zip(key) {
         memo.keep_ends(key, &ends);
     }
     Some(ends)
