@@ -30,7 +30,8 @@ use super::affixed_filter::{
     stem_takes_root, stem_takes_root_need, step_mpr_back, AffixTable, Chains, IndexSet, MprNeed,
     BARE,
 };
-use super::affixed_memo::{AffixedMemo, Members, NonHeadSpec};
+pub use super::affixed_memo::NonHeadSpec;
+use super::affixed_memo::{AffixedMemo, Members};
 use super::analysis_non_head::lexicon_non_head_word;
 use super::transfer::segs_of;
 use super::{analyze_cached_non_head, analyze_stats};
@@ -480,6 +481,11 @@ pub struct RootKinds<'a> {
 }
 
 impl RootKinds<'_> {
+    /// Non-head specification identifying which `KindNodes` mask this rule computes.
+    pub fn spec(&self) -> NonHeadSpec {
+        NonHeadSpec::from_rule(self.rule)
+    }
+
     /// The kinds `entry` is.
     pub fn of(&self, entry: &LexEntryDef) -> u64 {
         let bare = (

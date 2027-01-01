@@ -76,6 +76,7 @@ unicode-normalization.workspace = true
 mimalloc.workspace = true
 
 [dev-dependencies]
+pg-morphlm.workspace = true
 # The speller measurement's table arm builds its cost table here (#1052).
 pg-keyboard.workspace = true
 # Tests compile fixtures through the shared `compile::test_support` helpers.

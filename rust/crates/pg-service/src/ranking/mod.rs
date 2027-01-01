@@ -38,7 +38,8 @@ pub(crate) use morphlm::load_verified_morphlm;
 pub(crate) use morphlm::load_verified_morphlm_with_vocab;
 #[cfg(feature = "morphlm")]
 pub use morphlm::{
-    morphlm_grammar_hash, morphlm_vocab_hash, MorphLmRuntime, MorphLmScorer, MorphLmVocab,
+    morphlm_grammar_hash, morphlm_vocab_hash, verify_morphlm_bytes, MorphLmRuntime, MorphLmScorer,
+    MorphLmVocab,
 };
 pub(crate) use scorer::SettleAdapter;
 pub use scorer::{

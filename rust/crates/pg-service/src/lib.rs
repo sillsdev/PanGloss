@@ -142,7 +142,9 @@ pub use pack_payload::{
 pub use pg_analyzer::DictionaryPack;
 pub use pg_parse::UnsegmentableAt;
 #[cfg(feature = "morphlm")]
-pub use ranking::{morphlm_grammar_hash, morphlm_vocab_hash, MorphLmRuntime, MorphLmScorer};
+pub use ranking::{
+    morphlm_grammar_hash, morphlm_vocab_hash, verify_morphlm_bytes, MorphLmRuntime, MorphLmScorer,
+};
 pub use ranking::{MorphLmReport, MorphLmStatus};
 pub use resource_profile::{EngineTarget, ResourceProfile};
 pub use script::{EncodingDefect, EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix};

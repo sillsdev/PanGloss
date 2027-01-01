@@ -18,9 +18,17 @@ pub(super) struct RootAnnotations {
     pub(super) head_gate: HeadGate,
     pub(super) required_root_gate: RequiredRootGate,
     non_head_eligible: NonHeadEligibleTable,
-    affixed_non_head_kinds: HashMap<(StratumId, MRuleId), KindNodes>,
+    affixed_non_head_kinds: AffixedNonHeadKinds,
     pub(super) non_head_eligible_past_bound: bool,
     pub(super) affixed_non_head_kinds_past_bound: bool,
+}
+
+/// Deduplicated root-kind tables for compounding rules taking affixed non-heads.
+#[derive(Default)]
+struct AffixedNonHeadKinds {
+    slots: HashMap<(StratumId, MRuleId), usize>,
+    tables: Vec<KindNodes>,
+    past_bound: bool,
 }
 
 /// Chunked bitmask lookup for bare non-head eligibility predicates sharing one trie walk per 64 specs.
@@ -136,13 +144,14 @@ impl RootAnnotations {
         spent = spent.saturating_add(eligible.bytes);
         let kinds = build_affixed_non_head_kinds(g, cache, index, max_bytes.saturating_sub(spent));
         let non_head_eligible_past_bound = eligible.past_bound;
+        let affixed_non_head_kinds_past_bound = kinds.past_bound;
         Self {
             head_gate,
             required_root_gate,
             non_head_eligible: eligible,
-            affixed_non_head_kinds: kinds.entries,
+            affixed_non_head_kinds: kinds,
             non_head_eligible_past_bound,
-            affixed_non_head_kinds_past_bound: kinds.past_bound,
+            affixed_non_head_kinds_past_bound,
         }
     }
 
@@ -201,7 +210,8 @@ impl RootAnnotations {
         stratum: StratumId,
         rule: MRuleId,
     ) -> Option<&KindNodes> {
-        self.affixed_non_head_kinds.get(&(stratum, rule))
+        let &slot = self.affixed_non_head_kinds.slots.get(&(stratum, rule))?;
+        self.affixed_non_head_kinds.tables.get(slot)
     }
 
     #[cfg(test)]
@@ -219,18 +229,12 @@ impl RootAnnotations {
             + self.non_head_eligible.bytes
             + self
                 .affixed_non_head_kinds
-                .values()
+                .tables
+                .iter()
                 .map(KindNodes::bytes)
                 .sum::<usize>()
     }
 }
-
-struct BuiltTable<T> {
-    entries: T,
-    past_bound: bool,
-}
-
-type KindTable = HashMap<(StratumId, MRuleId), KindNodes>;
 
 /// Builds bitmask eligibility tables per target stratum (64 `(required, prod)` pairs per chunk) within `max_bytes`.
 fn build_non_head_eligible(
@@ -329,25 +333,38 @@ fn build_non_head_eligible(
     }
 }
 
-/// Builds root-kind masks for compounding rules taking affixed non-heads within `max_bytes`.
+/// Builds deduplicated root-kind masks for compounding rules taking affixed non-heads within `max_bytes`.
 fn build_affixed_non_head_kinds(
     g: &Grammar,
     cache: &pg_rules::cache::RuleCache,
     index: &RootAllomorphIndex,
     max_bytes: usize,
-) -> BuiltTable<KindTable> {
-    let mut out = HashMap::new();
+) -> AffixedNonHeadKinds {
+    let mut slots = HashMap::new();
+    let mut tables = Vec::new();
     let mut bytes = 0usize;
     let mut past_bound = false;
     for (si, sd) in g.strata.iter().enumerate() {
         let stratum = StratumId(si as u8);
+        let mut built: HashMap<
+            (StratumId, pg_rules::morph::affixed_non_head::NonHeadSpec),
+            Option<usize>,
+        > = HashMap::new();
         for &mrid in &sd.mrules {
             let Some(kinds) = cache.affixed_non_head_roots(g, mrid, stratum) else {
                 continue;
             };
+            let spec = kinds.spec();
             let mut of_entry = HashMap::new();
             for target in (0..=si).map(|j| StratumId(j as u8)) {
                 if target != stratum && g.strata[target.0 as usize].entries.is_empty() {
+                    continue;
+                }
+                let key = (target, spec.clone());
+                if let Some(&existing) = built.get(&key) {
+                    if let Some(slot) = existing {
+                        slots.insert((target, mrid), slot);
+                    }
                     continue;
                 }
                 let min_needed = index
@@ -356,6 +373,7 @@ fn build_affixed_non_head_kinds(
                     .saturating_mul(std::mem::size_of::<u32>());
                 if bytes.saturating_add(min_needed) > max_bytes {
                     past_bound = true;
+                    built.insert(key, None);
                     continue;
                 }
                 let nodes = index.trie(target).kind_nodes(&mut |le: LexEntryId| {
@@ -366,15 +384,20 @@ fn build_affixed_non_head_kinds(
                 let entry_bytes = nodes.bytes();
                 if bytes.saturating_add(entry_bytes) > max_bytes {
                     past_bound = true;
+                    built.insert(key, None);
                     continue;
                 }
                 bytes = bytes.saturating_add(entry_bytes);
-                out.insert((target, mrid), nodes);
+                let slot = tables.len();
+                tables.push(nodes);
+                built.insert(key, Some(slot));
+                slots.insert((target, mrid), slot);
             }
         }
     }
-    BuiltTable {
-        entries: out,
+    AffixedNonHeadKinds {
+        slots,
+        tables,
         past_bound,
     }
 }
@@ -476,5 +499,55 @@ mod tests {
                 assert_eq!((mask >> bit) & 1 != 0, s != 0, "spec {bit} end {end}");
             }
         }
+    }
+
+    #[test]
+    fn affixed_non_head_kinds_deduplicates_identical_non_head_specs() {
+        let mut g = crate::integration::compound_head_gate::gated_grammar();
+        let first_mrid = g.strata[0]
+            .mrules
+            .iter()
+            .copied()
+            .find(|m| {
+                matches!(
+                    g.mrules[m.0 as usize],
+                    pg_grammar_model::model::MorphRuleDef::Compounding(_)
+                )
+            })
+            .expect("compounding rule");
+        let pg_grammar_model::model::MorphRuleDef::Compounding(ref mut first_rule) =
+            g.mrules[first_mrid.0 as usize]
+        else {
+            unreachable!();
+        };
+        first_rule.inflect_before_compounding = true;
+        let dup_rule: pg_grammar_model::model::CompoundingRuleDef =
+            serde_json::from_value(serde_json::to_value(&*first_rule).unwrap()).unwrap();
+        let dup_mrid = MRuleId(g.mrules.len() as u32);
+        g.mrules
+            .push(pg_grammar_model::model::MorphRuleDef::Compounding(dup_rule));
+        g.strata[0].mrules.push(dup_mrid);
+
+        let cache = pg_rules::cache::RuleCache::build(&g);
+        let index = RootAllomorphIndex::build(&g);
+        let ann = RootAnnotations::build_within(&g, &cache, &index, MAX_BYTES);
+        assert_eq!(ann.affixed_non_head_kinds.slots.len(), 2);
+        assert_eq!(ann.affixed_non_head_kinds.tables.len(), 1);
+        assert!(std::ptr::eq(
+            ann.affixed_non_head_kinds(StratumId(0), first_mrid)
+                .unwrap(),
+            ann.affixed_non_head_kinds(StratumId(0), dup_mrid).unwrap(),
+        ));
+
+        let pg_grammar_model::model::MorphRuleDef::Compounding(ref mut dup_mut) =
+            g.mrules[dup_mrid.0 as usize]
+        else {
+            unreachable!();
+        };
+        dup_mut.derive_before_compounding = true;
+        let cache = pg_rules::cache::RuleCache::build(&g);
+        let ann = RootAnnotations::build_within(&g, &cache, &index, MAX_BYTES);
+        assert_eq!(ann.affixed_non_head_kinds.slots.len(), 2);
+        assert_eq!(ann.affixed_non_head_kinds.tables.len(), 2);
     }
 }

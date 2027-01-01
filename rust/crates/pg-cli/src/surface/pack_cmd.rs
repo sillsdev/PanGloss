@@ -766,6 +766,14 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
         .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack: {e}")))?;
     let mut updated = existing;
     let mut inventory_match: Option<bool> = None;
+    let bundle =
+        if parsed.training_counts.is_some() || parsed.attach_mlm.is_some() {
+            Some(pg_service::decode_pack_bundle(&read, &limits).map_err(|e| {
+                cli_error::bad_request(format!("invalid input .pgpack payload: {e}"))
+            })?)
+        } else {
+            None
+        };
 
     if let Some(training_path) = parsed.training_counts.as_deref() {
         let stats = read_training_counts(training_path, limits.version.max_training_bytes)?;
@@ -774,15 +782,16 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
             .as_deref()
             .map(|p| read_word_counts(p, limits.version.max_training_bytes))
             .transpose()?;
-        let bundle = pg_service::decode_pack_bundle(&read, &limits)
-            .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack payload: {e}")))?;
+        let bundle = bundle
+            .as_ref()
+            .expect("bundle decoded for --training-counts");
         let matches = inventory_digest_of(&bundle.grammar).map_err(|e| {
             cli_error::bad_request(format!(
                 "cannot compute grammar inventory digest for --training-counts: {e}"
             ))
         })? == stats.inventory_digest;
         inventory_match = Some(matches);
-        let semantic_hash = Some(bundle.source.semantic_hash);
+        let semantic_hash = Some(bundle.source.semantic_hash.clone());
         let training_bytes = encode_bounded_training(
             &stats,
             parsed.corpus_name,
@@ -798,6 +807,9 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
     if let Some(mlm_path) = parsed.attach_mlm.as_deref() {
         let mlm_bytes =
             read_bounded_file("--attach-mlm", mlm_path, limits.version.max_morphlm_bytes)?;
+        let bundle = bundle.as_ref().expect("bundle decoded for --attach-mlm");
+        pg_service::verify_morphlm_bytes(&mlm_bytes, &bundle.source.semantic_hash, &bundle.grammar)
+            .map_err(|e| cli_error::bad_request(format!("invalid --attach-mlm {mlm_path}: {e}")))?;
         updated = replace_morphlm_section_v2(&updated, Some(&mlm_bytes), limits)
             .map_err(|e| cli_error::bad_request(format!("cannot update MLM1 section: {e}")))?;
     }
@@ -941,6 +953,12 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
             .ok_or_else(|| "grammar hash was not captured".to_string())?,
         writing_system_digest: metadata.writing_system_digest.clone(),
     };
+    if let (Some(mlm_path), Some(mlm_bytes)) =
+        (parsed.attach_mlm.as_deref(), morphlm_payload.as_deref())
+    {
+        pg_service::verify_morphlm_bytes(mlm_bytes, &source.semantic_hash, &loaded.grammar)
+            .map_err(|e| cli_error::bad_request(format!("invalid --attach-mlm {mlm_path}: {e}")))?;
+    }
     let engine = Engine {
         version: env!("CARGO_PKG_VERSION").to_string(),
         build: pg_service::ENGINE_BUILD.to_string(),
