@@ -499,7 +499,7 @@ pub(crate) fn load_pack_training_into_session(
 
 /// Reads a `.pgpack` `TRNG` payload against `grammar` alone, for a command with no [`Session`] (`parse` and `batch` ranking readings).
 ///
-/// Fails with the same reasons [`load_pack_training_into_session`] reports: a corrupt envelope, an
+/// Fails with the same reasons `load_pack_training_into_session` reports: a corrupt envelope, an
 /// inventory the grammar does not have (`inventory_digest`), or a document that cannot be read.
 pub fn load_pack_training_for_grammar(
     grammar: &pg_grammar::model::Grammar,

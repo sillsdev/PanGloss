@@ -1,6 +1,6 @@
 //! Opt-in ordering of one word's readings by their word-shape probability (`#2139`).
 //!
-//! The score is [`Shape::reading_probability`] of the reading's roots and affixes under the
+//! The score is `Shape::reading_probability` of the reading's roots and affixes under the
 //! loaded counts. Ordering never adds or removes a reading: a reading the counts cannot score
 //! (guessed, or one that names a morpheme the counts do not know) keeps its place relative to the
 //! others, after every scored reading.
