@@ -1,6 +1,7 @@
 //! Cold training and `.pgpack` `MLM1` packaging helpers (`ADR 0038` §6).
 #![forbid(unsafe_code)]
 
+pub mod finetune;
 pub mod gate;
 pub mod pack_mlm;
 pub mod pgbase1;
