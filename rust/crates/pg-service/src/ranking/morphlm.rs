@@ -51,7 +51,7 @@ pub(super) const MAX_LM_NATS: f64 = 20.0;
 const MAX_OOV_ROOT_NLL: f64 = 12.0;
 
 /// Candidate reading for scoring: in-vocab `pos_id` and `Some(root_id)` or `None` (OOV/added root).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CandidateReading {
     pos_id: usize,
     root_id: Option<usize>,
@@ -580,51 +580,66 @@ impl MorphLmRuntime {
         }
     }
 
-    // `(pos_id, root_id)` for candidate scoring; keeps OOV/added roots (`u32::MAX`) with `root_id = None`.
+    // Deduplicated `(pos_id, root_id)` pairs for candidate scoring; keeps OOV/added roots (`u32::MAX`) with `root_id = None`.
     fn candidate_readings(&self, readings: &[WordAnalysis]) -> Vec<CandidateReading> {
         let cfg = &self.model.config;
         let unk_root = if ID_UNK < cfg.n_roots { ID_UNK } else { 0 };
         let unk_pos = if ID_UNK < cfg.n_pos { ID_UNK } else { 0 };
-        readings
-            .iter()
-            .filter_map(|reading| {
-                let raw_root = usize::try_from(reading.root_morpheme_index)
-                    .ok()
-                    .and_then(|idx| reading.morpheme_ids.get(idx).copied());
-                let (pos_id, root_id) = if let Some(tables) = &self.vocab {
-                    let pos = reading
-                        .pos_id
-                        .and_then(|id| tables.pos_by_id.get(id as usize).copied())
-                        .unwrap_or(unk_pos);
-                    if pos >= cfg.n_pos {
-                        return None;
-                    }
-                    let root = match raw_root {
-                        Some(u32::MAX) | None => None,
-                        Some(id) => {
-                            let m = tables
-                                .root_by_morpheme
-                                .get(id as usize)
-                                .copied()
-                                .unwrap_or(unk_root);
-                            Some((m < cfg.n_roots).then_some(m)?)
+        let mut out: Vec<CandidateReading> = Vec::with_capacity(readings.len());
+        for reading in readings {
+            let raw_root = usize::try_from(reading.root_morpheme_index)
+                .ok()
+                .and_then(|idx| reading.morpheme_ids.get(idx).copied());
+            let (pos_id, root_id) = if let Some(tables) = &self.vocab {
+                let pos = reading
+                    .pos_id
+                    .and_then(|id| tables.pos_by_id.get(id as usize).copied())
+                    .unwrap_or(unk_pos);
+                if pos >= cfg.n_pos {
+                    continue;
+                }
+                let root = match raw_root {
+                    Some(u32::MAX) | None => None,
+                    Some(id) => {
+                        let m = tables
+                            .root_by_morpheme
+                            .get(id as usize)
+                            .copied()
+                            .unwrap_or(unk_root);
+                        if m >= cfg.n_roots {
+                            continue;
                         }
-                    };
-                    (pos, root)
-                } else {
-                    let pos = reading
-                        .pos_id
-                        .map(|id| id as usize)
-                        .filter(|&id| id < cfg.n_pos)?;
-                    let root = match raw_root {
-                        Some(u32::MAX) | None => None,
-                        Some(id) => Some(Some(id as usize).filter(|&id| id < cfg.n_roots)?),
-                    };
-                    (pos, root)
+                        Some(m)
+                    }
                 };
-                Some(CandidateReading { pos_id, root_id })
-            })
-            .collect()
+                (pos, root)
+            } else {
+                let Some(pos) = reading
+                    .pos_id
+                    .map(|id| id as usize)
+                    .filter(|&id| id < cfg.n_pos)
+                else {
+                    continue;
+                };
+                let root = match raw_root {
+                    Some(u32::MAX) | None => None,
+                    Some(id) => {
+                        let id = id as usize;
+                        if id >= cfg.n_roots {
+                            continue;
+                        }
+                        Some(id)
+                    }
+                };
+                (pos, root)
+            };
+            let cand = CandidateReading { pos_id, root_id };
+            // Deduplicate by (pos_id, root_id) so unmodeled affix variants don't inflate logsumexp by ln(k).
+            if !out.contains(&cand) {
+                out.push(cand);
+            }
+        }
+        out
     }
 
     // `(reading index, pos_id, root_id, root_pos_id)` for each reading whose ids the model holds.
@@ -915,16 +930,38 @@ pub(super) fn median_root_nll(root_logits: &[f32], root_log_z: f64) -> f64 {
     if !root_log_z.is_finite() || root_logits.is_empty() {
         return MAX_OOV_ROOT_NLL;
     }
-    let mut finite: Vec<f64> = root_logits
+    // Skip special ids 0..=3 (pad/unk/mask/unparsed) when real root entries exist.
+    let slice = if root_logits.len() > 4 {
+        &root_logits[4..]
+    } else {
+        root_logits
+    };
+    let mut finite: Vec<f64> = slice
         .iter()
         .map(|&v| f64::from(v))
         .filter(|v| v.is_finite())
         .collect();
-    finite.sort_by(f64::total_cmp);
-    median_of_sorted(&finite)
-        .map(|med| (root_log_z - med).max(0.0))
-        .filter(|v| v.is_finite())
-        .unwrap_or(MAX_OOV_ROOT_NLL)
+    let n = finite.len();
+    if n == 0 {
+        return MAX_OOV_ROOT_NLL;
+    }
+    let mid = n / 2;
+    let (_, &mut hi, _) = finite.select_nth_unstable_by(mid, f64::total_cmp);
+    let med = if n % 2 == 1 {
+        hi
+    } else {
+        let lo = finite[..mid]
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        0.5 * (lo + hi)
+    };
+    let nll = (root_log_z - med).max(0.0);
+    if nll.is_finite() {
+        nll
+    } else {
+        MAX_OOV_ROOT_NLL
+    }
 }
 
 /// Marginal word NLL `-logsumexp_r(-nll_r)`, clamped to `[0.0, MAX_LM_NATS]`.
@@ -1046,17 +1083,17 @@ pub(crate) fn rerank_morphlm_suggestions(
             {
                 return None;
             }
-            readings_by_idx
-                .get(idx)
-                .is_some_and(|r| !r.is_empty())
-                .then_some(idx)
+            Some(idx)
         })
         .collect();
     if eligible.is_empty() || deadline_or_cancelled(bounds) {
         return false;
     }
-    let reading_slices: Vec<&[WordAnalysis]> =
-        eligible.iter().map(|&idx| readings_by_idx[idx]).collect();
+    let empty_readings: &[WordAnalysis] = &[];
+    let reading_slices: Vec<&[WordAnalysis]> = eligible
+        .iter()
+        .map(|&idx| readings_by_idx.get(idx).copied().unwrap_or(empty_readings))
+        .collect();
     let context = signals.context();
     let nlls = match context.target_idx {
         Some(target) if target < context.sentence_tokens.len() => {
@@ -1109,7 +1146,7 @@ pub(crate) fn rerank_morphlm_suggestions(
                 base_cost_units: s.base_cost_units,
                 script_swapped: !s.changes.is_empty(),
                 from_grammar: s.from_grammar,
-                readings: readings_by_idx[idx],
+                readings: readings_by_idx.get(idx).copied().unwrap_or(empty_readings),
             },
             s.penalty_units,
             lm_penalty,
@@ -1285,11 +1322,23 @@ impl CandidateScorer for MorphLmScorer {
         penalty_units: u64,
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
-        if self.lm_units_per_nat > 0.0 && signals.max_cost_units().is_some() {
-            let unclamped = signals.clone().with_max_cost_units(None);
-            return self
+        if self.lm_units_per_nat > 0.0
+            && !matches!(features.origin, super::CandidateOrigin::Vouched(_))
+            && features.kind != crate::ops::suggest::SuggestionKind::Script
+            && !features.readings.is_empty()
+        {
+            // Separate LM from TRNG so TRNG stays clamped by maxCost while LM remains unclamped.
+            let lm_penalty = self.lm_penalty_units(features.readings, signals);
+            let trng_penalty = penalty_units.saturating_sub(lm_penalty);
+            let base = self
                 .base
-                .rescore_suggest_with_penalty(features, penalty_units, &unclamped);
+                .rescore_suggest_with_penalty(features, trng_penalty, signals);
+            return SuggestScore {
+                cost_units: base.cost_units.saturating_add(lm_penalty),
+                base_cost_units: base.base_cost_units,
+                penalty_units: base.penalty_units.saturating_add(lm_penalty),
+                log_prob: base.log_prob,
+            };
         }
         self.base
             .rescore_suggest_with_penalty(features, penalty_units, signals)
