@@ -38,10 +38,29 @@ pub(super) fn top_writes_into(
     steps: &mut u64,
     top: &mut TopScratch,
 ) -> Result<bool, Stop> {
-    match top_writes_into_with_stop(t, a, labels, caps, held, steps, top, None) {
+    match top_writes_into_inner(t, None, a, labels, caps, held, steps, top, None) {
         Ok(found) => Ok(found),
         Err(Halt::Reason(r)) => Err(r),
         Err(Halt::Stopped) => unreachable!("top_writes_into passes no stop callback"),
+    }
+}
+
+/// Like [`top_writes_into`], over a split `(copy0, copy1)` table (`to >= n0` enters `copy1` at `to - n0`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn top_writes_into_split(
+    copy0: &Table,
+    copy1: &Table,
+    a: &TokenNfa,
+    labels: &LabelTable,
+    caps: ScreenCaps,
+    held: u64,
+    steps: &mut u64,
+    top: &mut TopScratch,
+) -> Result<bool, Stop> {
+    match top_writes_into_inner(copy0, Some(copy1), a, labels, caps, held, steps, top, None) {
+        Ok(found) => Ok(found),
+        Err(Halt::Reason(r)) => Err(r),
+        Err(Halt::Stopped) => unreachable!("top_writes_into_split passes no stop callback"),
     }
 }
 
@@ -55,11 +74,27 @@ pub(super) fn top_writes_into_with_stop(
     held: u64,
     steps: &mut u64,
     top: &mut TopScratch,
+    stop: StopCb<'_, '_>,
+) -> Result<bool, Halt> {
+    top_writes_into_inner(t, None, a, labels, caps, held, steps, top, stop)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn top_writes_into_inner(
+    t: &Table,
+    copy1: Option<&Table>,
+    a: &TokenNfa,
+    labels: &LabelTable,
+    caps: ScreenCaps,
+    held: u64,
+    steps: &mut u64,
+    top: &mut TopScratch,
     mut stop: StopCb<'_, '_>,
 ) -> Result<bool, Halt> {
     if a.is_empty() {
         return Ok(false);
     }
+    let n0 = t.finals.len() as u32;
     let held = held + a.bytes() + labels.bytes();
     let TopScratch { seen, stack, next } = top;
     seen.clear();
@@ -72,7 +107,15 @@ pub(super) fn top_writes_into_with_stop(
             return Err(Halt::Stopped);
         }
         iters += 1;
-        if t.finals[q as usize] && a.finals[s as usize] {
+        let (cur_t, cur_q, cur_off, cur_final) = match copy1 {
+            Some(t1) if q >= n0 => {
+                let q1 = q - n0;
+                (t1, q1, n0, t1.finals[q1 as usize])
+            }
+            Some(_) => (t, q, 0u32, false),
+            None => (t, q, 0u32, t.finals[q as usize]),
+        };
+        if cur_final && a.finals[s as usize] {
             return Ok(true);
         }
         if *steps > caps.max_steps {
@@ -82,14 +125,14 @@ pub(super) fn top_writes_into_with_stop(
             return Err(ScreenReason::ByteCap.into());
         }
         next.clear();
-        t.each_quiet_to(q, |to| next.push((to, s)));
+        cur_t.each_quiet_to(cur_q, |to| next.push((to + cur_off, s)));
         for &(label, s2) in a.row(s) {
             *steps += if labels.is_set(label) {
                 labels.op_cost()
             } else {
                 1
             };
-            *steps += t.each_target(q, labels, label, |to| next.push((to, s2)));
+            *steps += cur_t.each_target(cur_q, labels, label, |to| next.push((to + cur_off, s2)));
         }
         *steps += next.len() as u64 + 1;
         for &nn in next.iter() {

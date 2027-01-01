@@ -7,19 +7,41 @@
 //! A cap hit on either automaton is `Undecided`, never `No`. Repeats are detected on the pair `(U, M)`.
 //! Pinned by `the_one_chain_equals_one_screen_per_carrier_on_random_stacks`; design: docs/research/optimization/screen-query-one-chain.md
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
+use super::fused::top_writes_into_split;
+use super::table::Table;
 use super::trace::UTrace;
 use super::{key, top_writes_into, ReduceStop, Screen, ScreenReason, Screened, Stop};
 use crate::layer::{LabelTable, Layer, ReduceMutation, ReduceScratch, Token, TokenNfa};
 
 /// The tables of one carrier layer, as indices into the screen's table list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) struct Mark {
-    /// The marked copy of the layer.
+    /// The marked copy of the layer (or, when `copy0` is `Some`, the shared copy-1 base table).
     pub(super) marked: usize,
+    /// For a tag-only `Quotient`/`Raw` carrier sharing its base table as copy 1, the trimmed copy-0 prefix table.
+    pub(super) copy0: Option<Arc<Table>>,
     /// The sites layer applied after the marked copy, for a changed-layer query.
     pub(super) sites: Option<usize>,
+}
+
+fn same_mark(a: Option<&Mark>, b: Option<&Mark>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.marked == b.marked
+                && a.sites == b.sites
+                && match (&a.copy0, &b.copy0) {
+                    (None, None) => true,
+                    (Some(x), Some(y)) => Arc::ptr_eq(x, y),
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
 }
 
 /// The marked copy of one layer, and the sites layer a changed-layer query puts above it.
@@ -30,12 +52,12 @@ pub struct CarrierLayers<'l> {
     pub sites: Option<&'l dyn Layer>,
 }
 
-/// One position of the chain: the plain table and the carrier tables, if any.
+/// One position of the chain: the plain table and whether it carries a mark.
 #[derive(Clone, Copy)]
 pub(super) struct Position {
     layer: usize,
     id: usize,
-    mark: Option<Mark>,
+    has_mark: bool,
 }
 
 // Test-only counts of the fused last-layer search of the marked chain: searches run, found nothing, hit a cap.
@@ -112,7 +134,11 @@ impl Screen {
                 let marked = me.ids[at];
                 let sites = c.sites.map(|_| me.ids[at + 1]);
                 at += 1 + usize::from(sites.is_some());
-                marks[c.layer] = Some(Mark { marked, sites });
+                marks[c.layer] = Some(Mark {
+                    marked,
+                    copy0: None,
+                    sites,
+                });
             }
             me.ids = std::sync::Arc::new(me.ids[..layers.len()].to_vec());
             me.marks = std::sync::Arc::new(marks);
@@ -225,12 +251,16 @@ impl Screen {
         Position {
             layer: k,
             id: self.ids[k],
-            mark: self.marks.get(k).copied().flatten(),
+            has_mark: self.marks.get(k).is_some_and(Option::is_some),
         }
     }
 
     fn same_position(&self, a: usize, b: usize) -> bool {
-        self.ids[a] == self.ids[b] && self.marks.get(a) == self.marks.get(b)
+        self.ids[a] == self.ids[b]
+            && same_mark(
+                self.marks.get(a).and_then(Option::as_ref),
+                self.marks.get(b).and_then(Option::as_ref),
+            )
     }
 
     /// The marked automaton `M` up the stack, reading the plain one from the word's `trace`.
@@ -303,7 +333,7 @@ impl Screen {
         if top_found {
             return Ok(true);
         }
-        let mark0 = self.marks.first().copied().flatten();
+        let mark0 = self.marks.first().and_then(Option::as_ref).cloned();
         let extra_mark = self.extra_mark;
         if mark0.is_none() && extra_mark.is_none() {
             return Ok(false);
@@ -313,8 +343,9 @@ impl Screen {
             return Ok(false);
         }
         if let Some(mark) = mark0 {
-            let hit = match mark.sites {
-                None => top_writes_into(
+            let hit = match (&mark.copy0, mark.sites) {
+                (Some(copy0), None) => top_writes_into_split(
+                    copy0,
                     &self.tables[mark.marked],
                     u,
                     &scratch.labels,
@@ -323,7 +354,16 @@ impl Screen {
                     steps,
                     &mut scratch.top,
                 )?,
-                Some(sites) => {
+                (None, None) => top_writes_into(
+                    &self.tables[mark.marked],
+                    u,
+                    &scratch.labels,
+                    self.caps,
+                    held,
+                    steps,
+                    &mut scratch.top,
+                )?,
+                (None, Some(sites)) => {
                     let through = self.step_with_scratch(mark.marked, u, steps, scratch)?;
                     top_writes_into(
                         &self.tables[sites],
@@ -335,6 +375,7 @@ impl Screen {
                         &mut scratch.top,
                     )?
                 }
+                (Some(_), Some(_)) => unreachable!("split carriers never carry sites"),
             };
             if hit {
                 return Ok(true);
@@ -364,7 +405,7 @@ impl Screen {
         if self.mutation == Some(super::Mutation::Unfused) {
             return false;
         }
-        self.marks.get(1).copied().flatten().is_none()
+        self.marks.get(1).is_none_or(Option::is_none)
     }
 
     /// Whether the top layer can write a string layer 1 reads from a string of `m`, without building `pre_1(m)`.
@@ -481,20 +522,24 @@ impl Screen {
             self.step_with_scratch(at.id, m, steps, scratch)?
         };
         #[cfg(test)]
-        let at = Position {
-            mark: at
-                .mark
-                .filter(|_| self.mutation != Some(super::Mutation::ChainDropsMarked)),
-            ..at
-        };
-        if let Some(mark) = at.mark {
-            let u = trace.fed_to(self.source_of(layer))?;
-            if !u.is_empty() {
-                let mut term = self.step_with_scratch(mark.marked, u, steps, scratch)?;
-                if let Some(sites) = mark.sites {
-                    term = self.step_with_scratch(sites, &term, steps, scratch)?;
+        let has_mark = at.has_mark && self.mutation != Some(super::Mutation::ChainDropsMarked);
+        #[cfg(not(test))]
+        let has_mark = at.has_mark;
+        if has_mark {
+            if let Some(mark) = self.marks.get(at.layer).and_then(Option::as_ref).cloned() {
+                let u = trace.fed_to(self.source_of(layer))?;
+                if !u.is_empty() {
+                    let mut term = match &mark.copy0 {
+                        Some(copy0) => {
+                            self.step_split_with_scratch(copy0, mark.marked, u, steps, scratch)?
+                        }
+                        None => self.step_with_scratch(mark.marked, u, steps, scratch)?,
+                    };
+                    if let Some(sites) = mark.sites {
+                        term = self.step_with_scratch(sites, &term, steps, scratch)?;
+                    }
+                    next_m = self.union_of(&next_m, &term, steps, scratch)?;
                 }
-                next_m = self.union_of(&next_m, &term, steps, scratch)?;
             }
         }
         Ok(next_m)
@@ -551,7 +596,7 @@ impl Screen {
         steps: &mut u64,
         scratch: &mut super::Scratch,
     ) -> Result<TokenNfa, Stop> {
-        if m.is_empty() && unit.iter().all(|p| p.mark.is_none()) {
+        if m.is_empty() && unit.iter().all(|p| !p.has_mark) {
             return Ok(m);
         }
         if len == 1 {
@@ -559,7 +604,7 @@ impl Screen {
         }
         let unit_len = unit.len();
         // One carrier's plain input decides the unit's next one and every later carrier's, so it and `m` decide all that follows; only carriers are in the trace.
-        let read_at = unit.iter().find(|p| p.mark.is_some()).map(|p| p.layer);
+        let read_at = unit.iter().find(|p| p.has_mark).map(|p| p.layer);
         let source = std::sync::Arc::clone(&self.source);
         let u_at = |t: usize| -> Result<Option<&TokenNfa>, Stop> {
             let Some(layer) = read_at.map(|l| l - t * unit_len) else {

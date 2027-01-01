@@ -62,11 +62,20 @@ impl SharedTables {
     }
 }
 
+/// A tag-only `Quotient`/`Raw` carrier whose copy-0 prefix is trimmed and copy-1 reuses the base `Arc<Table>`.
+pub(crate) struct SplitCarrier {
+    pub(crate) layer: usize,
+    pub(crate) copy0: Arc<Table>,
+    pub(crate) copy1_gid: usize,
+    pub(crate) copy1: CachedTable,
+}
+
 #[derive(Clone)]
 pub(crate) struct CachedTable {
     pub(super) table: Arc<Table>,
     pub(super) hash: u64,
     pub(super) universe: usize,
+    pub(crate) state_map: Option<Arc<FxHashMap<u32, u32>>>,
 }
 
 impl CachedTable {
@@ -81,7 +90,17 @@ impl CachedTable {
         max_bytes: u64,
         shared: Option<&SharedTables>,
     ) -> Result<Self, ScreenReason> {
-        let t = Table::read(layer, max_bytes)?;
+        Self::read_with_options(layer, max_bytes, shared, false)
+    }
+
+    /// Like [`Self::read_with_shared`], optionally keeping the BFS `layer_state -> table_state` mapping.
+    pub(crate) fn read_with_options(
+        layer: &dyn Layer,
+        max_bytes: u64,
+        shared: Option<&SharedTables>,
+        keep_state_map: bool,
+    ) -> Result<Self, ScreenReason> {
+        let (t, state_map) = Table::read_with_map(layer, max_bytes, keep_state_map)?;
         let mut h = FxHasher::default();
         t.hash(&mut h);
         let hash = h.finish();
@@ -93,11 +112,26 @@ impl CachedTable {
             table,
             hash,
             universe: layer.universe() as usize,
+            state_map: state_map.map(Arc::new),
         })
     }
 }
 
-type TableSlot = Arc<OnceLock<Result<CachedTable, ScreenReason>>>;
+struct TableEntry {
+    table: OnceLock<Result<CachedTable, ScreenReason>>,
+    state_map: OnceLock<Result<Arc<FxHashMap<u32, u32>>, ScreenReason>>,
+}
+
+impl TableEntry {
+    fn new() -> Self {
+        Self {
+            table: OnceLock::new(),
+            state_map: OnceLock::new(),
+        }
+    }
+}
+
+type TableSlot = Arc<TableEntry>;
 
 /// Thread-safe cache of `Table::read` results and their hashes, keyed by layer pool id.
 pub(crate) struct TableCache {
@@ -133,6 +167,16 @@ impl TableCache {
         layer: &dyn Layer,
         max_bytes: u64,
     ) -> Result<CachedTable, ScreenReason> {
+        self.get_base(id, layer, max_bytes, false)
+    }
+
+    pub(crate) fn get_base(
+        &self,
+        id: usize,
+        layer: &dyn Layer,
+        max_bytes: u64,
+        keep_state_map: bool,
+    ) -> Result<CachedTable, ScreenReason> {
         let cell = {
             let mut guard = self
                 .by_id
@@ -141,16 +185,49 @@ impl TableCache {
             if id >= guard.len() {
                 guard.resize_with(id + 1, || None);
             }
-            Arc::clone(guard[id].get_or_insert_with(|| Arc::new(OnceLock::new())))
+            Arc::clone(guard[id].get_or_insert_with(|| Arc::new(TableEntry::new())))
         };
-        let res = cell.get_or_init(|| {
-            CachedTable::read_with_shared(layer, self.budget, self.shared.as_deref())
+        let res = cell.table.get_or_init(|| {
+            CachedTable::read_with_options(
+                layer,
+                self.budget,
+                self.shared.as_deref(),
+                keep_state_map,
+            )
         });
         match res {
             Ok(ct) if ct.table.bytes() > max_bytes => Err(ScreenReason::ByteCap),
+            Ok(ct) if keep_state_map && ct.state_map.is_none() => {
+                // Upgrade and cache `state_map` once so later tag-only queries avoid re-reading `layer`.
+                let map_res = cell.state_map.get_or_init(|| {
+                    Table::read_with_map(layer, self.budget, true).map(|(_, map)| {
+                        Arc::new(map.expect("keep_map=true always returns a state map"))
+                    })
+                });
+                match map_res {
+                    Ok(map) => Ok(CachedTable {
+                        state_map: Some(Arc::clone(map)),
+                        ..ct.clone()
+                    }),
+                    Err(ScreenReason::ByteCap) if max_bytes > self.budget => {
+                        Table::read_with_map(layer, max_bytes, true).map(|(_, map)| CachedTable {
+                            state_map: Some(Arc::new(
+                                map.expect("keep_map=true always returns a state map"),
+                            )),
+                            ..ct.clone()
+                        })
+                    }
+                    Err(r) => Err(*r),
+                }
+            }
             Ok(ct) => Ok(ct.clone()),
             Err(ScreenReason::ByteCap) if max_bytes > self.budget => {
-                CachedTable::read_with_shared(layer, max_bytes, self.shared.as_deref())
+                CachedTable::read_with_options(
+                    layer,
+                    max_bytes,
+                    self.shared.as_deref(),
+                    keep_state_map,
+                )
             }
             Err(r) => Err(*r),
         }
@@ -162,7 +239,7 @@ impl TableCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .filter(|slot| slot.as_ref().is_some_and(|c| c.get().is_some()))
+            .filter(|slot| slot.as_ref().is_some_and(|c| c.table.get().is_some()))
             .count()
     }
 }
@@ -209,15 +286,26 @@ impl Screen {
         cache: &TableCache,
         caps: ScreenCaps,
     ) -> Screen {
-        Self::from_cached_with_extra(plain_ids, plain, carriers, None, None, tops, cache, caps)
+        Self::from_cached_with_extra(
+            plain_ids,
+            plain,
+            carriers,
+            &[],
+            None,
+            None,
+            tops,
+            cache,
+            caps,
+        )
     }
 
-    /// Like [`Self::from_cached`], also attaching optional supplied-root overlay tables (#1582).
+    /// Like [`Self::from_cached`], also attaching split tag-only carriers and optional supplied-root overlay tables (#1582).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_cached_with_extra(
         plain_ids: &[usize],
         plain: &[&dyn Layer],
         carriers: &[CarrierLayers<'_>],
+        split_carriers: &[SplitCarrier],
         extra_top: Option<Result<&CachedTable, ScreenReason>>,
         extra_marked: Option<&dyn Layer>,
         tops: Vec<usize>,
@@ -333,7 +421,7 @@ impl Screen {
             }
             Ok(id)
         };
-        if !carriers.is_empty() {
+        if !carriers.is_empty() || !split_carriers.is_empty() {
             marks.resize(plain.len(), None);
             for c in carriers {
                 let marked = match read_extra(c.marked) {
@@ -350,7 +438,11 @@ impl Screen {
                         return me;
                     }
                 };
-                marks[c.layer] = Some(Mark { marked, sites });
+                marks[c.layer] = Some(Mark {
+                    marked,
+                    copy0: None,
+                    sites,
+                });
             }
         }
         let extra_mark_id = match extra_marked.map(&mut read_extra).transpose() {
@@ -361,6 +453,41 @@ impl Screen {
             }
         };
         drop(read_extra);
+        let mut seen_copy0: FxHashSet<usize> = FxHashSet::default();
+        for sc in split_carriers {
+            let copy1_id = match by_plain_id.get(&sc.copy1_gid) {
+                Some(&id) => id,
+                None => {
+                    let slot = by_key.entry(sc.copy1.hash).or_default();
+                    match slot
+                        .iter()
+                        .copied()
+                        .find(|&i| *tables[i] == *sc.copy1.table)
+                    {
+                        Some(i) => i,
+                        None => {
+                            table_bytes += sc.copy1.table.bytes();
+                            let i = tables.len();
+                            tables.push(Arc::clone(&sc.copy1.table));
+                            slot.push(i);
+                            i
+                        }
+                    }
+                }
+            };
+            if seen_copy0.insert(Arc::as_ptr(&sc.copy0) as usize) {
+                table_bytes += sc.copy0.bytes();
+            }
+            if table_bytes > caps.max_bytes {
+                me.refusal = Some(ScreenReason::ByteCap);
+                return me;
+            }
+            marks[sc.layer] = Some(Mark {
+                marked: copy1_id,
+                copy0: Some(Arc::clone(&sc.copy0)),
+                sites: None,
+            });
+        }
         let mut extra_top_id = None;
         if let Some(Ok(ct)) = extra_top {
             let slot = by_key.entry(ct.hash).or_default();
@@ -467,6 +594,13 @@ impl Screen {
         for table in self.tables.iter() {
             if seen.insert(Arc::as_ptr(table) as usize) {
                 total += table.bytes();
+            }
+        }
+        for mark in self.marks.iter().flatten() {
+            if let Some(copy0) = &mark.copy0 {
+                if seen.insert(Arc::as_ptr(copy0) as usize) {
+                    total += copy0.bytes();
+                }
             }
         }
         total

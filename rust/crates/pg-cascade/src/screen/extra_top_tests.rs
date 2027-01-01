@@ -514,6 +514,7 @@ fn query_base_with_extra_matches_lex_union_s_across_all_four_terms_and_magg() {
                 marked: &m_red,
                 sites: None,
             }],
+            &[],
             Some(Ok(&s_ct)),
             None,
             vec![0, 1, 2],
@@ -548,6 +549,7 @@ fn query_base_with_extra_matches_lex_union_s_across_all_four_terms_and_magg() {
     let mut qs = Screen::from_cached_with_extra(
         &[0, 1, 2],
         &sl.refs(),
+        &[],
         &[],
         None,
         Some(&em_red),

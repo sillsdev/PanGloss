@@ -79,9 +79,9 @@ use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::budget::{BuildMeter, BuildRefused};
-use super::layer::{
-    LabelTable, Layer, ReduceMutation, ReduceScratch, ReduceStop, SetOut, Token, TokenNfa,
-};
+use super::layer::{LabelTable, Layer, ReduceScratch, ReduceStop, Token, TokenNfa};
+#[cfg(test)]
+use super::layer::{ReduceMutation, SetOut};
 
 mod ball;
 mod ball_run;
@@ -120,9 +120,11 @@ pub(crate) mod shared;
 pub use shared::SharedTables;
 pub mod surface_acceptor;
 pub use surface_acceptor::{SurfaceBallPhase, SurfaceBallStop, SurfaceBuildCaps, SurfaceNfa};
+mod product;
 #[cfg(test)]
 mod surface_acceptor_tests;
-mod table;
+use product::{preimage, preimage_split, preimage_with_stop};
+pub(crate) mod table;
 #[cfg(test)]
 mod table_tests;
 #[cfg(test)]
@@ -319,6 +321,8 @@ pub(crate) struct Scratch {
     members: Vec<u32>,
     /// Per set of the table being read, its label in this word's table, or `u32::MAX`.
     tcache: Vec<u32>,
+    /// Per set of a split carrier's shared copy-1 table, its label in this word's table, or `u32::MAX`.
+    tcache1: Vec<u32>,
     dense: DenseIndex,
     nodes: Vec<(u32, u32)>,
     ids: FxHashMap<(u32, u32), u32>,
@@ -354,6 +358,7 @@ impl Scratch {
             parts: Vec::new(),
             members: Vec::new(),
             tcache: Vec::new(),
+            tcache1: Vec::new(),
             dense: DenseIndex::with_limit(limit),
             nodes: Vec::new(),
             ids: FxHashMap::default(),
@@ -371,6 +376,7 @@ impl Scratch {
         trim_vec(&mut self.parts, buf_cap);
         trim_vec(&mut self.members, buf_cap);
         trim_vec(&mut self.tcache, buf_cap);
+        trim_vec(&mut self.tcache1, buf_cap);
         trim_vec(&mut self.nodes, buf_cap);
         self.ids.clear();
         if self.ids.capacity() > buf_cap {
@@ -389,242 +395,6 @@ impl Scratch {
     pub(crate) fn labels_mut(&mut self) -> &mut LabelTable {
         &mut self.labels
     }
-}
-
-/// `{ x : (x, y) in t, y in a }` as a trimmed NFA over `(layer state, a state)`.
-fn preimage(
-    t: &Table,
-    a: &TokenNfa,
-    caps: ScreenCaps,
-    held: u64,
-    steps: &mut u64,
-    fault: Option<ReduceMutation>,
-    scratch: &mut Scratch,
-) -> Result<TokenNfa, Stop> {
-    match preimage_with_stop(t, a, caps, held, steps, fault, scratch, None) {
-        Ok(out) => Ok(out),
-        Err(Halt::Reason(r)) => Err(r),
-        Err(Halt::Stopped) => unreachable!("preimage passes no stop callback"),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn preimage_with_stop(
-    t: &Table,
-    a: &TokenNfa,
-    caps: ScreenCaps,
-    held: u64,
-    steps: &mut u64,
-    fault: Option<ReduceMutation>,
-    scratch: &mut Scratch,
-    stop: StopCb<'_, '_>,
-) -> Result<TokenNfa, Halt> {
-    if a.is_empty() {
-        return Ok(TokenNfa::empty());
-    }
-    let (nq, na) = (t.finals.len(), a.states());
-    let dense_cells = scratch.dense.cells_for(nq, na);
-    if dense_cells > 0 {
-        scratch.dense.begin(dense_cells);
-    }
-    product(t, a, caps, held, steps, fault, scratch, dense_cells, stop)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn product(
-    t: &Table,
-    a: &TokenNfa,
-    caps: ScreenCaps,
-    held: u64,
-    steps: &mut u64,
-    fault: Option<ReduceMutation>,
-    scratch: &mut Scratch,
-    dense_cells: usize,
-    mut stop: StopCb<'_, '_>,
-) -> Result<TokenNfa, Halt> {
-    let na = a.states();
-    let held = held + a.bytes();
-    scratch.tcache.clear();
-    scratch.tcache.resize(t.labels.set_count(), u32::MAX);
-    let tab = &t.labels;
-    let Scratch {
-        reduce,
-        labels,
-        parts,
-        members,
-        tcache,
-        dense,
-        nodes,
-        ids,
-        ..
-    } = scratch;
-    let use_dense = dense_cells > 0;
-    let node_bytes = NODE_BYTES + if use_dense { 0 } else { PAIR_BYTES };
-    let fixed = held + dense_cells as u64 * DenseIndex::CELL_BYTES;
-    let mut entry_bytes = 0u64;
-    ids.clear();
-    nodes.clear();
-    nodes.push((t.start, 0));
-    if use_dense {
-        let inserted = dense.get_or_insert(t.start as usize * na, || 0);
-        debug_assert_eq!(inserted, 0);
-    } else {
-        ids.insert((t.start, 0), 0);
-    }
-    reduce.begin();
-    let mut i = 0;
-    while i < nodes.len() {
-        if *steps > caps.max_steps {
-            return Err(ScreenReason::StepCap.into());
-        }
-        if nodes.len() > caps.max_states {
-            return Err(ScreenReason::StateCap.into());
-        }
-        if fixed + labels.bytes() + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
-            return Err(ScreenReason::ByteCap.into());
-        }
-        if (i & 255) == 0 && stop.as_deref_mut().is_some_and(|f| f(*steps)) {
-            return Err(Halt::Stopped);
-        }
-        let (q, s) = nodes[i];
-        i += 1;
-        let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
-        parts.clear();
-        let mut node = |to: u32, s: u32, nodes: &mut Vec<(u32, u32)>| -> u32 {
-            let n = nodes.len() as u32;
-            let nn = (to, s);
-            if use_dense {
-                dense.get_or_insert(to as usize * na + s as usize, || {
-                    nodes.push(nn);
-                    n
-                })
-            } else {
-                *ids.entry(nn).or_insert_with(|| {
-                    nodes.push(nn);
-                    n
-                })
-            }
-        };
-        // a move of the table: its input (a table label or EPS) goes to node `(to, s2)`
-        macro_rules! emit {
-            ($inp:expr, $to:expr, $s2:expr) => {{
-                let id = node($to, $s2, nodes);
-                if $inp == EPS {
-                    reduce.eps.push(id);
-                } else {
-                    let l = import(labels, tcache, tab, steps, $inp);
-                    parts.push((id, l));
-                }
-            }};
-        }
-        for &(inp, to) in &t.quiet[q as usize] {
-            *steps += 1;
-            emit!(inp, to, s);
-        }
-        let narrow = &t.narrow[q as usize];
-        for &(label, s2) in a.row(s) {
-            let one = !labels.is_set(label);
-            let cost = if one { 1 } else { labels.op_cost() };
-            *steps += cost;
-            if one {
-                let lo = narrow.partition_point(|&(k, _, _)| k < label);
-                for &(k, inp, to) in &narrow[lo..] {
-                    if k != label {
-                        break;
-                    }
-                    *steps += 1;
-                    emit!(inp, to, s2);
-                }
-            } else if narrow.len() as u32 <= labels.len_of(label) {
-                for &(k, inp, to) in narrow {
-                    *steps += 1;
-                    if labels.contains(label, k) {
-                        emit!(inp, to, s2);
-                    }
-                }
-            } else {
-                members.clear();
-                members.extend(labels.members(label));
-                for &o in members.iter() {
-                    let lo = narrow.partition_point(|&(k, _, _)| k < o);
-                    for &(k, inp, to) in &narrow[lo..] {
-                        if k != o {
-                            break;
-                        }
-                        *steps += 1;
-                        emit!(inp, to, s2);
-                    }
-                }
-            }
-            for w in &t.wide[q as usize] {
-                if labels.faulted(ReduceMutation::ProductSkipsSetInputArcs) && tab.is_set(w.input) {
-                    continue;
-                }
-                *steps += cost;
-                match w.out {
-                    SetOut::Same => {
-                        if let Some(x) = labels.meet(label, tab, w.input) {
-                            let id = node(w.to, s2, nodes);
-                            parts.push((id, x));
-                        }
-                    }
-                    SetOut::Any(r) => {
-                        if labels.meets(label, tab, r) {
-                            emit!(w.input, w.to, s2);
-                        }
-                    }
-                    SetOut::Eps => {}
-                }
-            }
-        }
-        *steps += parts.len() as u64 + 1;
-        // one arc per target node, labelled with the union of the labels that reach it
-        parts.sort_unstable();
-        parts.dedup();
-        let mut k = 0;
-        while k < parts.len() {
-            let id = parts[k].0;
-            let mut e = k + 1;
-            while e < parts.len() && parts[e].0 == id {
-                e += 1;
-            }
-            let label = if e == k + 1 {
-                parts[k].1
-            } else {
-                labels.acc_clear();
-                for &(_, l) in &parts[k..e] {
-                    labels.acc_add(l);
-                }
-                *steps += (e - k) as u64 * labels.op_cost();
-                labels.acc_finish()
-            };
-            reduce.arcs.push((label, id));
-            k = e;
-        }
-        let fin = t.finals[q as usize] && a.finals[s as usize];
-        entry_bytes += reduce.close_node(fin, eps_from, arcs_from);
-    }
-    if fixed + labels.bytes() + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
-        return Err(ScreenReason::ByteCap.into());
-    }
-    let cur_steps = *steps;
-    let out = if let Some(stop) = stop {
-        let mut reduce_stop = || stop(cur_steps);
-        reduce.reduce_with_stop(
-            steps,
-            (caps.max_steps, caps.max_bytes),
-            fault,
-            labels,
-            Some(&mut reduce_stop),
-        )
-    } else {
-        reduce.reduce_with_stop(steps, (caps.max_steps, caps.max_bytes), fault, labels, None)
-    };
-    out.map_err(|stop| match stop {
-        ReduceStop::Steps => Halt::Reason(ScreenReason::StepCap),
-        ReduceStop::Bytes => Halt::Reason(ScreenReason::ByteCap),
-        ReduceStop::Stopped => Halt::Stopped,
-    })
 }
 
 /// The label of this word's table for set `l` of the table `tab`, imported once per pre-image.
@@ -1345,6 +1115,40 @@ impl Screen {
         let fault = None;
         let held = self.held_bytes();
         let next = preimage(&self.tables[id], a, self.caps, held, steps, fault, scratch)?;
+        if *steps > self.caps.max_steps {
+            return Err(ScreenReason::StepCap);
+        }
+        self.stats.preimages += 1;
+        self.stats.peak_states = self.stats.peak_states.max(next.states());
+        Ok(next)
+    }
+
+    pub(super) fn step_split_with_scratch(
+        &mut self,
+        copy0: &Table,
+        copy1_id: usize,
+        a: &TokenNfa,
+        steps: &mut u64,
+        scratch: &mut Scratch,
+    ) -> Result<TokenNfa, Stop> {
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(Mutation::Reduce(m)) => Some(m),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = None;
+        let held = self.held_bytes();
+        let next = preimage_split(
+            copy0,
+            &self.tables[copy1_id],
+            a,
+            self.caps,
+            held,
+            steps,
+            fault,
+            scratch,
+        )?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap);
         }
