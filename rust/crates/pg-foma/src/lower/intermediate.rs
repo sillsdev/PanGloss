@@ -461,11 +461,25 @@ impl IntermediateBundles {
         rule: &str,
         direct_empty: bool,
     ) -> Result<CharDefId, PhonologyLoweringError> {
+        self.intern_derived_from(&[base_id], row, rule, direct_empty)
+    }
+
+    pub(super) fn intern_derived_from(
+        &mut self,
+        bases: &[CharDefId],
+        row: Vec<u64>,
+        rule: &str,
+        direct_empty: bool,
+    ) -> Result<CharDefId, PhonologyLoweringError> {
         let has_zero = row.contains(&0);
-        let base_empty = self.empty_pinned.contains(&base_id);
+        let base_empty = bases.iter().any(|id| self.empty_pinned.contains(id));
         let id = self.intern_marked(row, rule, direct_empty || (base_empty && has_zero))?;
-        if has_zero && id != base_id {
-            self.zero_edges.entry(base_id).or_default().insert(id);
+        if has_zero {
+            for &base_id in bases {
+                if id != base_id {
+                    self.zero_edges.entry(base_id).or_default().insert(id);
+                }
+            }
         }
         Ok(id)
     }
@@ -487,6 +501,7 @@ impl IntermediateBundles {
             && block::focus_may_self_overlap(g, rule);
         for subrule in &rule.subrules {
             let rewrites_focus = rule.lhs.nodes.len() == subrule.rhs.nodes.len();
+            let negated_binder = subrule_has_negated_var(rule, subrule);
             for (position, node) in subrule.rhs.nodes.iter().enumerate() {
                 let alpha_lanes = match node {
                     PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary => {
@@ -516,12 +531,13 @@ impl IntermediateBundles {
                 let pins = pg_rules::rewrite::mut_shape::node_pins(g, table, node);
                 let width = g.phon_features.len();
                 let type_lane = g.phon_features.type_flat().0 as usize;
-                let may_be_empty = match node {
-                    PatternNode::Context(context) => {
-                        context_may_be_empty(g, table, context, &pins, width, type_lane)
-                    }
-                    _ => has_empty_pin(&pins, width, type_lane),
-                };
+                let may_be_empty = negated_binder
+                    || match node {
+                        PatternNode::Context(context) => {
+                            context_may_be_empty(g, table, context, &pins, width, type_lane)
+                        }
+                        _ => has_empty_pin(&pins, width, type_lane),
+                    };
                 updates.push(RhsUpdate {
                     pins,
                     alpha_lanes,
@@ -991,6 +1007,30 @@ fn compatible(left: &[u64], right: &[u64]) -> bool {
 fn has_empty_pin(pins: &[(usize, u64)], width: usize, type_lane: usize) -> bool {
     pins.iter()
         .any(|&(lane, bits)| bits == 0 && lane < width && lane != type_lane)
+}
+
+fn pattern_has_negated_var(nodes: &[PatternNode]) -> bool {
+    nodes.iter().any(|node| match node {
+        PatternNode::Context(context) => context.vars.iter().any(|var| !var.plus),
+        PatternNode::Quantifier { children, .. } => pattern_has_negated_var(children),
+        _ => false,
+    })
+}
+
+pub(super) fn subrule_has_negated_var(
+    rule: &RewriteRuleDef,
+    subrule: &pg_grammar::model::RewriteSubruleDef,
+) -> bool {
+    pattern_has_negated_var(&rule.lhs.nodes)
+        || pattern_has_negated_var(&subrule.rhs.nodes)
+        || subrule
+            .left_env
+            .as_ref()
+            .is_some_and(|env| pattern_has_negated_var(&env.nodes))
+        || subrule
+            .right_env
+            .as_ref()
+            .is_some_and(|env| pattern_has_negated_var(&env.nodes))
 }
 
 // Negated alpha on an absent/full feature negates to zero in synthesis, and non-Cartesian segment classes restrict `cd_set` beyond their lanes.
