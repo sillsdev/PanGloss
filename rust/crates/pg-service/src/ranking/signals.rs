@@ -230,6 +230,43 @@ impl<'a> SignalStore<'a> {
         self.training.is_some() || self.live_document.is_some()
     }
 
+    /// `-ln P(affixes | class)` of a new stem's reading under the training and open-document counts, blended by `document_weight`; `None` without counts.
+    pub(crate) fn stem_affix_surprise(
+        &self,
+        class_key: &str,
+        morpheme_ids: &[u32],
+        document_weight: f64,
+    ) -> Option<f64> {
+        let mapper = self.shape_mapper()?;
+        let class = mapper.added_class_id(class_key);
+        let affixes = mapper.affixes_of(morpheme_ids);
+        let root = ShapeRoot::Added { class };
+        let p_train = self
+            .training
+            .map(|t| t.shape().p_affixes(class, root, &affixes));
+        let p_doc = self
+            .live_document
+            .map(|d| d.shape().p_affixes(class, root, &affixes));
+        let w = document_weight.clamp(0.0, 1.0);
+        let p = match (p_train, p_doc) {
+            (Some(train), Some(doc)) => (1.0 - w) * train + w * doc,
+            (Some(train), None) => train,
+            (None, Some(doc)) => doc,
+            (None, None) => return None,
+        };
+        Some((-p.clamp(f64::MIN_POSITIVE, 1.0).ln()).max(0.0))
+    }
+
+    /// True when word-shape training counts are attached.
+    pub fn has_training_shape(&self) -> bool {
+        self.training.is_some()
+    }
+
+    /// True when open-document word-shape counts are attached.
+    pub fn has_document_shape(&self) -> bool {
+        self.live_document.is_some()
+    }
+
     /// True when a non-empty static attested surface-word count table is attached.
     pub fn has_attested_word_counts(&self) -> bool {
         self.attested_word_counts.is_some_and(|c| !c.is_empty())

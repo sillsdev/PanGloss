@@ -591,6 +591,10 @@ export type Request =
        */
       id: string;
       /**
+       * Ask for each suggestion's readings (`suggestions[].analyses`); absent or false leaves them out.
+       */
+      includeAnalyses?: boolean;
+      /**
        * The ordered language set, as in `check`. Absent means the session's own language.
        */
       languages?: string[] | null;
@@ -5212,6 +5216,10 @@ export interface SuggestGroup {
    */
   complete: boolean;
   /**
+   * Whether any counts ranked this group; false means order and `cost` come from edits and weights alone.
+   */
+  countsLoaded: boolean;
+  /**
    * The language searched; for `unknown-language`, the first tag the request named. Absent for a grammar with no writing systems when the request named none.
    */
   language?: string | null;
@@ -5223,6 +5231,10 @@ export interface SuggestGroup {
    * The most full-ball edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen, though `maxEdits >= 2` still runs the bounded O(L) structured d=2 fast-path and may return `edits: 2` suggestions), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
    */
   maxEditsApplied: number;
+  /**
+   * Which counts and models ranked this group.
+   */
+  scoringBasis: ScoringBasis;
   /**
    * Per-group screen state, emitted when the session holds multiple grammars (`N > 1`). Omitted when `N == 1`.
    */
@@ -5254,9 +5266,38 @@ export interface SuggestGroup {
   weights: SuggestWeightsUsed;
 }
 /**
+ * Which counts and models ranked a `suggest` group.
+ */
+export interface ScoringBasis {
+  /**
+   * The open document's word-shape counts.
+   */
+  documentShape: boolean;
+  /**
+   * The open document's surface-word counts.
+   */
+  documentWords: boolean;
+  /**
+   * A morphological language model with a nonzero weight.
+   */
+  morphLm: boolean;
+  /**
+   * Word-shape training counts.
+   */
+  trainingShape: boolean;
+  /**
+   * Training surface-word counts.
+   */
+  wordCounts: boolean;
+}
+/**
  * One suggestion: a word the grammar accepts.
  */
 export interface Suggestion {
+  /**
+   * The word's readings, when `includeAnalyses` asked and the grammar judged the whole word.
+   */
+  analyses?: SuggestReading[] | null;
   /**
    * The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
    */
@@ -5271,6 +5312,10 @@ export interface Suggestion {
   edits: number;
   kind: SuggestionKind;
   /**
+   * The natural log of the word's probability under the loaded word-shape counts; absent without them. Not comparable as a share across suggestions.
+   */
+  logProb?: number | null;
+  /**
    * Who vouches for the word when a person does: `wordlist` (their accepted list or a Tier-0 `[overrides]` entry, including grammar/dictionary targets emitted by an override) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found on its own.
    */
   source?: Source | null;
@@ -5278,6 +5323,30 @@ export interface Suggestion {
    * The suggested word, in NFC.
    */
   word: string;
+}
+/**
+ * One reading of a suggested word, its morphemes in surface order.
+ */
+export interface SuggestReading {
+  morphs: SuggestMorph[];
+}
+/**
+ * One morpheme of a suggestion's reading, as a person reads it.
+ */
+export interface SuggestMorph {
+  /**
+   * A root's part of speech; absent for an affix.
+   */
+  category?: string | null;
+  /**
+   * The id that names the morpheme: a root's entry GUID, `pgl_...` id or authored key, an affix's authored key.
+   */
+  entryId?: string | null;
+  /**
+   * The morpheme's display form in NFC.
+   */
+  form: string;
+  gloss?: string | null;
 }
 /**
  * Which `pangloss-suggest-weights/v1` file ranked a `suggest` group: its `language` tag (`"default"` for the built-in default) and the lowercase hex SHA-256 of its raw TOML bytes.

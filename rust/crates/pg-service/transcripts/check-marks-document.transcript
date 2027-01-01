@@ -13,7 +13,7 @@
 
 # suggest follows the marks: an approved word needs no correction
 > {"id":"3","op":"suggest","word":"zzzz"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"suggest","word":"zzzz","screen":"$any","maxEditsApplied":"$any","results":[{"source":"fieldworks","maxEditsApplied":"$any","status":"accepted","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0,"language":"$any","weights":{"language":"default","sha":"$str"}}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"suggest","word":"zzzz","screen":"$any","maxEditsApplied":"$any","results":[{"source":"fieldworks","maxEditsApplied":"$any","status":"accepted","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0,"language":"$any","countsLoaded":false,"scoringBasis":{"trainingShape":false,"wordCounts":false,"documentShape":false,"documentWords":false,"morphLm":false},"weights":{"language":"default","sha":"$str"}}]}
 # end
 
 # a parse asks the grammar, whatever the marks say

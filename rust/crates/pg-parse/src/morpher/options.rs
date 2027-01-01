@@ -95,8 +95,8 @@ pub struct ParseRun<'a> {
 /// How a wildcard guessing parse ranks the stems it finds, so it can stop once enough of them can no longer be outranked.
 /// A lower score ranks first. `order` with an analysis word's morpheme floor is the order its pairs are tried in: the parser sorts each stem's classes by it, and it must be at most the score of every reading of that pair. `lower_bound(floor)` must be at most the score of every reading of every analysis word, whose readings all have at least `floor` morphemes; a stem is settled only when its score is strictly below the bound of every pair still to be tried.
 pub trait SettleRank: Sync {
-    /// The score of one reading of `stem` (as the engine spells it) under the wildcard root `realization_id`, with `morphemes` morphemes.
-    fn score(&self, stem: &str, realization_id: &str, morphemes: usize) -> f64;
+    /// The score of one reading of `stem` (as the engine spells it) under the wildcard root `realization_id`; `morpheme_ids` are the reading's grammar morpheme ids in surface order, as `WordAnalysis::morpheme_ids`.
+    fn score(&self, stem: &str, realization_id: &str, morpheme_ids: &[u32]) -> f64;
     /// The order `stem` is tried in under the wildcard root `realization_id`, for a reading with `floor` morphemes; lower first.
     fn order(&self, stem: &str, realization_id: &str, floor: usize) -> f64;
     /// A bound no `order` of a pair whose analysis word has at least `floor` morphemes goes below.

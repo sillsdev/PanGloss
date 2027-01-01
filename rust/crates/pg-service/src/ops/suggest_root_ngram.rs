@@ -879,6 +879,9 @@ impl Search<'_> {
                 search_index: 0,
                 from_grammar: true,
                 from_override: false,
+                log_prob: score.log_prob,
+                analyses: None,
+                has_verdict: true,
             });
             if *edits >= 2 {
                 self.stage2_accepted += 1;

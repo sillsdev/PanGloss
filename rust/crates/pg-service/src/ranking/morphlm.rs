@@ -14,6 +14,7 @@ use super::scorer::{
 };
 use super::{MorphLmReport, MorphLmStatus, MorphLmToken, SignalStore, WeightedLinearScorer};
 use crate::cost_table::UNIT;
+use crate::ops::suggest::ScoringBasis;
 use crate::ops::suggest::{SuggestWeightsUsed, Suggestion};
 
 impl crate::Session {
@@ -686,8 +687,12 @@ impl CandidateScorer for MorphLmScorer {
             return base_score;
         }
         let total_penalty = base_score.penalty_units.saturating_add(lm_penalty);
-        self.base
-            .rescore_suggest_with_penalty(features, total_penalty, signals)
+        SuggestScore {
+            log_prob: base_score.log_prob,
+            ..self
+                .base
+                .rescore_suggest_with_penalty(features, total_penalty, signals)
+        }
     }
 
     fn rescore_suggest_with_penalty(
@@ -714,8 +719,12 @@ impl CandidateScorer for MorphLmScorer {
             return base_score;
         }
         let total_penalty = base_score.penalty_units.saturating_add(lm_penalty);
-        self.base
-            .rerank_cached_with_penalty(cached, total_penalty, signals)
+        SuggestScore {
+            log_prob: base_score.log_prob,
+            ..self
+                .base
+                .rerank_cached_with_penalty(cached, total_penalty, signals)
+        }
     }
 
     fn sort_suggest(&self, suggestions: &mut [Suggestion]) {
@@ -724,6 +733,17 @@ impl CandidateScorer for MorphLmScorer {
 
     fn sort_costed_edit1(&self, suggestions: &mut [Suggestion]) {
         self.base.sort_costed_edit1(suggestions);
+    }
+
+    fn scoring_basis(&self, signals: &SignalStore<'_>) -> ScoringBasis {
+        ScoringBasis {
+            morph_lm: self.lm_units_per_nat > 0.0,
+            ..self.base.scoring_basis(signals)
+        }
+    }
+
+    fn stems_use_document_shape(&self) -> bool {
+        self.base.stems_use_document_shape()
     }
 
     fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {

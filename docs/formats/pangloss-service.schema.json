@@ -10201,6 +10201,11 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
+            "includeAnalyses": {
+              "default": false,
+              "description": "Ask for each suggestion's readings (`suggestions[].analyses`); absent or false leaves them out.",
+              "type": "boolean"
+            },
             "languages": {
               "default": null,
               "description": "The ordered language set, as in `check`. Absent means the session's own language.",
@@ -12840,6 +12845,39 @@
       ],
       "type": "object"
     },
+    "ScoringBasis": {
+      "description": "Which counts and models ranked a `suggest` group.",
+      "properties": {
+        "documentShape": {
+          "description": "The open document's word-shape counts.",
+          "type": "boolean"
+        },
+        "documentWords": {
+          "description": "The open document's surface-word counts.",
+          "type": "boolean"
+        },
+        "morphLm": {
+          "description": "A morphological language model with a nonzero weight.",
+          "type": "boolean"
+        },
+        "trainingShape": {
+          "description": "Word-shape training counts.",
+          "type": "boolean"
+        },
+        "wordCounts": {
+          "description": "Training surface-word counts.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trainingShape",
+        "wordCounts",
+        "documentShape",
+        "documentWords",
+        "morphLm"
+      ],
+      "type": "object"
+    },
     "ScreenAnswer": {
       "description": "The answer to `screen`.",
       "properties": {
@@ -15294,6 +15332,10 @@
           "description": "True when every candidate the request allowed was tried, or when a clean tier-confidence early stop skipped edit-2 because earlier hits are guaranteed to outrank every edit-2 candidate.",
           "type": "boolean"
         },
+        "countsLoaded": {
+          "description": "Whether any counts ranked this group; false means order and `cost` come from edits and weights alone.",
+          "type": "boolean"
+        },
         "language": {
           "description": "The language searched; for `unknown-language`, the first tag the request named. Absent for a grammar with no writing systems when the request named none.",
           "type": [
@@ -15313,6 +15355,14 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "scoringBasis": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ScoringBasis"
+            }
+          ],
+          "description": "Which counts and models ranked this group."
         },
         "screen": {
           "anyOf": [
@@ -15384,7 +15434,57 @@
         "candidatesTried",
         "verified",
         "screenedOut",
-        "weights"
+        "weights",
+        "countsLoaded",
+        "scoringBasis"
+      ],
+      "type": "object"
+    },
+    "SuggestMorph": {
+      "description": "One morpheme of a suggestion's reading, as a person reads it.",
+      "properties": {
+        "category": {
+          "description": "A root's part of speech; absent for an affix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entryId": {
+          "description": "The id that names the morpheme: a root's entry GUID, `pgl_...` id or authored key, an affix's authored key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "form": {
+          "description": "The morpheme's display form in NFC.",
+          "type": "string"
+        },
+        "gloss": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "form"
+      ],
+      "type": "object"
+    },
+    "SuggestReading": {
+      "description": "One reading of a suggested word, its morphemes in surface order.",
+      "properties": {
+        "morphs": {
+          "items": {
+            "$ref": "#/definitions/SuggestMorph"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "morphs"
       ],
       "type": "object"
     },
@@ -15524,6 +15624,16 @@
     "Suggestion": {
       "description": "One suggestion: a word the grammar accepts.",
       "properties": {
+        "analyses": {
+          "description": "The word's readings, when `includeAnalyses` asked and the grammar judged the whole word.",
+          "items": {
+            "$ref": "#/definitions/SuggestReading"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "changes": {
           "description": "The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.",
           "items": {
@@ -15545,6 +15655,14 @@
         },
         "kind": {
           "$ref": "#/definitions/SuggestionKind"
+        },
+        "logProb": {
+          "description": "The natural log of the word's probability under the loaded word-shape counts; absent without them. Not comparable as a share across suggestions.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "source": {
           "anyOf": [

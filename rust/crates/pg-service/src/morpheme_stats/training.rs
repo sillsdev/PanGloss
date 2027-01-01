@@ -186,6 +186,22 @@ impl ShapeMapper {
             .unwrap_or(self.added_class)
     }
 
+    /// The dense affix ids among `morpheme_ids`, in order; roots and ids this grammar lacks are left out.
+    pub(crate) fn affixes_of(&self, morpheme_ids: &[u32]) -> Vec<u32> {
+        morpheme_ids
+            .iter()
+            .filter_map(|&id| match self.roles.get(id as usize) {
+                Some(Role::Affix(affix)) => Some(*affix),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The dense class of a stem in the class signature `key`, or the class of a stem with none.
+    pub(crate) fn added_class_id(&self, key: &str) -> u32 {
+        self.class_id(key).unwrap_or(self.added_class)
+    }
+
     pub(crate) fn reading_of(
         &self,
         analysis: &pg_parse::WordAnalysis,

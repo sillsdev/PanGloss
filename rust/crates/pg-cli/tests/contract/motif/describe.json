@@ -3693,7 +3693,8 @@
                   "maxCandidates",
                   "suggestWeights",
                   "suggestWeightsPath",
-                  "documentId"
+                  "documentId",
+                  "includeAnalyses"
                 ],
                 "screenPrefilter": true,
                 "sources": [

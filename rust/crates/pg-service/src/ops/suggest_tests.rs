@@ -447,6 +447,9 @@ mod screen {
             search_index: 0,
             from_grammar: true,
             from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
         });
         search.ball_screen("kt", &alphabet(&session), 2, std::time::Duration::MAX);
         assert!(search.ball.is_none());

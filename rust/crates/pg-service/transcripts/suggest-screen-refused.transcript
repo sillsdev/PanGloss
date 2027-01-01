@@ -5,5 +5,5 @@
 # requires: screen
 # the screen refused this grammar: maxEditsApplied is 1, and the root n-gram fallback recovers `zod` at edit 2
 > {"id":"6","op":"suggest","word":"zoxdd","timeoutMs":10000}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"zoxdd","screen":"refused","maxEditsApplied":1,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"zod","kind":"edit","edits":2,"cost":103.0}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":0,"weights":{"language":"default","sha":"$str"}}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"zoxdd","screen":"refused","maxEditsApplied":1,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"zod","kind":"edit","edits":2,"cost":103.0}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":0,"countsLoaded":false,"scoringBasis":{"trainingShape":false,"wordCounts":false,"documentShape":false,"documentWords":false,"morphLm":false},"weights":{"language":"default","sha":"$str"}}]}
 # end
