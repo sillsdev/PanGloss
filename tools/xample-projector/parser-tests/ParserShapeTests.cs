@@ -23,6 +23,7 @@ namespace XampleProjector
 			Shape3SecondStratumNamedCliticsSuffix();
 			VerifyParityAndEncliticTests.Run();
 			EngineOnlyVerifyTests.Run();
+			WordCpuBudgetTests.Run();
 			PhonologicalFeatureTests.Run();
 			PhonologicalRuleTests.Run();
 			MprGroupAndLoopTests.Run();

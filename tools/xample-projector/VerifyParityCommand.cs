@@ -35,7 +35,7 @@ namespace XampleProjector
 				return ExitCodes.Usage;
 			}
 
-			if (!EngineParity.TryParseOptions(args, "verify-parity", out var expectations, out var wordTimeoutSeconds, out var maxMemoryMb))
+			if (!EngineParity.TryParseOptions(args, "verify-parity", out var expectations, out var wordTimeoutSeconds, out var wordCpuSeconds, out var maxMemoryMb))
 				return ExitCodes.Usage;
 
 			GrammarModel grammar;
@@ -86,7 +86,7 @@ namespace XampleProjector
 				foreach (var kv in structure)
 					report[kv.Key] = JToken.FromObject(kv.Value);
 				CheckXampleFiles(hcXmlPath, report);
-				EngineParity.Check(hcXmlPath, expectations, wordTimeoutSeconds, maxMemoryMb, report);
+				EngineParity.Check(hcXmlPath, expectations, wordTimeoutSeconds, wordCpuSeconds, maxMemoryMb, report);
 
 				// The structural checks above read only grammar.xml and the HC-XML/XAMPLE files
 				// `project` wrote; the guid map is only meaningful against the live authored
