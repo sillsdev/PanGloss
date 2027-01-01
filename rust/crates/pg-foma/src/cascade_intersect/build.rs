@@ -79,11 +79,18 @@ pub struct Accounting {
 
 /// The second, narrower cascade of the template stage: the Unordered strata whose template slots are all edge
 /// suffixes get a pass zone in place of the pool.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TemplateStage {
-    /// Enforce non-optional slots in a non-empty pass. Off until a reviewer clears partial roots and compounding
-    /// (`docs/design/screen-template-stage.md`).
+    /// Enforce non-optional slots in a non-empty pass. Defaults to `true` (`docs/design/screen-template-stage.md`).
     pub required_slots: bool,
+}
+
+impl Default for TemplateStage {
+    fn default() -> Self {
+        Self {
+            required_slots: true,
+        }
+    }
 }
 
 fn rule_parts(
@@ -460,7 +467,15 @@ pub fn template_stage_need_metered(
         let Ok(Some(pt)) = pass_templates_of(g, si, st, &units, nh_sets, None) else {
             continue;
         };
-        match stage_is_vacuous_in(g, (si, st), &pt, &units, nh_sets, false, meter) {
+        match stage_is_vacuous_in(
+            g,
+            (si, st),
+            &pt,
+            &units,
+            nh_sets,
+            TemplateStage::default().required_slots,
+            meter,
+        ) {
             Ok(true) => long_vacuous = true,
             Err(e) if e.interrupted().is_some() => return Err(e),
             _ => return Ok(StageNeed::Binds),

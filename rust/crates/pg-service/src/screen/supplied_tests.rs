@@ -196,7 +196,7 @@ fn replace_mode_matches_only_words_from_supplied_roots() {
 }
 
 #[test]
-fn compounding_non_head_match_falls_back_to_undecided() {
+fn compounding_non_head_match_uses_witness() {
     let session = open(COMPOUND_XML);
     let lexicon = session.lexicon().unwrap();
     // Pick the signature with `mprOk` (matches `cr` non-head) vs the one without `mprOk`.
@@ -233,7 +233,7 @@ fn compounding_non_head_match_falls_back_to_undecided() {
     assert_eq!(safe_ans["rows"][0]["outcome"], "yes", "{safe_ans}");
     assert_eq!(safe_ans["rows"][1]["outcome"], "no", "{safe_ans}");
 
-    // Adding an mprOk root triggers compounding non-head fallback -> undecided(lexicon.supplied-roots).
+    // Adding an mprOk root enables the non-head witness: compounds using `ban` stay undecided while unrelated words stay `no`.
     let unsafe_id = lexicon
         .add(AddRequest {
             stem: "ban".into(),
@@ -249,15 +249,22 @@ fn compounding_non_head_match_falls_back_to_undecided() {
         &session.grammars[0].grammar,
         &snap2.active_roots().values().collect::<Vec<_>>()
     ));
-    let fb_ans = send(
+    let wit_ans = send(
         &session,
-        &json!({"op": "screen", "id": "fb", "words": ["bbb"]}),
+        &json!({"op": "screen", "id": "wit", "words": ["ban", "banta", "banita", "bbb"]}),
     );
-    assert_eq!(fb_ans["rows"][0]["outcome"], "undecided", "{fb_ans}");
+    assert_eq!(wit_ans["rows"][0]["outcome"], "yes", "{wit_ans}");
+    assert_eq!(wit_ans["rows"][1]["outcome"], "undecided", "{wit_ans}");
     assert_eq!(
-        fb_ans["rows"][0]["reason"], "lexicon.supplied-roots",
-        "{fb_ans}"
+        wit_ans["rows"][1]["reason"], "lexicon.supplied-roots",
+        "{wit_ans}"
     );
+    assert_eq!(wit_ans["rows"][2]["outcome"], "undecided", "{wit_ans}");
+    assert_eq!(
+        wit_ans["rows"][2]["reason"], "lexicon.supplied-roots",
+        "{wit_ans}"
+    );
+    assert_eq!(wit_ans["rows"][3]["outcome"], "no", "{wit_ans}");
 
     // Removing the mprOk root invalidates the cached Fallback and restores exact screening.
     let mut doc = lexicon.export_document();
@@ -279,6 +286,317 @@ fn compounding_non_head_match_falls_back_to_undecided() {
         &json!({"op": "screen", "id": "clr", "words": ["bat"]}),
     );
     assert_eq!(cleared["rows"][0]["outcome"], "no", "{cleared}");
+}
+
+#[test]
+fn non_head_witness_skips_earlier_stratum_phonology_and_applies_own_stratum() {
+    const TWO_STRATA_COMPOUND_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>TwoStrataCompound</Name>
+<PartsOfSpeech><PartOfSpeech id="n0"><Name>n0</Name></PartOfSpeech><PartOfSpeech id="n1"><Name>n1</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="t"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="pr0"><Name>a_to_b</Name><PhoneticInput><PhoneticSequence><Segment segment="cA" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="cB" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="pr1"><Name>k_to_p</Name><PhoneticInput><PhoneticSequence><Segment segment="cK" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="cP" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata>
+<Stratum characterDefinitionTable="t" phonologicalRules="pr0" morphologicalRuleOrder="unordered" morphologicalRules=""><Name>S0</Name>
+<LexicalEntries><LexicalEntry id="e0" partOfSpeech="n0"><Allomorphs><Allomorph id="a0"><PhoneticShape>t</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R0</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum>
+<Stratum characterDefinitionTable="t" phonologicalRules="pr1" morphologicalRuleOrder="unordered" morphologicalRules="cr"><Name>S1</Name>
+<MorphologicalRuleDefinitions>
+<CompoundingRule id="cr" headPartsOfSpeech="n1" nonHeadPartsOfSpeech="n1"><Name>cr</Name><CompoundingSubrules><CompoundingSubrule>
+<HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+<NonHeadMorphologicalInput><PhoneticSequence id="n0s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="n0s" /><CopyFromInput index="h0" /></MorphologicalOutput>
+</CompoundingSubrule></CompoundingSubrules></CompoundingRule>
+</MorphologicalRuleDefinitions>
+<LexicalEntries><LexicalEntry id="e1" partOfSpeech="n1"><Allomorphs><Allomorph id="a1"><PhoneticShape>tt</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R1</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum>
+</Strata></Language></HermitCrabInput>"#;
+    let session = open(TWO_STRATA_COMPOUND_XML);
+    let lexicon = session.lexicon().unwrap();
+    let s1_sig = lexicon
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| s.pos.as_ref().is_some_and(|p| p.id == "n1"))
+        .expect("S1 signature")
+        .id
+        .clone();
+    // Adding `ak` at S1 skips S0's `a -> b`, while S1's `k -> p` rewrites `ak` to `ap`.
+    lexicon
+        .add(AddRequest {
+            stem: "ak".into(),
+            gloss: String::new(),
+            signatures: vec![s1_sig],
+            expected_revision: None,
+        })
+        .unwrap();
+    let ans = send(
+        &session,
+        &json!({"op": "screen", "id": "s1w", "words": ["aptt", "bptt", "tttt", "bb"]}),
+    );
+    assert_eq!(ans["rows"][0]["outcome"], "undecided", "{ans}");
+    assert_eq!(ans["rows"][0]["reason"], "lexicon.supplied-roots", "{ans}");
+    assert_eq!(ans["rows"][1]["outcome"], "no", "{ans}");
+    assert_eq!(ans["rows"][2]["outcome"], "yes", "{ans}");
+    assert_eq!(ans["rows"][3]["outcome"], "no", "{ans}");
+}
+
+#[test]
+fn before_compounding_affix_grants_non_head_eligibility() {
+    const DERIVE_BEFORE_COMPOUND_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>DeriveBeforeCompound</Name>
+<PartsOfSpeech>
+<PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech>
+<PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech>
+</PartsOfSpeech>
+<CharacterDefinitionTable id="t"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+<Strata>
+<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mz cr"><Name>S0</Name>
+<MorphologicalRuleDefinitions>
+<MorphologicalRule id="mz" requiredPartsOfSpeech="posV" outputPartOfSpeech="posN" multipleApplication="1"><Name>v_to_n</Name>
+<MorphologicalSubrules><MorphologicalSubrule id="ms0">
+<MorphologicalInput><PhoneticSequence id="mi0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="mi0" /><InsertSegments><PhoneticShape>i</PhoneticShape></InsertSegments></MorphologicalOutput>
+</MorphologicalSubrule></MorphologicalSubrules><MorphemeId>MZ</MorphemeId></MorphologicalRule>
+<CompoundingRule id="cr" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" deriveBeforeCompounding="true"><Name>cr</Name><CompoundingSubrules><CompoundingSubrule>
+<HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+<NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="n0" /><CopyFromInput index="h0" /></MorphologicalOutput>
+</CompoundingSubrule></CompoundingSubrules></CompoundingRule>
+</MorphologicalRuleDefinitions>
+<LexicalEntries>
+<LexicalEntry id="e0" partOfSpeech="posN"><Allomorphs><Allomorph id="a0"><PhoneticShape>ta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R0</MorphemeId></LexicalEntry>
+<LexicalEntry id="eV" partOfSpeech="posV"><Allomorphs><Allomorph id="aV"><PhoneticShape>kk</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RV</MorphemeId></LexicalEntry>
+</LexicalEntries>
+</Stratum>
+</Strata></Language></HermitCrabInput>"#;
+    let session = open(DERIVE_BEFORE_COMPOUND_XML);
+    let lexicon = session.lexicon().unwrap();
+    let v_sig = lexicon
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| s.pos.as_ref().is_some_and(|p| p.id == "posV"))
+        .expect("posV signature")
+        .id
+        .clone();
+    // Root `ban` is `posV`, only eligible as `posN` non-head after `mz` adds `i` before compounding.
+    lexicon
+        .add(AddRequest {
+            stem: "ban".into(),
+            gloss: String::new(),
+            signatures: vec![v_sig],
+            expected_revision: None,
+        })
+        .unwrap();
+    let snap = lexicon.snapshot();
+    let active: Vec<_> = snap.active_roots().values().collect();
+    assert!(
+        non_head_admits_any(&session.grammars[0].grammar, &active),
+        "deriveBeforeCompounding root must enter nh_roots via non_head_syn_closure"
+    );
+    let morpher = lexicon.morpher(&snap);
+    // Verify the grammar derives `posV -> posN` non-heads on official `kk` (`kk+i+ta`); `screen` stays sound on supplied `ban` via `non_head_syn_closure`.
+    assert!(
+        !morpher.parse_word("kkita").analyses.is_empty(),
+        "HC must parse derived non-head compound kkita"
+    );
+    let ans = send(
+        &session,
+        &json!({"op": "screen", "id": "dbc", "words": ["banita", "ban", "ppp"]}),
+    );
+    assert_eq!(ans["rows"][0]["outcome"], "undecided", "{ans}");
+    assert_eq!(ans["rows"][0]["reason"], "lexicon.supplied-roots", "{ans}");
+    assert_eq!(ans["rows"][1]["outcome"], "yes", "{ans}");
+    assert_eq!(ans["rows"][2]["outcome"], "no", "{ans}");
+}
+
+#[test]
+fn head_first_cross_boundary_phonology_and_boundary_eps() {
+    const HEAD_FIRST_BOUNDARY_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>HeadFirstBoundary</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="t"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions><BoundaryDefinitions>
+<BoundaryDefinition id="bPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+</BoundaryDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="prCross"><Name>t_to_d_before_b</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cT" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="cD" /></PhoneticSequence></PhoneticOutput>
+<Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="cB" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata>
+<Stratum characterDefinitionTable="t" phonologicalRules="prCross" morphologicalRuleOrder="unordered" morphologicalRules="cr"><Name>S0</Name>
+<MorphologicalRuleDefinitions>
+<CompoundingRule id="cr" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN"><Name>cr</Name><CompoundingSubrules><CompoundingSubrule>
+<HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+<NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="h0" /><CopyFromInput index="n0" /></MorphologicalOutput>
+</CompoundingSubrule></CompoundingSubrules></CompoundingRule>
+</MorphologicalRuleDefinitions>
+<LexicalEntries><LexicalEntry id="e0" partOfSpeech="posN"><Allomorphs><Allomorph id="a0"><PhoneticShape>at</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R0</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum>
+</Strata></Language></HermitCrabInput>"#;
+    let session = open(HEAD_FIRST_BOUNDARY_XML);
+    let lexicon = session.lexicon().unwrap();
+    let sig = lexicon.catalog().signatures()[0].id.clone();
+    // Supplied non-head contains a morpheme boundary `+` (tests `Output::Eps` bypass) and triggers cross-boundary `t -> d / _ b`.
+    lexicon
+        .add(AddRequest {
+            stem: "b+an".into(),
+            gloss: String::new(),
+            signatures: vec![sig],
+            expected_revision: None,
+        })
+        .unwrap();
+    let snap = lexicon.snapshot();
+    let morpher = lexicon.morpher(&snap);
+    assert!(
+        !morpher.parse_word("adban").analyses.is_empty(),
+        "HC must parse head-first cross-boundary compound adban"
+    );
+    let ans = send(
+        &session,
+        &json!({"op": "screen", "id": "hfb", "words": ["adban", "atban", "at", "kkk"]}),
+    );
+    assert_eq!(ans["rows"][0]["outcome"], "undecided", "{ans}");
+    assert_eq!(ans["rows"][0]["reason"], "lexicon.supplied-roots", "{ans}");
+    assert_eq!(ans["rows"][1]["outcome"], "undecided", "{ans}");
+    assert_eq!(ans["rows"][2]["outcome"], "yes", "{ans}");
+    assert_eq!(ans["rows"][3]["outcome"], "no", "{ans}");
+}
+
+#[test]
+fn witness_fallback_when_strata_exceed_cap() {
+    const FIVE_STRATA_COMPOUND_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>FiveStrata</Name>
+<PartsOfSpeech>
+<PartOfSpeech id="p0"><Name>p0</Name></PartOfSpeech>
+<PartOfSpeech id="p1"><Name>p1</Name></PartOfSpeech>
+<PartOfSpeech id="p2"><Name>p2</Name></PartOfSpeech>
+<PartOfSpeech id="p3"><Name>p3</Name></PartOfSpeech>
+<PartOfSpeech id="p4"><Name>p4</Name></PartOfSpeech>
+</PartsOfSpeech>
+<CharacterDefinitionTable id="t"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+<Strata>
+<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules=""><Name>S0</Name><LexicalEntries><LexicalEntry id="e0" partOfSpeech="p0"><Allomorphs><Allomorph id="a0"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R0</MorphemeId></LexicalEntry></LexicalEntries></Stratum>
+<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules=""><Name>S1</Name><LexicalEntries><LexicalEntry id="e1" partOfSpeech="p1"><Allomorphs><Allomorph id="a1"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R1</MorphemeId></LexicalEntry></LexicalEntries></Stratum>
+<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules=""><Name>S2</Name><LexicalEntries><LexicalEntry id="e2" partOfSpeech="p2"><Allomorphs><Allomorph id="a2"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R2</MorphemeId></LexicalEntry></LexicalEntries></Stratum>
+<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules=""><Name>S3</Name><LexicalEntries><LexicalEntry id="e3" partOfSpeech="p3"><Allomorphs><Allomorph id="a3"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R3</MorphemeId></LexicalEntry></LexicalEntries></Stratum>
+<Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="cr"><Name>S4</Name>
+<MorphologicalRuleDefinitions>
+<CompoundingRule id="cr" headPartsOfSpeech="p4" nonHeadPartsOfSpeech="p0 p1 p2 p3 p4"><Name>cr</Name><CompoundingSubrules><CompoundingSubrule>
+<HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+<NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="n0" /><CopyFromInput index="h0" /></MorphologicalOutput>
+</CompoundingSubrule></CompoundingSubrules></CompoundingRule>
+</MorphologicalRuleDefinitions>
+<LexicalEntries><LexicalEntry id="e4" partOfSpeech="p4"><Allomorphs><Allomorph id="a4"><PhoneticShape>t</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R4</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum>
+</Strata></Language></HermitCrabInput>"#;
+    let session = open(FIVE_STRATA_COMPOUND_XML);
+    let lexicon = session.lexicon().unwrap();
+    for (i, pos_id) in ["p0", "p1", "p2", "p3", "p4"].iter().enumerate() {
+        let sig = lexicon
+            .catalog()
+            .signatures()
+            .iter()
+            .find(|s| s.pos.as_ref().is_some_and(|p| p.id == *pos_id))
+            .expect("stratum signature")
+            .id
+            .clone();
+        lexicon
+            .add(AddRequest {
+                stem: "a".repeat(i + 1),
+                gloss: String::new(),
+                signatures: vec![sig],
+                expected_revision: None,
+            })
+            .unwrap();
+    }
+    let ans = send(
+        &session,
+        &json!({"op": "screen", "id": "fb5", "words": ["kkk"]}),
+    );
+    assert_eq!(ans["rows"][0]["outcome"], "undecided", "{ans}");
+    assert_eq!(ans["rows"][0]["reason"], "lexicon.supplied-roots", "{ans}");
+}
+
+#[test]
+fn screen_query_with_supplied_non_head_witness() {
+    let session = open(COMPOUND_XML);
+    let lexicon = session.lexicon().unwrap();
+    let with_mpr = lexicon
+        .catalog()
+        .signatures()
+        .iter()
+        .find(|s| !s.mpr.is_empty())
+        .expect("compound fixture has mprOk class")
+        .id
+        .clone();
+    let sup_id = lexicon
+        .add(AddRequest {
+            stem: "ban".into(),
+            gloss: String::new(),
+            signatures: vec![with_mpr],
+            expected_revision: None,
+        })
+        .unwrap()
+        .value
+        .id;
+    let ans = send(
+        &session,
+        &json!({
+            "op": "screen",
+            "id": "sqw",
+            "words": ["ban", "banta", "bbb"],
+            "queries": [
+                {"name": "sup", "objects": [{"kind": "root", "id": sup_id.as_str()}]}
+            ]
+        }),
+    );
+    assert_eq!(ans["queries"]["sup"]["status"], "followed", "{ans}");
+    let rows = ans["rows"].as_array().unwrap();
+    // Compound `banta` must never be falsely ruled out by plain screen or query.
+    assert_ne!(rows[1]["outcome"], "no", "{ans}");
+    assert_ne!(rows[1]["affected"], "no", "{ans}");
 }
 
 #[test]

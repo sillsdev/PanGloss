@@ -16,7 +16,7 @@ use super::check::Verdicts;
 use super::suggest_budget::{
     BudgetConfig, ChargeOutcome, StageMask, SuggestStage, SuggestWorkBudget,
 };
-use super::suggest_screen::screen_state_of;
+use super::suggest_screen::screen_state_for_request;
 use super::{suggest_dictionary, suggest_words};
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind};
@@ -1180,7 +1180,7 @@ pub(crate) fn run_grammar_with_scorer(
         }),
         None => None,
     };
-    let slot_screen = screen_state_of(session, slot_idx);
+    let slot_screen = screen_state_for_request(session, slot_idx, &bounds.interrupt());
     let language = session.check_language_of(slot_idx).map(str::to_string);
     Ok(search_grammar_slot(
         (session, slot_idx),

@@ -101,6 +101,12 @@ impl ScreenSession {
         }
         let (mut guard, plain_added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
         let effective_added = added_stems || plain_added_stems;
+        #[cfg(not(target_arch = "wasm32"))]
+        let nh_witness = if effective_added {
+            None
+        } else {
+            supplied.nh_witness().map(std::sync::Arc::as_ref)
+        };
         let mut forms: Vec<Word> = Vec::new();
         let mut answers: Vec<Answer> = Vec::new();
         // Each answered word's forms, as a range of `forms`: the written one, then the lowercase one if there is one.
@@ -120,6 +126,15 @@ impl ScreenSession {
                     answers.truncate(start);
                     break 'words;
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                let answer = self.answer_witnessed(
+                    guard.screen_mut(),
+                    &form.wordform,
+                    effective_added,
+                    nh_witness,
+                    mem_bytes,
+                );
+                #[cfg(target_arch = "wasm32")]
                 let answer = self.answer(guard.screen_mut(), &form.wordform, effective_added);
                 // Without queries a written `yes` settles the word, so its lowercase form is not screened.
                 let settled = specs.is_empty() && answer.0 == Verdict::Yes;

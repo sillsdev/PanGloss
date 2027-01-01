@@ -171,7 +171,9 @@ fn engine(
                     &mut BuildMeter::default_limits(),
                     FOMA_BUILD_UNITS,
                     caps,
-                    Some(TemplateStage::default()),
+                    Some(TemplateStage {
+                        required_slots: false,
+                    }),
                 )
                 .unwrap_or_else(|e| panic!("{label}: the template stage does not build: {e:?}"));
                 let stage_layers: &'static _ = Box::leak(Box::new(stage_layers));

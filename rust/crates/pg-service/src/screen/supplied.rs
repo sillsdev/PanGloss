@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::nh_witness::{NonHeadWitness, WitnessBuildError};
 use pg_cascade::screen::Screen;
 use pg_cascade::{
     BuildMeter, ExtraTop, Input, NfaBuilder, NfaLayer, Output, ReduceCaps, Tag,
@@ -12,11 +14,20 @@ use pg_cascade::{
 use pg_foma::cascade_intersect::query::{
     SuppliedQueryEntry, SuppliedQueryState, SuppliedRealization,
 };
-use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef};
+use pg_grammar::model::{CompoundingRuleDef, Grammar, MRuleId, MorphRuleDef, StratumId};
 use pg_lexicon::LexiconSnapshot;
 #[cfg(not(target_arch = "wasm32"))]
 use pg_lexicon::{EntryAuthority, ValidationState};
 use pg_parse::SuppliedRoot;
+
+/// Failure mode when compiling a snapshot's supplied overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompileSuppliedErr {
+    /// Permanent fallback for this `(revision, universe)` (wildcards, caps, unsupported shape).
+    Fallback,
+    /// Interrupted or non-blocking cache miss; callers must not cache permanent fallback.
+    Transient,
+}
 
 /// Compiled, bounded overlay table for one `(slot_idx, lexicon_revision, universe)`.
 pub(crate) struct SuppliedTop {
@@ -25,6 +36,8 @@ pub(crate) struct SuppliedTop {
     raw: NfaLayer,
     #[cfg(not(target_arch = "wasm32"))]
     query_entries: Vec<SuppliedQueryEntry>,
+    #[cfg(not(target_arch = "wasm32"))]
+    nh_witness: Option<Arc<NonHeadWitness>>,
 }
 
 impl SuppliedTop {
@@ -40,6 +53,11 @@ impl SuppliedTop {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn query_entries(&self) -> &[SuppliedQueryEntry] {
         &self.query_entries
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn nh_witness(&self) -> Option<&Arc<NonHeadWitness>> {
+        self.nh_witness.as_ref()
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -87,6 +105,19 @@ impl SuppliedOverlay {
             SuppliedOverlay::Ready(top) => Some(top.raw()),
             SuppliedOverlay::None | SuppliedOverlay::Fallback => None,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn nh_witness(&self) -> Option<&Arc<NonHeadWitness>> {
+        match self {
+            SuppliedOverlay::Ready(top) => top.nh_witness(),
+            SuppliedOverlay::None | SuppliedOverlay::Fallback => None,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_nh_witness(&self) -> bool {
+        self.nh_witness().is_some()
     }
 }
 
@@ -180,42 +211,94 @@ fn strata_listing(g: &Grammar, id: MRuleId) -> Vec<usize> {
         .collect()
 }
 
+struct CompoundingNonHeadRule<'a> {
+    rule: &'a CompoundingRuleDef,
+    /// Empty when listed in no stratum; `None` closure means flagged rule is admitted conservatively.
+    strata: Vec<(usize, Option<Vec<pg_featstruct::FeatureStruct>>)>,
+}
+
+impl<'a> CompoundingNonHeadRule<'a> {
+    fn collect(g: &'a Grammar) -> Vec<Self> {
+        g.mrules
+            .iter()
+            .enumerate()
+            .filter_map(|(ri, r)| match r {
+                MorphRuleDef::Compounding(rule) => {
+                    let flagged = rule.inflect_before_compounding || rule.derive_before_compounding;
+                    let strata = strata_listing(g, MRuleId(ri as u32))
+                        .into_iter()
+                        .map(|si| {
+                            let closure = flagged.then(|| {
+                                pg_rules::morph::affixed_non_head::non_head_syn_closure(
+                                    g,
+                                    rule,
+                                    StratumId(si as u8),
+                                )
+                            });
+                            (si, closure.flatten())
+                        })
+                        .collect();
+                    Some(Self { rule, strata })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn admits(&self, g: &Grammar, root: &SuppliedRoot) -> bool {
+        let flagged = self.rule.inflect_before_compounding || self.rule.derive_before_compounding;
+        // Before-compounding affixes can change MPR features too, so leave MPR wide when flagged.
+        if !flagged
+            && !self
+                .rule
+                .non_head_prod_restrictions_mpr
+                .compound_match(&root.mpr)
+        {
+            return false;
+        }
+        if self.strata.is_empty() {
+            return flagged
+                || pg_featstruct::is_unifiable(
+                    g.fs_interner.get(self.rule.non_head_required_syn_fs),
+                    &root.syn_fs,
+                );
+        }
+        for (si, closure) in &self.strata {
+            if root.stratum.0 as usize > *si {
+                continue;
+            }
+            let syn_ok = if flagged {
+                closure.as_ref().is_none_or(|states| {
+                    states
+                        .iter()
+                        .any(|syn| pg_featstruct::is_unifiable(syn, &root.syn_fs))
+                })
+            } else {
+                pg_featstruct::is_unifiable(
+                    g.fs_interner.get(self.rule.non_head_required_syn_fs),
+                    &root.syn_fs,
+                )
+            };
+            if syn_ok {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// Exact HC non-head admission check: true if any root can be a non-head of a compounding rule in `g`.
 pub(crate) fn non_head_admits_any(g: &Grammar, roots: &[&SuppliedRoot]) -> bool {
     if roots.is_empty() {
         return false;
     }
-    let rules: Vec<_> = g
-        .mrules
-        .iter()
-        .enumerate()
-        .filter_map(|(ri, r)| match r {
-            MorphRuleDef::Compounding(rule) => Some((rule, strata_listing(g, MRuleId(ri as u32)))),
-            _ => None,
-        })
-        .collect();
+    let rules = CompoundingNonHeadRule::collect(g);
     if rules.is_empty() {
         return false;
     }
-    for root in roots {
-        for (rule, strata) in &rules {
-            // A rule listed in no stratum is checked conservatively across all strata.
-            let stratum_ok =
-                strata.is_empty() || strata.iter().any(|&s| root.stratum.0 as usize <= s);
-            if stratum_ok
-                && pg_featstruct::is_unifiable(
-                    g.fs_interner.get(rule.non_head_required_syn_fs),
-                    &root.syn_fs,
-                )
-                && rule
-                    .non_head_prod_restrictions_mpr
-                    .compound_match(&root.mpr)
-            {
-                return true;
-            }
-        }
-    }
-    false
+    roots
+        .iter()
+        .any(|root| rules.iter().any(|rule| rule.admits(g, root)))
 }
 
 /// Builds a bounded root-only [`SuppliedTop`] over `g`'s single char table (`None` if ineligible or over cap).
@@ -233,6 +316,8 @@ pub(crate) fn build_supplied_top<'a>(
         raw: _raw,
         #[cfg(not(target_arch = "wasm32"))]
         query_entries: Vec::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        nh_witness: None,
     })
 }
 
@@ -391,14 +476,19 @@ pub(crate) fn build_query_entries(
     ))
 }
 
-/// Compiles a cacheable [`SuppliedTop`]: `Ok(None)` if suppressions only, `Err(())` to fall back.
-pub(crate) fn compile_snapshot_top(
+/// Compiles a cacheable [`SuppliedTop`]: `Ok(None)` if suppressions only.
+pub(crate) fn compile_snapshot_top_with_witness<'a>(
     g: &Grammar,
     universe: u32,
     snapshot: &LexiconSnapshot,
-) -> Result<Option<Arc<SuppliedTop>>, ()> {
-    if snapshot.overlay().has_wildcards() {
-        return Err(());
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] load_analyzer: impl FnOnce() -> Result<
+        &'a pg_cascade::CascadeLayers,
+        CompileSuppliedErr,
+    >,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] interrupt: &pg_cascade::Interrupt,
+) -> Result<Option<Arc<SuppliedTop>>, CompileSuppliedErr> {
+    if snapshot.overlay().has_wildcards() || g.char_tables.len() != 1 {
+        return Err(CompileSuppliedErr::Fallback);
     }
     let active = snapshot.active_roots();
     if active.is_empty() {
@@ -413,18 +503,42 @@ pub(crate) fn compile_snapshot_top(
     }
     let base = g.entries.len() as u64;
     if base.saturating_add(by_entry.len() as u64) >= (1u64 << Tag::ID_BITS) {
-        return Err(());
+        return Err(CompileSuppliedErr::Fallback);
     }
+    let nh_rules = CompoundingNonHeadRule::collect(g);
     let mut entry_tags: HashMap<&str, Tag> = HashMap::with_capacity(by_entry.len());
     let mut tagged_roots: Vec<(&SuppliedRoot, Option<Tag>)> = Vec::with_capacity(active.len());
+    let mut nh_roots: Vec<&SuppliedRoot> = Vec::new();
     for (k, (entry_id, roots)) in by_entry.iter().enumerate() {
         let tag = Tag::root((base + k as u64) as u32);
         entry_tags.insert(*entry_id, tag);
         for root in roots {
+            if nh_rules.iter().any(|rule| rule.admits(g, root)) {
+                nh_roots.push(*root);
+            }
             tagged_roots.push((*root, Some(tag)));
         }
     }
-    let (_raw, extra_top) = build_supplied_top_tagged(g, universe, &tagged_roots).ok_or(())?;
+    let (_raw, extra_top) =
+        build_extra_top_arcs(g, universe, &tagged_roots).ok_or(CompileSuppliedErr::Fallback)?;
+    #[cfg(target_arch = "wasm32")]
+    if !nh_roots.is_empty() {
+        return Err(CompileSuppliedErr::Fallback);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let nh_witness = if nh_roots.is_empty() {
+        None
+    } else {
+        let analyzer = load_analyzer()?;
+        Some(
+            NonHeadWitness::build(g, universe, &nh_roots, analyzer, interrupt).map_err(
+                |e| match e {
+                    WitnessBuildError::Fallback => CompileSuppliedErr::Fallback,
+                    WitnessBuildError::Interrupted => CompileSuppliedErr::Transient,
+                },
+            )?,
+        )
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let query_entries = build_query_entries_with_tags(snapshot, &by_entry, &entry_tags);
     Ok(Some(Arc::new(SuppliedTop {
@@ -433,5 +547,7 @@ pub(crate) fn compile_snapshot_top(
         raw: _raw,
         #[cfg(not(target_arch = "wasm32"))]
         query_entries,
+        #[cfg(not(target_arch = "wasm32"))]
+        nh_witness,
     })))
 }

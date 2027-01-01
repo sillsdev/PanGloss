@@ -408,8 +408,13 @@ fn build_screen_bytes(
     use pg_foma::cascade_intersect::{
         build_cascade, build_cascade_staged, OpCaps, TemplateStage, FOMA_BUILD_UNITS,
     };
+    let skip_stage_for_guess = grammar.guess_roots
+        && grammar
+            .entries
+            .iter()
+            .any(|e| e.allomorphs.iter().any(|a| a.is_pattern));
     let mut meter = pg_cascade::BuildMeter::default_limits();
-    let result = if template_stage {
+    let result = if template_stage && !skip_stage_for_guess {
         build_cascade_staged(
             grammar,
             false,
