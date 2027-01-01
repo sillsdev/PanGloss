@@ -1,0 +1,1476 @@
+{
+  "table": {
+    "version": "leipzig-uv2-v1",
+    "upos_vocab": [
+      "PAD",
+      "UNK",
+      "BOS",
+      "EOS",
+      "ADJ",
+      "ADP",
+      "ADV",
+      "AUX",
+      "CCONJ",
+      "DET",
+      "INTJ",
+      "NOUN",
+      "NUM",
+      "PART",
+      "PRON",
+      "PROPN",
+      "PUNCT",
+      "SCONJ",
+      "SYM",
+      "VERB",
+      "X"
+    ],
+    "ufeat_vocab": [
+      "NUM_SG",
+      "NUM_DU",
+      "NUM_PL",
+      "PERS_1",
+      "PERS_2",
+      "PERS_3",
+      "PERS_INCL",
+      "PERS_EXCL",
+      "CASE_NOM",
+      "CASE_ACC",
+      "CASE_DAT",
+      "CASE_GEN",
+      "CASE_LOC",
+      "CASE_ABL",
+      "CASE_INS",
+      "CASE_COM",
+      "CASE_VOC",
+      "CASE_PAR",
+      "CASE_ESS",
+      "CASE_TRA",
+      "MASC",
+      "FEM",
+      "NEUT",
+      "ANIM",
+      "INAN",
+      "HUM",
+      "DEF_DEF",
+      "DEF_IND",
+      "DEF_CONS",
+      "TENSE_PRS",
+      "TENSE_PST",
+      "TENSE_FUT",
+      "TENSE_AOR",
+      "TENSE_IMP",
+      "ASP_PRF",
+      "ASP_PROG",
+      "ASP_HAB",
+      "ASP_CONS",
+      "ASP_PFV",
+      "ASP_IPFV",
+      "MOOD_IND",
+      "MOOD_SBJV",
+      "MOOD_OPT",
+      "MOOD_IMP",
+      "MOOD_COND",
+      "MOOD_POT",
+      "VF_INF",
+      "VF_PTCP",
+      "VF_CONV",
+      "POL_POS",
+      "POL_NEG",
+      "DEG_POS",
+      "DEG_CMP",
+      "DEG_SUP",
+      "FEAT_EVID",
+      "POLITE_FORM",
+      "FEAT_ABIL",
+      "FEAT_NECES",
+      "POSS_YES",
+      "VOICE_ACT",
+      "VOICE_PASS",
+      "VOICE_MID",
+      "VOICE_CAUS",
+      "VOICE_APPL",
+      "VOICE_STAT",
+      "VOICE_REFL",
+      "VOICE_RECP",
+      "AV_FOC",
+      "PV_FOC",
+      "LV_FOC",
+      "BV_FOC",
+      "DERIV_NMLZ",
+      "DERIV_ADJZ",
+      "DERIV_VBZ",
+      "DERIV_ADVZ",
+      "DERIV_DIM",
+      "DERIV_AUG",
+      "DERIV_PRIV",
+      "DERIV_REV",
+      "FEAT_REL",
+      "FEAT_INTERR",
+      "FEAT_COMP",
+      "FEAT_REDUP"
+    ],
+    "uslot_vocab": [
+      "PAD",
+      "AGR_SUBJ",
+      "AGR_OBJ",
+      "TAM",
+      "CASE",
+      "NUM_GEN",
+      "POSS",
+      "POL",
+      "VALENCY",
+      "CAT_DERIV",
+      "MOD_DERIV",
+      "COMP_MOD",
+      "CLITIC"
+    ],
+    "uord_vocab": [
+      "UNORDERED",
+      "PRE_INNER",
+      "PRE_2",
+      "PRE_3",
+      "PRE_OUTER",
+      "SUF_INNER",
+      "SUF_2",
+      "SUF_3",
+      "SUF_OUTER",
+      "INFIX_CIRCUMFIX",
+      "COMP_LEFT"
+    ],
+    "atoms": {
+      "1": [
+        "PERS_1"
+      ],
+      "2": [
+        "PERS_2"
+      ],
+      "3": [
+        "PERS_3"
+      ],
+      "ABE": [
+        "DERIV_PRIV"
+      ],
+      "ABIL": [
+        "FEAT_ABIL"
+      ],
+      "ABL": [
+        "CASE_ABL"
+      ],
+      "ABSTR": [
+        "DERIV_NMLZ"
+      ],
+      "ACC": [
+        "CASE_ACC"
+      ],
+      "ACCID": [
+        "MOOD_POT"
+      ],
+      "ACT": [
+        "VOICE_ACT"
+      ],
+      "ADE": [
+        "CASE_LOC"
+      ],
+      "ADJ": [
+        "DERIV_ADJZ"
+      ],
+      "ADJZ": [
+        "DERIV_ADJZ"
+      ],
+      "ADN": [
+        "VF_PTCP"
+      ],
+      "ADVZ": [
+        "DERIV_ADVZ"
+      ],
+      "AF": [
+        "AV_FOC"
+      ],
+      "AG": [
+        "DERIV_NMLZ"
+      ],
+      "AGT": [
+        "DERIV_NMLZ"
+      ],
+      "ALL": [
+        "CASE_DAT"
+      ],
+      "ANIM": [
+        "ANIM"
+      ],
+      "AOR": [
+        "TENSE_AOR"
+      ],
+      "APPL": [
+        "VOICE_APPL"
+      ],
+      "AUG": [
+        "DERIV_AUG"
+      ],
+      "AV": [
+        "AV_FOC"
+      ],
+      "BF": [
+        "BV_FOC"
+      ],
+      "BV": [
+        "BV_FOC"
+      ],
+      "CAUS": [
+        "VOICE_CAUS"
+      ],
+      "CMP": [
+        "DEG_CMP"
+      ],
+      "COM": [
+        "CASE_COM"
+      ],
+      "COMP": [
+        "FEAT_COMP"
+      ],
+      "COMPAR": [
+        "DEG_CMP"
+      ],
+      "COMPL": [
+        "ASP_PFV"
+      ],
+      "COND": [
+        "MOOD_COND"
+      ],
+      "CONV": [
+        "VF_CONV"
+      ],
+      "CTRF": [
+        "MOOD_COND"
+      ],
+      "CVB": [
+        "VF_CONV"
+      ],
+      "DAT": [
+        "CASE_DAT"
+      ],
+      "DEF": [
+        "DEF_DEF"
+      ],
+      "DIM": [
+        "DERIV_DIM"
+      ],
+      "DU": [
+        "NUM_DU"
+      ],
+      "DUAL": [
+        "NUM_DU"
+      ],
+      "DUR": [
+        "ASP_IPFV"
+      ],
+      "ELA": [
+        "CASE_ABL"
+      ],
+      "ESS": [
+        "CASE_ESS"
+      ],
+      "EVID": [
+        "FEAT_EVID"
+      ],
+      "EXC": [
+        "PERS_EXCL"
+      ],
+      "EXCL": [
+        "PERS_EXCL"
+      ],
+      "F": [
+        "FEM"
+      ],
+      "FEM": [
+        "FEM"
+      ],
+      "FORM": [
+        "POLITE_FORM"
+      ],
+      "FUT": [
+        "TENSE_FUT"
+      ],
+      "GEN": [
+        "CASE_GEN"
+      ],
+      "GER": [
+        "VF_CONV"
+      ],
+      "HAB": [
+        "ASP_HAB"
+      ],
+      "HABIT": [
+        "ASP_HAB"
+      ],
+      "HON": [
+        "POLITE_FORM"
+      ],
+      "HSY": [
+        "FEAT_EVID"
+      ],
+      "HUM": [
+        "HUM"
+      ],
+      "ILL": [
+        "CASE_DAT"
+      ],
+      "IMP": [
+        "MOOD_IMP"
+      ],
+      "IMPF": [
+        "TENSE_IMP"
+      ],
+      "IMPV": [
+        "MOOD_IMP"
+      ],
+      "INAN": [
+        "INAN"
+      ],
+      "INC": [
+        "PERS_INCL"
+      ],
+      "INCL": [
+        "PERS_INCL"
+      ],
+      "INDF": [
+        "DEF_IND"
+      ],
+      "INE": [
+        "CASE_LOC"
+      ],
+      "INF": [
+        "VF_INF"
+      ],
+      "INS": [
+        "CASE_INS"
+      ],
+      "INST": [
+        "CASE_INS"
+      ],
+      "INSTR": [
+        "CASE_INS"
+      ],
+      "INT": [
+        "FEAT_INTERR"
+      ],
+      "INTERR": [
+        "FEAT_INTERR"
+      ],
+      "IPFV": [
+        "ASP_IPFV"
+      ],
+      "IRR": [
+        "TENSE_FUT"
+      ],
+      "LAT": [
+        "CASE_DAT"
+      ],
+      "LF": [
+        "LV_FOC"
+      ],
+      "LOC": [
+        "CASE_LOC"
+      ],
+      "LV": [
+        "LV_FOC"
+      ],
+      "M": [
+        "MASC"
+      ],
+      "MASC": [
+        "MASC"
+      ],
+      "MID": [
+        "VOICE_MID"
+      ],
+      "NEC": [
+        "FEAT_NECES"
+      ],
+      "NECES": [
+        "FEAT_NECES"
+      ],
+      "NEG": [
+        "POL_NEG"
+      ],
+      "NEUT": [
+        "NEUT"
+      ],
+      "NMLZ": [
+        "DERIV_NMLZ"
+      ],
+      "NMZ": [
+        "DERIV_NMLZ"
+      ],
+      "NOM": [
+        "CASE_NOM"
+      ],
+      "OBL": [
+        "CASE_GEN"
+      ],
+      "OBLIG": [
+        "FEAT_NECES"
+      ],
+      "OPT": [
+        "MOOD_OPT"
+      ],
+      "PAR": [
+        "CASE_PAR"
+      ],
+      "PART": [
+        "CASE_PAR"
+      ],
+      "PASS": [
+        "VOICE_PASS"
+      ],
+      "PAST": [
+        "TENSE_PST"
+      ],
+      "PERF": [
+        "ASP_PRF"
+      ],
+      "PERM": [
+        "FEAT_ABIL"
+      ],
+      "PF": [
+        "PV_FOC"
+      ],
+      "PFV": [
+        "ASP_PFV"
+      ],
+      "PL": [
+        "NUM_PL"
+      ],
+      "PLUR": [
+        "NUM_PL"
+      ],
+      "PLURAL": [
+        "NUM_PL"
+      ],
+      "POLITE": [
+        "POLITE_FORM"
+      ],
+      "POS": [
+        "POL_POS"
+      ],
+      "POSS": [
+        "POSS_YES"
+      ],
+      "POT": [
+        "MOOD_POT"
+      ],
+      "PRES": [
+        "TENSE_PRS"
+      ],
+      "PRF": [
+        "ASP_PRF"
+      ],
+      "PRIV": [
+        "DERIV_PRIV",
+        "POL_NEG"
+      ],
+      "PROG": [
+        "ASP_PROG"
+      ],
+      "PROHIB": [
+        "MOOD_IMP",
+        "POL_NEG"
+      ],
+      "PRS": [
+        "TENSE_PRS"
+      ],
+      "PST": [
+        "TENSE_PST"
+      ],
+      "PTCP": [
+        "VF_PTCP"
+      ],
+      "PUNC": [
+        "ASP_PFV"
+      ],
+      "PV": [
+        "PV_FOC"
+      ],
+      "Q": [
+        "FEAT_INTERR"
+      ],
+      "RAT": [
+        "HUM"
+      ],
+      "REAL": [
+        "TENSE_PST"
+      ],
+      "RECIP": [
+        "VOICE_RECP"
+      ],
+      "RECP": [
+        "VOICE_RECP"
+      ],
+      "RED": [
+        "FEAT_REDUP"
+      ],
+      "REDUP": [
+        "FEAT_REDUP"
+      ],
+      "REFL": [
+        "VOICE_REFL"
+      ],
+      "REL": [
+        "FEAT_REL"
+      ],
+      "REV": [
+        "DERIV_REV"
+      ],
+      "SBJV": [
+        "MOOD_SBJV"
+      ],
+      "SG": [
+        "NUM_SG"
+      ],
+      "SING": [
+        "NUM_SG"
+      ],
+      "SOC": [
+        "CASE_COM"
+      ],
+      "STAT": [
+        "VOICE_STAT"
+      ],
+      "SUBJ": [
+        "MOOD_SBJV"
+      ],
+      "SUP": [
+        "DEG_SUP"
+      ],
+      "SUPERL": [
+        "DEG_SUP"
+      ],
+      "TRA": [
+        "CASE_TRA"
+      ],
+      "TRANS": [
+        "CASE_TRA"
+      ],
+      "VBLZ": [
+        "DERIV_VBZ"
+      ],
+      "VBZ": [
+        "DERIV_VBZ"
+      ],
+      "VN": [
+        "DERIV_NMLZ"
+      ],
+      "VOC": [
+        "CASE_VOC"
+      ],
+      "VPT": [
+        "VF_PTCP"
+      ]
+    },
+    "mutex_axes": [
+      [
+        "NUM_DU",
+        "NUM_PL",
+        "NUM_SG"
+      ],
+      [
+        "PERS_1",
+        "PERS_2",
+        "PERS_3"
+      ],
+      [
+        "POL_NEG",
+        "POL_POS"
+      ],
+      [
+        "TENSE_AOR",
+        "TENSE_FUT",
+        "TENSE_IMP",
+        "TENSE_PRS",
+        "TENSE_PST"
+      ],
+      [
+        "FEM",
+        "MASC",
+        "NEUT"
+      ]
+    ],
+    "role_subj_tags": [
+      "SBJ",
+      "SM"
+    ],
+    "role_obj_tags": [
+      "OBJ",
+      "OM"
+    ],
+    "role_nc_prefixes": [
+      "AC",
+      "CL",
+      "NC",
+      "PC"
+    ],
+    "role_clitic_tags": [
+      "CLITIC",
+      "DEIC",
+      "ENCL",
+      "EUPH",
+      "PTCL",
+      "SANDHI"
+    ],
+    "fusion_token_map": {
+      "1DU": [
+        "PERS_1",
+        "NUM_DU"
+      ],
+      "1PL": [
+        "PERS_1",
+        "NUM_PL"
+      ],
+      "1SG": [
+        "PERS_1",
+        "NUM_SG"
+      ],
+      "2DU": [
+        "PERS_2",
+        "NUM_DU"
+      ],
+      "2PL": [
+        "PERS_2",
+        "NUM_PL"
+      ],
+      "2SG": [
+        "PERS_2",
+        "NUM_SG"
+      ],
+      "3DU": [
+        "PERS_3",
+        "NUM_DU"
+      ],
+      "3PL": [
+        "PERS_3",
+        "NUM_PL"
+      ],
+      "3SG": [
+        "PERS_3",
+        "NUM_SG"
+      ],
+      "ABIL": [
+        "FEAT_ABIL"
+      ],
+      "AOR": [
+        "TENSE_AOR"
+      ],
+      "CAUS": [
+        "VOICE_CAUS"
+      ],
+      "COND": [
+        "MOOD_COND"
+      ],
+      "DU": [
+        "NUM_DU"
+      ],
+      "FUT": [
+        "TENSE_FUT"
+      ],
+      "IMP": [
+        "MOOD_IMP"
+      ],
+      "NEG": [
+        "POL_NEG"
+      ],
+      "OPT": [
+        "MOOD_OPT"
+      ],
+      "PASS": [
+        "VOICE_PASS"
+      ],
+      "PL": [
+        "NUM_PL"
+      ],
+      "POSS": [
+        "POSS_YES"
+      ],
+      "PRF": [
+        "ASP_PRF"
+      ],
+      "PROG": [
+        "ASP_PROG"
+      ],
+      "PRS": [
+        "TENSE_PRS"
+      ],
+      "PST": [
+        "TENSE_PST"
+      ],
+      "SBJV": [
+        "MOOD_SBJV"
+      ],
+      "SG": [
+        "NUM_SG"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "gloss": "",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "   ",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "12345678-1234-1234-1234-123456789abc",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": true,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "SG-12345678-ABCD-1234-5678-1234567890AB",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": true,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "\uff30\uff2c\uff0e\uff11\uff33\uff27",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "NUM_PL",
+        "PERS_1"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "SG (singular note) [colloq]",
+      "slot": "",
+      "feats": [
+        "NUM_SG"
+      ],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "(only paren)",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "((nested [inner]) outer) PL",
+      "slot": "",
+      "feats": [
+        "NUM_PL"
+      ],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "foo; 1SG; PL",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_1"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "SG/PL",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 1,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": [
+        0
+      ]
+    },
+    {
+      "gloss": "1/2/3",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 1,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": [
+        1
+      ]
+    },
+    {
+      "gloss": "POS/NEG",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 1,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": [
+        2
+      ]
+    },
+    {
+      "gloss": "PRS/PST",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 1,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": [
+        3
+      ]
+    },
+    {
+      "gloss": "M/F",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 1,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": [
+        4
+      ]
+    },
+    {
+      "gloss": "AC.9/10",
+      "slot": "",
+      "feats": [],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": true,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "CL.1/2",
+      "slot": "",
+      "feats": [],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": true,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "2/CL1",
+      "slot": "",
+      "feats": [],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": true,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "SM.2SG/3/11/14",
+      "slot": "",
+      "feats": [
+        "NUM_SG"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 1,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": [
+        1
+      ]
+    },
+    {
+      "gloss": "SM.1SG",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_1"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "OM.3PL",
+      "slot": "",
+      "feats": [
+        "NUM_PL",
+        "PERS_3"
+      ],
+      "slot_class": "AGR_OBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "NC.7",
+      "slot": "",
+      "feats": [],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": true,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "PC.14A",
+      "slot": "",
+      "feats": [],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": true,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "CLITIC",
+      "slot": "",
+      "feats": [],
+      "slot_class": "CLITIC",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "AGT.NMLZ.i",
+      "slot": "",
+      "feats": [
+        "DERIV_NMLZ"
+      ],
+      "slot_class": "CAT_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "3.m",
+      "slot": "",
+      "feats": [
+        "PERS_3",
+        "MASC"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "3.f",
+      "slot": "",
+      "feats": [
+        "PERS_3",
+        "FEM"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "SG.n",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "NEUT"
+      ],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "INT.q",
+      "slot": "",
+      "feats": [
+        "FEAT_INTERR"
+      ],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "1SG-loan",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_1"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "1SG",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_1"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "3SF",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_3",
+        "FEM"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "3SH",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_3",
+        "HUM"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "P1SG",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_1",
+        "POSS_YES"
+      ],
+      "slot_class": "POSS",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "3PLINCL",
+      "slot": "",
+      "feats": [
+        "NUM_PL",
+        "PERS_3",
+        "PERS_INCL"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "1S",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_1"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "3P",
+      "slot": "",
+      "feats": [
+        "NUM_PL",
+        "PERS_3"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "IND",
+      "slot": "",
+      "feats": [
+        "DEF_IND"
+      ],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "PST.IND",
+      "slot": "",
+      "feats": [
+        "TENSE_PST",
+        "MOOD_IND"
+      ],
+      "slot_class": "TAM",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "CONS",
+      "slot": "",
+      "feats": [
+        "DEF_CONS"
+      ],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "SM.CONS",
+      "slot": "",
+      "feats": [
+        "ASP_CONS"
+      ],
+      "slot_class": "AGR_SUBJ",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "N",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "SG.N",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "NEUT"
+      ],
+      "slot_class": "NUM_GEN",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "IMP2PL",
+      "slot": "",
+      "feats": [
+        "NUM_PL",
+        "PERS_2",
+        "MOOD_IMP"
+      ],
+      "slot_class": "TAM",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "OPT1SG",
+      "slot": "",
+      "feats": [
+        "NUM_SG",
+        "PERS_1",
+        "MOOD_OPT"
+      ],
+      "slot_class": "TAM",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "NEGAOR",
+      "slot": "",
+      "feats": [
+        "TENSE_AOR",
+        "POL_NEG"
+      ],
+      "slot_class": "TAM",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "NEGABIL",
+      "slot": "",
+      "feats": [
+        "POL_NEG",
+        "FEAT_ABIL"
+      ],
+      "slot_class": "TAM",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "PSTPROG",
+      "slot": "",
+      "feats": [
+        "TENSE_PST",
+        "ASP_PROG"
+      ],
+      "slot_class": "TAM",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "PASSCAUS",
+      "slot": "",
+      "feats": [
+        "VOICE_PASS",
+        "VOICE_CAUS"
+      ],
+      "slot_class": "VALENCY",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "AV.PFV",
+      "slot": "",
+      "feats": [
+        "ASP_PFV",
+        "AV_FOC"
+      ],
+      "slot_class": "VALENCY",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "PV.IRR",
+      "slot": "",
+      "feats": [
+        "TENSE_FUT",
+        "PV_FOC"
+      ],
+      "slot_class": "VALENCY",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "LV",
+      "slot": "",
+      "feats": [
+        "LV_FOC"
+      ],
+      "slot_class": "VALENCY",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "BV",
+      "slot": "",
+      "feats": [
+        "BV_FOC"
+      ],
+      "slot_class": "VALENCY",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "PROHIB",
+      "slot": "",
+      "feats": [
+        "MOOD_IMP",
+        "POL_NEG"
+      ],
+      "slot_class": "TAM",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "PRIV",
+      "slot": "",
+      "feats": [
+        "POL_NEG",
+        "DERIV_PRIV"
+      ],
+      "slot_class": "CAT_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "SG / PL",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 1,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": [
+        0
+      ]
+    },
+    {
+      "gloss": "DAT",
+      "slot": "S-LOC",
+      "feats": [
+        "CASE_DAT"
+      ],
+      "slot_class": "CASE",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "UNKNOWN_XYZ",
+      "slot": "",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "UNKNOWN_XYZ",
+      "slot": "S-CASE",
+      "feats": [],
+      "slot_class": "CASE",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "UNKNOWN_XYZ",
+      "slot": "S-PASS",
+      "feats": [],
+      "slot_class": "VALENCY",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "UNKNOWN_XYZ",
+      "slot": "S-POSS",
+      "feats": [],
+      "slot_class": "POSS",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "UNKNOWN_XYZ",
+      "slot": "S-CLITIC",
+      "feats": [],
+      "slot_class": "CLITIC",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "UNKNOWN_XYZ",
+      "slot": "12345678-1234-1234-1234-123456789abc",
+      "feats": [],
+      "slot_class": "MOD_DERIV",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    },
+    {
+      "gloss": "PST.PROG+NEG:REFL_CAUS,DEF",
+      "slot": "",
+      "feats": [
+        "DEF_DEF",
+        "TENSE_PST",
+        "ASP_PROG",
+        "POL_NEG",
+        "VOICE_CAUS",
+        "VOICE_REFL"
+      ],
+      "slot_class": "VALENCY",
+      "conflicts_dropped": 0,
+      "skipped_guid": false,
+      "is_noun_class": false,
+      "dropped_axes": []
+    }
+  ]
+}
