@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use pg_cascade::layer::{Layer, ReduceCaps, Reduction};
 use pg_cascade::screen::{Screen, ScreenCaps, Screened};
-use pg_cascade::BuildMeter;
+use pg_cascade::{BuildMeter, ExtraTop};
 use pg_foma::cascade_analyzer::CascadeAnalyzer;
 use pg_foma::cascade_intersect::{
     build_cascade_capped, build_cascade_staged, check_all, template_stage_need, BuildError, OpCaps,
@@ -156,6 +156,11 @@ fn engine(
                 Box::leak(reduced.refs().into_boxed_slice());
             let mut staged_refs = reduced_refs;
             let mut req_staged = None;
+            let guessing = grammar.guess_roots
+                && grammar
+                    .entries
+                    .iter()
+                    .any(|e| e.allomorphs.iter().any(|a| a.is_pattern));
             let need = template_stage_need(grammar);
             if need >= StageNeed::Short {
                 stats.stages += 1;
@@ -175,7 +180,7 @@ fn engine(
                 let stage_refs: &'static [&'static dyn Layer] =
                     Box::leak(stage_reduced.refs().into_boxed_slice());
                 staged_refs = stage_refs;
-                if need == StageNeed::Binds {
+                if need == StageNeed::Binds && !guessing {
                     let (req_layers, _) = build_cascade_staged(
                         grammar,
                         false,
@@ -212,6 +217,11 @@ fn engine(
             if let Some(reason) = staged.refusal() {
                 panic!("{label}: the template stage's screen is refused: {reason:?}");
             }
+            if guessing {
+                let top = ExtraTop::sigma_star(staged.universe())
+                    .unwrap_or_else(|| panic!("{label}: the guess overlay does not fit"));
+                staged.set_guess_top(top).unwrap();
+            }
             match staged.add_coreach(&mut BuildMeter::default_limits()) {
                 Ok(()) => stats.coreach_attached += u64::from(staged.has_coreach()),
                 Err(e) => {
@@ -227,11 +237,19 @@ fn engine(
                     println!("{label}: reduced_screen.add_coreach refused: {e:?}");
                 }
             }
+            let mut raw_screen = Screen::new(refs, ScreenCaps::default());
+            if guessing {
+                // the service keeps this Σ* head-root overlay for a guessing grammar with a lexical pattern
+                let top = ExtraTop::sigma_star(reduced_screen.universe())
+                    .unwrap_or_else(|| panic!("{label}: the guess overlay does not fit"));
+                reduced_screen.set_guess_top(top.clone()).unwrap();
+                raw_screen.set_guess_top(top).unwrap();
+            }
             // Keep `raw` without `add_coreach` so any wrong prune on `reduced_screen` shows up as a differential mismatch.
             Engine::Screen(
                 analyzer,
                 Box::new(reduced_screen),
-                Box::new(Screen::new(refs, ScreenCaps::default())),
+                Box::new(raw_screen),
                 Box::new(staged),
                 req_staged,
             )

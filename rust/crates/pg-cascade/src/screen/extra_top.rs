@@ -18,6 +18,24 @@ pub struct ExtraTop {
 }
 
 impl ExtraTop {
+    /// `Σ*` over `universe` tokens as an untagged top, or `None` when it does not fit [`SUPPLIED_TOP_MAX_BYTES`].
+    pub fn sigma_star(universe: usize) -> Option<Self> {
+        use crate::{BuildMeter, Input, NfaBuilder, Output, ReduceCaps};
+        let universe = u32::try_from(universe).ok()?;
+        let step_limit = BuildMeter::default_limits().limits().1;
+        let mut meter = BuildMeter::new(SUPPLIED_TOP_MAX_BYTES, step_limit);
+        let mut b = NfaBuilder::new("SigmaStar", universe, &mut meter);
+        let at = b.add_state(true).ok()?;
+        b.set_start(at);
+        for token in 0..universe {
+            b.add_arc(at, Input::Eps, Output::Tok(token), at, &[], 0, 0)
+                .ok()?;
+        }
+        let finished = b.finish();
+        let reduced = finished.reduced(ReduceCaps::default());
+        Self::read(&reduced, SUPPLIED_TOP_MAX_BYTES).ok()
+    }
+
     /// Reads `layer` into a reduced table bounded by `max_bytes` (e.g. [`SUPPLIED_TOP_MAX_BYTES`]).
     pub fn read(layer: &dyn Layer, max_bytes: u64) -> Result<Self, ScreenReason> {
         if !layer.is_eager() {
@@ -82,7 +100,9 @@ impl Screen {
     /// A screen sharing the lower layers `Z` with `Lex ∪ extra` at the top (#1582).
     pub fn with_extra_top(&self, extra: ExtraTop) -> Screen {
         let mut s = self.fork();
-        if s.refusal.is_none() && extra.universe != s.universe {
+        if s.refusal.is_none() && s.guess_top.is_some() {
+            s.refusal = Some(ScreenReason::SuppliedRoots);
+        } else if s.refusal.is_none() && extra.universe != s.universe {
             s.refusal = Some(ScreenReason::AlphabetMismatch);
         } else {
             s.top_mode = TopMode::Union(extra);
@@ -94,7 +114,9 @@ impl Screen {
     pub fn with_replaced_top(&self, top: ExtraTop) -> Screen {
         let mut s = self.fork();
         s.coreach = Arc::new(None);
-        if s.refusal.is_none() && top.universe != s.universe {
+        if s.refusal.is_none() && s.guess_top.is_some() {
+            s.refusal = Some(ScreenReason::SuppliedRoots);
+        } else if s.refusal.is_none() && top.universe != s.universe {
             s.refusal = Some(ScreenReason::AlphabetMismatch);
         } else {
             s.top_mode = TopMode::Replace(top);
@@ -104,6 +126,9 @@ impl Screen {
 
     /// Attaches `extra` as `(Lex ∪ extra) ∘ Z` in place, reusing this screen's scratch buffers.
     pub fn set_union_top(&mut self, extra: ExtraTop) -> Result<(), ScreenReason> {
+        if self.guess_top.is_some() {
+            return Err(ScreenReason::SuppliedRoots);
+        }
         if extra.universe != self.universe {
             return Err(ScreenReason::AlphabetMismatch);
         }
@@ -113,6 +138,9 @@ impl Screen {
 
     /// Attaches `top` as `top ∘ Z` in place, reusing scratch buffers; `self.coreach` is ignored.
     pub fn set_replaced_top(&mut self, top: ExtraTop) -> Result<(), ScreenReason> {
+        if self.guess_top.is_some() {
+            return Err(ScreenReason::SuppliedRoots);
+        }
         if top.universe != self.universe {
             return Err(ScreenReason::AlphabetMismatch);
         }
@@ -120,9 +148,19 @@ impl Screen {
         Ok(())
     }
 
-    /// Restores `TopMode::Base` (preserving `self.coreach` for `Lex`).
+    /// Keeps `guess` as `(Lex ∪ guess) ∘ Z` for good: a reset returns to it, and a supplied or replaced top is refused.
+    pub fn set_guess_top(&mut self, guess: ExtraTop) -> Result<(), ScreenReason> {
+        if guess.universe != self.universe {
+            return Err(ScreenReason::AlphabetMismatch);
+        }
+        self.top_mode = TopMode::Union(guess.clone());
+        self.guess_top = Some(guess);
+        Ok(())
+    }
+
+    /// Restores the screen's resting top: `Lex`, or `Lex ∪ guess` when a guess top is set (preserving `self.coreach` for `Lex`).
     pub fn reset_top(&mut self) {
-        self.top_mode = TopMode::Base;
+        self.top_mode = self.guess_top.clone().map_or(TopMode::Base, TopMode::Union);
     }
 
     /// Alphabet size of this screen.

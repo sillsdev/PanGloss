@@ -128,6 +128,7 @@ impl GrammarRuntime {
             Arc::clone(&grammar),
             crate::screen::BuildLimits::default().bytes,
         );
+        screens.use_guess(config.guess);
         Self {
             opts: ParseOptions::default()
                 .with_guess_root(guess_roots)

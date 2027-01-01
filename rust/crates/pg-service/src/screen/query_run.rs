@@ -29,6 +29,9 @@ pub(super) const MAX_CELL_BYTES: u64 = 1 << 30;
 /// The refusal code of a query the answer budget cannot hold.
 pub(super) const CELLS_BUDGET: &str = "budget.query-answers";
 
+/// The refusal code of every query on a screen that keeps the guessed-root overlay: the query cascade has no layer for a guessed root.
+pub(super) const GUESS_QUERY_REFUSAL: &str = "construct.pattern-root-allomorph";
+
 /// One query's answer to one wordform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Cell {
@@ -347,6 +350,7 @@ impl PreparedQuery {
         let query = resolve(spec);
         let refused = match &session.answerer {
             Answerer::Refused(code) => Some(code.clone()),
+            Answerer::Screen(_) if session.guess_overlay => Some(GUESS_QUERY_REFUSAL.to_string()),
             Answerer::Screen(_) => None,
         };
         let uniform = if let Some(code) = query.code {
@@ -975,6 +979,7 @@ pub(super) fn run_queries_with_extra(
         .collect();
     let refused = match &session.answerer {
         Answerer::Refused(code) => Some(code.clone()),
+        Answerer::Screen(_) if session.guess_overlay => Some(GUESS_QUERY_REFUSAL.to_string()),
         Answerer::Screen(_) => None,
     };
     let mut witness: Option<Result<WitnessIndex, String>> = None;

@@ -168,6 +168,7 @@ impl Screen {
             ok_above: Arc::new(Vec::new()),
             coreach: Arc::new(None),
             top_mode: TopMode::Base,
+            guess_top: None,
             extra_top: None,
             extra_mark: None,
             found: false,

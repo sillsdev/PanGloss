@@ -686,6 +686,7 @@ impl Session {
             layers,
             slot.screens.screen_bytes(),
         );
+        slot.screens.use_guess(slot.config.guess);
         self
     }
 

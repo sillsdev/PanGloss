@@ -147,14 +147,14 @@ fn closing_the_session_stops_a_build_in_progress() {
 
 #[test]
 fn a_refused_build_stays_refused_and_is_never_retried() {
-    let pattern = include_str!("../../../tests/data/screen-guess-pattern-grammar.xml");
+    let pattern = include_str!("../../../tests/data/screen-refused-pattern-grammar.xml");
     let session =
         Session::open_hc_xml(pattern, EngineConfig::cli().with_guess(Some(true))).unwrap();
     for _ in 0..3 {
         let screen = session.screen(&Interrupt::never()).unwrap();
         assert_eq!(
             screen.refusal().unwrap().code,
-            "construct.root-natural-class-node"
+            "construct.several-character-tables"
         );
     }
     assert_eq!(
@@ -273,7 +273,7 @@ fn a_prebuilt_screen_gives_the_rows_a_lazy_one_does() {
 
 #[test]
 fn a_prebuilt_refusal_is_reported_by_the_first_request_and_not_retried() {
-    let pattern = include_str!("../../../tests/data/screen-guess-pattern-grammar.xml");
+    let pattern = include_str!("../../../tests/data/screen-refused-pattern-grammar.xml");
     let session =
         Session::open_hc_xml(pattern, EngineConfig::cli().with_guess(Some(true))).unwrap();
     session.prebuild_screen();
@@ -283,7 +283,7 @@ fn a_prebuilt_refusal_is_reported_by_the_first_request_and_not_retried() {
     let screen = session.screen(&Interrupt::never()).unwrap();
     assert_eq!(
         screen.refusal().unwrap().code,
-        "construct.root-natural-class-node"
+        "construct.several-character-tables"
     );
     assert_eq!(
         session.screen_builds().probe.started.load(Ordering::SeqCst),

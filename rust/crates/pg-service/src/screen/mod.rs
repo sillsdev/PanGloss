@@ -19,6 +19,7 @@ mod ball_tests;
 pub(crate) mod builds;
 #[cfg(not(target_arch = "wasm32"))]
 mod cache;
+mod guess;
 mod outcome;
 #[cfg(not(target_arch = "wasm32"))]
 mod query_file;
@@ -38,6 +39,8 @@ mod supplied_tests;
 mod tests;
 #[cfg(test)]
 mod tests_env_split;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_guess;
 #[cfg(test)]
 mod tests_magg;
 #[cfg(test)]
@@ -127,6 +130,8 @@ pub struct BuildLimits {
     pub interrupt: Interrupt,
     /// Whether to build the template stage; the default is the plain screen alone.
     pub template_stage: StageChoice,
+    /// Whether roots are guessed (`None`: the grammar's `GuessRoots`); a grammar with a lexical pattern then keeps the guessed-root overlay.
+    pub guess: Option<bool>,
     /// Explicit opt-in disk cache for compiled `CascadeLayers` (`None` performs no disk I/O).
     #[cfg(not(target_arch = "wasm32"))]
     pub cache: Option<CascadeCacheConfig>,
@@ -138,6 +143,7 @@ impl Default for BuildLimits {
             bytes: BuildMeter::default_limits().limits().0,
             interrupt: Interrupt::never(),
             template_stage: StageChoice::Off,
+            guess: None,
             #[cfg(not(target_arch = "wasm32"))]
             cache: None,
         }
@@ -204,6 +210,8 @@ pub struct ScreenSession {
     refusal: Option<BuildRefusal>,
     stage: StageStatus,
     answerer: Answerer,
+    /// The screen keeps the guessed-root overlay, so the cascade queries, which have no such layer, are refused.
+    guess_overlay: bool,
     build_limits: (u64, u64),
     caps: ScreenCaps,
     query_caps: QueryCaps,
@@ -348,6 +356,17 @@ impl ScreenSession {
         query_caps: QueryCaps,
         limits: BuildLimits,
     ) -> Result<Self, InterruptReason> {
+        let guess = limits.guess;
+        Ok(Self::from_layers_plain(grammar, layers, caps, query_caps, limits)?.with_guess(guess))
+    }
+
+    fn from_layers_plain(
+        grammar: Arc<Grammar>,
+        layers: CascadeLayers,
+        caps: ScreenCaps,
+        query_caps: QueryCaps,
+        limits: BuildLimits,
+    ) -> Result<Self, InterruptReason> {
         let build_limits =
             BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1).limits();
         if layers.supplied_roots {
@@ -371,6 +390,7 @@ impl ScreenSession {
                 build_limits,
                 caps,
                 query_caps,
+                guess_overlay: false,
                 query_table_bytes: Self::default_query_table_bytes(),
                 #[cfg(test)]
                 search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
@@ -426,6 +446,7 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
+            guess_overlay: false,
             query_table_bytes: Self::default_query_table_bytes(),
             #[cfg(test)]
             search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
@@ -519,6 +540,7 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
+            guess_overlay: false,
             query_table_bytes: Self::default_query_table_bytes(),
             #[cfg(test)]
             search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
@@ -592,6 +614,50 @@ impl ScreenSession {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn build_inner_with_reduce_caps(
+        grammar: Arc<Grammar>,
+        caps: ScreenCaps,
+        query_caps: QueryCaps,
+        limits: BuildLimits,
+        reduce_caps: ReduceCaps,
+    ) -> Result<Self, InterruptReason> {
+        let guess = limits.guess;
+        Ok(Self::build_plain(grammar, caps, query_caps, limits, reduce_caps)?.with_guess(guess))
+    }
+
+    /// Keeps the guessed-root overlay when roots are guessed and the grammar has a lexical pattern; a screen that cannot keep it is refused, so no guessed word is a `no`.
+    fn with_guess(mut self, guess: Option<bool>) -> Self {
+        if !guess.unwrap_or(self.grammar.guess_roots) || !guess::has_pattern_root(&self.grammar) {
+            return self;
+        }
+        let staged = self.stage == StageStatus::Built;
+        let kept = match &mut self.answerer {
+            Answerer::Refused(_) => return self,
+            Answerer::Screen(_) if staged => false,
+            Answerer::Screen(screen) => {
+                let screen = screen
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guess::guess_top(screen.universe())
+                    .is_some_and(|top| screen.set_guess_top(top).is_ok())
+            }
+        };
+        if kept {
+            self.guess_overlay = true;
+            return self;
+        }
+        let refusal = BuildRefusal {
+            code: "construct.pattern-root-allomorph".to_string(),
+            detail: "not modelled: pattern root allomorph: guessing roots has no overlay for this screen"
+                .to_string(),
+        };
+        self.answerer = Answerer::Refused(refusal.code.clone());
+        self.char_ids = None;
+        self.refusal = Some(refusal);
+        self
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_plain(
         grammar: Arc<Grammar>,
         caps: ScreenCaps,
         query_caps: QueryCaps,
@@ -688,7 +754,6 @@ impl ScreenSession {
                 known_need = Some(need);
             }
         }
-        // a grammar with a lexical pattern is refused here, so guessing roots adds no reading: see `construct::PATTERN_ROOT`
         let mut shared_nets: Option<PhonNets> = None;
         let (plain_result, plain_cache_hit) =
             match Self::cached_or_build(&limits, build_limits, None, &mut damaged, || {
@@ -778,6 +843,7 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
+            guess_overlay: false,
             query_table_bytes: Self::default_query_table_bytes(),
             #[cfg(test)]
             search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
@@ -1071,6 +1137,7 @@ impl ScreenSession {
                 build_limits: meter.limits(),
                 caps,
                 query_caps: QueryCaps::default(),
+                guess_overlay: false,
                 query_table_bytes: Self::default_query_table_bytes(),
                 #[cfg(test)]
                 search_table_bytes_limit: std::sync::atomic::AtomicU64::new(u64::MAX),
