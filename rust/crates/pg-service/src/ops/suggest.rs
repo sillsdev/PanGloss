@@ -102,11 +102,9 @@ pub(super) struct MorphLmRerank<'a> {
     _marker: std::marker::PhantomData<&'a ()>,
 }
 
-/// Bounded Edit-1 survivor pool size when MorphLM reranking is active.
+/// Minimum Edit-1 survivor pool size when MorphLM reranking is active.
 #[cfg(feature = "morphlm")]
 const MORPHLM_EDIT1_OVERSAMPLE_MIN: usize = 20;
-#[cfg(feature = "morphlm")]
-const MORPHLM_EDIT1_OVERSAMPLE_MAX: usize = 50;
 
 /// One language's search.
 struct Search<'a> {
@@ -792,8 +790,7 @@ fn search_language(
     search.kept = (request.include_analyses || keep_for_morphlm).then(HashMap::new);
     #[cfg(feature = "morphlm")]
     if morphlm_rerank.is_some() {
-        search.edit1_oversample_max =
-            Some(max.clamp(MORPHLM_EDIT1_OVERSAMPLE_MIN, MORPHLM_EDIT1_OVERSAMPLE_MAX));
+        search.edit1_oversample_max = Some(max.max(MORPHLM_EDIT1_OVERSAMPLE_MIN));
     }
     search.max_edits = max_edits;
     search.requested_max_edits = requested_max_edits;

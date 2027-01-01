@@ -751,11 +751,11 @@ impl Search<'_> {
         let mut skipped_promoted = false;
         if self.policy.stages_strictly_ordered
             && !self.policy.has_dynamic_signals
-            && self.found.len() >= self.max
+            && self.found.len() >= self.edit1_target_max()
         {
             if let Some(kth_raw) = self
                 .found
-                .get(self.max - 1)
+                .get(self.edit1_target_max() - 1)
                 .filter(|s| !s.from_override && s.edits == 1)
                 .and_then(|s| one_cost(&s.word.nfd().collect::<String>()))
             {
@@ -918,11 +918,14 @@ impl Search<'_> {
             self.found.extend(tail);
             return false;
         }
-        let room = self.max.saturating_sub(start);
+        let base_room = self.max.saturating_sub(start);
+        let room = self.edit1_target_max().saturating_sub(start);
         let more = if tail.len() > room {
             tail.truncate(room);
             true
-        } else if tail.len() == room {
+        } else if tail.len() > base_room {
+            true
+        } else if tail.len() == base_room {
             let kept: HashSet<String> = tail.iter().map(|s| nfd(&s.word)).collect();
             let more_edit1 = if lowered.is_empty() {
                 edit1

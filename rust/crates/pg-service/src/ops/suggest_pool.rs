@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "morphlm")]
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 use web_time::Instant;
@@ -18,21 +19,21 @@ use crate::envelope::{ErrorBody, ErrorCode};
 use crate::morpheme_stats::{CoverageState, LiveShape, Training};
 #[cfg(feature = "morphlm")]
 use crate::ranking::ContextSignals;
-use crate::ranking::{
-    self, CandidateScorer, MorphLmToken, SurfaceWordCounts, WeightedLinearScorer,
-};
+#[cfg(feature = "morphlm")]
+use crate::ranking::MorphLmToken;
+use crate::ranking::{self, CandidateScorer, SurfaceWordCounts, WeightedLinearScorer};
 use crate::session::{Session, SpellingSource};
 use crate::suggest_weights::{SuggestWeights, Weights};
 use crate::Source;
 
+#[cfg(feature = "morphlm")]
 pub(super) struct PreparedContext {
     // `None` means the target slot itself; `Some((verdict, is_punct))` holds a parsed neighbor.
-    #[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
     slots: Vec<Option<(Option<Arc<crate::verdict::WordVerdict>>, bool)>>,
-    #[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
     pub(super) target_idx: usize,
 }
 
+#[cfg(feature = "morphlm")]
 impl PreparedContext {
     pub(super) fn tokens(&self) -> Vec<MorphLmToken<'_>> {
         self.slots
@@ -62,110 +63,103 @@ impl PreparedContext {
     }
 }
 
-#[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
+#[cfg(feature = "morphlm")]
 const MAX_CONTEXT_SIDE: usize = 16;
 
-#[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
+#[cfg(feature = "morphlm")]
 fn token_is_punct(word: &str) -> bool {
     !word.is_empty() && !word.chars().any(char::is_alphanumeric)
 }
 
-#[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
+#[cfg(feature = "morphlm")]
 fn trim_outer_punct(word: &str) -> &str {
     // Keep Mn/Mc/Me combining marks so Indic viramas/matras (e.g. "மரம்.") and NFD accents survive trimming.
     word.trim_matches(|c: char| !c.is_alphanumeric() && !is_combining_mark(c))
 }
 
+#[cfg(feature = "morphlm")]
 pub(super) fn prepare_morphlm_context(
     session: &Session,
     slot_idx: usize,
     request: &SuggestRequest,
     bounds: &Bounds,
 ) -> Option<PreparedContext> {
-    #[cfg(feature = "morphlm")]
-    {
-        if request.context_left.is_empty() && request.context_right.is_empty() {
-            return None;
-        }
-        let runtime = session.morphlm_of(slot_idx)?;
-        if ranking::effective_lm_units_per_nat(request.lm_units_per_nat) <= 0.0 {
-            return None;
-        }
-        let max_seq_len = runtime.model().config.max_seq_len;
-        if max_seq_len == 0 {
-            return None;
-        }
-        let left_cap = MAX_CONTEXT_SIDE.min(max_seq_len / 2);
-        let left_start = request.context_left.len().saturating_sub(left_cap);
-        let left_slice = &request.context_left[left_start..];
-        let right_cap = MAX_CONTEXT_SIDE.min(max_seq_len.saturating_sub(left_slice.len() + 1));
-        let right_slice = &request.context_right[..request.context_right.len().min(right_cap)];
+    if request.context_left.is_empty() && request.context_right.is_empty() {
+        return None;
+    }
+    let runtime = session.morphlm_of(slot_idx)?;
+    if ranking::effective_lm_units_per_nat(request.lm_units_per_nat) <= 0.0 {
+        return None;
+    }
+    let max_seq_len = runtime.model().config.max_seq_len;
+    if max_seq_len == 0 {
+        return None;
+    }
+    let left_cap = MAX_CONTEXT_SIDE.min(max_seq_len / 2);
+    let left_start = request.context_left.len().saturating_sub(left_cap);
+    let left_slice = &request.context_left[left_start..];
+    let right_cap = MAX_CONTEXT_SIDE.min(max_seq_len.saturating_sub(left_slice.len() + 1));
+    let right_slice = &request.context_right[..request.context_right.len().min(right_cap)];
 
-        let started = Instant::now();
-        let remaining = bounds.remaining_time();
-        if remaining.is_some_and(|r| r.is_zero()) || bounds.is_cancelled() {
-            return None;
+    let started = Instant::now();
+    let remaining = bounds.remaining_time();
+    if remaining.is_some_and(|r| r.is_zero()) || bounds.is_cancelled() {
+        return None;
+    }
+    let mut stopped = false;
+    let parse_word = |word: &str, stopped: &mut bool| {
+        let is_punct = token_is_punct(word);
+        if is_punct || word.is_empty() || *stopped {
+            return Some((None, is_punct));
         }
-        let mut stopped = false;
-        let parse_word = |word: &str, stopped: &mut bool| {
-            let is_punct = token_is_punct(word);
-            if is_punct || word.is_empty() || *stopped {
-                return Some((None, is_punct));
-            }
-            if bounds.is_cancelled() {
-                *stopped = true;
-                return Some((None, false));
-            }
-            let iter_bounds = match remaining {
-                Some(total) => {
-                    let left = total.saturating_sub(started.elapsed());
-                    if left.is_zero() {
-                        *stopped = true;
-                        return Some((None, false));
-                    }
-                    bounds.within(left)
-                }
-                None => bounds.clone(),
-            };
-            let nfd: String = word.nfd().collect();
-            let verdict = session.check_word_bounded_of(slot_idx, &nfd, &iter_bounds);
-            if verdict.cancelled || verdict.timed_out {
-                *stopped = true;
-                return Some((Some(verdict), false));
-            }
-            if verdict.status == crate::verdict::Status::Accepted {
-                return Some((Some(verdict), false));
-            }
-            let trimmed = trim_outer_punct(word);
-            if !trimmed.is_empty() && trimmed.len() != word.len() {
-                let trimmed_nfd: String = trimmed.nfd().collect();
-                let retry = session.check_word_bounded_of(slot_idx, &trimmed_nfd, &iter_bounds);
-                if retry.cancelled || retry.timed_out {
+        if bounds.is_cancelled() {
+            *stopped = true;
+            return Some((None, false));
+        }
+        let iter_bounds = match remaining {
+            Some(total) => {
+                let left = total.saturating_sub(started.elapsed());
+                if left.is_zero() {
                     *stopped = true;
+                    return Some((None, false));
                 }
-                if retry.status == crate::verdict::Status::Accepted {
-                    return Some((Some(retry), false));
-                }
+                bounds.within(left)
             }
-            Some((Some(verdict), false))
+            None => bounds.clone(),
         };
+        let nfd: String = word.nfd().collect();
+        let verdict = session.check_word_bounded_of(slot_idx, &nfd, &iter_bounds);
+        if verdict.cancelled || verdict.timed_out {
+            *stopped = true;
+            return Some((Some(verdict), false));
+        }
+        if verdict.status == crate::verdict::Status::Accepted {
+            return Some((Some(verdict), false));
+        }
+        let trimmed = trim_outer_punct(word);
+        if !trimmed.is_empty() && trimmed.len() != word.len() {
+            let trimmed_nfd: String = trimmed.nfd().collect();
+            let retry = session.check_word_bounded_of(slot_idx, &trimmed_nfd, &iter_bounds);
+            if retry.cancelled || retry.timed_out {
+                *stopped = true;
+            }
+            if retry.status == crate::verdict::Status::Accepted {
+                return Some((Some(retry), false));
+            }
+        }
+        Some((Some(verdict), false))
+    };
 
-        let mut slots = Vec::with_capacity(left_slice.len() + 1 + right_slice.len());
-        for word in left_slice {
-            slots.push(parse_word(word, &mut stopped));
-        }
-        let target_idx = slots.len();
-        slots.push(None);
-        for word in right_slice {
-            slots.push(parse_word(word, &mut stopped));
-        }
-        Some(PreparedContext { slots, target_idx })
+    let mut slots = Vec::with_capacity(left_slice.len() + 1 + right_slice.len());
+    for word in left_slice {
+        slots.push(parse_word(word, &mut stopped));
     }
-    #[cfg(not(feature = "morphlm"))]
-    {
-        let _ = (session, slot_idx, request, bounds);
-        None
+    let target_idx = slots.len();
+    slots.push(None);
+    for word in right_slice {
+        slots.push(parse_word(word, &mut stopped));
     }
+    Some(PreparedContext { slots, target_idx })
 }
 
 /// Re-applies frequency ranking (training + optional live document) to a cached unranked answer.
@@ -173,7 +167,7 @@ pub(super) fn prepare_morphlm_context(
 fn rerank_cached_answer(
     session: &Session,
     answer: &mut SuggestAnswer,
-    request: &SuggestRequest,
+    #[cfg_attr(not(feature = "morphlm"), allow(unused_variables))] request: &SuggestRequest,
     bounds: &Bounds,
     doc_owner: Option<usize>,
     doc: Option<&LiveShape>,
@@ -249,7 +243,7 @@ fn rerank_cached_answer(
                                 && s.kind != super::SuggestionKind::Script)
                                 .then(|| {
                                     let nfd: String = s.word.nfd().collect();
-                                    session.check_word_bounded_of(slot_idx, &nfd, bounds)
+                                    session.check_word_bounded_of(slot_idx, &nfd, &ctx_bounds)
                                 })
                         })
                         .collect();
@@ -620,7 +614,7 @@ fn run_pooled_with_doc(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "morphlm"))]
 mod tests {
     use super::trim_outer_punct;
 

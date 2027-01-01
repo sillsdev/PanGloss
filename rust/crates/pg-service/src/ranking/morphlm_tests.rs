@@ -1484,9 +1484,39 @@ fn batch_cloze_scoring_matches_individual_and_handles_empty_oob() {
 fn two_phase_morphlm_skips_edit2_oversamples_edit1_and_respects_budget() {
     let (grammar, source, session) =
         load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+
+    // Find an Edit-1 runner-up with a distinct root_id so biasing root_b proves oversampling promotes it over base #1.
+    let req_w0: SuggestRequest = serde_json::from_value(json!({
+        "word": "vom",
+        "maxEdits": 2,
+        "maxSuggestions": 5,
+        "lmUnitsPerNat": 0.0,
+        "contextLeft": ["kib"],
+        "contextRight": ["zod"]
+    }))
+    .unwrap();
+    let base_ans = crate::ops::suggest::run(&session, &req_w0, &bounds).expect("base w=0");
+    let base_suggestions = &base_ans.results[0].suggestions;
+    let root_id_of = |word: &str| -> Option<usize> {
+        let v = session.check_word_bounded_of(0, word, &bounds);
+        let r = v.structured.first()?;
+        let idx = usize::try_from(r.root_morpheme_index).ok()?;
+        let id = *r.morpheme_ids.get(idx)?;
+        (id != u32::MAX).then_some(id as usize)
+    };
+    let top1_root = root_id_of(&base_suggestions[0].word).expect("base top1 root");
+    let promoted_root = base_suggestions
+        .iter()
+        .skip(1)
+        .filter(|s| s.edits == 1)
+        .find_map(|s| root_id_of(&s.word).filter(|&id| id != top1_root))
+        .expect("distinct edit-1 runner-up root");
+
     let cfg = ModelConfig {
         max_seq_len: 16,
-        n_roots: 16,
+        n_roots: grammar.morphemes.len().max(promoted_root + 1).max(16),
         n_pos: 12,
         n_root_pos: 12,
         n_morph: 16,
@@ -1495,6 +1525,7 @@ fn two_phase_morphlm_skips_edit2_oversamples_edit1_and_respects_budget() {
         ..tiny_config()
     };
     let mut model = MorphLm::synthetic(cfg, 101, Precision::I8);
+    model.head.root_b[promoted_root] += 25.0;
     model.grammar_hash = morphlm_grammar_hash(&source.semantic_hash);
     model.vocab_hash = morphlm_vocab_hash(&grammar).expect("vocab hash");
     let rt = Arc::new(
@@ -1504,21 +1535,9 @@ fn two_phase_morphlm_skips_edit2_oversamples_edit1_and_respects_budget() {
     );
     session.set_morphlm_of(0, rt);
 
-    let cancel = CancelToken::new();
-    let bounds = Bounds::unbounded(&cancel);
-
     // Query with Edit-1 hits at w=30 must not spill into Edit-2 and must keep w=0 completion semantics.
-    let req_w0: SuggestRequest = serde_json::from_value(json!({
-        "word": "vxm",
-        "maxEdits": 2,
-        "maxSuggestions": 5,
-        "lmUnitsPerNat": 0.0,
-        "contextLeft": ["kib"],
-        "contextRight": ["zod"]
-    }))
-    .unwrap();
     let req_w30: SuggestRequest = serde_json::from_value(json!({
-        "word": "vxm",
+        "word": "vom",
         "maxEdits": 2,
         "maxSuggestions": 5,
         "lmUnitsPerNat": 30.0,
@@ -1539,7 +1558,7 @@ fn two_phase_morphlm_skips_edit2_oversamples_edit1_and_respects_budget() {
 
     // Oversampling Edit-1 lets w=30 promote a candidate outside the base top-1 pool.
     let req_top1_w0: SuggestRequest = serde_json::from_value(json!({
-        "word": "vxm",
+        "word": "vom",
         "maxEdits": 2,
         "maxSuggestions": 1,
         "lmUnitsPerNat": 0.0,
@@ -1548,7 +1567,7 @@ fn two_phase_morphlm_skips_edit2_oversamples_edit1_and_respects_budget() {
     }))
     .unwrap();
     let req_top1_w30: SuggestRequest = serde_json::from_value(json!({
-        "word": "vxm",
+        "word": "vom",
         "maxEdits": 2,
         "maxSuggestions": 1,
         "lmUnitsPerNat": 30.0,
@@ -1560,8 +1579,70 @@ fn two_phase_morphlm_skips_edit2_oversamples_edit1_and_respects_budget() {
     let top1_w30 = crate::ops::suggest::run(&session, &req_top1_w30, &bounds).expect("top1 w=30");
     let best_in_full_w30 = &g30.suggestions[0].word;
     assert_eq!(&top1_w30.results[0].suggestions[0].word, best_in_full_w30);
+    assert_ne!(
+        top1_w30.results[0].suggestions[0].word,
+        top1_w0.results[0].suggestions[0].word
+    );
     assert!(top1_w30.results[0].suggestions.iter().all(|s| s.edits <= 1));
     assert!(!top1_w0.results[0].suggestions.is_empty());
+
+    // Costed maxEdits=2 keeps oversampled Edit-1 hits through settle_edit1 without spilling into Edit-2.
+    let cost_table = json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "t",
+        "version": "1",
+        "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+        "sub": {"f": {"v": 0.9}, "e": {"o": 1.1}}
+    });
+    let req_costed_full_w30: SuggestRequest = serde_json::from_value(json!({
+        "word": "vom",
+        "maxEdits": 2,
+        "maxSuggestions": 5,
+        "costTable": cost_table,
+        "lmUnitsPerNat": 30.0,
+        "contextLeft": ["kib"],
+        "contextRight": ["zod"]
+    }))
+    .unwrap();
+    let req_costed_top1_w0: SuggestRequest = serde_json::from_value(json!({
+        "word": "vom",
+        "maxEdits": 2,
+        "maxSuggestions": 1,
+        "costTable": cost_table,
+        "lmUnitsPerNat": 0.0,
+        "contextLeft": ["kib"],
+        "contextRight": ["zod"]
+    }))
+    .unwrap();
+    let req_costed_top1_w30: SuggestRequest = serde_json::from_value(json!({
+        "word": "vom",
+        "maxEdits": 2,
+        "maxSuggestions": 1,
+        "costTable": cost_table,
+        "lmUnitsPerNat": 30.0,
+        "contextLeft": ["kib"],
+        "contextRight": ["zod"]
+    }))
+    .unwrap();
+    let costed_full_w30 =
+        crate::ops::suggest::run(&session, &req_costed_full_w30, &bounds).expect("costed full");
+    let costed_top1_w0 =
+        crate::ops::suggest::run(&session, &req_costed_top1_w0, &bounds).expect("costed top1 w=0");
+    let costed_top1_w30 = crate::ops::suggest::run(&session, &req_costed_top1_w30, &bounds)
+        .expect("costed top1 w=30");
+    let cg30 = &costed_full_w30.results[0];
+    assert!(cg30.suggestions.iter().all(|s| s.edits <= 1));
+    assert!(cg30.scoring_basis.morph_lm);
+    assert_eq!(
+        costed_top1_w30.results[0].suggestions[0].word,
+        cg30.suggestions[0].word
+    );
+    assert_ne!(
+        costed_top1_w30.results[0].suggestions[0].word,
+        costed_top1_w0.results[0].suggestions[0].word
+    );
 
     // Zero-candidate query skips Phase 2 completely.
     let req_none: SuggestRequest = serde_json::from_value(json!({
