@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::ball::Ball;
-use super::surface_acceptor::{SurfaceBallStop, SurfaceBuildCaps, SurfaceNfa};
+use super::surface_acceptor::{SurfaceBallPhase, SurfaceBallStop, SurfaceBuildCaps, SurfaceNfa};
 use super::table::EPS;
 use super::{BallOutcome, Screen, ScreenCaps, ScreenReason, Screened};
 use crate::codec::DecodeLimits;
@@ -121,16 +121,25 @@ fn surface_nfa_survivors_match_ball_run_and_respect_caps() {
     assert_eq!(got, vec![vec![0, 1], vec![0, 3]]);
 
     assert_eq!(
-        screen.surface_survivors_stoppable(&ball, 1, 8, &mut || false),
-        Some(Err(SurfaceBallStop::Capped))
+        screen.surface_survivors_stoppable_with_phase(&ball, 1, 8, &mut || false),
+        Some((
+            Err(SurfaceBallStop::Capped),
+            Some(SurfaceBallPhase::Strings)
+        ))
     );
     assert_eq!(
-        screen.surface_survivors_stoppable(&ball, 100, 1, &mut || false),
-        Some(Err(SurfaceBallStop::Capped))
+        screen.surface_survivors_stoppable_with_phase(&ball, 100, 1, &mut || false),
+        Some((
+            Err(SurfaceBallStop::Capped),
+            Some(SurfaceBallPhase::Strings)
+        ))
     );
     assert_eq!(
-        screen.surface_survivors_stoppable(&ball, 100, 8, &mut || true),
-        Some(Err(SurfaceBallStop::Stopped))
+        screen.surface_survivors_stoppable_with_phase(&ball, 100, 8, &mut || true),
+        Some((
+            Err(SurfaceBallStop::Stopped),
+            Some(SurfaceBallPhase::Forward)
+        ))
     );
     let mut step_capped = screen.fork();
     step_capped.caps.max_steps = 1;
@@ -139,8 +148,11 @@ fn surface_nfa_survivors_match_ball_run_and_respect_caps() {
         Screened::Undecided(ScreenReason::StepCap)
     );
     assert_eq!(
-        step_capped.surface_survivors_stoppable(&ball, 100, 8, &mut || false),
-        Some(Err(SurfaceBallStop::StepCap))
+        step_capped.surface_survivors_stoppable_with_phase(&ball, 100, 8, &mut || false),
+        Some((
+            Err(SurfaceBallStop::StepCap),
+            Some(SurfaceBallPhase::Forward)
+        ))
     );
     let mut byte_capped = screen.fork();
     byte_capped.caps.max_bytes = 1;
@@ -149,8 +161,11 @@ fn surface_nfa_survivors_match_ball_run_and_respect_caps() {
         Screened::Undecided(ScreenReason::ByteCap)
     );
     assert_eq!(
-        byte_capped.surface_survivors_stoppable(&ball, 100, 8, &mut || false),
-        Some(Err(SurfaceBallStop::ByteCap))
+        byte_capped.surface_survivors_stoppable_with_phase(&ball, 100, 8, &mut || false),
+        Some((
+            Err(SurfaceBallStop::ByteCap),
+            Some(SurfaceBallPhase::Forward)
+        ))
     );
 }
 

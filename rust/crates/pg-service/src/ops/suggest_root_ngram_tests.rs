@@ -1169,3 +1169,182 @@ fn deferred_root_ngram_suppresses_cap_when_tier2_completes_and_dedups_seen() {
     assert!(run.filled, "{run:?}");
     assert!(capped_max.more_after_full);
 }
+
+#[test]
+fn uncosted_ball_limited_fires_root_ngram_and_non_limited_skips_it() {
+    let session = open_too_costly(&["kitabu", "samaki", "baraka"]);
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty();
+    let alphabet = session.alphabet_of(0);
+    let make_search = |ball_limited: bool| {
+        let mut s = Search::new(
+            &session,
+            0,
+            &bounds,
+            super::super::Screening {
+                stage: None,
+                state: ScreenState::TooCostly,
+                ball: false,
+                scorer,
+                signals: &signals,
+            },
+            web_time::Instant::now(),
+            web_time::Duration::from_secs(5),
+            5,
+        );
+        s.requested_max_edits = 2;
+        s.max_edits = 2;
+        s.ball_limited = ball_limited;
+        s.use_ball = false;
+        s
+    };
+
+    // With `ball_limited = true`, `run_uncosted_fallback_edit2` runs root n-gram after structured d=2 before Tier2.
+    let mut limited = make_search(true);
+    let mut seen_lim = HashSet::from(["kixapu".to_string()]);
+    let edit1_lim = candidates::tier1("kixapu", alphabet, &mut seen_lim);
+    let sd2_len = candidates::structured_d2("kixapu", alphabet, &seen_lim, None, None).len() as u64;
+    let budget = sd2_len + 5;
+    limited.set_work_limit(Some(budget));
+    limited.run_uncosted_fallback_edit2("kixapu", alphabet, &edit1_lim, &mut seen_lim, |w| {
+        Candidate {
+            word: w,
+            kind: Kind::Edit,
+            edits: 2,
+            cost: cost_table::UNIT * 2,
+        }
+    });
+    assert!(
+        limited.found.iter().any(|s| s.word == "kitabu"),
+        "expected uncosted ball_limited to find kitabu via root n-gram: {:?}",
+        limited.found
+    );
+
+    // With `ball_limited = false`, `run_uncosted_fallback_edit2` skips root n-gram and misses `kitabu` under the same budget.
+    let mut plain = make_search(false);
+    let mut seen_plain = HashSet::from(["kixapu".to_string()]);
+    let edit1_plain = candidates::tier1("kixapu", alphabet, &mut seen_plain);
+    plain.set_work_limit(Some(budget));
+    plain.run_uncosted_fallback_edit2("kixapu", alphabet, &edit1_plain, &mut seen_plain, |w| {
+        Candidate {
+            word: w,
+            kind: Kind::Edit,
+            edits: 2,
+            cost: cost_table::UNIT * 2,
+        }
+    });
+    assert_eq!(plain.verified, budget);
+    assert!(
+        !plain.found.iter().any(|s| s.word == "kitabu"),
+        "non-limited uncosted Tier2 should skip root n-gram: {:?}",
+        plain.found
+    );
+}
+
+#[test]
+fn costed_fallback_skips_root_ngram_after_uncapped_complete_tier2() {
+    let session = open_too_costly(&["kitabu"]);
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty();
+    let alphabet = session.alphabet_of(0);
+    // Keep `max_cost: None` so an accidental root n-gram call would verify `kitabu`; empty `parents` makes `CostedTier2` complete and uncapped.
+    let table = json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "complete-tier2",
+        "version": "1",
+        "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0}
+    });
+    let cost_wire: crate::cost_table::CostTableWire = serde_json::from_value(table).unwrap();
+    let costing = Costing {
+        table: session.cost_table_of(0, &cost_wire).unwrap(),
+        max_cost: None,
+        pool_cap: candidates::MAX_COSTED_CANDIDATES,
+    };
+    let seen = HashSet::from(["kixapu".to_string()]);
+    let empty_edit1 = || candidates::CostedEdit1 {
+        candidates: Vec::new(),
+        one: HashMap::new(),
+        parents: Vec::new(),
+        max_one_cost: 0,
+        generated: 0,
+    };
+    let make_search = |ball_limited: bool| {
+        let mut s = Search::new(
+            &session,
+            0,
+            &bounds,
+            super::super::Screening {
+                stage: None,
+                state: ScreenState::TooCostly,
+                ball: false,
+                scorer,
+                signals: &signals,
+            },
+            web_time::Instant::now(),
+            web_time::Duration::from_secs(5),
+            5,
+        );
+        s.requested_max_edits = 2;
+        s.max_edits = 2;
+        s.ball_limited = ball_limited;
+        s
+    };
+
+    // Sanity check: under this same `costing`, root n-gram finds `kitabu`.
+    let mut probe = make_search(true);
+    let mut probe_seen = seen.clone();
+    let _ = probe.maybe_run_root_ngram_deferred(
+        ("kixapu", None, &mut probe_seen),
+        2,
+        Some(&costing),
+        true,
+        false,
+    );
+    assert!(
+        probe.found.iter().any(|s| s.word == "kitabu"),
+        "expected root n-gram probe to find kitabu under max_cost=None: {:?}",
+        probe.found
+    );
+
+    // Case 1: `!ball_limited` skips root n-gram after an uncapped complete `CostedTier2`.
+    let mut non_limited = make_search(false);
+    non_limited.run_costed_fallback_edit2(
+        ("kixapu", alphabet, &seen),
+        empty_edit1(),
+        &costing,
+        0,
+        false,
+        cost_table::UNIT * 2,
+        &mut |_| false,
+    );
+    assert_eq!(non_limited.verified, 0);
+    assert!(non_limited.found.is_empty());
+
+    // Case 2: `ball_limited = true` with `may_lower_edit1 = true` runs `structured_d2` and skips root n-gram when `CostedTier2` is complete and uncapped.
+    let sd2_len = candidates::structured_d2("kixapu", alphabet, &seen, None, None).len() as u64;
+    let mut nm_complete = make_search(true);
+    nm_complete.run_costed_fallback_edit2(
+        ("kixapu", alphabet, &seen),
+        empty_edit1(),
+        &costing,
+        0,
+        true,
+        cost_table::UNIT * 2,
+        &mut |_| false,
+    );
+    assert_eq!(
+        nm_complete.verified, sd2_len,
+        "root n-gram must not verify extra candidates after an uncapped complete CostedTier2"
+    );
+    assert!(
+        !nm_complete.found.iter().any(|s| s.word == "kitabu"),
+        "root n-gram must not run after an uncapped complete CostedTier2: {:?}",
+        nm_complete.found
+    );
+}

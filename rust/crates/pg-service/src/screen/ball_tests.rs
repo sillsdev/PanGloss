@@ -395,3 +395,73 @@ fn ball_filter_with_detail_reports_phase_codes() {
     assert!(matches!(off_ball, Ball::Undecided(Undecided::OffAlphabet)));
     assert_eq!(off_detail, None);
 }
+
+#[test]
+fn surface_nfa_forward_step_cap_and_exhaustive_phase_mapping() {
+    use pg_cascade::screen::SurfaceBallPhase;
+
+    use super::ball::{surface_stop_detail, BallCapKind, BallDetail, BallPhaseCode};
+
+    assert_eq!(
+        surface_stop_detail(Some(SurfaceBallPhase::Forward), true),
+        Some(BallDetail {
+            phase: BallPhaseCode::Forward,
+            cap: Some(BallCapKind::States),
+        })
+    );
+    assert_eq!(
+        surface_stop_detail(Some(SurfaceBallPhase::Strings), true),
+        Some(BallDetail {
+            phase: BallPhaseCode::Strings,
+            cap: Some(BallCapKind::Survivors),
+        })
+    );
+    assert_eq!(surface_stop_detail(None, true), None);
+    assert_eq!(
+        surface_stop_detail(Some(SurfaceBallPhase::Forward), false),
+        Some(BallDetail {
+            phase: BallPhaseCode::Forward,
+            cap: None,
+        })
+    );
+    assert_eq!(
+        surface_stop_detail(Some(SurfaceBallPhase::Strings), false),
+        Some(BallDetail {
+            phase: BallPhaseCode::Strings,
+            cap: None,
+        })
+    );
+    assert_eq!(surface_stop_detail(None, false), None);
+
+    let g = Arc::new(grammar());
+    let alphabet = alphabet_of(&g);
+    let caps = ScreenCaps {
+        max_steps: 5,
+        ..ScreenCaps::default()
+    };
+    let capped = ScreenSession::build_capped(g, caps, QueryCaps::default());
+    let has_nfa = match &capped.answerer {
+        super::Answerer::Screen(screen) => screen.lock().unwrap().has_surface_nfa(),
+        _ => false,
+    };
+    assert!(has_nfa, "fixture grammar should run on Tier-1 SurfaceNfa");
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let base = super::SuppliedOverlay::None;
+    let (ball, detail) = capped.ball_filter_with_detail(
+        "kat",
+        2,
+        &alphabet,
+        &bounds,
+        Duration::from_secs(60),
+        &base,
+    );
+    assert!(matches!(ball, Ball::Undecided(Undecided::Capped)));
+    assert_eq!(
+        detail,
+        Some(BallDetail {
+            phase: BallPhaseCode::Forward,
+            cap: Some(BallCapKind::Steps),
+        })
+    );
+}
