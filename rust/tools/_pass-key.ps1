@@ -9,7 +9,7 @@ $script:PassKeyEnvPrefix = '^(CARGO_|RUST|NEXTEST_|PANGLOSS_|PG_|HC_|CASCADE_|SP
 $script:PassKeyEnvName = @('PATH', 'HOME', 'LANG', 'TZ', 'CI', 'GITHUB_ACTIONS', 'DOCS_RS', 'UPDATE_GOLDEN',
     'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'PYTHONPATH', 'NODE_OPTIONS', 'BASH_ENV')
 # Per-run job and admission values: hashing them would stop every reuse.
-$script:PassKeyEnvPerRun = @('CARGO_BUILD_JOBS', 'CARGO_MAKEFLAGS', 'PANGLOSS_ADMITTED', 'PANGLOSS_PREFLIGHT_DONE', 'PANGLOSS_PASS_KEY', 'PANGLOSS_PASS_STATE', 'PANGLOSS_TIMINGS_LOG')
+$script:PassKeyEnvPerRun = @('CARGO_BUILD_JOBS', 'CARGO_MAKEFLAGS', 'PANGLOSS_ADMITTED', 'PANGLOSS_PREFLIGHT_DONE', 'PANGLOSS_PASS_KEY', 'PANGLOSS_PASS_STATE', 'PANGLOSS_PASS_COMPLETE_FILE', 'PANGLOSS_TIMINGS_LOG')
 # A set value rewrites an expectation, swaps the compiler or runner, or points a test at other data.
 $script:PassKeyEnvRefuse = '^(UPDATE_GOLDEN|MOTIF_CONTRACT_REGENERATE|PANGLOSS_WRITE_.*|PANGLOSS_EXTRA_ARGS|.*_RUNNER|RUSTC|RUSTC_WORKSPACE_WRAPPER|CARGO_BUILD_RUSTC.*|LD_PRELOAD|NEXTEST_RETRIES|NEXTEST_PROFILE|HC_CONFORMANCE_SUITE|PANGLOSS_FW_PROJECTS_DIR|CI|GITHUB_ACTIONS)$'
 # Ignored paths a tree may hold and still be keyed; `rust/.fetched/` is hashed separately.
@@ -119,10 +119,10 @@ function Get-PgConfigFiles {
     foreach ($p in $paths) { if (Test-Path -LiteralPath $p -PathType Leaf) { "$p=$((Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash)" } }
 }
 
-function Get-PgStateHash {
+function Get-PgStateParts {
     <#
       .DESCRIPTION
-      The part of the key that can change while a check runs: repository, tree, HEAD, merge bases, side checkouts, data
+      The ordered key-input lines hashed by Get-PgStateHash: repository, tree, HEAD, merge bases, side checkouts, data
       folders, outside config and tools. Throws what cannot be read or keyed.
     #>
     param(
@@ -168,7 +168,22 @@ function Get-PgStateHash {
     foreach ($config in Get-PgConfigFiles -RustRoot $rustRoot -Environment $Environment) { $lines.Add("config:$config") }
     if ($null -eq $ToolFacts) { $ToolFacts = Get-PgToolFacts -RustRoot $rustRoot }
     foreach ($name in ($ToolFacts.Keys | Sort-Object)) { $lines.Add("$name=$($ToolFacts[$name])") }
-    Get-PgTextHash ($lines -join "`n")
+    @($lines)
+}
+
+function Get-PgStateHash {
+    <#
+      .DESCRIPTION
+      The part of the key that can change while a check runs: repository, tree, HEAD, merge bases, side checkouts, data
+      folders, outside config and tools. Throws what cannot be read or keyed.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][hashtable]$Environment,
+        [string]$AffectedBase = '',
+        $ToolFacts = $null
+    )
+    Get-PgTextHash ((Get-PgStateParts -RepoRoot $RepoRoot -Environment $Environment -AffectedBase $AffectedBase -ToolFacts $ToolFacts) -join "`n")
 }
 
 function Get-PgPassKey {
@@ -258,6 +273,12 @@ function Set-PgRunVoid {
     <# .DESCRIPTION Creates the file stile named in STILE_RUN_VOID, so this run's pass is never reused. #>
     param([string]$Path = "$env:STILE_RUN_VOID")
     if ($Path) { $null = New-Item -ItemType File -Force -Path $Path }
+}
+
+function Set-PgPassComplete {
+    <# .DESCRIPTION Writes the marker named by PANGLOSS_PASS_COMPLETE_FILE at the very end of a genuine exit-0 run. #>
+    param([string]$Path = "$env:PANGLOSS_PASS_COMPLETE_FILE")
+    if ($Path) { [IO.File]::WriteAllText($Path, "complete`n") }
 }
 
 function Confirm-PgTargetTrust {

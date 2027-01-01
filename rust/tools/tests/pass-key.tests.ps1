@@ -303,7 +303,11 @@ Test-Case 'the key reaches stile with --reuse-pass, the child gets it, and a reu
     finally { $env:PANGLOSS_ADMITTED = $saved; $env:PANGLOSS_SKIP_ADMIT = $skip }
     Assert-Equal 0 $code
     $line = $seen.args -join ' '
-    Assert-True ($line -match '--key PanGloss:check:ab --reuse-pass 24h -- pwsh') $line
+    if ($IsWindows) {
+        Assert-True ($line -match '--key PanGloss:check:ab --reuse-pass 24h -- pwsh -NoProfile -File') $line
+    } else {
+        Assert-True ($line -match '--key PanGloss:check:ab --reuse-pass 24h -- sh .*pg-complete-run\.sh pwsh -NoProfile -File') $line
+    }
     Assert-Equal 'PanGloss:check:ab' $seen.key
     Assert-Equal 'cd' $seen.state
     Assert-True $script:PgStileReused
@@ -323,6 +327,126 @@ Test-Case 'pg.ps1 computes the key after rustfmt, voids inside the keyed run, an
     Assert-True ($pg.IndexOf('Get-PgPassKey -Mode') -lt $pg.IndexOf('$freshTree = Test-FreshBuildTree')) 'before the fresh probe'
     foreach ($skip in 'C# conformance driver check', 'service-types check of committed changes', "Add('service-types check')") { Assert-True $pg.Contains($skip) $skip }
     Assert-True ($pg -match 'Get-PgVoidReason') 'voids'
+    $finallyIdx = $pg.IndexOf("`n} finally {`n")
+    $finallyEnd = $pg.IndexOf("`n}`n", $finallyIdx + 1)
+    $receiptIdx = $pg.LastIndexOf('Save-PgRunReceipt -ExitCode $code')
+    $completeIdx = $pg.LastIndexOf('Set-PgPassComplete -Path $passCompleteFile')
+    Assert-True ($finallyIdx -gt 0 -and $finallyEnd -gt $finallyIdx) 'top-level finally located'
+    Assert-False ($pg.Substring($finallyIdx, $finallyEnd - $finallyIdx).Contains('Set-PgPassComplete')) 'never in finally'
+    Assert-True ($receiptIdx -gt $finallyEnd -and $completeIdx -gt $receiptIdx) 'completion marker written after finally and receipt'
+    Assert-True ($pg.Contains('Remove-Item Env:PANGLOSS_PASS_KEY, Env:PANGLOSS_PASS_STATE, Env:PANGLOSS_PASS_COMPLETE_FILE')) 'clears inherited marker path'
+}
+
+Test-Case 'key parts record full HEAD, tree, base, machine, conformance, path and tool values without truncation' {
+    $expectedHead = "$(Invoke-Git $f.Repo rev-parse HEAD)"
+    $expectedBase = "$(Invoke-Git $f.Repo merge-base origin/main HEAD)"
+    $expectedMachine = "$(Invoke-Git "$($f.Repo)/machine" rev-parse HEAD)"
+    $expectedCommon = "$(Invoke-Git $f.Repo rev-parse --path-format=absolute --git-common-dir)"
+    $expectedPin = "$(Get-Content -LiteralPath "$($f.Repo)/conformance.commit")".Trim()
+    $expectedTree = "$(Get-PgTreeHash -RepoRoot $f.Repo)"
+    foreach ($sha in $expectedHead, $expectedBase, $expectedMachine, $expectedPin, $expectedTree) {
+        Assert-True ($sha -cmatch '^[0-9a-f]{40}$') "expected full 40-hex git id, got [$sha]"
+    }
+    $parts = @(Get-PgStateParts -RepoRoot $f.Repo -Environment $f.Env -ToolFacts $script:Tools)
+    Assert-Contains $parts "repo=$expectedCommon" 'full repo git-common-dir'
+    Assert-Contains $parts "directory=$([IO.Path]::GetFullPath($f.Repo))" 'full repo directory'
+    Assert-Contains $parts "tree=$expectedTree" 'full tree hash'
+    Assert-Contains $parts "head=$expectedHead" 'full HEAD hash'
+    Assert-Contains $parts "base:origin/main=$expectedBase" 'full merge-base hash'
+    Assert-Contains $parts "machine=$expectedMachine" 'full machine HEAD hash'
+    Assert-Contains $parts "conformance=$expectedPin" 'full conformance pin hash'
+    Assert-Contains $parts "rustc=$($script:Tools.rustc)" 'full tool fact'
+    $expectedState = Get-PgTextHash ($parts -join "`n")
+    $made = Get-Key $f
+    Assert-Equal $expectedState $made.State 'state equals hash of exact parts'
+    Assert-True ($made.Key -cmatch '^PanGloss:test:[0-9a-f]{64}$') "full key format: $($made.Key)"
+    Assert-Equal $base (Get-Key $f -Extra @{ PANGLOSS_PASS_COMPLETE_FILE = "$($f.Root)/other-marker" }).Key 'marker path excluded from key'
+}
+
+Test-Case 'pg-complete-run.sh requires the completion marker, preserves STILE_RUN_VOID, and fails closed on SIGINT to inner pwsh' -LinuxOnly 'uses POSIX /bin/sh wrapper and kill -INT' {
+    $wrapper = Join-Path $PSScriptRoot '..\pg-complete-run.sh'
+    $runWrapped = {
+        param([string]$Exe, [string[]]$CmdArgs, [string]$VoidPath = '', [hashtable]$ExtraEnv = @{})
+        $psi = [Diagnostics.ProcessStartInfo]::new('sh')
+        $psi.ArgumentList.Add($wrapper)
+        $psi.ArgumentList.Add($Exe)
+        foreach ($a in $CmdArgs) { $psi.ArgumentList.Add($a) }
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        if ($VoidPath) { $psi.Environment['STILE_RUN_VOID'] = $VoidPath } else { $null = $psi.Environment.Remove('STILE_RUN_VOID') }
+        foreach ($k in $ExtraEnv.Keys) { $psi.Environment[$k] = $ExtraEnv[$k] }
+        $proc = [Diagnostics.Process]::Start($psi)
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $out = $proc.StandardOutput.ReadToEnd() + $errTask.GetAwaiter().GetResult()
+        $proc.WaitForExit()
+        [PSCustomObject]@{ ExitCode = $proc.ExitCode; Output = $out }
+    }
+
+    $innerVoid = Join-Path $f.Root 'void-existing'
+    Write-LfText $innerVoid "inner-void`n"
+    $ok = & $runWrapped 'sh' @('-c', 'printf "complete\n" > "$PANGLOSS_PASS_COMPLETE_FILE"') $innerVoid
+    Assert-Equal 0 $ok.ExitCode $ok.Output
+    Assert-Equal "inner-void`n" ([IO.File]::ReadAllText($innerVoid)) 'must not erase or delete an existing STILE_RUN_VOID'
+
+    $freshVoid = Join-Path $f.Root 'void-missing-marker'
+    $noMarker = & $runWrapped 'sh' @('-c', 'exit 0') $freshVoid
+    Assert-Equal 130 $noMarker.ExitCode $noMarker.Output
+    Assert-True (Test-Path -LiteralPath $freshVoid) 'missing marker marks STILE_RUN_VOID when set'
+
+    $emptyMarker = & $runWrapped 'sh' @('-c', ': > "$PANGLOSS_PASS_COMPLETE_FILE"')
+    Assert-Equal 130 $emptyMarker.ExitCode $emptyMarker.Output
+
+    $nonzero = & $runWrapped 'sh' @('-c', 'exit 7')
+    Assert-Equal 7 $nonzero.ExitCode $nonzero.Output
+
+    $pwshExe = (Get-Process -Id $PID).Path
+    $sigCmd = '[IO.File]::WriteAllText($env:PG_TEST_PID_FILE, "$PID"); try { Start-Sleep -Seconds 30 } finally { }; if ($env:PANGLOSS_PASS_COMPLETE_FILE) { [IO.File]::WriteAllText($env:PANGLOSS_PASS_COMPLETE_FILE, "complete`n") }'
+    $sendSigintAndWait = {
+        param([string]$Exe, [string[]]$ProcArgs, [string]$PidFile)
+        if (Test-Path -LiteralPath $PidFile) { Remove-Item -LiteralPath $PidFile -Force }
+        $psi = [Diagnostics.ProcessStartInfo]::new($Exe)
+        foreach ($a in $ProcArgs) { $psi.ArgumentList.Add($a) }
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $psi.Environment['PG_TEST_PID_FILE'] = $PidFile
+        $proc = [Diagnostics.Process]::Start($psi)
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (-not (Test-Path -LiteralPath $PidFile) -and -not $proc.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 50
+        }
+        $innerPid = if (Test-Path -LiteralPath $PidFile) { (Get-Content -Raw -LiteralPath $PidFile).Trim() } else { '' }
+        if (-not $innerPid) {
+            if (-not $proc.HasExited) { $proc.Kill($true) }
+            $proc.WaitForExit()
+            throw "inner pwsh did not write pidfile (exit $($proc.ExitCode)): $($outTask.GetAwaiter().GetResult())$($errTask.GetAwaiter().GetResult())"
+        }
+        & kill -INT $innerPid
+        if (-not $proc.WaitForExit(15000)) {
+            $proc.Kill($true)
+            $proc.WaitForExit()
+            throw "wrapped process did not exit after SIGINT to pwsh pid $innerPid"
+        }
+        [PSCustomObject]@{ ExitCode = $proc.ExitCode; Output = $outTask.GetAwaiter().GetResult() + $errTask.GetAwaiter().GetResult() }
+    }
+
+    $sigintRes = & $sendSigintAndWait 'sh' @($wrapper, $pwshExe, '-NoProfile', '-Command', $sigCmd) (Join-Path $f.Root 'sigint-inner.pid')
+    Assert-True ($sigintRes.ExitCode -ne 0) "SIGINT to inner pwsh must not exit 0: $($sigintRes.Output)"
+
+    if (Get-PgStileReuse) {
+        $sigKey = "PanGloss:test:sigint-$([guid]::NewGuid().ToString('N'))"
+        $stileRes = & $sendSigintAndWait 'stile' @('run', '--class', 'normal', '--name', 'pg-pass-key-sigint-test', '--key', $sigKey, '--reuse-pass', '24h', '--', 'sh', $wrapper, $pwshExe, '-NoProfile', '-Command', $sigCmd) (Join-Path $f.Root 'sigint-stile.pid')
+        Assert-True ($stileRes.ExitCode -ne 0) "stile run must not exit 0 after SIGINT to inner pwsh: $($stileRes.Output)"
+        $json = (& stile result $sigKey --json 2>$null | Out-String)
+        Assert-False (Test-PgRecordedPass -Key $sigKey -Result { $json }) "interrupted run must not be reusable: $json"
+        if ($json.Trim()) {
+            $record = $json | ConvertFrom-Json
+            Assert-False ([bool]$record.reusable) "stile result reported reusable=true: $json"
+        }
+    }
 }
 
 Test-Case 'a timing record carries tree, compiled, filter, key and void' {
