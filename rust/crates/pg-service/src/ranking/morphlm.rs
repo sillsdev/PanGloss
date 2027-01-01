@@ -529,59 +529,62 @@ impl MorphLmRuntime {
         let state =
             self.model
                 .forward_masked_target(&slices, &masked, target, &mut ws, Backend::Auto);
+        let pos_logits = &state.pos_logits[..cfg.n_pos];
+        let Some(pos_log_z) = logit_log_z(pos_logits) else {
+            self.return_workspace(ws);
+            return vec![None; candidates.len()];
+        };
 
         let mut distinct_pos: Vec<usize> = Vec::new();
+        let mut offsets = Vec::with_capacity(per_cand_valid.len() + 1);
+        offsets.push(0usize);
         for valid in &per_cand_valid {
-            for &(_, pos_id, _, _) in valid {
-                if !distinct_pos.contains(&pos_id) {
-                    distinct_pos.push(pos_id);
-                }
-            }
+            push_distinct_pos(&mut distinct_pos, valid, cfg.n_pos);
+            offsets.push(offsets.last().copied().unwrap_or(0) + valid.len());
         }
-        let mut per_reading_nll: Vec<Vec<Option<f64>>> =
-            per_cand_valid.iter().map(|v| vec![None; v.len()]).collect();
-        let pos_logits = &state.pos_logits[..cfg.n_pos];
-        let pos_log_z = logit_log_z(pos_logits);
-        for pos_id in distinct_pos {
-            let Some(pos_nll) =
-                pos_log_z.and_then(|lz| logit_nll_from_log_z(pos_logits, lz, pos_id))
-            else {
-                continue;
-            };
-            self.model.forward_root_logits_from_hidden(
-                &state.hidden,
-                pos_id,
-                &mut ws,
-                Backend::Auto,
-            );
-            let root_logits = &ws.root_logits[..cfg.n_roots];
-            let Some(root_log_z) = logit_log_z(root_logits) else {
-                continue;
-            };
-            for (ci, valid) in per_cand_valid.iter().enumerate() {
-                for (ri, &(_, p, root_id, _)) in valid.iter().enumerate() {
-                    if p != pos_id {
-                        continue;
-                    }
-                    if let Some(root_nll) = logit_nll_from_log_z(root_logits, root_log_z, root_id) {
-                        let sum = pos_nll + root_nll;
-                        if sum.is_finite() {
-                            per_reading_nll[ci][ri] = Some(sum);
+        let total_readings = offsets.last().copied().unwrap_or(0);
+        let mut reading_nlls: Vec<Option<f64>> = vec![None; total_readings];
+
+        self.visit_root_logits_for_pos(
+            &state.hidden,
+            pos_logits,
+            pos_log_z,
+            &distinct_pos,
+            &mut ws,
+            |pos_id, entry| {
+                let Some((pos_nll, root_logits, root_log_z)) = entry else {
+                    return true;
+                };
+                for (ci, valid) in per_cand_valid.iter().enumerate() {
+                    let base = offsets[ci];
+                    for (ri, &(_, p, root_id, _)) in valid.iter().enumerate() {
+                        if p != pos_id {
+                            continue;
+                        }
+                        if let Some(root_nll) =
+                            logit_nll_from_log_z(root_logits, root_log_z, root_id)
+                        {
+                            let sum = pos_nll + root_nll;
+                            if sum.is_finite() {
+                                reading_nlls[base + ri] = Some(sum);
+                            }
                         }
                     }
                 }
-            }
-        }
+                true
+            },
+        );
         self.return_workspace(ws);
 
-        per_reading_nll
-            .into_iter()
-            .map(|vals| {
+        offsets
+            .windows(2)
+            .map(|w| {
+                let vals = &reading_nlls[w[0]..w[1]];
                 if vals.is_empty() {
                     return None;
                 }
                 let mut total = 0.0f64;
-                for v in &vals {
+                for v in vals {
                     total += (*v)?;
                 }
                 let mean = total / (vals.len() as f64);
@@ -785,6 +788,58 @@ impl MorphLmRuntime {
         out
     }
 
+    /// Scores root logits per unique in-bounds POS id, batching `>= 2`-POS chunks to `ws.max_len`.
+    pub(super) fn visit_root_logits_for_pos(
+        &self,
+        hidden: &[f32],
+        pos_logits: &[f32],
+        pos_log_z: f64,
+        distinct_pos: &[usize],
+        ws: &mut Workspace,
+        mut on_pos: impl FnMut(usize, Option<(f64, &[f32], f64)>) -> bool,
+    ) {
+        if distinct_pos.is_empty() {
+            return;
+        }
+        let n_roots = self.model.config.n_roots;
+        let chunk_max = ws.max_len.max(1);
+        for chunk in distinct_pos.chunks(chunk_max) {
+            if chunk.len() == 1 {
+                let pos_id = chunk[0];
+                let entry =
+                    logit_nll_from_log_z(pos_logits, pos_log_z, pos_id).and_then(|pos_nll| {
+                        self.model.forward_root_logits_from_hidden(
+                            hidden,
+                            pos_id,
+                            ws,
+                            Backend::Auto,
+                        );
+                        let root_logits = &ws.root_logits[..n_roots];
+                        let root_log_z = logit_log_z(root_logits)?;
+                        Some((pos_nll, root_logits, root_log_z))
+                    });
+                if !on_pos(pos_id, entry) {
+                    return;
+                }
+            } else {
+                debug_assert!(chunk.iter().all(|&p| p < pos_logits.len()));
+                self.model
+                    .forward_root_logits_batch_from_hidden(hidden, chunk, ws, Backend::Auto);
+                for (row, &pos_id) in chunk.iter().enumerate() {
+                    let entry =
+                        logit_nll_from_log_z(pos_logits, pos_log_z, pos_id).and_then(|pos_nll| {
+                            let root_logits = &ws.root_logits[row * n_roots..(row + 1) * n_roots];
+                            let root_log_z = logit_log_z(root_logits)?;
+                            Some((pos_nll, root_logits, root_log_z))
+                        });
+                    if !on_pos(pos_id, entry) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     // Runs the backbone once, then scores every reading from the target hidden vector via the POS/root-only head.
     fn nll_after_pass(
         &self,
@@ -793,6 +848,9 @@ impl MorphLmRuntime {
         target: usize,
         valid: &[(usize, usize, usize, usize)],
     ) -> Option<f64> {
+        if valid.is_empty() {
+            return None;
+        }
         let cfg = &self.model.config;
         let mut ws = self.take_workspace()?;
 
@@ -800,52 +858,83 @@ impl MorphLmRuntime {
             self.model
                 .forward_masked_target(tokens, masked, target, &mut ws, Backend::Auto);
         let pos_logits = &state.pos_logits[..cfg.n_pos];
-        let pos_log_z = logit_log_z(pos_logits);
+        let Some(pos_log_z) = logit_log_z(pos_logits) else {
+            self.return_workspace(ws);
+            return None;
+        };
 
         let mut total_nll = 0.0f64;
-        // Condition `root_logits` once per distinct `pos_id` rather than `argmax(pos_logits)`.
-        let mut failed = false;
-        for (idx, &(_, pos_id, _, _)) in valid.iter().enumerate() {
-            if valid[..idx].iter().any(|&(_, prev, _, _)| prev == pos_id) {
-                continue;
+        let mut scored = 0usize;
+        if let &[(_, pos_id, root_id, _)] = valid {
+            if pos_id < cfg.n_pos {
+                self.visit_root_logits_for_pos(
+                    &state.hidden,
+                    pos_logits,
+                    pos_log_z,
+                    &[pos_id],
+                    &mut ws,
+                    |_, entry| {
+                        let Some((pos_nll, root_logits, root_log_z)) = entry else {
+                            return false;
+                        };
+                        let Some(root_nll) = logit_nll_from_log_z(root_logits, root_log_z, root_id)
+                        else {
+                            return false;
+                        };
+                        total_nll += pos_nll + root_nll;
+                        scored = 1;
+                        true
+                    },
+                );
             }
-            let Some(pos_nll) =
-                pos_log_z.and_then(|lz| logit_nll_from_log_z(pos_logits, lz, pos_id))
-            else {
-                failed = true;
-                break;
-            };
-            self.model.forward_root_logits_from_hidden(
+        } else {
+            let mut distinct_pos = Vec::new();
+            push_distinct_pos(&mut distinct_pos, valid, cfg.n_pos);
+            // Condition `root_logits` once per distinct `pos_id` rather than `argmax(pos_logits)`.
+            self.visit_root_logits_for_pos(
                 &state.hidden,
-                pos_id,
+                pos_logits,
+                pos_log_z,
+                &distinct_pos,
                 &mut ws,
-                Backend::Auto,
+                |pos_id, entry| {
+                    let Some((pos_nll, root_logits, root_log_z)) = entry else {
+                        return false;
+                    };
+                    for &(_, p, root_id, _) in valid {
+                        if p != pos_id {
+                            continue;
+                        }
+                        let Some(root_nll) = logit_nll_from_log_z(root_logits, root_log_z, root_id)
+                        else {
+                            return false;
+                        };
+                        total_nll += pos_nll + root_nll;
+                        scored += 1;
+                    }
+                    true
+                },
             );
-            let root_logits = &ws.root_logits[..cfg.n_roots];
-            let Some(root_log_z) = logit_log_z(root_logits) else {
-                failed = true;
-                break;
-            };
-            let mut ok = true;
-            for &(_, _, root_id, _) in valid.iter().skip(idx).filter(|&&(_, p, _, _)| p == pos_id) {
-                let Some(root_nll) = logit_nll_from_log_z(root_logits, root_log_z, root_id) else {
-                    ok = false;
-                    break;
-                };
-                total_nll += pos_nll + root_nll;
-            }
-            if !ok {
-                failed = true;
-                break;
-            }
         }
 
         self.return_workspace(ws);
-        if failed {
+        if scored != valid.len() {
             return None;
         }
         let mean_nll = total_nll / (valid.len() as f64);
         mean_nll.is_finite().then_some(mean_nll.max(0.0))
+    }
+}
+
+pub(super) fn push_distinct_pos(
+    distinct_pos: &mut Vec<usize>,
+    valid: &[(usize, usize, usize, usize)],
+    n_pos: usize,
+) {
+    for &(_, pos_id, _, _) in valid {
+        if pos_id < n_pos && !distinct_pos.contains(&pos_id) {
+            distinct_pos.push(pos_id);
+        }
     }
 }
 
@@ -868,7 +957,7 @@ fn build_reading_inputs<'a>(encoded: &'a [Vec<ContextReading>]) -> Vec<Vec<Readi
         .collect()
 }
 
-fn logit_log_z(logits: &[f32]) -> Option<f64> {
+pub(super) fn logit_log_z(logits: &[f32]) -> Option<f64> {
     let mut max_v = f64::NEG_INFINITY;
     for &v in logits {
         let vf = f64::from(v);
@@ -887,7 +976,7 @@ fn logit_log_z(logits: &[f32]) -> Option<f64> {
     log_z.is_finite().then_some(log_z)
 }
 
-fn logit_nll_from_log_z(logits: &[f32], log_z: f64, target: usize) -> Option<f64> {
+pub(super) fn logit_nll_from_log_z(logits: &[f32], log_z: f64, target: usize) -> Option<f64> {
     if target >= logits.len() {
         return None;
     }

@@ -1905,3 +1905,539 @@ fn rerank_morphlm_suggestions_respects_server_time_and_all_none_scores() {
     ));
     assert_eq!(unsorted, before);
 }
+
+fn reference_batch_nll_per_pos(
+    model: &MorphLm,
+    ctx_left: &[WordAnalysis],
+    ctx_right: &[WordAnalysis],
+    candidates: &[&[WordAnalysis]],
+) -> Vec<Option<f64>> {
+    use pg_morphlm::{Backend, ReadingInput, Workspace};
+
+    let cfg = &model.config;
+    let valid_of = |readings: &[WordAnalysis]| -> Vec<(usize, usize, usize)> {
+        readings
+            .iter()
+            .filter_map(|r| {
+                let root_id = usize::try_from(r.root_morpheme_index)
+                    .ok()
+                    .and_then(|idx| r.morpheme_ids.get(idx).copied())
+                    .filter(|&id| id != u32::MAX)
+                    .map(|id| id as usize)
+                    .filter(|&id| id < cfg.n_roots)?;
+                let pos_id = r
+                    .pos_id
+                    .map(|id| id as usize)
+                    .filter(|&id| id < cfg.n_pos)?;
+                let root_pos_id = if pos_id < cfg.n_root_pos { pos_id } else { 0 };
+                Some((pos_id, root_id, root_pos_id))
+            })
+            .collect()
+    };
+
+    let left_v = valid_of(ctx_left);
+    let right_v = valid_of(ctx_right);
+    let left_w = 1.0f32 / (left_v.len() as f32);
+    let right_w = 1.0f32 / (right_v.len() as f32);
+    let left_in: Vec<ReadingInput<'_>> = left_v
+        .iter()
+        .map(|&(pos_id, root_id, root_pos_id)| ReadingInput {
+            root_id,
+            pos_id,
+            root_pos_id,
+            affixes: &[],
+            weight: left_w,
+        })
+        .collect();
+    let right_in: Vec<ReadingInput<'_>> = right_v
+        .iter()
+        .map(|&(pos_id, root_id, root_pos_id)| ReadingInput {
+            root_id,
+            pos_id,
+            root_pos_id,
+            affixes: &[],
+            weight: right_w,
+        })
+        .collect();
+    let slices: [&[ReadingInput<'_>]; 3] = [left_in.as_slice(), &[], right_in.as_slice()];
+    let masked = [false, true, false];
+
+    let mut ws = Workspace::new(cfg);
+    let state = model.forward_masked_target(&slices, &masked, 1, &mut ws, Backend::Auto);
+    let pos_logits = &state.pos_logits[..cfg.n_pos];
+    let pos_log_z = super::morphlm::logit_log_z(pos_logits).expect("finite pos logits");
+
+    let mut out = Vec::with_capacity(candidates.len());
+    for readings in candidates {
+        let valid = valid_of(readings);
+        if valid.is_empty() {
+            out.push(None);
+            continue;
+        }
+        let mut total = 0.0f64;
+        let mut ok = true;
+        for &(pos_id, root_id, _) in &valid {
+            let Some(pos_nll) = super::morphlm::logit_nll_from_log_z(pos_logits, pos_log_z, pos_id)
+            else {
+                ok = false;
+                break;
+            };
+            model.forward_root_logits_from_hidden(&state.hidden, pos_id, &mut ws, Backend::Auto);
+            let root_logits = &ws.root_logits[..cfg.n_roots];
+            let Some(root_log_z) = super::morphlm::logit_log_z(root_logits) else {
+                ok = false;
+                break;
+            };
+            let Some(root_nll) =
+                super::morphlm::logit_nll_from_log_z(root_logits, root_log_z, root_id)
+            else {
+                ok = false;
+                break;
+            };
+            total += pos_nll + root_nll;
+        }
+        out.push(ok.then_some((total / (valid.len() as f64)).max(0.0)));
+    }
+    out
+}
+
+fn rank_order(scores: &[Option<f64>]) -> Vec<usize> {
+    let mut order: Vec<usize> = scores
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.is_some().then_some(i))
+        .collect();
+    order.sort_by(|&a, &b| {
+        scores[a]
+            .unwrap()
+            .total_cmp(&scores[b].unwrap())
+            .then_with(|| a.cmp(&b))
+    });
+    order
+}
+
+#[test]
+fn batched_root_logits_match_per_pos_reference_across_k_and_chunking() {
+    let ctx_left = [analysis(&[1], 0, 1)];
+    let ctx_right = [analysis(&[2], 0, 2)];
+    let tokens = [word(&ctx_left), word(&[]), word(&ctx_right)];
+
+    // Candidates spanning K = 1, 2, 3, and 5 distinct POS (plus duplicates and OOB).
+    let c_pos1_a = [analysis(&[1], 0, 1)];
+    let c_pos1_dup = [analysis(&[2], 0, 1), analysis(&[3], 0, 1)];
+    let c_exact_dup = [analysis(&[2], 0, 1), analysis(&[2], 0, 1)];
+    let c_pos4 = [analysis(&[4], 0, 4)];
+    let c_pos6 = [analysis(&[5], 0, 6)];
+    let c_pos0 = [analysis(&[6], 0, 0)];
+    let c_pos2 = [analysis(&[7], 0, 2)];
+    let c_multi3 = [
+        analysis(&[3], 0, 5),
+        analysis(&[1], 0, 1),
+        analysis(&[4], 0, 4),
+    ];
+    let c_multi5 = [
+        analysis(&[2], 0, 6),
+        analysis(&[1], 0, 0),
+        analysis(&[3], 0, 4),
+        analysis(&[4], 0, 2),
+        analysis(&[5], 0, 5),
+        analysis(&[3], 0, 4), // exact (pos_id, root_id) duplicate
+    ];
+    let c_empty: [WordAnalysis; 0] = [];
+    let c_oob_pos = [analysis(&[1], 0, 999)];
+    let c_oob_root = [analysis(&[999], 0, 1)];
+    let c_mixed_oob = [analysis(&[1], 0, 999), analysis(&[3], 0, 4)];
+
+    for (precision, max_seq_len) in [
+        (Precision::I8, 8usize), // K = 5 in one batch straddling 4-row tile boundary
+        (Precision::I8, 4usize), // K = 5 chunked into [4 batched, 1 single-POS]
+        (Precision::F32, 8usize),
+    ] {
+        let cfg = ModelConfig {
+            max_seq_len,
+            n_pos: 7,
+            n_root_pos: 7,
+            ..tiny_config()
+        };
+        let model = Arc::new(MorphLm::synthetic(cfg, 131, precision));
+        let rt = Arc::new(MorphLmRuntime::from_model(Arc::clone(&model)).expect("runtime"));
+
+        let cases: [&[&[WordAnalysis]]; 6] = [
+            &[],
+            &[&c_pos1_a, &c_pos1_dup, &c_exact_dup],
+            &[&c_pos1_a, &c_pos4, &c_pos1_dup, &c_exact_dup],
+            &[&c_pos1_a, &c_pos4, &c_pos6],
+            &[&c_pos1_a, &c_pos4, &c_pos6, &c_pos0, &c_pos2],
+            &[
+                &c_pos1_a,
+                &c_exact_dup,
+                &c_empty,
+                &c_oob_pos,
+                &c_oob_root,
+                &c_multi3,
+                &c_multi5,
+                &c_mixed_oob,
+            ],
+        ];
+
+        for cands in cases {
+            let got = rt.score_readings_batch_nll_ctx(&tokens, 1, cands);
+            let want = reference_batch_nll_per_pos(&model, &ctx_left, &ctx_right, cands);
+            assert_eq!(got.len(), want.len());
+            for (ci, (g, w)) in got.iter().zip(want.iter()).enumerate() {
+                match (g, w) {
+                    (Some(gv), Some(wv)) => {
+                        let diff = (gv - wv).abs();
+                        assert!(
+                            diff <= 1e-6,
+                            "precision={precision:?} max_seq_len={max_seq_len} cand={ci}: got={gv} want={wv} diff={diff}"
+                        );
+                    }
+                    (None, None) => {}
+                    _ => panic!(
+                        "precision={precision:?} max_seq_len={max_seq_len} cand={ci}: got={g:?} want={w:?}"
+                    ),
+                }
+            }
+            assert_eq!(
+                rank_order(&got),
+                rank_order(&want),
+                "ranking mismatch precision={precision:?} max_seq_len={max_seq_len}"
+            );
+        }
+
+        // Single-candidate multi-POS cloze scoring also routes through the batched helper.
+        for multi in [&c_multi3[..], &c_multi5[..]] {
+            let got = rt
+                .score_readings_nll_ctx(&tokens, 1, multi)
+                .expect("multi-POS score");
+            let want = reference_batch_nll_per_pos(&model, &ctx_left, &ctx_right, &[multi])[0]
+                .expect("reference multi-POS score");
+            assert!(
+                (got - want).abs() <= 1e-6,
+                "single-cand multi-POS mismatch precision={precision:?} max_seq_len={max_seq_len}: got={got} want={want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn visit_root_logits_handles_empty_duplicates_and_oob_pos() {
+    use pg_morphlm::{Backend, Workspace};
+
+    let cfg = ModelConfig {
+        max_seq_len: 4,
+        n_pos: 7,
+        n_root_pos: 7,
+        ..tiny_config()
+    };
+    let model = Arc::new(MorphLm::synthetic(cfg.clone(), 137, Precision::I8));
+    let rt = MorphLmRuntime::from_model(Arc::clone(&model)).expect("runtime");
+
+    // Deduplicates repeated POS tags and drops out-of-bounds POS ids while preserving order.
+    let valid = vec![
+        (0, 5, 1, 5),
+        (1, 7, 2, 0), // OOB (>= n_pos)
+        (2, 5, 3, 5), // duplicate
+        (3, 2, 1, 2),
+        (4, 99, 1, 0), // OOB
+        (5, 0, 4, 0),
+        (6, 2, 5, 2), // duplicate
+        (7, 6, 1, 6),
+        (8, 3, 2, 3),
+    ];
+    let mut distinct_pos = Vec::new();
+    super::morphlm::push_distinct_pos(&mut distinct_pos, &valid, cfg.n_pos);
+    assert_eq!(distinct_pos, vec![5, 2, 0, 6, 3]);
+
+    let mut ws = Workspace::new(&cfg);
+    let mut ref_ws = Workspace::new(&cfg);
+    model.forward_backbone(&[1, 3], &[0, 2], &mut ws, Backend::Auto);
+    let hidden = ws.x[cfg.d_model..2 * cfg.d_model].to_vec();
+    model.forward_pos_logits_hidden(&hidden, &mut ws, Backend::Auto);
+    let pos_logits = ws.pos_logits[..cfg.n_pos].to_vec();
+    let pos_log_z = super::morphlm::logit_log_z(&pos_logits).expect("finite pos logits");
+
+    // Empty distinct_pos invokes the callback zero times.
+    let mut empty_calls = 0usize;
+    rt.visit_root_logits_for_pos(&hidden, &pos_logits, pos_log_z, &[], &mut ws, |_, _| {
+        empty_calls += 1;
+        true
+    });
+    assert_eq!(empty_calls, 0);
+
+    // K = 1, 2, 3, and 5 (straddling max_seq_len = 4 chunk boundary) match per-POS reference.
+    for subset in [
+        &[5usize][..],
+        &[5, 2][..],
+        &[5, 2, 0][..],
+        &[5, 2, 0, 6, 3][..],
+    ] {
+        let mut seen = Vec::new();
+        rt.visit_root_logits_for_pos(
+            &hidden,
+            &pos_logits,
+            pos_log_z,
+            subset,
+            &mut ws,
+            |pos_id, entry| {
+                let (pos_nll, root_logits, root_log_z) = entry.expect("finite root logits");
+                seen.push(pos_id);
+                let ref_pos_nll =
+                    super::morphlm::logit_nll_from_log_z(&pos_logits, pos_log_z, pos_id)
+                        .expect("ref pos nll");
+                assert!((pos_nll - ref_pos_nll).abs() < 1e-12);
+                model.forward_root_logits_from_hidden(&hidden, pos_id, &mut ref_ws, Backend::Auto);
+                let ref_root = &ref_ws.root_logits[..cfg.n_roots];
+                let ref_root_log_z = super::morphlm::logit_log_z(ref_root).expect("ref root log_z");
+                assert!((root_log_z - ref_root_log_z).abs() < 1e-6);
+                for (a, b) in root_logits.iter().zip(ref_root.iter()) {
+                    assert!((a - b).abs() <= 1e-6, "pos_id={pos_id}: got={a} ref={b}");
+                }
+                true
+            },
+        );
+        assert_eq!(seen, subset);
+    }
+
+    // Unmapped POS degrades to ID_UNK (1) alongside a mapped POS (4), exercising batching (K = 2).
+    use pg_grammar_model::model::SynFeatureKind;
+    let (grammar, source, _session) =
+        load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let (pos_label, raw_pos_id) = match grammar
+        .syn_features
+        .features
+        .get(grammar.syn_features.pos.0 as usize)
+        .map(|f| &f.kind)
+    {
+        Some(SynFeatureKind::Symbolic { symbols, .. }) => (symbols[0].1.clone(), 0u32),
+        _ => panic!("expected symbolic pos feature"),
+    };
+    let mlv = crate::ranking::MorphLmVocab::from_json_bytes(
+        serde_json::to_vec(&json!({
+            "version": 1,
+            "pos_to_id": { pos_label: 4 }
+        }))
+        .expect("serialize mlv")
+        .as_slice(),
+    )
+    .expect("parse mlv");
+    let mut mlv_model = MorphLm::synthetic(cfg, 139, Precision::I8);
+    mlv_model.grammar_hash = morphlm_grammar_hash(&source.semantic_hash);
+    mlv_model.vocab_hash = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let mlv_rt = MorphLmRuntime::from_model(Arc::new(mlv_model))
+        .expect("mlv runtime")
+        .with_lexicon(&grammar)
+        .with_vocab(&grammar, &mlv);
+    let r_a = [analysis(&[0], 0, 99)]; // unmapped POS -> ID_UNK (1)
+    let r_b = [analysis(&[1], 0, raw_pos_id)]; // mapped POS -> 4
+    let tokens = [word(&r_b), word(&[]), word(&r_b)];
+    let batch = mlv_rt.score_readings_batch_nll_ctx(&tokens, 1, &[&r_a, &r_b]);
+    assert!(batch[0].is_some() && batch[1].is_some());
+    assert_ne!(
+        batch[0], batch[1],
+        "unmapped and mapped POS must stay distinct"
+    );
+    assert!(
+        (batch[0].unwrap() - mlv_rt.score_readings_nll_ctx(&tokens, 1, &r_a).unwrap()).abs()
+            <= 1e-6
+    );
+    assert!(
+        (batch[1].unwrap() - mlv_rt.score_readings_nll_ctx(&tokens, 1, &r_b).unwrap()).abs()
+            <= 1e-6
+    );
+}
+
+#[test]
+fn batched_root_logits_partial_non_finite_isolates_bad_pos_and_short_circuits() {
+    use pg_morphlm::{Backend, Linear, ReadingInput, Workspace};
+
+    let cfg = ModelConfig {
+        max_seq_len: 4,
+        n_pos: 7,
+        n_root_pos: 7,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg.clone(), 143, Precision::F32);
+    // Corrupt only emb_pos row 1; context tokens use POS 0 and 2 so pos_logits stays finite.
+    if let Linear::F32 { cols, weight, .. } = &mut model.emb_pos {
+        let cols = *cols;
+        weight[cols..2 * cols].fill(f32::NAN);
+    } else {
+        panic!("expected F32 emb_pos");
+    }
+    let model = Arc::new(model);
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::clone(&model)).expect("runtime"));
+
+    let ctx_left = [analysis(&[1], 0, 0)];
+    let ctx_right = [analysis(&[2], 0, 2)];
+    let tokens = [word(&ctx_left), word(&[]), word(&ctx_right)];
+    let c_bad = [analysis(&[1], 0, 1)];
+    let c_ok = [analysis(&[3], 0, 4)];
+    let c_mixed = [analysis(&[1], 0, 1), analysis(&[3], 0, 4)];
+
+    let batch = rt.score_readings_batch_nll_ctx(&tokens, 1, &[&c_bad, &c_ok, &c_mixed]);
+    assert_eq!(batch[0], None);
+    let ok_single = rt
+        .score_readings_nll_ctx(&tokens, 1, &c_ok)
+        .expect("finite sibling scored");
+    assert!(
+        (batch[1].expect("finite sibling in batch") - ok_single).abs() <= 1e-6,
+        "batch={:?} single={ok_single}",
+        batch[1]
+    );
+    assert_eq!(batch[2], None);
+    assert_eq!(rt.score_readings_nll_ctx(&tokens, 1, &c_mixed), None);
+
+    let mut ws = Workspace::new(&cfg);
+    let left_in = [ReadingInput {
+        root_id: 1,
+        pos_id: 0,
+        root_pos_id: 0,
+        affixes: &[],
+        weight: 1.0,
+    }];
+    let right_in = [ReadingInput {
+        root_id: 2,
+        pos_id: 2,
+        root_pos_id: 2,
+        affixes: &[],
+        weight: 1.0,
+    }];
+    let slices: [&[ReadingInput<'_>]; 3] = [&left_in, &[], &right_in];
+    let state =
+        model.forward_masked_target(&slices, &[false, true, false], 1, &mut ws, Backend::Auto);
+    let pos_logits = &state.pos_logits[..cfg.n_pos];
+    let pos_log_z = super::morphlm::logit_log_z(pos_logits).expect("finite pos logits");
+
+    // Partial-batch continuation visits all POS rows and reports None only for corrupted POS 1.
+    let mut visited = Vec::new();
+    rt.visit_root_logits_for_pos(
+        &state.hidden,
+        pos_logits,
+        pos_log_z,
+        &[1, 4, 2],
+        &mut ws,
+        |pos_id, entry| {
+            visited.push((pos_id, entry.is_some()));
+            true
+        },
+    );
+    assert_eq!(visited, vec![(1, false), (4, true), (2, true)]);
+
+    // Returning false on None stops remaining rows in the current and subsequent chunks.
+    let mut stopped = Vec::new();
+    rt.visit_root_logits_for_pos(
+        &state.hidden,
+        pos_logits,
+        pos_log_z,
+        &[4, 2, 1, 5, 6],
+        &mut ws,
+        |pos_id, entry| {
+            stopped.push((pos_id, entry.is_some()));
+            entry.is_some()
+        },
+    );
+    assert_eq!(stopped, vec![(4, true), (2, true), (1, false)]);
+}
+
+#[test]
+fn rerank_morphlm_suggestions_multi_pos_matches_per_pos_scores() {
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 7,
+        n_root_pos: 7,
+        ..tiny_config()
+    };
+    let model = Arc::new(MorphLm::synthetic(cfg, 149, Precision::I8));
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::clone(&model)).expect("runtime"));
+    let scorer = WeightedLinearScorer::new(Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+
+    let ctx_left = [analysis(&[1], 0, 1)];
+    let ctx_right = [analysis(&[2], 0, 2)];
+    let tokens = [word(&ctx_left), word(&[]), word(&ctx_right)];
+    let signals = SignalStore::empty().with_context(ContextSignals {
+        sentence_tokens: &tokens,
+        target_idx: Some(1),
+        ..Default::default()
+    });
+
+    // Five candidates spanning five distinct POS tags (K = 5 > 4-row tile boundary).
+    let r0 = [analysis(&[1], 0, 0)];
+    let r1 = [analysis(&[2], 0, 1)];
+    let r2 = [analysis(&[3], 0, 2)];
+    let r3 = [analysis(&[4], 0, 4)];
+    let r4 = [analysis(&[5], 0, 6)];
+    let reading_slices: Vec<&[WordAnalysis]> = vec![&r0, &r1, &r2, &r3, &r4];
+
+    let make_sugg = |word: &str, idx: u32| Suggestion {
+        word: word.to_string(),
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 100,
+        base_cost_units: 100,
+        penalty_units: 0,
+        search_index: idx,
+        from_grammar: true,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: true,
+    };
+    let base_suggestions = vec![
+        make_sugg("w0", 0),
+        make_sugg("w1", 1),
+        make_sugg("w2", 2),
+        make_sugg("w3", 3),
+        make_sugg("w4", 4),
+    ];
+    let lm_units_per_nat = 30.0;
+
+    let mut actual = base_suggestions.clone();
+    assert!(rerank_morphlm_suggestions(
+        &mut actual,
+        &reading_slices,
+        &scorer,
+        &rt,
+        lm_units_per_nat,
+        &signals,
+        &bounds,
+    ));
+
+    let ref_nlls = reference_batch_nll_per_pos(&model, &ctx_left, &ctx_right, &reading_slices);
+    let mut expected = base_suggestions;
+    for (idx, nll) in ref_nlls.into_iter().enumerate() {
+        let nll = nll.expect("reference nll");
+        let lm_penalty = (nll * lm_units_per_nat * (crate::cost_table::UNIT as f64))
+            .round()
+            .min(f64::from(u32::MAX)) as u64;
+        if lm_penalty == 0 {
+            continue;
+        }
+        let s = &mut expected[idx];
+        let rescored = scorer.rerank_cached_with_penalty(
+            &CachedSuggestFeatures {
+                word: &s.word,
+                kind: s.kind,
+                edits: s.edits,
+                base_cost_units: s.base_cost_units,
+                script_swapped: !s.changes.is_empty(),
+                from_grammar: s.from_grammar,
+                readings: reading_slices[idx],
+            },
+            s.penalty_units.saturating_add(lm_penalty),
+            &signals,
+        );
+        s.cost_units = rescored.cost_units;
+        s.penalty_units = rescored.penalty_units;
+    }
+    scorer.sort_suggest(&mut expected);
+
+    assert_eq!(actual, expected);
+}
