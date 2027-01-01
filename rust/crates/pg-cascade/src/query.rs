@@ -11,17 +11,20 @@
 //! an edit or deletion changes the derivations that fired the old rule and the ones the new rule fires
 //! on. A rule the net builds without its environments reads only the inputs where its first site is. Its `no` assumes that where HC fires the rule at a spelled form, the layer can fire there too (#728).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::budget::{BuildMeter, Interrupt, InterruptReason};
+use super::layer::mark::{layer_has_changes, LayerMarkIndex};
 use super::layer::reduce::PlainLayerCache;
 use super::layer::{
-    LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
+    LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ReducedLayer, ScreenLayers, Tag,
+    TagKind, Token,
 };
 use super::screen::chain::CarrierLayers;
-use super::screen::shared::{CachedTable, SharedTables, TableCache};
+use super::screen::shared::{CachedTable, SharedTables, SplitCarrier, TableCache};
+use super::screen::table::Table;
 use super::screen::trace::UTrace;
 use super::screen::{Scratch, Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
@@ -231,6 +234,143 @@ fn screen_caps_for(caps: QueryCaps) -> ScreenCaps {
     screen_caps
 }
 
+/// Sorted, deduplicated source layer indices carrying one exact `Tag`.
+enum TagLayers {
+    One(u32),
+    Many(Vec<u32>),
+}
+
+impl TagLayers {
+    fn push(&mut self, li: u32) {
+        match self {
+            TagLayers::One(first) if *first == li => {}
+            TagLayers::One(first) => *self = TagLayers::Many(vec![*first, li]),
+            TagLayers::Many(v) => {
+                if v.last().copied() != Some(li) {
+                    v.push(li);
+                }
+            }
+        }
+    }
+
+    fn mark_into(&self, dst: &mut [bool]) {
+        match self {
+            TagLayers::One(li) => dst[*li as usize] = true,
+            TagLayers::Many(v) => {
+                for &li in v {
+                    dst[li as usize] = true;
+                }
+            }
+        }
+    }
+}
+
+/// Per-`QueryBase` tag-to-layer index and lazily built per-layer mark indices.
+struct LayerTagIndex {
+    by_tag: FxHashMap<Tag, TagLayers>,
+    nonhead_layers: Vec<u32>,
+    has_changes: Vec<bool>,
+    extra_top_tags: Option<FxHashSet<Tag>>,
+    extra_top_has_nonhead: bool,
+    mark_indices: Vec<OnceLock<LayerMarkIndex>>,
+}
+
+impl LayerTagIndex {
+    fn build(layers: &[NfaLayer], extra_top: Option<&NfaLayer>) -> Self {
+        let mut by_tag: FxHashMap<Tag, TagLayers> = FxHashMap::default();
+        let mut nonhead_layers = Vec::new();
+        let mut has_changes = Vec::with_capacity(layers.len());
+        for (li, layer) in layers.iter().enumerate() {
+            let li_u32 = li as u32;
+            let mut layer_has_nonhead = false;
+            for a in &layer.arcs {
+                for &tag in a.tags.iter() {
+                    by_tag
+                        .entry(tag)
+                        .and_modify(|entry| entry.push(li_u32))
+                        .or_insert(TagLayers::One(li_u32));
+                    layer_has_nonhead |= matches!(tag.kind(), Ok(TagKind::NonHead(_)));
+                }
+            }
+            if layer_has_nonhead {
+                nonhead_layers.push(li_u32);
+            }
+            has_changes.push(layer_has_changes(layer));
+        }
+        let (extra_top_tags, extra_top_has_nonhead) = match extra_top {
+            Some(et) => {
+                let mut set = FxHashSet::default();
+                let mut has_nh = false;
+                for a in &et.arcs {
+                    for &tag in a.tags.iter() {
+                        set.insert(tag);
+                        has_nh |= matches!(tag.kind(), Ok(TagKind::NonHead(_)));
+                    }
+                }
+                (Some(set), has_nh)
+            }
+            None => (None, false),
+        };
+        let mark_indices = (0..layers.len()).map(|_| OnceLock::new()).collect();
+        LayerTagIndex {
+            by_tag,
+            nonhead_layers,
+            has_changes,
+            extra_top_tags,
+            extra_top_has_nonhead,
+            mark_indices,
+        }
+    }
+
+    fn tag_candidates(&self, spec: &MarkSpec, layer_count: usize) -> Vec<bool> {
+        let mut hit = vec![false; layer_count];
+        for &tag in &spec.tags {
+            if let Some(layers) = self.by_tag.get(&tag) {
+                layers.mark_into(&mut hit);
+            }
+        }
+        if spec.any_nonhead {
+            for &li in &self.nonhead_layers {
+                hit[li as usize] = true;
+            }
+        }
+        hit
+    }
+
+    fn extra_top_matches(&self, spec: &MarkSpec) -> bool {
+        if spec.any_nonhead && self.extra_top_has_nonhead {
+            return true;
+        }
+        let Some(et_tags) = &self.extra_top_tags else {
+            return false;
+        };
+        if spec.tags.len() <= et_tags.len() {
+            spec.tags.iter().any(|t| et_tags.contains(t))
+        } else {
+            et_tags.iter().any(|t| spec.tags.contains(t))
+        }
+    }
+
+    fn mark_index(&self, li: usize, layer: &NfaLayer) -> &LayerMarkIndex {
+        self.mark_indices[li].get_or_init(|| LayerMarkIndex::build(layer))
+    }
+}
+
+/// Borrowed or fault-modified `sites` layer, avoiding cloning `layer.sites()` on normal queries.
+enum SitesRef<'a> {
+    Borrowed(&'a NfaLayer),
+    Owned(NfaLayer),
+}
+
+impl SitesRef<'_> {
+    fn as_layer(&self) -> &NfaLayer {
+        match self {
+            SitesRef::Borrowed(l) => l,
+            SitesRef::Owned(l) => l,
+        }
+    }
+}
+
 /// Pre-reduced plain layers and cached `Table`s shared across queries on one layer stack (#739).
 pub struct QueryBase<'l> {
     layers: &'l [NfaLayer],
@@ -239,6 +379,7 @@ pub struct QueryBase<'l> {
     caps: QueryCaps,
     plain_cache: PlainLayerCache<'l>,
     table_cache: TableCache,
+    tag_index: LayerTagIndex,
 }
 
 impl<'l> QueryBase<'l> {
@@ -276,6 +417,7 @@ impl<'l> QueryBase<'l> {
             CachedTable::read_with_shared(&reduced, screen_caps.max_bytes, shared.as_deref())
         });
         let table_cache = TableCache::with_shared(screen_caps.max_bytes, shared);
+        let tag_index = LayerTagIndex::build(layers, extra_top);
         Ok(QueryBase {
             layers,
             extra_top,
@@ -283,6 +425,7 @@ impl<'l> QueryBase<'l> {
             caps,
             plain_cache,
             table_cache,
+            tag_index,
         })
     }
 
@@ -415,24 +558,87 @@ fn query_screen_with(
     interrupt: &Interrupt,
 ) -> Result<MarkedQuery, InterruptReason> {
     let tag = |t: Tag| spec.tag_marks(t);
+    let screen_caps = screen_caps_for(caps);
     let mut meter = BuildMeter::default_limits().with_interrupt(interrupt.clone());
-    let mut marked: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
+    let mut marked: Vec<(usize, NfaLayer, Option<SitesRef<'_>>)> = Vec::new();
+    let mut split_raw: Vec<(usize, Arc<Table>, usize, CachedTable)> = Vec::new();
     let mut refused = None;
     let mut has_skip = false;
+    let mut marked_arcs_buf = Vec::new();
+    let tag_hits = base
+        .filter(|_| fault == MarkFault::None)
+        .map(|b| b.tag_index.tag_candidates(spec, layers.len()));
     for (li, layer) in layers.iter().enumerate() {
         let changes = spec.changed_layers.contains(&li);
+        if let (Some(base), Some(hits)) = (base, tag_hits.as_deref()) {
+            let tag_hit = hits[li];
+            let change_hit = changes && base.tag_index.has_changes[li];
+            if !tag_hit && !change_hit {
+                continue;
+            }
+            if tag_hit && !changes {
+                if let Some(reason) = interrupt.why() {
+                    return Err(reason);
+                }
+                let index = base.tag_index.mark_index(li, layer);
+                index.collect_marked_arcs(&spec.tags, spec.any_nonhead, &mut marked_arcs_buf);
+                if marked_arcs_buf.is_empty() {
+                    continue;
+                }
+                let gid = base.plain_cache.layer_id(li);
+                let reduced_base = base.plain_cache.base_layer(gid);
+                let base_block = match reduced_base {
+                    ReducedLayer::Quotient(q) => Some(q.block()),
+                    ReducedLayer::Raw(_) => None,
+                    ReducedLayer::Minimal(_) => None,
+                };
+                if !matches!(reduced_base, ReducedLayer::Minimal(_)) && !layer.has_edits {
+                    if let Ok(copy1) =
+                        base.table_cache
+                            .get_base(gid, reduced_base, screen_caps.max_bytes, true)
+                    {
+                        if let Some(state_map) = copy1.state_map.as_deref() {
+                            if let Ok(Some(copy0)) = Table::build_copy0(
+                                layer,
+                                index,
+                                &marked_arcs_buf,
+                                tag,
+                                base_block,
+                                state_map,
+                                screen_caps.max_bytes,
+                            ) {
+                                split_raw.push((li, Arc::new(copy0), gid, copy1));
+                                continue;
+                            }
+                        }
+                    }
+                }
+                match index.build_marked_nfa(layer, &marked_arcs_buf, &mut meter) {
+                    Ok(m) => marked.push((li, m, None)),
+                    Err(stop) if stop.dim.is_interrupt() => {
+                        return Err(interrupt.why().unwrap_or(InterruptReason::Cancelled))
+                    }
+                    Err(_) => refused = Some(QueryReason::Build),
+                }
+                continue;
+            }
+        }
         let mark = LayerMark { tag: &tag, changes };
         match layer.marked_with_fault(&mark, fault, &mut meter) {
             Ok(Some(m)) => {
                 // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
                 let sites = if changes {
-                    layer.sites().map(|sites| {
-                        let sites = match fault {
-                            MarkFault::EmptySites => empty_layer(sites.universe(), &mut meter),
-                            MarkFault::OneSiteLess => sites.without_a_final_arc(),
-                            _ => Some(sites.clone()),
-                        };
-                        sites.expect("a planted sites fault must build: an unbuildable plant is a harness error")
+                    layer.sites().map(|sites| match fault {
+                        MarkFault::EmptySites => SitesRef::Owned(
+                            empty_layer(sites.universe(), &mut meter)
+                                .expect("a planted sites fault must build: an unbuildable plant is a harness error"),
+                        ),
+                        MarkFault::OneSiteLess => SitesRef::Owned(
+                            sites
+                                .without_a_final_arc()
+                                .expect("a planted sites fault must build: an unbuildable plant is a harness error"),
+                        ),
+                        _ => SitesRef::Borrowed(sites),
                     })
                 } else {
                     None
@@ -449,27 +655,33 @@ fn query_screen_with(
     }
     let mut extra_marked: Option<NfaLayer> = None;
     if let Some(et) = extra_top {
-        let mark = LayerMark {
-            tag: &tag,
-            changes: false,
-        };
-        match et.marked_with_fault(&mark, fault, &mut meter) {
-            Ok(Some(m)) => extra_marked = Some(m),
-            Ok(None) => {}
-            Err(stop) if stop.dim.is_interrupt() => {
-                return Err(interrupt.why().unwrap_or(InterruptReason::Cancelled))
+        let should_check = base
+            .filter(|_| fault == MarkFault::None)
+            .is_none_or(|b| b.tag_index.extra_top_matches(spec));
+        if should_check {
+            let mark = LayerMark {
+                tag: &tag,
+                changes: false,
+            };
+            match et.marked_with_fault(&mark, fault, &mut meter) {
+                Ok(Some(m)) => extra_marked = Some(m),
+                Ok(None) => {}
+                Err(stop) if stop.dim.is_interrupt() => {
+                    return Err(interrupt.why().unwrap_or(InterruptReason::Cancelled))
+                }
+                Err(_) => refused = Some(QueryReason::Build),
             }
-            Err(_) => refused = Some(QueryReason::Build),
         }
     }
     if refused.is_some() {
         marked.clear();
+        split_raw.clear();
         extra_marked = None;
     }
     if let Some(reason) = interrupt.why() {
         return Err(reason);
     }
-    let carriers = marked.len() + usize::from(extra_marked.is_some());
+    let carriers = marked.len() + split_raw.len() + usize::from(extra_marked.is_some());
     if carriers == 0 {
         return Ok(MarkedQuery {
             screen: None,
@@ -478,22 +690,22 @@ fn query_screen_with(
             has_skip: false,
         });
     }
-    let screen_caps = screen_caps_for(caps);
     let pinned = pinned_layers(
         layers.len(),
         marked
             .iter()
             .filter(|_| fault != MarkFault::UnpinnedCarriers)
             .map(|(li, _, _)| *li)
+            .chain(split_raw.iter().map(|(li, _, _, _)| *li))
             .chain(extra_marked.as_ref().map(|_| 0)),
     );
-    let need_extra_plain = !marked.is_empty();
-    let own: Vec<NfaLayer> = marked
+    let need_extra_plain = !marked.is_empty() || !split_raw.is_empty();
+    let own_refs: Vec<&NfaLayer> = marked
         .iter()
-        .flat_map(|(_, m, sites)| std::iter::once(m.clone()).chain(sites.clone()))
-        .chain(extra_marked.clone())
+        .flat_map(|(_, m, sites)| std::iter::once(m).chain(sites.as_ref().map(SitesRef::as_layer)))
+        .chain(extra_marked.as_ref())
         .collect();
-    let reduced = ScreenLayers::build_per_layer(&own, caps.reduce);
+    let reduced = ScreenLayers::build_per_layer_refs(&own_refs, caps.reduce);
     let extra_marked_ref = extra_marked.as_ref().map(|_| {
         reduced
             .refs()
@@ -510,6 +722,15 @@ fn query_screen_with(
             |li| plain.position(li),
             reduced.refs()[..marked_refs_len].to_vec(),
         );
+        let split_carriers: Vec<SplitCarrier> = split_raw
+            .into_iter()
+            .map(|(li, copy0, copy1_gid, copy1)| SplitCarrier {
+                layer: plain.position(li),
+                copy0,
+                copy1_gid,
+                copy1,
+            })
+            .collect();
         let extra_top_table = if need_extra_plain {
             base.extra_top_table
                 .as_ref()
@@ -521,6 +742,7 @@ fn query_screen_with(
             &plain.ids,
             &plain.refs(),
             &carrier_layers,
+            &split_carriers,
             extra_top_table,
             extra_marked_ref,
             plain.source_layers(),
@@ -529,6 +751,7 @@ fn query_screen_with(
         )
     } else {
         debug_assert!(extra_top.is_none(), "extra_top queries require QueryBase");
+        debug_assert!(split_raw.is_empty(), "split carriers require QueryBase");
         let plain = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
         let carrier_layers =
             build_carrier_layers(&marked, fault, |li| plain.position(li), reduced.refs());
@@ -544,7 +767,7 @@ fn query_screen_with(
 }
 
 fn build_carrier_layers<'r>(
-    marked: &[(usize, NfaLayer, Option<NfaLayer>)],
+    marked: &[(usize, NfaLayer, Option<SitesRef<'_>>)],
     fault: MarkFault,
     position: impl Fn(usize) -> usize,
     reduced_refs: Vec<&'r dyn crate::layer::Layer>,

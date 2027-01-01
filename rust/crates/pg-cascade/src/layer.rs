@@ -883,6 +883,46 @@ impl<'m> NfaBuilder<'m> {
         Ok(())
     }
 
+    /// Appends an untagged arc known to be unique for `(from, input, output, to, weight, edits)`.
+    /// Charges the same meter bytes as [`Self::add_arc`] while skipping `dup` hashing and tag cloning.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_arc_unique(
+        &mut self,
+        from: StateId,
+        input: Input,
+        output: Output,
+        to: StateId,
+        weight: u32,
+        edits: u8,
+    ) -> Result<(), BuildRefused> {
+        debug_assert!(
+            !(input == Input::Eps && matches!(output, Output::Same | Output::Image(_))),
+            "an epsilon-input arc has no token to copy"
+        );
+        debug_assert!(
+            !matches!(output, Output::Image(_)) || matches!(input, Input::Class(_)),
+            "an image function needs a class input"
+        );
+        self.meter.charge_bytes(ARC_BUILD_BYTES + 16, &self.name)?;
+        let ai = self.layer.arcs.len() as u32;
+        self.layer.arcs.push(TableArc {
+            input,
+            output,
+            to,
+            tags: Box::new([]),
+            weight,
+            edits,
+        });
+        self.layer.has_edits |= edits > 0;
+        let st = &mut self.layer.states[from as usize];
+        match input {
+            Input::Eps => st.eps.push(ai),
+            Input::Tok(t) => st.toks.push((t, ai)),
+            Input::Class(_) => st.classes.push(ai),
+        }
+        Ok(())
+    }
+
     /// Each state's token arcs are kept in the order the arcs were added within one token, and sorted by token here: a stable sort once, where inserting every arc at its place cost a memmove of the whole row per arc and made a state with a million token arcs quadratic.
     pub fn finish(mut self) -> NfaLayer {
         for st in &mut self.layer.states {

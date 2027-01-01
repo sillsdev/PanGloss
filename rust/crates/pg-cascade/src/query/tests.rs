@@ -620,3 +620,383 @@ fn shared_tables_reuses_session_allocations_and_excludes_them_from_unique_bytes(
         }
     }
 }
+
+/// Forces `Quotient` (`max_states = 0, max_work = large`) or `Raw` (`max_states = 0, max_work = 0`).
+fn caps_for_reduction(kind: &str) -> QueryCaps {
+    let mut caps = QueryCaps::default();
+    caps.reduce.max_states = 0;
+    caps.reduce.max_compose_states = 0;
+    if kind == "raw" {
+        caps.reduce.max_work = 0;
+    }
+    caps
+}
+
+/// Bisimilar raw states `s1` (marked) and `s2` (unmarked) merge in `Quotient`; copy 0 stays raw and bridges via `block[to]`.
+#[test]
+fn split_carrier_on_quotient_and_raw_layers_matches_standalone_including_bisimilar_blocks() {
+    use crate::layer::Reduction;
+
+    let mut m = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("bisim_lex", 4, &mut m);
+    let s0 = b.add_state(false).unwrap();
+    let s1 = b.add_state(false).unwrap();
+    let s2 = b.add_state(false).unwrap();
+    let fin = b.add_state(true).unwrap();
+    let dead = b.add_state(false).unwrap();
+    b.set_start(s0);
+    let mut cls = TokenSet::new(4);
+    cls.insert(0);
+    cls.insert(1);
+    let cls_id = b.add_set(cls).unwrap();
+    let img_id = b.add_image(vec![1, 0, 2, 3]).unwrap();
+    // Two paths into bisimilar states `s1` (via token 0) and `s2` (via token 1).
+    b.add_arc(s0, Input::Eps, Output::Tok(0), s1, &[], 0, 0)
+        .unwrap();
+    b.add_arc(s0, Input::Eps, Output::Tok(1), s2, &[], 0, 0)
+        .unwrap();
+    // `s1` and `s2` share identical pair arcs so Quotient merges them; only `s1` carries `Tag::root(1)`.
+    b.add_arc(s1, Input::Eps, Output::Tok(2), fin, &[Tag::root(1)], 0, 0)
+        .unwrap();
+    b.add_arc(s2, Input::Eps, Output::Tok(2), fin, &[], 0, 0)
+        .unwrap();
+    // Mirror the `Class+Image` arc on `s2` (untagged) so `s1` and `s2` stay bisimilar for `Quotient`.
+    b.add_arc(
+        s1,
+        Input::Class(cls_id),
+        Output::Image(img_id),
+        fin,
+        &[Tag::nonhead(9)],
+        0,
+        0,
+    )
+    .unwrap();
+    b.add_arc(
+        s2,
+        Input::Class(cls_id),
+        Output::Image(img_id),
+        fin,
+        &[],
+        0,
+        0,
+    )
+    .unwrap();
+    b.add_arc(s0, Input::Eps, Output::Tok(3), dead, &[Tag::root(99)], 0, 0)
+        .unwrap();
+    let lex_layer = b.finish();
+
+    // Deeper layer with bisimilar states, class/same/image arcs, and a rule tag.
+    let mut m = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("bisim_mid", 4, &mut m);
+    let a0 = b.add_state(true).unwrap();
+    let a1 = b.add_state(true).unwrap();
+    let a2 = b.add_state(true).unwrap();
+    b.set_start(a0);
+    let all = b.add_set(TokenSet::full(4)).unwrap();
+    b.add_arc(a0, Input::Tok(0), Output::Tok(0), a1, &[], 0, 0)
+        .unwrap();
+    b.add_arc(a0, Input::Tok(1), Output::Tok(1), a2, &[], 0, 0)
+        .unwrap();
+    b.add_arc(a1, Input::Tok(2), Output::Tok(3), a1, &[Tag::rule(5)], 0, 0)
+        .unwrap();
+    b.add_arc(a2, Input::Tok(2), Output::Tok(3), a2, &[], 0, 0)
+        .unwrap();
+    b.add_arc(a1, Input::Class(all), Output::Same, a1, &[], 0, 0)
+        .unwrap();
+    b.add_arc(a2, Input::Class(all), Output::Same, a2, &[], 0, 0)
+        .unwrap();
+    let mid_layer = b.finish();
+
+    let ls = vec![lex_layer, mid_layer];
+    let mut specs = vec![MarkSpec::default()];
+    specs[0].tags.insert(Tag::root(1));
+    let nh = MarkSpec {
+        any_nonhead: true,
+        ..MarkSpec::default()
+    };
+    specs.push(nh);
+    let mut dead_mark = MarkSpec::default();
+    dead_mark.tags.insert(Tag::root(99));
+    specs.push(dead_mark);
+    let mut rule5 = MarkSpec::default();
+    rule5.tags.insert(Tag::rule(5));
+    specs.push(rule5);
+    let mut missing = MarkSpec::default();
+    missing.tags.insert(Tag::root(777));
+    specs.push(missing);
+
+    let words: [&[u32]; 7] = [&[0, 2], &[1, 2], &[0, 3], &[1, 3], &[0, 1], &[0, 0], &[3]];
+
+    for kind in ["quotient", "raw"] {
+        let caps = caps_for_reduction(kind);
+        let expected_red = if kind == "quotient" {
+            Reduction::Quotient
+        } else {
+            Reduction::Raw
+        };
+        assert_eq!(ls[0].reduced(caps.reduce).reduction(), expected_red);
+        assert_eq!(ls[1].reduced(caps.reduce).reduction(), expected_red);
+
+        let reduced = crate::ScreenLayers::build(&ls, caps.reduce);
+        let session_screen = crate::screen::Screen::new(&reduced.refs(), caps.screen);
+        let shared = std::sync::Arc::new(session_screen.shared_tables());
+        let base =
+            QueryBase::new_with_shared(&ls, None, Some(shared.clone()), caps, &Interrupt::never())
+                .unwrap();
+        let members: Vec<_> = specs
+            .iter()
+            .map(|s| base.build_query(s, &Interrupt::never()).unwrap())
+            .collect();
+        // Dead marked arc stays a carrier (answering `No`), missing tag has 0 carriers.
+        assert_eq!(members[2].carriers(), 1, "{kind}: dead marked arc");
+        assert_eq!(members[4].carriers(), 0, "{kind}: missing tag");
+
+        let mut set = base.build_set(members);
+        for w in words {
+            let got = set.answer(w, |_| true);
+            for (i, spec) in specs.iter().enumerate() {
+                let want = with_query_screen(&ls, spec, caps, |q| q.answer(w));
+                assert_eq!(got[i], Some(want), "{kind} query {i} word {w:?}");
+            }
+        }
+        // `0,2` crosses marked `s1` -> `Maybe`; `1,2` only crosses unmarked `s2` -> `No`.
+        assert_eq!(set.answer(&[0, 2], |i| i == 0)[0], Some(QueryAnswer::Maybe));
+        assert_eq!(set.answer(&[1, 2], |i| i == 0)[0], Some(QueryAnswer::No));
+        // `0,3` uses `s1` then `rule(5)` -> `Maybe`; `1,3` only uses `s2` -> `No`.
+        assert_eq!(set.answer(&[0, 3], |i| i == 3)[3], Some(QueryAnswer::Maybe));
+        assert_eq!(set.answer(&[1, 3], |i| i == 3)[3], Some(QueryAnswer::No));
+        // Dead marked arc always answers `No`.
+        assert_eq!(set.answer(&[3], |i| i == 2)[2], Some(QueryAnswer::No));
+
+        // Copy-1 base tables are shared with `SharedTables` and excluded from unique bytes.
+        let total = set.table_bytes();
+        let unique = set.unique_table_bytes(Some(&shared));
+        assert!(
+            unique < total,
+            "{kind}: shared copy-1 must be excluded from unique bytes (unique={unique}, total={total})"
+        );
+
+        // Tight byte budget must still refuse cleanly (`Undecided`, never `No`).
+        let tiny = QueryCaps {
+            total_table_bytes: 1,
+            ..caps
+        };
+        let refused_base = QueryBase::new(&ls, tiny, &Interrupt::never()).unwrap();
+        let refused_member = refused_base
+            .build_query(&specs[0], &Interrupt::never())
+            .unwrap();
+        let mut refused_set = refused_base.build_set(vec![refused_member]);
+        assert!(matches!(
+            refused_set.answer(&[0, 2], |_| true)[0],
+            Some(QueryAnswer::Undecided(_))
+        ));
+    }
+}
+
+#[test]
+fn query_base_with_sites_extra_top_and_repeated_split_blocks_matches_standalone() {
+    let mut m = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("sites", 2, &mut m);
+    let s = b.add_state(false).unwrap();
+    let f = b.add_state(true).unwrap();
+    b.set_start(s);
+    b.add_arc(s, Input::Tok(0), Output::Same, f, &[], 0, 0)
+        .unwrap();
+    let sites = b.finish();
+
+    let mut ls = layers();
+    ls[2] = ls[2].clone().with_sites(sites);
+    let l3_rule = ls[3].clone();
+    ls.extend(std::iter::repeat_n(l3_rule, 4));
+
+    let mut m = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("extra_top", 2, &mut m);
+    let es0 = b.add_state(false).unwrap();
+    let es1 = b.add_state(true).unwrap();
+    b.set_start(es0);
+    b.add_arc(
+        es0,
+        Input::Eps,
+        Output::Tok(1),
+        es1,
+        &[Tag::root(42), Tag::nonhead(42)],
+        0,
+        0,
+    )
+    .unwrap();
+    let extra_top = b.finish();
+
+    let mut supplied = MarkSpec::default();
+    supplied.tags.insert(Tag::root(42));
+    let nh = MarkSpec {
+        any_nonhead: true,
+        ..MarkSpec::default()
+    };
+    let specs = [root_mark(), rule_mark(), changed(&[2]), supplied, nh];
+    for caps in [QueryCaps::default(), caps_for_reduction("raw")] {
+        let base =
+            QueryBase::new_with_extra(&ls, Some(&extra_top), caps, &Interrupt::never()).unwrap();
+        let members: Vec<_> = specs
+            .iter()
+            .map(|s| base.build_query(s, &Interrupt::never()).unwrap())
+            .collect();
+        let mut set = base.build_set(members);
+        assert_eq!(set.answer(&[1], |i| i == 3)[3], Some(QueryAnswer::Maybe));
+        assert_eq!(set.answer(&[1], |i| i == 4)[4], Some(QueryAnswer::Maybe));
+        assert_eq!(set.answer(&[0], |i| i == 2)[2], Some(QueryAnswer::Maybe));
+        // Non-extra queries still match standalone on the base stack.
+        for (i, spec) in specs[..3].iter().enumerate() {
+            for w in [&[0u32][..], &[1]] {
+                let want = with_query_screen(&ls, spec, caps, |q| q.answer(w));
+                assert_eq!(set.answer(w, |j| j == i)[i], Some(want));
+            }
+        }
+    }
+}
+
+#[test]
+fn query_engine_magg_matches_direct_across_quotient_raw_and_skip_queries() {
+    use crate::query_engine::{BitSet, QueryEngine, QueryEngineConfig, QueryPass, QueryTask};
+
+    let mut ls = layers();
+    let l3 = ls[3].clone();
+    ls.push(l3);
+    let w0 = [0u32];
+    let w1 = [1u32];
+    let words = [Some(&w0[..]), Some(&w1[..])];
+    let needs = BitSet::filled(words.len(), true);
+    let tasks: Vec<QueryTask> = [
+        root_mark(),
+        rule_mark(),
+        changed(&[2]),
+        {
+            let mut s = MarkSpec::default();
+            s.tags.insert(Tag::root(999));
+            s
+        },
+        {
+            let mut s = MarkSpec::default();
+            s.tags.insert(Tag::rule(0));
+            s.tags.insert(Tag::root(0));
+            s
+        },
+    ]
+    .into_iter()
+    .map(|mark| QueryTask {
+        passes: vec![QueryPass {
+            mark,
+            needs: needs.clone(),
+        }],
+    })
+    .collect();
+
+    for caps in [
+        QueryCaps::default(),
+        caps_for_reduction("quotient"),
+        caps_for_reduction("raw"),
+    ] {
+        let direct = QueryEngine::run(
+            &ls,
+            &words,
+            &tasks,
+            &[false, false],
+            QueryEngineConfig::default()
+                .with_caps(caps)
+                .with_skip_magg(true),
+            &Interrupt::never(),
+        );
+        for threads in [1, 2] {
+            let with_magg = QueryEngine::run(
+                &ls,
+                &words,
+                &tasks,
+                &[false, false],
+                QueryEngineConfig::default()
+                    .with_caps(caps)
+                    .with_threads(threads),
+                &Interrupt::never(),
+            );
+            assert!(with_magg.stopped.is_none());
+            for (got, want) in with_magg.queries.iter().zip(&direct.queries) {
+                assert_eq!(got.answers, want.answers, "threads={threads}");
+                assert_eq!(got.pass_counts, want.pass_counts, "threads={threads}");
+            }
+        }
+    }
+}
+
+#[test]
+fn query_base_indexed_build_matches_standalone_on_large_lexicon() {
+    let roots: Vec<Vec<u32>> = (0..20_000u32)
+        .map(|i| (0..5).map(|d| i / 8u32.pow(d) % 8).collect())
+        .collect();
+    let mut m = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("Lex20k", 8, &mut m);
+    let start = b.add_state(false).unwrap();
+    b.set_start(start);
+    let end = b.add_state(true).unwrap();
+    let mut children = std::collections::HashMap::new();
+    for (i, root) in roots.iter().enumerate() {
+        let mut at = start;
+        for &t in root {
+            at = *children.entry((at, t)).or_insert_with(|| {
+                let next = b.add_state(false).unwrap();
+                b.add_arc(at, Input::Eps, Output::Tok(t), next, &[], 0, 0)
+                    .unwrap();
+                next
+            });
+        }
+        b.add_arc(
+            at,
+            Input::Eps,
+            Output::Eps,
+            end,
+            &[Tag::root(i as u32)],
+            0,
+            0,
+        )
+        .unwrap();
+    }
+    let lex = b.finish();
+    let mut m = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new("id", 8, &mut m);
+    let s = b.add_state(true).unwrap();
+    b.set_start(s);
+    let all = b.add_set(TokenSet::full(8)).unwrap();
+    b.add_arc(s, Input::Class(all), Output::Same, s, &[], 0, 0)
+        .unwrap();
+    let id = b.finish();
+    let ls = vec![lex, id];
+    let specs: Vec<MarkSpec> = (0..10u32)
+        .map(|k| {
+            let mut s = MarkSpec::default();
+            s.tags.insert(Tag::root(k * 1_999));
+            s
+        })
+        .collect();
+    let caps = QueryCaps::default();
+    let t_base = std::time::Instant::now();
+    let base = QueryBase::new(&ls, caps, &Interrupt::never()).unwrap();
+    let t_queries = std::time::Instant::now();
+    let members: Vec<_> = specs
+        .iter()
+        .map(|s| base.build_query(s, &Interrupt::never()).unwrap())
+        .collect();
+    let indexed_ms = t_queries.elapsed().as_secs_f64() * 1000.0;
+    let base_init_ms = (t_queries - t_base).as_secs_f64() * 1000.0;
+    let t_alone = std::time::Instant::now();
+    let alone_built: Vec<_> = specs
+        .iter()
+        .map(|s| build_marked_query(&ls, s, caps, &Interrupt::never()).unwrap())
+        .collect();
+    let alone_ms = t_alone.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+        "20k-root Lex 10 queries: QueryBase init={base_init_ms:.2}ms, indexed build={indexed_ms:.2}ms, standalone build={alone_ms:.2}ms"
+    );
+    let mut set = base.build_set(members);
+    let word = &roots[1_999][..];
+    let got = set.answer(word, |_| true);
+    assert_eq!(got[1], Some(QueryAnswer::Maybe));
+    assert_eq!(got[0], Some(QueryAnswer::No));
+    assert_eq!(alone_built.len(), specs.len());
+}

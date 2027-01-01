@@ -127,16 +127,43 @@ impl<'l> PlainLayerCache<'l> {
         while i < n {
             let mut acc = self.order[i];
             let mut end = i;
-            while eligible[i] && end + 1 < n && eligible[end + 1] {
-                if let Some(reason) = interrupt.why() {
-                    return Err(reason);
-                }
-                match self.join(acc, self.order[end + 1]) {
-                    Some(id) => {
-                        acc = id;
-                        end += 1;
+            if eligible[i] && end + 1 < n && eligible[end + 1] {
+                // Drain consecutive cached joins under one mutex acquisition before falling back to compose.
+                let mut miss = None;
+                {
+                    let guard = self
+                        .composed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    while end + 1 < n && eligible[end + 1] {
+                        let next = self.order[end + 1];
+                        match guard.joined.get(&(acc, next)) {
+                            Some(&Some(id)) => {
+                                acc = id;
+                                end += 1;
+                            }
+                            Some(&None) => break,
+                            None => {
+                                miss = Some(next);
+                                break;
+                            }
+                        }
                     }
-                    None => break,
+                }
+                while let Some(next) = miss.take() {
+                    if let Some(reason) = interrupt.why() {
+                        return Err(reason);
+                    }
+                    match self.join(acc, next) {
+                        Some(id) => {
+                            acc = id;
+                            end += 1;
+                            if end + 1 < n && eligible[end + 1] {
+                                miss = Some(self.order[end + 1]);
+                            }
+                        }
+                        None => break,
+                    }
                 }
             }
             if end > i {
@@ -151,6 +178,14 @@ impl<'l> PlainLayerCache<'l> {
             layers,
             composed,
         })
+    }
+
+    pub(crate) fn layer_id(&self, source: usize) -> usize {
+        self.order[source]
+    }
+
+    pub(crate) fn base_layer(&self, id: usize) -> &ReducedLayer<'l> {
+        &self.base_reduced[id]
     }
 
     fn entry_locked(&self, guard: &ComposedCache<'l>, id: usize) -> (Arc<ReducedLayer<'l>>, usize) {

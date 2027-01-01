@@ -2,7 +2,8 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::layer::{LabelTable, Layer, LayerScratch, SetArc, SetOut, NO_INPUT};
+use crate::layer::mark::{ArcSet, LayerMarkIndex};
+use crate::layer::{LabelTable, Layer, LayerScratch, NfaLayer, SetArc, SetOut, Tag, NO_INPUT};
 
 use super::ScreenReason;
 
@@ -11,7 +12,7 @@ pub(super) const EPS: u32 = NO_INPUT;
 
 /// A layer as arcs grouped by what they write. Equal tables compare and hash equal by the CONTENT of their sets, never by a set's id alone.
 #[derive(PartialEq, Eq, Hash)]
-pub(super) struct Table {
+pub(crate) struct Table {
     pub(super) start: u32,
     pub(super) finals: Vec<bool>,
     /// The sets the arcs name; ids are numbered in the order the read first meets a set, so equal layers number alike.
@@ -25,8 +26,31 @@ pub(super) struct Table {
 }
 
 impl Table {
+    /// A one-state table that accepts nothing.
+    pub(crate) fn empty() -> Table {
+        let mut labels = LabelTable::default();
+        labels.begin_word(0, None);
+        Table {
+            start: 0,
+            finals: vec![false],
+            labels,
+            quiet: vec![Vec::new()],
+            narrow: vec![Vec::new()],
+            wide: vec![Vec::new()],
+        }
+    }
+
     /// `Err` once this one table passes `budget` accounted bytes, before the rest of it is built.
     pub(super) fn read(layer: &dyn Layer, budget: u64) -> Result<Table, ScreenReason> {
+        Self::read_with_map(layer, budget, false).map(|(t, _)| t)
+    }
+
+    /// Like [`Self::read`], optionally returning the BFS `layer_state -> table_state` mapping.
+    pub(super) fn read_with_map(
+        layer: &dyn Layer,
+        budget: u64,
+        keep_map: bool,
+    ) -> Result<(Table, Option<FxHashMap<u32, u32>>), ScreenReason> {
         let mut scratch = LayerScratch::default();
         let mut ids: FxHashMap<u32, u32> = FxHashMap::default();
         let mut order: Vec<u32> = Vec::new();
@@ -90,7 +114,124 @@ impl Table {
                 return Err(ScreenReason::ByteCap);
             }
         }
-        Ok(t)
+        Ok((t, keep_map.then_some(ids)))
+    }
+
+    /// Builds a trimmed copy-0 prefix for a tag-only `Quotient`/`Raw` carrier sharing its base table as copy 1 (`Ok(None)` falls back).
+    pub(crate) fn build_copy0(
+        layer: &NfaLayer,
+        index: &LayerMarkIndex,
+        marked_arcs: &[u32],
+        is_marked_tag: impl Fn(Tag) -> bool,
+        base_block: Option<&[u32]>,
+        base_state_map: &FxHashMap<u32, u32>,
+        budget: u64,
+    ) -> Result<Option<Table>, ScreenReason> {
+        if layer.has_edits() {
+            return Ok(None);
+        }
+        let marked = ArcSet::from_sorted(marked_arcs, layer.arc_count());
+        let keep0 = index.compute_keep0(layer, &marked, marked_arcs);
+        if keep0.is_empty() {
+            return Ok(Some(Table::empty()));
+        }
+        let start = layer.start(&mut LayerScratch::default());
+        let mut id0: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut order: Vec<u32> = Vec::new();
+        id0.insert(start, 0);
+        order.push(start);
+        let mut cursor = 0;
+        while cursor < order.len() {
+            let u = order[cursor];
+            cursor += 1;
+            layer.for_each_arc_index(u, |ai| {
+                if marked.contains(ai) {
+                    return;
+                }
+                let v = layer.arcs[ai as usize].to;
+                if keep0.contains(v) && !id0.contains_key(&v) {
+                    let next = order.len() as u32;
+                    id0.insert(v, next);
+                    order.push(v);
+                }
+            });
+        }
+        let n0 = order.len() as u32;
+        let coreach = index.coreach();
+        let mut labels = LabelTable::default();
+        labels.begin_word(layer.universe(), None);
+        let mut t = Table {
+            start: 0,
+            finals: vec![false; order.len()],
+            labels,
+            quiet: Vec::with_capacity(order.len()),
+            narrow: Vec::with_capacity(order.len()),
+            wide: Vec::with_capacity(order.len()),
+        };
+        let mut kept = 0u64;
+        let mut emitted_bridge = false;
+        let mut raw: Vec<SetArc> = Vec::new();
+        let mut missing_target = false;
+        for &u in &order {
+            raw.clear();
+            let mapped = layer.each_state_set_arc(u as usize, &mut t.labels, |arc, tags| {
+                if missing_target {
+                    return;
+                }
+                if tags.iter().any(|&tag| is_marked_tag(tag)) {
+                    if !coreach[arc.to as usize] {
+                        return;
+                    }
+                    let base_s = base_block.map_or(arc.to, |b| b[arc.to as usize]);
+                    let Some(&t1) = base_state_map.get(&base_s) else {
+                        missing_target = true;
+                        return;
+                    };
+                    raw.push(SetArc { to: n0 + t1, ..arc });
+                } else if let Some(&to0) = id0.get(&arc.to) {
+                    raw.push(SetArc { to: to0, ..arc });
+                }
+            });
+            if !mapped || missing_target {
+                return Ok(None);
+            }
+            raw.retain(|arc| {
+                let empty = |l: u32| l != EPS && t.labels.len_of(l) == 0;
+                let dead = match arc.out {
+                    SetOut::Any(o) => empty(arc.input) || empty(o),
+                    _ => empty(arc.input),
+                };
+                if !dead && arc.to >= n0 {
+                    emitted_bridge = true;
+                }
+                !dead
+            });
+            t.labels.merge_set_arcs(&mut raw, 0, &mut 0);
+            let (mut quiet, mut narrow, mut wide) = (Vec::new(), Vec::new(), Vec::new());
+            for a in raw.iter().copied() {
+                match a.out {
+                    SetOut::Eps => quiet.push((a.input, a.to)),
+                    SetOut::Any(o) if !t.labels.is_set(o) => narrow.push((o, a.input, a.to)),
+                    SetOut::Same if !t.labels.is_set(a.input) && a.input != EPS => {
+                        narrow.push((a.input, a.input, a.to))
+                    }
+                    _ => wide.push(a),
+                }
+            }
+            quiet.sort_unstable();
+            narrow.sort_unstable();
+            kept += quiet.len() as u64 * 8 + narrow.len() as u64 * 12 + wide.len() as u64 * 16 + 49;
+            t.quiet.push(quiet);
+            t.narrow.push(narrow);
+            t.wide.push(wide);
+            if kept + t.labels.bytes() > budget {
+                return Err(ScreenReason::ByteCap);
+            }
+        }
+        if !emitted_bridge {
+            return Ok(Some(Table::empty()));
+        }
+        Ok(Some(t))
     }
 
     pub(super) fn bytes(&self) -> u64 {

@@ -258,6 +258,11 @@ impl QuotientLayer<'_> {
     pub fn state_count(&self) -> usize {
         self.rep.len()
     }
+
+    /// Raw-state to quotient-block mapping used to bridge copy-0 arcs into a shared copy-1 table.
+    pub(crate) fn block(&self) -> &[u32] {
+        &self.block
+    }
 }
 
 /// One layer in the form the screen reads.
@@ -384,6 +389,17 @@ impl<'l> ScreenLayers<'l> {
     /// Reduce every distinct layer once and compose nothing.
     pub fn build_per_layer(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
         Self::build_with(layers, caps, None, None)
+    }
+
+    /// Like [`Self::build_per_layer`], borrowing layers directly without cloning them into a slice.
+    pub fn build_per_layer_refs(layers: &[&'l NfaLayer], caps: ReduceCaps) -> Self {
+        let mut pool = LayerPool::with_mutation(caps, None);
+        let order: Vec<usize> = layers.iter().map(|l| pool.intern(l)).collect();
+        ScreenLayers {
+            pool,
+            order,
+            composed: Vec::new(),
+        }
     }
 
     /// [`Self::build`] that asks `interrupt` before each layer it reduces and stops with the reason, so a request's cancel or deadline waits for one layer's reduction at most.
