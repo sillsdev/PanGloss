@@ -7,9 +7,9 @@ mod forward;
 mod leipzig;
 
 pub use collapse::{
-    collapse_pgbase1_file_to_target, collapse_pgbase1_to_target, AffixComposeMode, CollapseConfig,
-    CollapseError, CollapseStats, CollapsedTargetModel, CollapsedTensor, TargetInventory,
-    TargetMorph, TargetPos, TargetSlot,
+    collapse_pgbase1_file_to_target, collapse_pgbase1_to_target, feature_seeded_morphs,
+    AffixComposeMode, CollapseConfig, CollapseError, CollapseStats, CollapsedTargetModel,
+    CollapsedTensor, TargetInventory, TargetMorph, TargetPos, TargetSlot,
 };
 pub use export_pgmlm1::{
     build_pgmlm1_archive, export_pgmlm1_bytes, export_pgmlm1_file, PgMlm1Dtype, PgMlm1ExportOptions,

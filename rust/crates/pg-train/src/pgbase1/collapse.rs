@@ -605,6 +605,53 @@ pub fn collapse_pgbase1_to_target(
     })
 }
 
+/// Return a per-morph mask indicating which non-special rows received active pretrained `ufeat` seeding (`ADR 0003`).
+pub fn feature_seeded_morphs(
+    archive: &PgBaseArchive,
+    inventory: &TargetInventory,
+    cfg: &CollapseConfig,
+) -> Result<Vec<bool>, CollapseError> {
+    cfg.validate()?;
+    archive.config.validate()?;
+    validate_metadata(&archive.metadata, &archive.schema_digest, &archive.config)?;
+    let bridge = LeipzigBridge::new(&archive.metadata.leipzig_uv2)?;
+    let counts_src = if cfg.use_ufeat_counts {
+        cfg.ufeat_counts_override
+            .as_deref()
+            .or(archive.metadata.ufeat_counts.as_deref())
+    } else {
+        None
+    };
+    let active_ufeat = match counts_src {
+        Some(counts) => {
+            if counts.len() != archive.config.n_ufeat {
+                return Err(CollapseError::InvalidConfig(format!(
+                    "ufeat_counts length {} != n_ufeat {}",
+                    counts.len(),
+                    archive.config.n_ufeat
+                )));
+            }
+            Some(
+                counts
+                    .iter()
+                    .map(|&c| c >= cfg.min_ufeat_count)
+                    .collect::<Vec<_>>(),
+            )
+        }
+        None => None,
+    };
+    let morph_to_feats = resolve_morph_table(
+        &bridge,
+        inventory,
+        archive.config.n_ufeat,
+        active_ufeat.as_deref(),
+    )?;
+    Ok(morph_to_feats
+        .into_iter()
+        .map(|fs| !fs.is_empty())
+        .collect())
+}
+
 /// Convenience wrapper to validate a `PGBASE1` v1 file and collapse it.
 pub fn collapse_pgbase1_file_to_target(
     path: impl AsRef<Path>,

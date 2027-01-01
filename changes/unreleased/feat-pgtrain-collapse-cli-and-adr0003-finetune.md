@@ -1,0 +1,1 @@
+- Added `pg-train collapse` and `pg-train finetune` CLI subcommands plus a pure-Rust ADR 0003 fine-tuning core (exact `TargetC43` backprop, zero-count row freezing, frequency-adaptive L2 anchoring, unseen `root_bias` calibration, and anchored AdamW).

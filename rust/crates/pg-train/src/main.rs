@@ -1,6 +1,8 @@
 //! `pg-train`: cold CLI for the held-out deploy gate, corpus split, and `.pgpack` `MLM1` section.
 #![forbid(unsafe_code)]
 
+mod cli_transfer;
+
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -49,14 +51,16 @@ impl CliFailure {
 }
 
 fn help_text() -> &'static str {
-    "pg-train — held-out deploy gate, corpus splitter, and .pgpack MLM1 driver\n\
+    "pg-train — held-out deploy gate, corpus splitter, PGBASE1 collapse/finetune, and .pgpack MLM1 driver\n\
      \n\
      USAGE:\n\
      \x20 pg-train gate --metrics <metrics.json> [--config <config.json>]\n\
      \x20 pg-train split --input <corpus.txt> --train-out <train.txt> --held-out-out <held.txt> [--ratio <0.10>] [--seed <u64>]\n\
      \x20 pg-train attach-mlm --pack <in.pgpack> --mlm <payload.bin> --verdict <verdict.json> --out <out.pgpack>\n\
      \x20 pg-train strip-mlm --pack <in.pgpack> --out <out.pgpack>\n\
-     \x20 pg-train inspect --pack <in.pgpack>\n"
+     \x20 pg-train inspect --pack <in.pgpack>\n\
+     \x20 pg-train collapse --base <base.pgbase1> --inventory <inv.json> --out <out.pgmlm1> [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--config <collapse.json>] [--verify]\n\
+     \x20 pg-train finetune --base <base.pgbase1> --inventory <inv.json> --corpus <train.jsonl> --out <out.pgmlm1> [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--collapse-config <collapse.json>] [--config <finetune.json>] [--verify]\n"
 }
 
 fn parse_flags(args: &[String]) -> Result<Vec<(&str, &str)>, CliFailure> {
@@ -306,7 +310,7 @@ fn run_inspect(args: &[String]) -> Result<String, CliFailure> {
 fn dispatch(args: &[String]) -> Result<String, CliFailure> {
     let Some((command, rest)) = args.split_first() else {
         return Err(CliFailure::usage(
-            "missing subcommand (expected gate, split, attach-mlm, strip-mlm, or inspect)",
+            "missing subcommand (expected gate, split, attach-mlm, strip-mlm, inspect, collapse, or finetune)",
         ));
     };
     match command.as_str() {
@@ -316,6 +320,8 @@ fn dispatch(args: &[String]) -> Result<String, CliFailure> {
         "attach-mlm" => run_attach_mlm(rest),
         "strip-mlm" => run_strip_mlm(rest),
         "inspect" => run_inspect(rest),
+        "collapse" => cli_transfer::run_collapse(rest),
+        "finetune" => cli_transfer::run_finetune(rest),
         other => Err(CliFailure::usage(format!("unknown subcommand: {other}"))),
     }
 }
