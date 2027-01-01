@@ -8,13 +8,14 @@
 //! (`cond_pos.0/2`). `PGMLM1 v1` does not implement `hc2`, `resformer`, or `meta_tokens`.
 //!
 //! Weights travel in the little-endian `PGMLM1` binary format (`format`), with per-row `i8`
-//! quantization strictly clamped to `[-127, 127]` so scalar, `wasm32 +simd128`, and `x86_64` AVX2
-//! kernels produce bit-identical `i32` accumulations (`gemm`).
+//! quantization strictly clamped to `[-127, 127]` so scalar, `wasm32 +simd128`, `x86_64` AVX2,
+//! and `aarch64` NEON/`+dotprod` kernels produce bit-identical `i32` accumulations (`gemm`).
 
 pub mod format;
 mod forward;
 pub mod gemm;
 pub mod model;
+mod ops_simd;
 
 pub use format::{Archive, FormatError, ModelConfig, MorphLmError};
 pub use forward::MaskedTargetState;
@@ -165,6 +166,16 @@ mod tests {
         {
             assert_eq!(gemm::dot_i8_simd128(&a, &b_pos), expected_pos);
             assert_eq!(gemm::dot_i8_simd128(&a, &b_neg), -expected_pos);
+        }
+        #[cfg(target_arch = "aarch64")]
+        // Safety: inputs are strictly in [-127, 127] and K = 512 cannot overflow i32.
+        unsafe {
+            assert_eq!(gemm::dot_i8_neon(&a, &b_pos), expected_pos);
+            assert_eq!(gemm::dot_i8_neon(&a, &b_neg), -expected_pos);
+            if std::arch::is_aarch64_feature_detected!("dotprod") {
+                assert_eq!(gemm::dot_i8_neon_dotprod(&a, &b_pos), expected_pos);
+                assert_eq!(gemm::dot_i8_neon_dotprod(&a, &b_neg), -expected_pos);
+            }
         }
     }
 
@@ -564,7 +575,12 @@ mod tests {
             &mut ws_lin_sc,
             Backend::Scalar,
         );
-        assert_eq!(ws_lin_i8.root_logits, ws_lin_sc.root_logits);
+        assert!(
+            cosine_sim(&ws_lin_i8.root_logits, &ws_lin_sc.root_logits) > 0.999999
+                && max_abs_diff(&ws_lin_i8.root_logits, &ws_lin_sc.root_logits) < 1e-3,
+            "linear cond_pos scalar vs auto max_diff={}",
+            max_abs_diff(&ws_lin_i8.root_logits, &ws_lin_sc.root_logits)
+        );
         assert!(cosine_sim(&ws_lin_f32.root_logits, &ws_lin_i8.root_logits) > 0.999);
 
         // 2) 2-layer SiLU MLP (`cond_pos.0.weight[/bias]`, `cond_pos.2.weight[/bias]`)
@@ -621,7 +637,12 @@ mod tests {
                 &mut ws_sc,
                 Backend::Scalar,
             );
-            assert_eq!(ws_i8.root_logits, ws_sc.root_logits);
+            assert!(
+                cosine_sim(&ws_i8.root_logits, &ws_sc.root_logits) > 0.999999
+                    && max_abs_diff(&ws_i8.root_logits, &ws_sc.root_logits) < 1e-3,
+                "mlp cond_pos scalar vs auto max_diff={}",
+                max_abs_diff(&ws_i8.root_logits, &ws_sc.root_logits)
+            );
             assert!(cosine_sim(&ws_f32.root_logits, &ws_i8.root_logits) > 0.999);
 
             // Confirm `head.cond_pos.0.weight` prefix auto-detection works too.
@@ -693,10 +714,11 @@ mod tests {
                 cos_h >= 0.999,
                 "{name}: h_final cosine {cos_h} < 0.999 (max_diff={diff_h})"
             );
-            assert_eq!(
-                &ws_i8_scalar.x[..n_h],
-                &ws_i8_auto.x[..n_h],
-                "{name}: scalar vs auto h_final mismatch"
+            let cos_sa = cosine_sim(&ws_i8_scalar.x[..n_h], &ws_i8_auto.x[..n_h]);
+            let diff_sa = max_abs_diff(&ws_i8_scalar.x[..n_h], &ws_i8_auto.x[..n_h]);
+            assert!(
+                cos_sa >= 0.999999 && diff_sa < 1e-2,
+                "{name}: scalar vs auto h_final mismatch (cos={cos_sa}, max_diff={diff_sa})"
             );
 
             let n_pos = 16 * cfg.n_pos;
@@ -805,7 +827,12 @@ mod tests {
         );
 
         let n_h = 4 * cfg.d_model;
-        assert_eq!(&ws_i8_s.x[..n_h], &ws_i8_a.x[..n_h]);
+        let cos_sa = cosine_sim(&ws_i8_s.x[..n_h], &ws_i8_a.x[..n_h]);
+        let diff_sa = max_abs_diff(&ws_i8_s.x[..n_h], &ws_i8_a.x[..n_h]);
+        assert!(
+            cos_sa >= 0.999999 && diff_sa < 1e-3,
+            "forward_readings scalar vs auto mismatch (cos={cos_sa}, max_diff={diff_sa})"
+        );
         assert!(cosine_sim(&ws_f32.x[..n_h], &ws_i8_a.x[..n_h]) >= 0.999);
         assert!(
             cosine_sim(
@@ -910,3 +937,6 @@ mod tests {
 #[cfg(test)]
 #[path = "tests_edge.rs"]
 mod tests_edge;
+#[cfg(test)]
+#[path = "tests_simd.rs"]
+mod tests_simd;

@@ -2,14 +2,14 @@
 //! - Offline symmetric per-channel (per-row) `i8` weight packing (`[-127, 127]`).
 //! - Dynamic per-token symmetric absmax `f32 -> i8` activation quantization (`[-127, 127]`).
 //! - Portable scalar `4x16` register-blocked kernel.
-//! - `wasm32 +simd128` `4x16` kernel (`i16x8_extend_low/high_i8x16` + `i32x4_dot_i16x8`).
+//! - `wasm32 +simd128` `4x16` kernel (2x4 token/row tile, `i16x8_extend_low/high_i8x16` + `i32x4_dot_i16x8`).
 //! - `x86_64` AVX2 `4x32` kernel (`_mm256_sign_epi8` + `_mm256_maddubs_epi16` + `_mm256_madd_epi16`).
-//! - `aarch64` currently uses the scalar fallback until an aarch64 CI runner validates NEON.
+//! - `aarch64` NEON `4x16` kernels (`+dotprod` `vdotq_s32` 4x4/2x4/1x4 and baseline `vmull_s8` + `vmlal_s8` + `vpadalq_s16` 2x4).
 //!
 //! Because every quantized `i8` is strictly in `[-127, 127]` (never `-128`):
 //! - Every pairwise product fits in `[-16129, 16129]`.
 //! - Every sum of two products fits in `[-32258, 32258]`, strictly inside signed `i16`.
-//! - All three backends (scalar, wasm32 simd128, x86_64 AVX2) produce bit-identical `i32` sums.
+//! - All backends (scalar, wasm32 simd128, x86_64 AVX2, aarch64 NEON/+dotprod) produce bit-identical `i32` sums.
 
 /// Execution kernel selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +36,14 @@ impl Backend {
                             return "x86_64-avx2-4x32";
                         }
                     }
+                    #[cfg(target_arch = "aarch64")]
+                    {
+                        if std::arch::is_aarch64_feature_detected!("dotprod") {
+                            return "aarch64-neon-dotprod-4x16";
+                        }
+                        return "aarch64-neon-4x16";
+                    }
+                    #[cfg(not(target_arch = "aarch64"))]
                     "scalar-4x16"
                 }
             }
@@ -252,6 +260,20 @@ impl PackedI8Matrix {
                     return;
                 }
             }
+            #[cfg(target_arch = "aarch64")]
+            {
+                // Safety: self.assert_invariants() verified row_stride % 32 == 0, data/scales
+                // lengths, and weights in [-127, 127] (so 2-product i16 sums <= 127 * 128 * 2
+                // = 32,512 <= i16::MAX even if x_q has -128); x_q/out/bias bounds asserted above.
+                unsafe {
+                    if std::arch::is_aarch64_feature_detected!("dotprod") {
+                        matvec_i8_neon_dotprod_4x16(self, x_q, x_scale, bias, out);
+                    } else {
+                        matvec_i8_neon_4x16(self, x_q, x_scale, bias, out);
+                    }
+                }
+                return;
+            }
         }
         matvec_i8_scalar_4x16(self, x_q, x_scale, bias, out);
     }
@@ -298,6 +320,20 @@ impl PackedI8Matrix {
                     return;
                 }
             }
+            #[cfg(target_arch = "aarch64")]
+            {
+                // Safety: self.assert_invariants() verified row_stride % 32 == 0, data/scales
+                // lengths, and weights in [-127, 127] (so 2-product i16 sums <= 127 * 128 * 2
+                // = 32,512 <= i16::MAX even if x_q has -128); x_q/x_scales/out/bias bounds asserted.
+                unsafe {
+                    if std::arch::is_aarch64_feature_detected!("dotprod") {
+                        matmul_i8_neon_dotprod_4x16(self, x_q, x_scales, x_stride, m, bias, out);
+                    } else {
+                        matmul_i8_neon_4x16(self, x_q, x_scales, x_stride, m, bias, out);
+                    }
+                }
+                return;
+            }
         }
         matmul_i8_scalar_4x16(self, x_q, x_scales, x_stride, m, bias, out);
     }
@@ -310,32 +346,74 @@ impl PackedI8Matrix {
 /// `< 1e-30`, or contains any non-finite value).
 #[inline]
 pub fn quantize_row_i8(src: &[f32], dst: &mut [i8]) -> f32 {
-    debug_assert!(dst.len() >= src.len());
-    let mut max_abs = 0.0f32;
+    assert!(dst.len() >= src.len(), "dst shorter than src");
+    // IEEE-754 magnitude max: Inf == 0x7f80_0000 and NaN > 0x7f80_0000.
+    let mut max_bits = 0u32;
     for &v in src {
-        if !v.is_finite() {
-            dst.fill(0);
-            return 0.0;
-        }
-        let a = v.abs();
-        if a > max_abs {
-            max_abs = a;
+        let ab = v.to_bits() & 0x7fff_ffff;
+        if ab > max_bits {
+            max_bits = ab;
         }
     }
-    if !max_abs.is_finite() || max_abs < 1e-30 {
+    if max_bits >= 0x7f80_0000 {
+        dst.fill(0);
+        return 0.0;
+    }
+    let max_abs = f32::from_bits(max_bits);
+    if max_abs < 1e-30 {
         dst.fill(0);
         return 0.0;
     }
     let scale = max_abs / 127.0;
     let inv = 127.0 / max_abs;
-    for (d, &v) in dst[..src.len()].iter_mut().zip(src.iter()) {
-        let q = (v * inv).round_ties_even().clamp(-127.0, 127.0);
-        *d = q as i8;
+    let out = &mut dst[..src.len()];
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        quantize_scale_i8_simd128(src, inv, out);
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx2") {
+            // Safety: runtime AVX2 check passed, src is finite (max_bits < 0x7f80_0000),
+            // inv is positive finite, and out.len() == src.len().
+            unsafe {
+                quantize_scale_i8_avx2(src, inv, out);
+            }
+        } else {
+            quantize_scale_i8_scalar(src, inv, out);
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        // Safety: src is finite, inv is positive finite, and out.len() == src.len().
+        unsafe {
+            quantize_scale_i8_neon(src, inv, out);
+        }
+    }
+    #[cfg(not(any(
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "x86_64",
+        target_arch = "aarch64"
+    )))]
+    {
+        quantize_scale_i8_scalar(src, inv, out);
     }
     if dst.len() > src.len() {
         dst[src.len()..].fill(0);
     }
     scale
+}
+
+#[cfg(not(any(
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
+)))]
+#[inline]
+fn quantize_scale_i8_scalar(src: &[f32], inv: f32, dst: &mut [i8]) {
+    for (d, &v) in dst.iter_mut().zip(src.iter()) {
+        let q = (v * inv).round_ties_even().clamp(-127.0, 127.0);
+        *d = q as i8;
+    }
 }
 
 /// Quantize a batch of `m` rows `[m, cols]` into padded `i8` buffer `[m, stride]`.
@@ -556,13 +634,23 @@ pub fn matvec_f32(
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+#[path = "gemm_neon.rs"]
+mod neon;
 #[path = "gemm_simd.rs"]
 mod simd;
 
+#[cfg(target_arch = "aarch64")]
+pub use neon::{
+    dot_i8_neon, dot_i8_neon_dotprod, matmul_i8_neon_4x16, matmul_i8_neon_dotprod_4x16,
+    matvec_i8_neon_4x16, matvec_i8_neon_dotprod_4x16, quantize_scale_i8_neon,
+};
 #[cfg(target_arch = "x86_64")]
-pub use simd::{dot_i8_avx2, matmul_i8_avx2_4x32, matvec_i8_avx2_4x32};
+pub use simd::{dot_i8_avx2, matmul_i8_avx2_4x32, matvec_i8_avx2_4x32, quantize_scale_i8_avx2};
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-pub use simd::{dot_i8_simd128, matmul_i8_simd128_4x16, matvec_i8_simd128_4x16};
+pub use simd::{
+    dot_i8_simd128, matmul_i8_simd128_4x16, matvec_i8_simd128_4x16, quantize_scale_i8_simd128,
+};
 
 #[cfg(test)]
 mod tests {
