@@ -292,18 +292,45 @@ fn plain_work_steps_equal_batch_work_steps() {
     }
 }
 
-/// Near `--work-cap` plain (untraced, as batch) and `ruleTrace:true` can disagree: niyidtan analyses plain at 245 but caps traced.
+/// Near `--work-cap` plain (untraced, as batch) and `ruleTrace:true` can disagree; pick the cap so `cap + cap/16` (the confirmation reserve) sits between them.
 #[test]
 fn near_the_work_cap_plain_follows_batch_not_the_traced_parse() {
     let project = staged("prefixal-discontinuous-slot-dependency");
-    let (mut server, _) = Server::start(&project, &["--work-cap", "245"]);
+    let (_, plain_steps) = batch_work_steps(&project, "niyidtan", &[]);
+    let traced_steps = {
+        let (mut server, _) = Server::start(&project, &[]);
+        let traced =
+            server.ask(json!({"id": "t", "op": "parse", "word": "niyidtan", "ruleTrace": true}));
+        assert!(server.finish().success());
+        traced["workSteps"].as_u64().unwrap()
+    };
+    let (low, high) = (plain_steps.min(traced_steps), plain_steps.max(traced_steps));
+    assert!(
+        low < high,
+        "expected plain ({plain_steps}) and traced ({traced_steps}) work steps to differ"
+    );
+    let target = (low + high) / 2;
+    let cap_val = (1..=high)
+        .find(|&c| c + c / 16 >= target)
+        .expect("cap with confirmation reserve reaches midpoint");
+    assert!(
+        cap_val + cap_val / 16 < high,
+        "cap={cap_val} reserve overshoots high={high} (low={low})"
+    );
+    let cap = cap_val.to_string();
+    let (mut server, _) = Server::start(&project, &["--work-cap", &cap]);
     let plain = server.parse("p", "niyidtan", false);
     let traced =
         server.ask(json!({"id": "t", "op": "parse", "word": "niyidtan", "ruleTrace": true}));
-    let (batch_status, _) = batch_work_steps(&project, "niyidtan", &["--work-cap", "245"]);
-    assert_eq!(plain["status"], "ok", "{plain}");
-    assert_eq!(batch_status, "ok");
-    assert_eq!(traced["status"], "CAP", "{traced}");
+    let (batch_status, _) = batch_work_steps(&project, "niyidtan", &["--work-cap", &cap]);
+    let (expect_plain, expect_traced) = if plain_steps < traced_steps {
+        ("ok", "CAP")
+    } else {
+        ("CAP", "ok")
+    };
+    assert_eq!(plain["status"], expect_plain, "cap={cap} plain={plain}");
+    assert_eq!(batch_status, expect_plain, "cap={cap}");
+    assert_eq!(traced["status"], expect_traced, "cap={cap} traced={traced}");
     assert!(server.finish().success());
 }
 

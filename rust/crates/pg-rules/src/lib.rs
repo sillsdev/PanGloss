@@ -27,6 +27,7 @@ mod gates;
 pub mod grammar_facts;
 pub mod immutable_syn;
 pub mod metathesis;
+pub mod min_surface_len;
 pub mod morph;
 pub mod observations;
 pub mod pair_gate;

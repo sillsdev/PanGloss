@@ -132,6 +132,15 @@ pub trait NonHeadLookup: RootOracle {
     ) -> Option<Box<dyn PrefixRoots + '_>> {
         None
     }
+
+    /// True only when appending bare `candidate_nh` to `word`'s non-heads is provably longer than the surface word.
+    fn exceeds_surface_len(
+        &self,
+        _word: &crate::word::Word,
+        _candidate_nh: &crate::word::Word,
+    ) -> bool {
+        false
+    }
 }
 
 /// A parse's lookup together with its rule selector, as the compounding passes carry them.
@@ -817,6 +826,17 @@ pub fn synthesize_stratum_traced_with_policy(
                 }
             } else if let Some(recorder) = trace_mode.recorder() {
                 recorder.record_at(&w, Decision::RemainingRulesInStratum { stratum });
+            }
+            continue;
+        }
+        // Drop words that already fail phonology-independent checks before running the phonological cascade.
+        if !trace_mode.is_tree()
+            && w.mrule_app_index == -1
+            && usize::from(stratum.0) + 1 == g.strata.len()
+            && !crate::validity::phonology_free_valid(g, &w, stats)
+        {
+            if let Some(recorder) = trace_mode.recorder() {
+                recorder.unobserved_terminal(&w);
             }
             continue;
         }

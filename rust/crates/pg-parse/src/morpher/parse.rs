@@ -187,6 +187,8 @@ impl Morpher {
             && !(opts.guess_root && self.guess_sources_present());
         // Closure lives here because `pg-parse` owns `RootAllomorphIndex` and `pg-rules` cannot depend on `pg-parse`.
         let compound_memos = pg_rules::stratum::CompoundMemos::new(self.compound_rows);
+        let surface_max_segs = (gate_common && self.cache.min_surface_len().enabled())
+            .then(|| self.cache.min_surface_len().surface_max_segs(word));
         let lookup = MorpherLookup {
             morpher: self,
             search_cache: &search_cache,
@@ -197,6 +199,7 @@ impl Morpher {
                 && self.required_root_gate_enabled
                 && !recorder.is_some_and(|recorder| recorder.wants_required_mpr_observations()),
             guess_roots_active: opts.guess_root && self.guess_sources_present(),
+            surface_max_segs,
         };
         let filter: NonHeadRootFilter = &lookup;
         // One set per analysed stratum, in the order the strata ran.
@@ -433,6 +436,16 @@ impl Morpher {
                         ) {
                             record_cut(recorder, budget, &alt);
                             break;
+                        }
+                        if !tree_tracing
+                            && surface_max_segs.is_some_and(|cap| {
+                                self.cache.min_surface_len().exceeds_candidate(&alt, cap)
+                            })
+                        {
+                            if let Some(recorder) = recorder {
+                                recorder.unobserved_terminal(&alt);
+                            }
+                            continue;
                         }
                         if !tree_tracing
                             && self.lookup_replay.as_ref().is_some_and(|replay| {

@@ -279,7 +279,13 @@ fn merge_with_self_feeding_deletion_terminates_and_matches_observed_work() {
         assert_eq!(readings(&outcome), expected, "{word}");
         let (observed, _) = traced(&m, word);
         assert_eq!(outcome.analyses, observed.analyses, "{word}");
-        assert_eq!(outcome.work_steps, observed.work_steps, "{word}");
+        // Tree tracing disables pre-synthesis length pruning so the trace keeps the unpruned search tree.
+        assert!(
+            outcome.work_steps <= observed.work_steps,
+            "{word}: {} > {}",
+            outcome.work_steps,
+            observed.work_steps
+        );
     }
 }
 

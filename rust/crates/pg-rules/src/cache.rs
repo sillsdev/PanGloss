@@ -199,6 +199,8 @@ pub struct RuleCache {
     slot_tries: Vec<SlotTrie>,
     /// Whole-grammar summary built once right after `allomorphs` are compiled.
     facts: crate::grammar_facts::GrammarFacts,
+    /// Sound static minimum-surface-length lower-bound model.
+    min_surface_len: crate::min_surface_len::MinSurfaceLen,
     /// The pruning tables and their switches.
     gates: analysis_gates::AnalysisGates,
 }
@@ -281,6 +283,7 @@ impl RuleCache {
             required_slots: RequiredSlotTables::default(),
             partial_lookahead,
         };
+        let min_surface_len = crate::min_surface_len::MinSurfaceLen::build(g);
         let mut cache = RuleCache {
             prules,
             deletion,
@@ -288,12 +291,18 @@ impl RuleCache {
             compounds,
             slot_tries,
             facts,
+            min_surface_len,
             gates,
         };
         cache.gates.required_slots = RequiredSlotTables::build(g, Some(&cache));
         cache.gates.edge_index = EdgeIndex::build(g, &cache);
         cache.gates.rule_reachability = RuleReachability::build(g, &cache.allomorphs);
         cache
+    }
+
+    /// Whole-grammar static minimum-surface-length lower-bound model.
+    pub fn min_surface_len(&self) -> &crate::min_surface_len::MinSurfaceLen {
+        &self.min_surface_len
     }
 
     /// Heap bytes retained by the analysis edge index.

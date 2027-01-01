@@ -146,51 +146,69 @@ impl LookupReplay {
     ) -> bool {
         let mut extra = mpr.realizational_out().clone();
         let mut excluded_ok = !mpr.overwrite_reachable();
-        let mut stem_ok = true;
         let mut syn_ok = checks_syn;
         for (entry, _) in alt.trail.slots_rev() {
-            let rule = entry.and_then(|id| match &g.mrules[id.0 as usize] {
-                MorphRuleDef::AffixProcess(rule) => Some(rule),
-                _ => None,
-            });
-            let Some(rule) = rule else {
-                if !mpr.compounding_out().is_empty() {
-                    *work += 1;
-                    extra = extra.union(mpr.compounding_out());
-                }
-                excluded_ok = false;
-                stem_ok = false;
-                syn_ok = false;
-                continue;
-            };
-            let rule_id = entry.expect("affix rule has an id");
-            if stem_ok
-                && rule.required_stem_name.is_some_and(|stem| {
-                    let passed = Some(stem) == root_stem;
-                    if let Some(stats) = stats {
-                        stats.record_gate(
-                            ObjectKind::MorphRule,
-                            rule_id.0,
-                            GateFeature::StemName(stem.0, false),
-                            passed,
-                        );
+            let rule = match entry.map(|id| &g.mrules[id.0 as usize]) {
+                Some(MorphRuleDef::AffixProcess(rule)) => rule,
+                Some(MorphRuleDef::Realizational(_)) => continue,
+                Some(MorphRuleDef::Compounding(comp)) => {
+                    if !comp.output_prod_restrictions_mpr.is_empty() {
+                        *work += 1;
+                        extra = extra.union(&comp.output_prod_restrictions_mpr);
+                        excluded_ok = false;
                     }
-                    if !passed {
-                        if let Some((recorder, candidate, word)) = observation {
-                            recorder.record_at(
-                                word,
-                                Decision::LookupStemName {
-                                    candidate,
-                                    rule: rule_id,
-                                    required: stem,
-                                    actual: root_stem,
-                                },
-                            );
+                    for sub in &comp.subrules {
+                        if !sub.out_mpr.is_empty() {
+                            *work += 1;
+                            extra = extra.union(&sub.out_mpr);
+                            excluded_ok = false;
                         }
                     }
-                    !passed
-                })
-            {
+                    if !g.fs_interner.get(comp.head_required_syn_fs).is_empty()
+                        || !g.fs_interner.get(comp.out_syn_fs).is_empty()
+                    {
+                        syn_ok = false;
+                    }
+                    continue;
+                }
+                None => {
+                    if !mpr.compounding_out().is_empty() {
+                        *work += 1;
+                        extra = extra.union(mpr.compounding_out());
+                        excluded_ok = false;
+                    }
+                    if mpr.compounding_writes_syn() {
+                        syn_ok = false;
+                    }
+                    continue;
+                }
+            };
+            let rule_id = entry.expect("affix rule has an id");
+            if rule.required_stem_name.is_some_and(|stem| {
+                let passed = Some(stem) == root_stem;
+                if let Some(stats) = stats {
+                    stats.record_gate(
+                        ObjectKind::MorphRule,
+                        rule_id.0,
+                        GateFeature::StemName(stem.0, false),
+                        passed,
+                    );
+                }
+                if !passed {
+                    if let Some((recorder, candidate, word)) = observation {
+                        recorder.record_at(
+                            word,
+                            Decision::LookupStemName {
+                                candidate,
+                                rule: rule_id,
+                                required: stem,
+                                actual: root_stem,
+                            },
+                        );
+                    }
+                }
+                !passed
+            }) {
                 if alt.collect_partials() {
                     pg_rules::partials::record(
                         pg_rules::partials::FailureKind::AffixGate,

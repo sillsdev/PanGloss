@@ -84,6 +84,27 @@ impl CdBits {
         }
     }
 
+    /// Adds every member of `other`, returning whether any new bit was set.
+    pub fn add_changed(&mut self, other: &CdBits) -> bool {
+        let mut changed = false;
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (a, &b) in self.0.iter_mut().zip(&other.0) {
+            let next = *a | b;
+            if next != *a {
+                *a = next;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Whether `self` and `other` share at least one member id.
+    pub fn overlaps(&self, other: &CdBits) -> bool {
+        self.0.iter().zip(&other.0).any(|(&a, &b)| a & b != 0)
+    }
+
     pub fn contains(&self, id: u32) -> bool {
         let word = id as usize / 64;
         let bit = id as usize % 64;

@@ -579,7 +579,77 @@ pub fn allomorphs_valid_cached_traced(
     allomorphs_valid_cached_traced_with_stats(g, w, cache, trace, parent, None)
 }
 
-/// Validate cached allomorphs and attribute environment matching to their owners when collecting stats.
+/// Checks obligatory features and root stem-name gates; records gate stats only on rejection so passing words are not double-counted.
+pub fn phonology_free_valid(g: &Grammar, w: &Word, stats: Option<&StatsCollector>) -> bool {
+    fn contains_feat(fs: &pg_featstruct::FeatureStruct, feat: pg_featstruct::FeatId) -> bool {
+        if fs.get(feat).is_some() {
+            return true;
+        }
+        fs.entries().iter().any(|(_, v)| match v {
+            pg_featstruct::FeatureValue::Complex(inner) => contains_feat(inner, feat),
+            pg_featstruct::FeatureValue::Symbolic(_) => false,
+        })
+    }
+    if w.obligatory.iter().any(|&f| !contains_feat(&w.syn_fs, f)) {
+        if w.collect_partials() {
+            crate::partials::record(
+                crate::partials::FailureKind::RootGate,
+                crate::partials::RejectingObject::Stratum(w.stratum),
+            );
+        }
+        return false;
+    }
+    for m in &w.morphs {
+        if m.allomorph == AllomorphId::GUESSED {
+            if let Some(gr) = m
+                .runtime_root
+                .as_ref()
+                .and_then(|root| match root.as_ref() {
+                    crate::word::RuntimeRoot::Guessed(root) => Some(root),
+                    crate::word::RuntimeRoot::Supplied(_) => None,
+                })
+            {
+                let allos = &g.entries[gr.pattern_entry.0 as usize].allomorphs;
+                if let Some(def) = allos.iter().find(|a| a.id == gr.pattern_allo) {
+                    if let Some(sn) = def.stem_name {
+                        let scope = stem_name_scope(w, m);
+                        if !stem_name_required_for(g, sn, scope.fs, scope.member) {
+                            observe_allomorph(
+                                g,
+                                stats,
+                                def.id,
+                                crate::stats::GateFeature::StemName(sn.0, false),
+                                false,
+                            );
+                            if w.collect_partials() {
+                                record_partial_gate(g, def.id);
+                            }
+                            return false;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if let AllomorphOwner::Root(le, idx) = g.allomorph_owners[m.allomorph.0 as usize] {
+            let allos = &g.entries[le.0 as usize].allomorphs;
+            if stem_name_gate_reason(g, allos, idx as usize, stem_name_scope(w, m), None).is_some()
+            {
+                if stats.is_some() {
+                    let _ =
+                        stem_name_gate_reason(g, allos, idx as usize, stem_name_scope(w, m), stats);
+                }
+                if w.collect_partials() {
+                    record_partial_gate(g, m.allomorph);
+                }
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Validates cached allomorphs and attribute environment matching to their owners when collecting stats.
 pub fn allomorphs_valid_cached_traced_with_stats(
     g: &Grammar,
     w: &Word,
