@@ -102,12 +102,15 @@ pub(crate) fn run_grammar_health_with_limits(
         ..Default::default()
     };
     let project = fieldworks_project_for_path(grammar_path, fieldworks_project);
-    let loaded = crate::load_grammar_capturing(
+    let need_stored_analyses = coverage != Coverage::Off || artifacts.requested();
+    let loaded = crate::load_grammar_capturing_with(
         grammar_path,
         false,
         crate::StatsIdentityRequest::None,
         artifacts.requested().then_some(&mut capture),
         None,
+        false,
+        need_stored_analyses,
     );
     // Written even when the compile fails.
     let artifact_error;

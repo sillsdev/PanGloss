@@ -148,17 +148,24 @@ pub(crate) fn run_export_fwmd(args: &[String]) -> ExitCode {
     let exported = if parsed.parse_missing {
         let project_str = parsed.project.to_string_lossy();
         let mut observer = FwmdObserver(GraphBuilder::new());
-        let (snapshot, report) =
-            match pg_fwdata::import_file_lean_observing(&parsed.project, &mut observer) {
-                Ok(loaded) => loaded,
-                Err(e) => {
-                    return fail(
-                        parsed.json,
-                        crate::cli_error::GRAMMAR_LOAD_FAILED,
-                        &format!("import {}: {e}", parsed.project.display()),
-                    );
-                }
-            };
+        let (snapshot, report) = match pg_fwdata::import_file_with_options_observing(
+            &parsed.project,
+            pg_fwdata::ImportOptions {
+                lean: true,
+                include_stored_analyses: false,
+                include_wfi_glosses: false,
+            },
+            &mut observer,
+        ) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                return fail(
+                    parsed.json,
+                    crate::cli_error::GRAMMAR_LOAD_FAILED,
+                    &format!("import {}: {e}", parsed.project.display()),
+                );
+            }
+        };
         let project_name = snapshot.project.name.clone();
         let grammar = match crate::compile_observed_fwdata(&project_str, snapshot, report.warnings)
         {

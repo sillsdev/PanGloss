@@ -67,7 +67,7 @@ fn parse_limited_fwdata_with_observer<R: Read>(
 ) -> Result<xml::RawGraph, ImportError> {
     let mut limited = entry.take(max_bytes.saturating_add(1));
     let result = xml::parse_fwdata_reader_with_observer(
-        std::io::BufReader::with_capacity(64 * 1024, &mut limited),
+        std::io::BufReader::with_capacity(xml::FWDATA_BUF_CAPACITY, &mut limited),
         observer,
         retain_stored,
         retain_glosses,

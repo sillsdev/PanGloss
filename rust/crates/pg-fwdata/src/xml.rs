@@ -350,6 +350,9 @@ pub fn parse_fwdata(path: &Path) -> Result<RawGraph, ImportError> {
     parse_fwdata_with_observer(path, None, true, true)
 }
 
+/// Shared buffered-reader capacity for streaming `.fwdata` XML files and archive entries.
+pub(crate) const FWDATA_BUF_CAPACITY: usize = 128 * 1024;
+
 pub(crate) fn parse_fwdata_with_observer(
     path: &Path,
     observer: Option<&mut dyn FwdataRtObserver>,
@@ -358,7 +361,7 @@ pub(crate) fn parse_fwdata_with_observer(
 ) -> Result<RawGraph, ImportError> {
     let file = File::open(path).map_err(ImportError::Io)?;
     parse_fwdata_reader_with_observer(
-        BufReader::with_capacity(64 * 1024, file),
+        BufReader::with_capacity(FWDATA_BUF_CAPACITY, file),
         observer,
         retain_stored,
         retain_glosses,
@@ -471,7 +474,7 @@ pub(crate) fn parse_fwdata_reader_with_observer<'obs, R: BufRead>(
                 if !empty {
                     if want_obs {
                         if let Some(obs) = observer.as_deref_mut() {
-                            forward_rt_body(&mut reader, obs)?;
+                            forward_rt_body(&mut reader, obs, &mut scratch.skip)?;
                         }
                     } else {
                         skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
@@ -486,7 +489,7 @@ pub(crate) fn parse_fwdata_reader_with_observer<'obs, R: BufRead>(
                 if !empty {
                     if want_obs {
                         if let Some(obs) = observer.as_deref_mut() {
-                            forward_rt_body(&mut reader, obs)?;
+                            forward_rt_body(&mut reader, obs, &mut scratch.skip)?;
                         }
                     } else {
                         skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
@@ -525,7 +528,7 @@ pub(crate) fn parse_fwdata_reader_with_observer<'obs, R: BufRead>(
                 if !empty {
                     if want_obs {
                         if let Some(obs) = observer.as_deref_mut() {
-                            forward_rt_body(&mut reader, obs)?;
+                            forward_rt_body(&mut reader, obs, &mut scratch.skip)?;
                         }
                     } else {
                         skip_rt_body(&mut reader, e.name(), &mut scratch.skip)?;
@@ -649,7 +652,7 @@ fn parse_rt_body<'obs, R: BufRead>(
                             .map(|(k, v)| (k.as_str(), v.as_str()))
                             .collect();
                         obs.start_elem(&tag, &refs);
-                        forward_rt_body(reader, obs)?;
+                        forward_rt_body(reader, obs, &mut scratch.skip)?;
                         obs.end_elem();
                     } else {
                         check_attrs(&e)?;
@@ -765,12 +768,13 @@ fn parse_rt_body<'obs, R: BufRead>(
 fn forward_rt_body<'obs, R: BufRead>(
     reader: &mut Reader<R>,
     observer: &mut (dyn FwdataRtObserver + 'obs),
+    buf: &mut Vec<u8>,
 ) -> Result<(), ImportError> {
-    let mut buf = Vec::new();
+    buf.clear();
     let mut depth = 0usize;
     loop {
         let event = reader
-            .read_event_into(&mut buf)
+            .read_event_into(buf)
             .map_err(|e| ImportError::Xml(e.to_string()))?;
         match event {
             Event::Start(e) => {
@@ -802,12 +806,14 @@ fn forward_rt_body<'obs, R: BufRead>(
             }
             Event::End(_) => {
                 if depth == 0 {
+                    buf.clear();
                     return Ok(());
                 }
                 observer.end_elem();
                 depth -= 1;
             }
             Event::Eof => {
+                buf.clear();
                 return Err(ImportError::Xml(
                     "unexpected end of file inside <rt> element".to_string(),
                 ));

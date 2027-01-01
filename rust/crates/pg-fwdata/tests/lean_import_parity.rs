@@ -124,7 +124,7 @@ fn assert_wfi_option_parity(path: &Path) {
     assert!(!base_report.wordform_spellings.is_empty());
 
     for (include_stored_analyses, include_wfi_glosses) in
-        [(false, false), (true, false), (false, true)]
+        [(false, false), (true, false), (false, true), (true, true)]
     {
         let opts = pg_fwdata::ImportOptions {
             lean: true,
@@ -158,6 +158,87 @@ fn assert_wfi_option_parity(path: &Path) {
             assert!(report.wfi_glosses.is_empty());
         }
     }
+}
+
+#[derive(Default)]
+struct RecordingObserver {
+    events: Vec<String>,
+}
+
+impl pg_fwdata::FwdataRtObserver for RecordingObserver {
+    fn begin_rt(&mut self, class: &str, guid: Option<&str>, owner_guid: Option<&str>) -> bool {
+        self.events.push(format!(
+            "begin:{class}:{}:{}",
+            guid.unwrap_or(""),
+            owner_guid.unwrap_or("")
+        ));
+        true
+    }
+    fn start_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+        self.events.push(format!("start:{tag}:{attrs:?}"));
+    }
+    fn empty_elem(&mut self, tag: &str, attrs: &[(&str, &str)]) {
+        self.events.push(format!("empty:{tag}:{attrs:?}"));
+    }
+    fn text(&mut self, text: &str) {
+        self.events.push(format!("text:{text}"));
+    }
+    fn end_elem(&mut self) {
+        self.events.push("end_elem".to_string());
+    }
+    fn end_rt(&mut self) {
+        self.events.push("end_rt".to_string());
+    }
+}
+
+#[test]
+fn observing_import_skips_wfi_retention_while_forwarding_all_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let fwdata = fixture_with_wfi_records(dir.path());
+
+    let mut full_obs = RecordingObserver::default();
+    let (base_snap, base_report) =
+        pg_fwdata::import_file_lean_observing(&fwdata, &mut full_obs).unwrap();
+
+    let mut skip_obs = RecordingObserver::default();
+    let (mut snap, report) = pg_fwdata::import_file_with_options_observing(
+        &fwdata,
+        pg_fwdata::ImportOptions {
+            lean: true,
+            include_stored_analyses: false,
+            include_wfi_glosses: false,
+        },
+        &mut skip_obs,
+    )
+    .unwrap();
+
+    assert_eq!(skip_obs.events, full_obs.events);
+    assert!(skip_obs
+        .events
+        .iter()
+        .any(|e| e.starts_with("begin:WfiAnalysis:")));
+    assert!(skip_obs
+        .events
+        .iter()
+        .any(|e| e.starts_with("begin:WfiMorphBundle:")));
+    assert!(skip_obs
+        .events
+        .iter()
+        .any(|e| e.starts_with("begin:WfiGloss:")));
+    assert!(skip_obs
+        .events
+        .iter()
+        .any(|e| e.starts_with("begin:CmAgent:")));
+
+    assert!(report.stored_analyses.is_empty());
+    assert!(report.wfi_glosses.is_empty());
+    assert_eq!(report.wordform_spellings, base_report.wordform_spellings);
+    assert_eq!(report.warnings, base_report.warnings);
+    assert_eq!(snap.grammar_hash(), base_snap.grammar_hash());
+    for obj in &mut snap.conversion_provenance.source_objects {
+        obj.retained = true;
+    }
+    assert_eq!(snap, base_snap);
 }
 
 #[test]

@@ -188,6 +188,15 @@ pub fn import_file_lean_observing(
     )
 }
 
+/// As `import_file_with_options`, while streaming every `<rt>` record event (including records skipped from `RawGraph` retention) to `observer`.
+pub fn import_file_with_options_observing(
+    path: &Path,
+    options: ImportOptions,
+    observer: &mut dyn FwdataRtObserver,
+) -> Result<(Snapshot, ImportReport), ImportError> {
+    import_file_with(path, options, Some(observer))
+}
+
 fn import_file_with(
     path: &Path,
     options: ImportOptions,
