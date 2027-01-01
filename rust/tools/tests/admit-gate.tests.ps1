@@ -44,16 +44,37 @@ Test-Case 'PANGLOSS_STILE_MEMORY_MAX overrides, defaults on blank, and disables 
             @{ Val = '12G'; Expected = '--memory-max 12G '; Log = '--memory-max 12G' }
             @{ Val = ''; Expected = '--memory-max 16G '; Log = '--memory-max 16G' }
             @{ Val = '   '; Expected = '--memory-max 16G '; Log = '--memory-max 16G' }
-            @{ Val = 'off'; Expected = ''; Log = '--memory-max off' }
-            @{ Val = 'OFF'; Expected = ''; Log = '--memory-max off' }
-            @{ Val = 'none'; Expected = ''; Log = '--memory-max off' }
+            @{ Val = 'off'; Expected = '--memory-max none '; Log = '--memory-max off' }
+            @{ Val = 'OFF'; Expected = '--memory-max none '; Log = '--memory-max off' }
+            @{ Val = 'none'; Expected = '--memory-max none '; Log = '--memory-max off' }
         )
+        $newStile = { "  --memory-max SIZE     with --class: cap the command's memory. 'none' or 'off': no cap (default: 8G for background)" }
         for ($i = 0; $i -lt $cases.Count; $i++) {
             $env:PANGLOSS_STILE_MEMORY_MAX = $cases[$i].Val
-            $out = (Invoke-PgUnderStileRun -Bound @{ Mode = 'test' } -Mode test -ScriptPath '/x/pg.ps1' -Runner $f.Runner 6>&1 | ForEach-Object { "$_" }) -join "`n"
+            $out = (Invoke-PgUnderStileRun -Bound @{ Mode = 'test' } -Mode test -ScriptPath '/x/pg.ps1' -Runner $f.Runner -Help $newStile 6>&1 | ForEach-Object { "$_" }) -join "`n"
             Assert-Equal "run --class normal --name pg-test $($cases[$i].Expected)-- pwsh -NoProfile -File /x/pg.ps1 -Mode test" ($f.Calls[$i] -join ' ') "val=[$($cases[$i].Val)]"
             Assert-True ($out.Contains($cases[$i].Log)) "log must contain $($cases[$i].Log) for val=[$($cases[$i].Val)]"
         }
+    } finally { $env:PANGLOSS_STILE_MEMORY_MAX = $old }
+}
+
+Test-Case 'an older stile without --memory-max none gets no --memory-max flag when the cap is off' {
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null; $env:PANGLOSS_PREFLIGHT_DONE = $null
+    $old = $env:PANGLOSS_STILE_MEMORY_MAX
+    try {
+        $f = New-FakeStile 0
+        $oldStile = { "  --memory-max SIZE     with --class: cap the command's memory (K, M or G suffix, e.g. 8G)" }
+        foreach ($val in 'off', 'none') {
+            $env:PANGLOSS_STILE_MEMORY_MAX = $val
+            Invoke-PgUnderStileRun -Bound @{ Mode = 'test' } -Mode test -ScriptPath '/x/pg.ps1' -Runner $f.Runner -Help $oldStile 6>&1 | Out-Null
+        }
+        foreach ($call in $f.Calls) {
+            Assert-Equal 'run --class normal --name pg-test -- pwsh -NoProfile -File /x/pg.ps1 -Mode test' ($call -join ' ')
+        }
+        Assert-True (-not (Get-PgStileMemoryNone -Help { 'usage: stile run --memory-max SIZE' })) 'old help: unsupported'
+        Assert-True (-not (Get-PgStileMemoryNone -Help { "  --memory-max SIZE  cap memory`n  --other  'none' to disable" })) 'unrelated flag mentioning none: unsupported'
+        Assert-True (Get-PgStileMemoryNone -Help { "--memory-max SIZE cap ... 'none' or 'off': no cap" }) 'new help: supported'
+        Assert-True (-not (Get-PgStileMemoryNone -Help { '' })) 'no help text: unsupported'
     } finally { $env:PANGLOSS_STILE_MEMORY_MAX = $old }
 }
 

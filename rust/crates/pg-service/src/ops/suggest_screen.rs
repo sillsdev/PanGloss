@@ -31,6 +31,8 @@ pub enum ScreenState {
 
 /// Distinct reduced table bytes allowed before Tier-2 `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_TABLE_BYTES: u64 = 16 * 1024 * 1024;
+/// A Tier-1 `SurfaceNfa` may be this many times `MAX_SCREEN_TABLE_BYTES`; it is screened by one walk, not a layered search.
+const SURFACE_NFA_BYTES_FACTOR: u64 = 3;
 /// Maximum compiled layers before Tier-2 `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_LAYERS: usize = 128;
 /// Estimated Tier-2 per-state cost ceiling (in table states) replaced by Tier-1 when `surface_nfa_bytes` fits.
@@ -42,7 +44,7 @@ pub(super) const SUGGEST_SCREEN_MAX_STEPS: u64 = 250_000;
 fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64, allow_tier1: bool) -> bool {
     if allow_tier1 {
         if let Some(surface_bytes) = cost.surface_nfa_bytes {
-            return surface_bytes > max_table_bytes;
+            return surface_bytes > max_table_bytes.saturating_mul(SURFACE_NFA_BYTES_FACTOR);
         }
     }
     cost.table_bytes > max_table_bytes
@@ -269,9 +271,14 @@ mod tests {
         let cost = screen.compiled_cost().expect("compiled cost");
         let bytes = cost.surface_nfa_bytes.unwrap_or(cost.table_bytes);
         assert!(bytes > 0);
-        screen.set_search_table_bytes_limit_for_test(bytes - 1);
+        let limit = if cost.surface_nfa_bytes.is_some() {
+            bytes.div_ceil(SURFACE_NFA_BYTES_FACTOR)
+        } else {
+            bytes
+        };
+        screen.set_search_table_bytes_limit_for_test(limit - 1);
         assert_eq!(screen_state_of(&session, 0), ScreenState::TooCostly);
-        screen.set_search_table_bytes_limit_for_test(bytes);
+        screen.set_search_table_bytes_limit_for_test(limit);
         assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
     }
 
@@ -382,13 +389,13 @@ mod tests {
             layers: MAX_SCREEN_LAYERS + 10,
             table_bytes: MAX_SCREEN_TABLE_BYTES * 2,
             max_table_states: MAX_TIER2_SCREEN_STATES * 2,
-            surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES),
+            surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES * SURFACE_NFA_BYTES_FACTOR),
         };
         assert!(!cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES, true));
         assert!(cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES, false));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
-                surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES + 1),
+                surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES * SURFACE_NFA_BYTES_FACTOR + 1),
                 ..tier1_ok
             },
             MAX_SCREEN_TABLE_BYTES,

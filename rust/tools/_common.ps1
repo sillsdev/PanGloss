@@ -2365,6 +2365,13 @@ function Get-PgHandWrapHint {
     return "[pg] stile records this run as ``$name``, not pg-$Mode. Do not wrap pg.ps1 in stile run; call it directly: pg.ps1 -Mode $Mode -Class $class"
 }
 
+function Get-PgStileMemoryNone {
+    <# .DESCRIPTION Whether this stile takes `--memory-max none`; an older one refuses it and has no default cap to turn off. #>
+    param([scriptblock]$Help = { if (Get-Command stile -ErrorAction SilentlyContinue) { & stile run --help 2>&1 | Out-String } })
+    $text = "$(& $Help)"
+    $text -match '(?ms)^\s*--memory-max\b(?:(?!\r?\n\s*--).){0,400}?none'
+}
+
 function Invoke-PgUnderStileRun {
     <#
       .DESCRIPTION
@@ -2378,6 +2385,8 @@ function Invoke-PgUnderStileRun {
         [string]$MemoryMax = $(if (-not [string]::IsNullOrWhiteSpace($env:PANGLOSS_STILE_MEMORY_MAX)) { $env:PANGLOSS_STILE_MEMORY_MAX.Trim() } else { '16G' }),
         [string]$ScriptPath = (Join-Path $PSScriptRoot 'pg.ps1'),
         [scriptblock]$Runner = $null,
+        # Test seam: the `stile run --help` text source for the `--memory-max none` probe.
+        [scriptblock]$Help = $null,
         [switch]$PreflightDone,
         # The pass-reuse key and the state hash behind it (_pass-key.ps1); '' records and reuses nothing.
         [string]$Key = '',
@@ -2400,6 +2409,7 @@ function Invoke-PgUnderStileRun {
     $memMaxOff = $memMaxTrimmed -in @('off', 'none')
     $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode")
     if (-not $memMaxOff) { $stileArgs += @('--memory-max', $memMaxTrimmed) }
+    elseif ($(if ($Help) { Get-PgStileMemoryNone -Help $Help } else { Get-PgStileMemoryNone })) { $stileArgs += @('--memory-max', 'none') }
     if ($Key) { $stileArgs += @('--key', $Key, '--reuse-pass', '24h') }
     # Pass keys are Linux-only (Get-PgToolFacts reads /var/lib/dpkg/status and /proc/cpuinfo); avoid a sh wrapper on Windows.
     if ($Key -and -not $IsWindows) {
