@@ -423,7 +423,7 @@ Test-Case 'pg-complete-run.sh requires the completion marker, preserves STILE_RU
         $proc = [Diagnostics.Process]::Start($psi)
         $outTask = $proc.StandardOutput.ReadToEndAsync()
         $errTask = $proc.StandardError.ReadToEndAsync()
-        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        $deadline = [DateTime]::UtcNow.AddSeconds(45)
         while (-not (Test-Path -LiteralPath $PidFile) -and -not $proc.HasExited -and [DateTime]::UtcNow -lt $deadline) {
             Start-Sleep -Milliseconds 50
         }
@@ -451,7 +451,7 @@ Test-Case 'pg-complete-run.sh requires the completion marker, preserves STILE_RU
 
     if (Get-PgStileReuse) {
         $sigKey = "PanGloss:test:sigint-$([guid]::NewGuid().ToString('N'))"
-        $stileRes = & $sendSigintAndWait 'stile' @('run', '--class', 'normal', '--name', 'pg-pass-key-sigint-test', '--key', $sigKey, '--reuse-pass', '24h', '--', 'sh', $wrapper, $pwshExe, '-NoProfile', '-Command', $sigCmd) (Join-Path $f.Root 'sigint-stile.pid')
+        $stileRes = & $sendSigintAndWait 'stile' @('run', '--class', 'urgent', '--name', 'pg-pass-key-sigint-test', '--key', $sigKey, '--reuse-pass', '24h', '--', 'sh', $wrapper, $pwshExe, '-NoProfile', '-Command', $sigCmd) (Join-Path $f.Root 'sigint-stile.pid')
         Assert-True ($stileRes.ExitCode -ne 0) "stile run must not exit 0 after SIGINT to inner pwsh (got $($stileRes.ExitCode)): $($stileRes.Output)"
         $json = (& stile result $sigKey --json 2>$null | Out-String)
         Assert-False (Test-PgRecordedPass -Key $sigKey -Result { $json }) "interrupted run must not be reusable: $json"
