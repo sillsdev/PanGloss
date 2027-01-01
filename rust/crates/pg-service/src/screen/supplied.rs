@@ -38,11 +38,38 @@ pub(crate) struct SuppliedTop {
     query_entries: Vec<SuppliedQueryEntry>,
     #[cfg(not(target_arch = "wasm32"))]
     nh_witness: Option<Arc<NonHeadWitness>>,
+    /// Lazily compiled Tier-1 acceptor for `extra_top ∘ Z` (`None` = unbuilt, `Some(None)` = ineligible/over cap).
+    extra_surface: std::sync::Mutex<Option<Option<pg_cascade::ExtraSurface>>>,
+    /// Single-flight guard so concurrent requests do not duplicate `build_extra_surface_nfa`.
+    extra_surface_build_lock: std::sync::Mutex<()>,
 }
 
 impl SuppliedTop {
     pub(crate) fn extra_top(&self) -> &ExtraTop {
         &self.extra_top
+    }
+
+    /// Cached Tier-1 overlay acceptor state (`None` when not yet attempted).
+    pub(crate) fn cached_extra_surface(&self) -> Option<Option<pg_cascade::ExtraSurface>> {
+        self.extra_surface
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Stores the result of attempting to build this overlay's Tier-1 acceptor.
+    pub(crate) fn set_extra_surface(&self, surface: Option<pg_cascade::ExtraSurface>) {
+        *self
+            .extra_surface
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(surface);
+    }
+
+    /// Serializes lazy `ExtraSurface` construction for this overlay revision.
+    pub(crate) fn extra_surface_build_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.extra_surface_build_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -147,23 +174,35 @@ impl<'a> TopGuard<'a> {
                     false,
                 )
             }
-            SuppliedOverlay::Ready(top) => match screen.set_union_top(top.extra_top().clone()) {
-                Ok(()) => (
-                    Self {
-                        screen: Some(screen),
-                    },
-                    false,
-                ),
-                Err(_) => {
-                    screen.reset_top();
-                    (
+            SuppliedOverlay::Ready(top) => {
+                let attached = match top
+                    .cached_extra_surface()
+                    .flatten()
+                    .filter(|es| screen.extra_surface_matches(top.extra_top(), es))
+                {
+                    Some(surface) => {
+                        screen.set_union_top_with_surface(top.extra_top().clone(), surface)
+                    }
+                    None => screen.set_union_top(top.extra_top().clone()),
+                };
+                match attached {
+                    Ok(()) => (
                         Self {
                             screen: Some(screen),
                         },
-                        true,
-                    )
+                        false,
+                    ),
+                    Err(_) => {
+                        screen.reset_top();
+                        (
+                            Self {
+                                screen: Some(screen),
+                            },
+                            true,
+                        )
+                    }
                 }
-            },
+            }
             SuppliedOverlay::Fallback => {
                 screen.reset_top();
                 (
@@ -318,6 +357,8 @@ pub(crate) fn build_supplied_top<'a>(
         query_entries: Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         nh_witness: None,
+        extra_surface: std::sync::Mutex::new(None),
+        extra_surface_build_lock: std::sync::Mutex::new(()),
     })
 }
 
@@ -549,5 +590,7 @@ pub(crate) fn compile_snapshot_top_with_witness<'a>(
         query_entries,
         #[cfg(not(target_arch = "wasm32"))]
         nh_witness,
+        extra_surface: std::sync::Mutex::new(None),
+        extra_surface_build_lock: std::sync::Mutex::new(()),
     })))
 }

@@ -272,9 +272,30 @@ impl SurfaceNfa {
         Result<Vec<Vec<Token>>, SurfaceBallStop>,
         Option<SurfaceBallPhase>,
     ) {
+        let mut steps = 0u64;
+        self.survivors_stoppable_with_steps(
+            ball, limit, max_len, max_steps, max_bytes, sc, &mut steps, stop,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn survivors_stoppable_with_steps(
+        &self,
+        ball: &Ball,
+        limit: usize,
+        max_len: usize,
+        max_steps: u64,
+        max_bytes: u64,
+        sc: &mut NfaScratch,
+        steps: &mut u64,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> (
+        Result<Vec<Vec<Token>>, SurfaceBallStop>,
+        Option<SurfaceBallPhase>,
+    ) {
         let mut phase = None;
         let res = self.survivors_stoppable_inner(
-            ball, limit, max_len, max_steps, max_bytes, sc, &mut phase, stop,
+            ball, limit, max_len, max_steps, max_bytes, sc, &mut phase, steps, stop,
         );
         let stopped_phase = res.is_err().then_some(phase).flatten();
         (res, stopped_phase)
@@ -290,8 +311,10 @@ impl SurfaceNfa {
         max_bytes: u64,
         sc: &mut NfaScratch,
         phase: &mut Option<SurfaceBallPhase>,
+        steps: &mut u64,
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<Vec<Vec<Token>>, SurfaceBallStop> {
+        *steps = 0;
         *phase = Some(SurfaceBallPhase::Forward);
         let base_bytes = self.serialized_bytes();
         if base_bytes > max_bytes {
@@ -344,14 +367,13 @@ impl SurfaceNfa {
         sc.p_finals
             .push(self.finals[self.start as usize] && ball.finals[0]);
         let mut i = 0usize;
-        let mut steps = 0u64;
         while i < sc.p_nodes.len() {
             if (visits & WALK_POLL_MASK) == 0 && stop() {
                 return Err(SurfaceBallStop::Stopped);
             }
             visits = visits.wrapping_add(1);
-            steps += 1;
-            if steps > max_steps {
+            *steps += 1;
+            if *steps > max_steps {
                 return Err(SurfaceBallStop::StepCap);
             }
             let (q, b) = sc.p_nodes[i];
@@ -452,8 +474,8 @@ impl SurfaceNfa {
                 return Err(SurfaceBallStop::Stopped);
             }
             visits = visits.wrapping_add(1);
-            steps += 1;
-            if steps > max_steps {
+            *steps += 1;
+            if *steps > max_steps {
                 return Err(SurfaceBallStop::StepCap);
             }
             let (lo, hi) = (
@@ -721,12 +743,15 @@ fn enum_flat(
 }
 
 impl super::Screen {
-    fn surface_eligible(&self) -> bool {
-        self.top_mode.is_base()
-            && self.guess_top.is_none()
+    fn surface_overlay_ok(&self) -> bool {
+        self.guess_top.is_none()
             && self.marks.is_empty()
             && self.extra_top.is_none()
             && self.extra_mark.is_none()
+    }
+
+    fn surface_eligible(&self) -> bool {
+        self.top_mode.is_base() && self.surface_overlay_ok()
     }
 
     /// Builds and attaches a Tier-1 [`SurfaceNfa`] for the base stack when within `caps`.
@@ -755,27 +780,68 @@ impl super::Screen {
         (*self.surface).as_ref().map(SurfaceNfa::serialized_bytes)
     }
 
-    /// Removes any attached Tier-1 [`SurfaceNfa`], leaving the base Tier-2 tables intact.
+    /// Removes any attached Tier-1 [`SurfaceNfa`] and overlay acceptor, leaving the base Tier-2 tables intact.
     pub fn drop_surface_nfa(&mut self) {
         self.surface = std::sync::Arc::new(None);
+        self.overlay_surface = None;
     }
 
-    /// Runs the Tier-1 surface NFA for plain yes/no when active on the base stack.
+    /// Runs the Tier-1 surface NFA for plain yes/no when active on the base stack or matching overlay.
     pub(super) fn try_surface_screen(
         &mut self,
         word: &[Token],
         max_steps: u64,
-        stop: super::StopCb<'_, '_>,
+        mut stop: super::StopCb<'_, '_>,
     ) -> Option<Option<super::Screened>> {
         #[cfg(test)]
         if self.mutation.is_some() {
             return None;
         }
-        if !self.surface_eligible() {
+        if !self.surface_overlay_ok() {
             return None;
         }
-        let nfa = (*self.surface).as_ref()?;
-        if nfa.serialized_bytes() > self.caps.max_bytes {
+        let overlay_matches = match (&self.top_mode, &self.overlay_surface) {
+            (super::TopMode::Base, _) => true,
+            (super::TopMode::Union(extra) | super::TopMode::Replace(extra), Some(es)) => {
+                es.matches(self, &extra.table)
+            }
+            _ => false,
+        };
+        if !overlay_matches {
+            return None;
+        }
+        enum Active<'a> {
+            One(&'a SurfaceNfa, u64),
+            Union(&'a SurfaceNfa, &'a SurfaceNfa, u64),
+        }
+        let active = match &self.top_mode {
+            super::TopMode::Base => {
+                let nfa = (*self.surface).as_ref()?;
+                Active::One(nfa, 0)
+            }
+            super::TopMode::Union(extra) => {
+                let base = (*self.surface).as_ref()?;
+                let es = self.overlay_surface.as_ref()?;
+                Active::Union(base, &es.nfa, extra.bytes())
+            }
+            super::TopMode::Replace(extra) => {
+                let es = self.overlay_surface.as_ref()?;
+                Active::One(&es.nfa, extra.bytes())
+            }
+        };
+        let (init_states, total_bytes) = match active {
+            Active::One(nfa, extra_bytes) => (
+                nfa.states(),
+                nfa.serialized_bytes().saturating_add(extra_bytes),
+            ),
+            Active::Union(base, extra_nfa, extra_bytes) => (
+                base.states().max(extra_nfa.states()),
+                base.serialized_bytes()
+                    .saturating_add(extra_nfa.serialized_bytes())
+                    .saturating_add(extra_bytes),
+            ),
+        };
+        if total_bytes > self.caps.max_bytes {
             self.stats.undecided += 1;
             return Some(Some(super::Screened::Undecided(
                 super::ScreenReason::ByteCap,
@@ -784,23 +850,65 @@ impl super::Screen {
         let sc = self
             .scratch
             .nfa
-            .get_or_insert_with(|| NfaScratch::new(nfa.states()));
-        match nfa.accepts_bounded(word, sc, max_steps, stop) {
-            Ok((accepted, steps)) => {
-                self.stats.steps += steps;
-                if accepted {
-                    self.stats.yes += 1;
-                    Some(Some(super::Screened::Yes))
-                } else {
-                    self.stats.no += 1;
-                    Some(Some(super::Screened::No))
+            .get_or_insert_with(|| NfaScratch::new(init_states));
+        match active {
+            Active::One(nfa, _) => match nfa.accepts_bounded(word, sc, max_steps, stop) {
+                Ok((accepted, steps)) => {
+                    self.stats.steps += steps;
+                    if accepted {
+                        self.stats.yes += 1;
+                        Some(Some(super::Screened::Yes))
+                    } else {
+                        self.stats.no += 1;
+                        Some(Some(super::Screened::No))
+                    }
+                }
+                Err(super::Halt::Reason(r)) => {
+                    self.stats.undecided += 1;
+                    Some(Some(super::Screened::Undecided(r)))
+                }
+                Err(super::Halt::Stopped) => Some(None),
+            },
+            Active::Union(base, extra_nfa, _) => {
+                match base.accepts_bounded(word, sc, max_steps, stop.as_deref_mut()) {
+                    Ok((true, steps1)) => {
+                        self.stats.steps += steps1;
+                        self.stats.yes += 1;
+                        Some(Some(super::Screened::Yes))
+                    }
+                    Ok((false, steps1)) => match extra_nfa.accepts_bounded(
+                        word,
+                        sc,
+                        max_steps.saturating_sub(steps1),
+                        stop,
+                    ) {
+                        Ok((accepted, steps2)) => {
+                            self.stats.steps += steps1 + steps2;
+                            if accepted {
+                                self.stats.yes += 1;
+                                Some(Some(super::Screened::Yes))
+                            } else {
+                                self.stats.no += 1;
+                                Some(Some(super::Screened::No))
+                            }
+                        }
+                        Err(super::Halt::Reason(r)) => {
+                            self.stats.steps += steps1;
+                            self.stats.undecided += 1;
+                            Some(Some(super::Screened::Undecided(r)))
+                        }
+                        Err(super::Halt::Stopped) => {
+                            self.stats.steps += steps1;
+                            Some(None)
+                        }
+                    },
+                    Err(super::Halt::Reason(r)) => {
+                        self.stats.undecided += 1;
+                        Some(Some(super::Screened::Undecided(r)))
+                    }
+                    Err(super::Halt::Stopped) => Some(None),
                 }
             }
-            Err(super::Halt::Reason(r)) => {
-                self.stats.undecided += 1;
-                Some(Some(super::Screened::Undecided(r)))
-            }
-            Err(super::Halt::Stopped) => Some(None),
         }
     }
 
@@ -829,7 +937,7 @@ impl super::Screen {
         if self.mutation.is_some() {
             return None;
         }
-        if self.refusal.is_some() || !self.surface_eligible() {
+        if self.refusal.is_some() || !self.surface_overlay_ok() {
             return None;
         }
         if ball
@@ -838,23 +946,131 @@ impl super::Screen {
         {
             return None;
         }
-        let nfa = (*self.surface).as_ref()?;
-        let sc = self
-            .scratch
-            .nfa
-            .get_or_insert_with(|| NfaScratch::new(nfa.states()));
-        let out = nfa.survivors_stoppable_with_phase(
-            ball,
-            limit,
-            max_len,
-            self.caps.max_steps,
-            self.caps.max_bytes,
-            sc,
-            stop,
-        );
-        if out.0.is_err() {
-            sc.trim(super::SOFT_BUF_ELEMS);
+        let overlay_matches = match (&self.top_mode, &self.overlay_surface) {
+            (super::TopMode::Base, _) => true,
+            (super::TopMode::Union(extra) | super::TopMode::Replace(extra), Some(es)) => {
+                es.matches(self, &extra.table)
+            }
+            _ => false,
+        };
+        if !overlay_matches {
+            return None;
         }
-        Some(out)
+        match &self.top_mode {
+            super::TopMode::Base => {
+                let nfa = (*self.surface).as_ref()?;
+                let sc = self
+                    .scratch
+                    .nfa
+                    .get_or_insert_with(|| NfaScratch::new(nfa.states()));
+                let out = nfa.survivors_stoppable_with_phase(
+                    ball,
+                    limit,
+                    max_len,
+                    self.caps.max_steps,
+                    self.caps.max_bytes,
+                    sc,
+                    stop,
+                );
+                if out.0.is_err() {
+                    sc.trim(super::SOFT_BUF_ELEMS);
+                }
+                Some(out)
+            }
+            super::TopMode::Union(extra) => {
+                let base = (*self.surface).as_ref()?;
+                let es = self.overlay_surface.as_ref()?;
+                let held_base = es.serialized_bytes().saturating_add(extra.bytes());
+                let held_extra = base.serialized_bytes().saturating_add(extra.bytes());
+                if base.serialized_bytes().saturating_add(held_base) > self.caps.max_bytes {
+                    return Some((
+                        Err(SurfaceBallStop::ByteCap),
+                        Some(SurfaceBallPhase::Forward),
+                    ));
+                }
+                let sc = self
+                    .scratch
+                    .nfa
+                    .get_or_insert_with(|| NfaScratch::new(base.states().max(es.nfa.states())));
+                let mut base_steps = 0u64;
+                let base_out = base.survivors_stoppable_with_steps(
+                    ball,
+                    limit,
+                    max_len,
+                    self.caps.max_steps,
+                    self.caps.max_bytes.saturating_sub(held_base),
+                    sc,
+                    &mut base_steps,
+                    stop,
+                );
+                let mut words = match base_out {
+                    (Ok(words), _) => words,
+                    err => {
+                        sc.trim(super::SOFT_BUF_ELEMS);
+                        return Some(err);
+                    }
+                };
+                let words_bytes: u64 = words
+                    .iter()
+                    .map(|w| {
+                        (std::mem::size_of::<Vec<Token>>()
+                            + w.capacity().saturating_mul(std::mem::size_of::<Token>()))
+                            as u64
+                    })
+                    .sum();
+                let mut extra_steps = 0u64;
+                let extra_out = es.nfa.survivors_stoppable_with_steps(
+                    ball,
+                    limit,
+                    max_len,
+                    self.caps.max_steps.saturating_sub(base_steps),
+                    self.caps
+                        .max_bytes
+                        .saturating_sub(held_extra)
+                        .saturating_sub(words_bytes),
+                    sc,
+                    &mut extra_steps,
+                    stop,
+                );
+                let extra_words = match extra_out {
+                    (Ok(words), _) => words,
+                    err => {
+                        sc.trim(super::SOFT_BUF_ELEMS);
+                        return Some(err);
+                    }
+                };
+                words.extend(extra_words);
+                words.sort_unstable();
+                words.dedup();
+                if words.len() > limit {
+                    sc.trim(super::SOFT_BUF_ELEMS);
+                    return Some((
+                        Err(SurfaceBallStop::Capped),
+                        Some(SurfaceBallPhase::Strings),
+                    ));
+                }
+                Some((Ok(words), None))
+            }
+            super::TopMode::Replace(extra) => {
+                let es = self.overlay_surface.as_ref()?;
+                let sc = self
+                    .scratch
+                    .nfa
+                    .get_or_insert_with(|| NfaScratch::new(es.nfa.states()));
+                let out = es.nfa.survivors_stoppable_with_phase(
+                    ball,
+                    limit,
+                    max_len,
+                    self.caps.max_steps,
+                    self.caps.max_bytes.saturating_sub(extra.bytes()),
+                    sc,
+                    stop,
+                );
+                if out.0.is_err() {
+                    sc.trim(super::SOFT_BUF_ELEMS);
+                }
+                Some(out)
+            }
+        }
     }
 }

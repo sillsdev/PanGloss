@@ -648,3 +648,28 @@ fn a_guess_top_survives_resets_and_refuses_supplied_and_replaced_tops() {
     assert!(guessed.encode_tables().is_none());
     assert_eq!(plain.screen(&[1]), Screened::No);
 }
+
+#[test]
+fn union_ball_respects_byte_cap_accounting_for_extra_bytes() {
+    let lex = nfa(2, &[false, true], &[(0, None, Some(0), 1)]);
+    let id = nfa(
+        2,
+        &[true],
+        &[(0, Some(0), Some(0), 0), (0, Some(1), Some(1), 0)],
+    );
+    let s = nfa(2, &[false, true], &[(0, None, Some(1), 1)]);
+    let extra = ExtraTop::read(&s, super::SUPPLIED_TOP_MAX_BYTES).unwrap();
+    let b = ball_tests::ball(&[0], 2, 1);
+
+    let base = Screen::new(&[&lex, &id], ScreenCaps::default());
+    let mut union_s = base.with_extra_top(extra.clone());
+    // Uncapped union ball keeps both `[0]` (Lex) and `[1]` (S).
+    assert_ball_matches_candidates(&mut union_s, &b);
+
+    // A byte cap smaller than `extra.bytes()` forces `Undecided(ByteCap)` on the union ball.
+    union_s.begin_run(Some(extra.bytes().saturating_sub(1)));
+    assert!(matches!(
+        union_s.screen_ball(&b, &mut |_| false),
+        BallOutcome::Undecided(ScreenReason::ByteCap)
+    ));
+}

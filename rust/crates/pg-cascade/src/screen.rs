@@ -104,7 +104,7 @@ mod extra_top;
 #[cfg(test)]
 mod extra_top_tests;
 use extra_top::TopMode;
-pub use extra_top::{ExtraTop, SUPPLIED_TOP_MAX_BYTES};
+pub use extra_top::{ExtraSurface, ExtraTop, SUPPLIED_TOP_MAX_BYTES};
 mod fused;
 #[cfg(test)]
 mod fused_tests;
@@ -686,6 +686,8 @@ pub struct Screen {
     surface: Arc<Option<surface_acceptor::SurfaceNfa>>,
     /// Active top-layer overlay mode (`Base`, `Union(S)`, or `Replace(S)`).
     top_mode: TopMode,
+    /// Optional Tier-1 acceptor for `S ∘ Z` matching the active `top_mode` overlay.
+    overlay_surface: Option<ExtraSurface>,
     /// The guessed-root language kept through every reset of `top_mode`.
     guess_top: Option<ExtraTop>,
     /// Extra top-layer table index in `self.tables` for `S ∘ Marked(Z)` in query chains (#1582).
@@ -733,6 +735,7 @@ impl Screen {
             coreach: Arc::new(None),
             surface: Arc::new(None),
             top_mode: TopMode::Base,
+            overlay_surface: None,
             guess_top: None,
             extra_top: None,
             extra_mark: None,
