@@ -1,0 +1,1 @@
+- Add optional `pangloss speller-bench --dump-cases <path>` flag to write evaluated isolated-word test cases (`far`, `tier0`, `d1_kbd`, `d1_rand`, `d2`, `rare_inflected_d1`) as deterministic UTF-8 JSONL (failing with `output_unwritable` if `<path>` cannot be written).
