@@ -1,0 +1,1 @@
+- Add pure-Rust `PGBASE1` v1 binary loader, strict validator, IEEE-754 `f16` decoder, and universal transformer forward pass (with `FLAG_QK_NORM` support) in `pg-train`.
