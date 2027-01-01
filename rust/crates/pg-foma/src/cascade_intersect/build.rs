@@ -22,7 +22,7 @@ use super::phon::{self, OpCaps};
 use super::recipe::{recipe_t, RecipeCtx};
 use super::refusal::{check, construct, BuildError, Refusal, MAX_LAYERS};
 use super::repr::build_repr;
-use super::schedule::{build_h, HRule};
+use super::schedule::{build_h, build_h_refs, pos_interior_components, HBuilt, HRule};
 use super::spell::{spell_table, Spelling};
 use super::zone::{
     build_pass_zone, build_zone, classify, resolve_redup, stage_is_vacuous, AffixedNh, AlloShape,
@@ -811,6 +811,8 @@ fn build_cascade_inner(
                     }
                     (pt, _) => pt,
                 };
+                let mut all_stratum_rules: Vec<MRuleId> = stratum.mrules.clone();
+                all_stratum_rules.extend(slot_rules.iter().flatten().copied());
                 if pass_templates.is_none() {
                     roles.extend(slot_rules.iter().flatten().copied());
                 }
@@ -822,10 +824,16 @@ fn build_cascade_inner(
                         interior.push(id);
                     }
                 }
-                let mut a_s = 0u32;
-                for &id in &interior {
-                    a_s += rule_bound(g, id)?;
+                let components = pos_interior_components(g, &all_stratum_rules, &interior);
+                let mut comp_as = Vec::with_capacity(components.len());
+                for comp in &components {
+                    let mut sum = 0u32;
+                    for &id in comp {
+                        sum += rule_bound(g, id)?;
+                    }
+                    comp_as.push(sum);
                 }
+                let a_s = comp_as.iter().copied().max().unwrap_or(0);
                 if let (Some(pt), Some(stage)) = (&pass_templates, stage) {
                     let name = format!("Zone {si}.{}", zone_no.get());
                     zone_no.set(zone_no.get() + 1);
@@ -852,33 +860,107 @@ fn build_cascade_inner(
                     if over_layer_limit(st.layers.len() + 2 * a_s as usize) {
                         return Err(too_many_layers(st.layers.len() + 2 * a_s as usize + 1));
                     }
-                    let mut hrules = Vec::new();
-                    for &id in &interior {
-                        hrules.push(rule_h(&ctx, g, id, true)?);
-                    }
-                    let h = build_h(&format!("H {si}"), universe, &boundaries, &hrules, meter)?;
-                    // The build assertion: A_s recomputed from the layer must equal the repeat count.
-                    let mut from_layer = 0u32;
-                    for &id in &h.members {
-                        from_layer += rule_bound(g, id)?;
-                    }
-                    acct.a_s.push((si, a_s, from_layer));
-                    if from_layer != a_s {
-                        return Err(BuildError::Accounting(format!(
-                            "stratum {si}: A_s is {a_s} from the grammar but {from_layer} from the interior layer"
-                        )));
-                    }
-                    acct.emitted_rules.extend(rule_tags(&h.layer));
-                    acct.h_allomorphs.extend(h.placed.iter().copied());
                     // Z_s is built once per copy; the layers are immutable and cloned.
                     let z = st.layers.pop().expect("the pool zone was just pushed");
                     let zname = st.names.pop().expect("the pool zone was just pushed");
                     st.layers.push(z.clone());
                     st.names.push(zname);
-                    for c in 0..a_s {
-                        acct.h_layers += 1;
-                        st.push(format!("H {si} copy {c}"), h.layer.clone())?;
-                        st.push(format!("Zone {si}.{}", c + 1), z.clone())?;
+                    if components.len() == 1 {
+                        let mut hrules = Vec::new();
+                        for &id in &interior {
+                            hrules.push(rule_h(&ctx, g, id, true)?);
+                        }
+                        let h = build_h(&format!("H {si}"), universe, &boundaries, &hrules, meter)?;
+                        // The build assertion: A_s recomputed from the layer must equal the repeat count.
+                        let mut from_layer = 0u32;
+                        for &id in &h.members {
+                            from_layer += rule_bound(g, id)?;
+                        }
+                        acct.a_s.push((si, a_s, from_layer));
+                        if from_layer != a_s {
+                            return Err(BuildError::Accounting(format!(
+                                "stratum {si}: A_s is {a_s} from the grammar but {from_layer} from the interior layer"
+                            )));
+                        }
+                        acct.emitted_rules.extend(rule_tags(&h.layer));
+                        acct.h_allomorphs.extend(h.placed.iter().copied());
+                        for c in 0..a_s {
+                            acct.h_layers += 1;
+                            st.push(format!("H {si} copy {c}"), h.layer.clone())?;
+                            st.push(format!("Zone {si}.{}", c + 1), z.clone())?;
+                        }
+                    } else {
+                        // Build each interior rule's Recipe T once, then emit H_c = id ∪ ⋃{H_i : c < A_i}.
+                        let mut hrules_by_id: BTreeMap<MRuleId, HRule> = BTreeMap::new();
+                        for &id in &interior {
+                            hrules_by_id.insert(id, rule_h(&ctx, g, id, true)?);
+                        }
+                        let mut cached: Option<(Vec<usize>, HBuilt)> = None;
+                        let mut rule_layers: BTreeMap<MRuleId, u32> = BTreeMap::new();
+                        for c in 0..a_s {
+                            let active: Vec<usize> = comp_as
+                                .iter()
+                                .enumerate()
+                                .filter(|&(_, &ca)| c < ca)
+                                .map(|(ci, _)| ci)
+                                .collect();
+                            let reuse = cached.as_ref().is_some_and(|(prev, _)| *prev == active);
+                            if !reuse {
+                                let mut active_refs = Vec::new();
+                                for &ci in &active {
+                                    for id in &components[ci] {
+                                        let Some(hrule) = hrules_by_id.get(id) else {
+                                            return Err(BuildError::Accounting(format!(
+                                                "stratum {si}: missing compiled HRule for interior rule {} at step {c}",
+                                                id.0
+                                            )));
+                                        };
+                                        active_refs.push(hrule);
+                                    }
+                                }
+                                let built = build_h_refs(
+                                    &format!("H {si} step {c}"),
+                                    universe,
+                                    &boundaries,
+                                    &active_refs,
+                                    meter,
+                                )?;
+                                acct.emitted_rules.extend(rule_tags(&built.layer));
+                                acct.h_allomorphs.extend(built.placed.iter().copied());
+                                cached = Some((active, built));
+                            }
+                            let Some((_, h)) = cached.as_ref() else {
+                                return Err(BuildError::Accounting(format!(
+                                    "stratum {si}: missing cached interior layer at step {c}"
+                                )));
+                            };
+                            for &id in &h.members {
+                                *rule_layers.entry(id).or_default() += 1;
+                            }
+                            acct.h_layers += 1;
+                            st.push(format!("H {si} step {c}"), h.layer.clone())?;
+                            st.push(format!("Zone {si}.{}", c + 1), z.clone())?;
+                        }
+                        let mut from_layer_max = 0u32;
+                        for (ci, comp) in components.iter().enumerate() {
+                            let expected = comp_as[ci];
+                            for &id in comp {
+                                let got = rule_layers.get(&id).copied().unwrap_or(0);
+                                if got != expected {
+                                    return Err(BuildError::Accounting(format!(
+                                        "stratum {si}: interior rule {} appeared in {got} H layers, expected {expected}",
+                                        id.0
+                                    )));
+                                }
+                                from_layer_max = from_layer_max.max(got);
+                            }
+                        }
+                        acct.a_s.push((si, a_s, from_layer_max));
+                        if from_layer_max != a_s {
+                            return Err(BuildError::Accounting(format!(
+                                "stratum {si}: A_s is {a_s} from the grammar but {from_layer_max} from the interior layers"
+                            )));
+                        }
                     }
                 }
             }

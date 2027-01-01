@@ -2224,3 +2224,45 @@ fn a_copy_under_modify_writes_the_image_of_its_source() {
         assert!(n >= 3, "{order}: {n}");
     }
 }
+
+#[test]
+fn truncate_morphotactic_copy_u_builds_per_pos_components_and_completes_all_words() {
+    let fixture =
+        pg_conformance_fixtures::require_fixture("edge-cases", "truncate-morphotactic-copy-u");
+    let listed = fixture.load_words_yaml();
+    let mut loaded = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
+    listed.morpher.apply_to(&mut loaded);
+    let grammar: std::sync::Arc<Grammar> = std::sync::Arc::new(loaded);
+    assert!(check_all(&grammar, false).is_empty());
+
+    let mut meter = BuildMeter::default_limits();
+    let (layers, acct) =
+        build_cascade(&grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert_eq!(acct.a_s, vec![(0, 2, 2)]);
+    assert_eq!(acct.h_layers, 2);
+    // Lex, Z, H0, Z, H1, Z, Repr
+    assert_eq!(layers.layers.len(), 7);
+
+    let morpher = Morpher::new(grammar.clone(), 2_000_000);
+    let analyzer = CascadeAnalyzer::new(layers);
+    let mut worst_steps = 0u64;
+    let mut checked = 0usize;
+    for entry in &listed.words {
+        if entry.expect_skip {
+            continue;
+        }
+        let want = hc::parse(&morpher, &grammar, &entry.word);
+        let got = analyzer.analyze(&grammar, &morpher, &entry.word);
+        assert_eq!(got.status, CascadeStatus::Complete, "{}", entry.word);
+        worst_steps = worst_steps.max(got.proposal.arcs);
+        let got_analyses: Vec<_> = got.analyses.into_iter().map(|(a, _, _)| a).collect();
+        let got_outcome = outcome_of(&grammar, Status::Complete, &got_analyses);
+        assert_eq!(got_outcome.multiset, want.multiset, "{}", entry.word);
+        checked += 1;
+    }
+    assert!(checked >= 13, "checked only {checked} words");
+    assert!(
+        worst_steps < 1_000_000,
+        "worst screen steps too high: {worst_steps}"
+    );
+}
