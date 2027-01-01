@@ -103,7 +103,7 @@ impl Morpher {
                 self.g.as_ref(),
                 &self.lexical_patterns,
                 aw,
-                wildcards.map_or(guess::GuessSpelling::FIRST_REPRESENTATION, |_| {
+                wildcards.map_or(guess::GuessSpelling::recover_underspecified(word), |_| {
                     guess::GuessSpelling::as_typed(word)
                 }),
                 trace,

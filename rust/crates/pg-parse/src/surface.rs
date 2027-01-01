@@ -94,7 +94,7 @@ fn matching_str_reps<'t>(
 /// takes a node's kind/identity/lanes directly rather than `(shape, i)`, so the guess matcher
 /// (`pg-parse/src/guess.rs::render_match`) can reuse the *exact* rendering rule
 /// `MatchNodesWithPattern`'s caller needs (`match.ToString(table, false)`,
-/// `HermitCrabExtensions.cs:317-335`) without duplicating it. `char_def != NO_CHAR_DEF` is the
+/// `HermitCrabExtensions.cs:251-270`) without duplicating it. `char_def != NO_CHAR_DEF` is the
 /// concrete-singleton identity (a boundary's own representation, or a segment's own char-def);
 /// `char_def == NO_CHAR_DEF` defers to `cd_set` (`CdSet::Unrestricted`/`Members`), mirroring
 /// `Shape::node_cd_set`'s convention and `root_trie.rs::edge_matches`'s same shape of predicate.
@@ -106,33 +106,79 @@ pub(crate) fn matching_reps_for_node<'t>(
     lanes: &[u64],
     nfd: bool,
 ) -> Vec<&'t str> {
-    let reps_of = |cd: &'t CharDef| -> std::iter::Map<std::slice::Iter<'t, String>, fn(&'t String) -> &'t str> {
-        let reps = if nfd {
+    let mut out = Vec::new();
+    visit_matching_reps(table, kind, char_def, cd_set, lanes, nfd, |_, rep| {
+        out.push(rep);
+    });
+    out
+}
+
+/// Like [`matching_reps_for_node`], returning `(CharDefId, rep)` pairs in table document order
+/// (then representation order) together with whether more than one distinct `CharDefId` yielded
+/// a representation. On a feature-bearing table, matching compares features even when
+/// `char_def != NO_CHAR_DEF`, so callers distinguishing underspecified nodes from single-`CharDef`
+/// multi-representation nodes must check this flag rather than testing `char_def == NO_CHAR_DEF`.
+pub(crate) fn matching_cd_reps_for_node<'t>(
+    table: &'t CharDefTable,
+    kind: NodeKind,
+    char_def: u32,
+    cd_set: &pg_shape::CdSet,
+    lanes: &[u64],
+    nfd: bool,
+) -> (Vec<(CharDefId, &'t str)>, bool) {
+    let mut out = Vec::new();
+    let mut first_cd: Option<CharDefId> = None;
+    let mut multi_cd = false;
+    visit_matching_reps(table, kind, char_def, cd_set, lanes, nfd, |id, rep| {
+        match first_cd {
+            None => first_cd = Some(id),
+            Some(first) if first != id => multi_cd = true,
+            Some(_) => {}
+        }
+        out.push((id, rep));
+    });
+    (out, multi_cd)
+}
+
+fn visit_matching_reps<'t>(
+    table: &'t CharDefTable,
+    kind: NodeKind,
+    char_def: u32,
+    cd_set: &pg_shape::CdSet,
+    lanes: &[u64],
+    nfd: bool,
+    mut emit: impl FnMut(CharDefId, &'t str),
+) {
+    let reps_of = |cd: &'t CharDef| -> &'t [String] {
+        if nfd {
             cd.representations_nfd()
         } else {
             cd.representations()
-        };
-        reps.iter().map(String::as_str as fn(&'t String) -> &'t str)
+        }
     };
     if kind == NodeKind::Boundary {
         if char_def != NO_CHAR_DEF && (char_def as usize) < table.len() {
-            return reps_of(table.get(CharDefId(char_def))).collect();
+            let id = CharDefId(char_def);
+            for rep in reps_of(table.get(id)) {
+                emit(id, rep.as_str());
+            }
         }
-        return Vec::new();
+        return;
     }
     // `None` iff the grammar declared zero authored phon features; pinned by `zero_feat_grammar_phon_features_len_is_one_not_zero`.
     let feature_bearing_table = char_def != NO_CHAR_DEF
         && (char_def as usize) < table.len()
         && table.unifiable_cds(CharDefId(char_def)).is_some();
     if char_def != NO_CHAR_DEF && !feature_bearing_table && (char_def as usize) < table.len() {
-        let cd = table.get(CharDefId(char_def));
-        return if kind_matches(kind, cd) && flat_unifiable(lanes, &cd.literal_constraint_lanes()) {
-            reps_of(cd).collect()
-        } else {
-            Vec::new()
-        };
+        let id = CharDefId(char_def);
+        let cd = table.get(id);
+        if kind_matches(kind, cd) && flat_unifiable(lanes, &cd.literal_constraint_lanes()) {
+            for rep in reps_of(cd) {
+                emit(id, rep.as_str());
+            }
+        }
+        return;
     }
-    let mut out = Vec::new();
     for (id, cd) in table.iter() {
         if !kind_matches(kind, cd) {
             continue;
@@ -154,10 +200,11 @@ pub(crate) fn matching_reps_for_node<'t>(
             continue;
         }
         if flat_unifiable(lanes, &cd.literal_constraint_lanes()) {
-            out.extend(reps_of(cd));
+            for rep in reps_of(cd) {
+                emit(id, rep.as_str());
+            }
         }
     }
-    out
 }
 
 /// `Shape.ToRegexString(table, displayFormat: true)` (HermitCrabExtensions.cs:209). See module docs.

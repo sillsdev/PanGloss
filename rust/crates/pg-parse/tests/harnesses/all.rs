@@ -123,6 +123,8 @@ mod generate_morph_spans;
 mod guess_only_orchestration_gate;
 #[path = "../guesser_gate.rs"]
 mod guesser_gate;
+#[path = "../guesser_harmony_rendering.rs"]
+mod guesser_harmony_rendering;
 #[path = "../identity_projection.rs"]
 mod identity_projection;
 #[path = "../infix_split_application_gate.rs"]

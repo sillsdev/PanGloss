@@ -522,3 +522,254 @@ fn the_visible_stem_is_tried_in_every_class_before_the_hidden_one() {
         .collect();
     assert_eq!(order, vec![false, false, true, true]);
 }
+
+/// Feature-bearing table with `a` before `e` (both two-rep) and single-`CharDef` multi-rep `o`/`ó`.
+fn harmony_recovery_grammar() -> pg_grammar_model::model::Grammar {
+    const XML: &str = r#"<HermitCrabInput><Language><Name>HarmonyRecovery</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="featVoc"><Name>voc</Name>
+        <Symbols><Symbol id="vp">+</Symbol><Symbol id="vm">-</Symbol></Symbols>
+      </SymbolicFeature>
+      <SymbolicFeature id="featHigh"><Name>high</Name>
+        <Symbols><Symbol id="hp">+</Symbol><Symbol id="hm">-</Symbol></Symbols>
+      </SymbolicFeature>
+      <SymbolicFeature id="featBack"><Name>back</Name>
+        <Symbols><Symbol id="bp">+</Symbol><Symbol id="bm">-</Symbol></Symbols>
+      </SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+      <SegmentDefinition id="cA">
+        <Representations><Representation>a</Representation><Representation>a&#x0301;</Representation></Representations>
+        <FeatureValue feature="featVoc" symbolValues="vp" />
+        <FeatureValue feature="featHigh" symbolValues="hm" />
+        <FeatureValue feature="featBack" symbolValues="bp" />
+      </SegmentDefinition>
+      <SegmentDefinition id="cE">
+        <Representations><Representation>e</Representation><Representation>e&#x0301;</Representation></Representations>
+        <FeatureValue feature="featVoc" symbolValues="vp" />
+        <FeatureValue feature="featHigh" symbolValues="hm" />
+        <FeatureValue feature="featBack" symbolValues="bm" />
+      </SegmentDefinition>
+      <SegmentDefinition id="cO">
+        <Representations><Representation>o</Representation><Representation>o&#x0301;</Representation></Representations>
+        <FeatureValue feature="featVoc" symbolValues="vp" />
+        <FeatureValue feature="featHigh" symbolValues="hp" />
+        <FeatureValue feature="featBack" symbolValues="bp" />
+      </SegmentDefinition>
+      <SegmentDefinition id="cB">
+        <Representations><Representation>b</Representation></Representations>
+        <FeatureValue feature="featVoc" symbolValues="vm" />
+        <FeatureValue feature="featHigh" symbolValues="hm" />
+        <FeatureValue feature="featBack" symbolValues="bm" />
+      </SegmentDefinition>
+      <SegmentDefinition id="cN">
+        <Representations><Representation>n</Representation></Representations>
+        <FeatureValue feature="featVoc" symbolValues="vm" />
+        <FeatureValue feature="featHigh" symbolValues="hm" />
+        <FeatureValue feature="featBack" symbolValues="bp" />
+      </SegmentDefinition>
+      <SegmentDefinition id="cH">
+        <Representations><Representation>h</Representation></Representations>
+        <FeatureValue feature="featVoc" symbolValues="vm" />
+        <FeatureValue feature="featHigh" symbolValues="hp" />
+        <FeatureValue feature="featBack" symbolValues="bm" />
+      </SegmentDefinition>
+    </SegmentDefinitions></CharacterDefinitionTable>
+    <Strata><Stratum characterDefinitionTable="t1"><Name>S</Name></Stratum></Strata>
+  </Language></HermitCrabInput>"#;
+    pg_grammar::load(XML).expect("harmony recovery grammar loads")
+}
+
+/// Build a widened `{a, e}` node whose stored `char_def` stays concrete `a` (as on a feature-bearing table).
+fn widened_low_vowel(table: &CharDefTable) -> GuessNode {
+    let a = table.lookup_nfd("a").unwrap().0;
+    let e = table.lookup_nfd("e").unwrap().0;
+    let mut lanes = table.get(CharDefId(a)).matching_lanes();
+    let e_lanes = table.get(CharDefId(e)).matching_lanes();
+    for (slot, el) in lanes.iter_mut().zip(&e_lanes) {
+        *slot |= *el;
+    }
+    GuessNode {
+        kind: NodeKind::Segment,
+        char_def: a,
+        lanes,
+        cd_set: CdSet::Unrestricted,
+        optional: false,
+        iterative: false,
+        deleted: false,
+    }
+}
+
+#[test]
+fn recover_underspecified_counts_distinct_char_defs_even_when_char_def_is_concrete() {
+    let g = harmony_recovery_grammar();
+    let table = &g.char_tables[0];
+    let o = table.lookup_nfd("o").unwrap().0;
+    let b = table.lookup_nfd("b").unwrap().0;
+    let n = table.lookup_nfd("n").unwrap().0;
+    let low_v = widened_low_vowel(table);
+    let o_node = GuessNode {
+        lanes: table.get(CharDefId(o)).matching_lanes(),
+        ..seg(o)
+    };
+    let b_node = GuessNode {
+        lanes: table.get(CharDefId(b)).matching_lanes(),
+        ..seg(b)
+    };
+    let n_node = GuessNode {
+        lanes: table.get(CharDefId(n)).matching_lanes(),
+        ..seg(n)
+    };
+
+    // Single-CharDef `o`/`ó` renders as `o`; the widened `{a, e}` node recovers `e` from NFC and NFD.
+    let matched = [b_node, o_node, n_node, low_v];
+    assert_eq!(
+        render_match(table, &matched, GuessSpelling::FIRST_REPRESENTATION),
+        "bona"
+    );
+    assert_eq!(
+        render_match(
+            table,
+            &matched,
+            GuessSpelling::recover_underspecified("b\u{00F3}ne")
+        ),
+        "bone"
+    );
+    assert_eq!(
+        render_match(
+            table,
+            &matched,
+            GuessSpelling::recover_underspecified("bo\u{0301}ne")
+        ),
+        "bone"
+    );
+}
+
+#[test]
+fn recover_underspecified_canonicalizes_multi_rep_winning_char_def_to_its_first_rep() {
+    let g = harmony_recovery_grammar();
+    let table = &g.char_tables[0];
+    let b = table.lookup_nfd("b").unwrap().0;
+    let low_v = widened_low_vowel(table);
+    let b_node = GuessNode {
+        lanes: table.get(CharDefId(b)).matching_lanes(),
+        ..seg(b)
+    };
+    let matched = [b_node, low_v];
+    // Input uses accented `é` (NFC or NFD); recovered CharDef is `cE`, emitted as `cE`'s first rep `e`.
+    assert_eq!(
+        render_match(
+            table,
+            &matched,
+            GuessSpelling::recover_underspecified("b\u{00E9}")
+        ),
+        "be"
+    );
+    assert_eq!(
+        render_match(
+            table,
+            &matched,
+            GuessSpelling::recover_underspecified("be\u{0301}")
+        ),
+        "be"
+    );
+}
+
+#[test]
+fn recover_underspecified_handles_deleted_stem_segment_without_desyncing() {
+    let g = harmony_recovery_grammar();
+    let table = &g.char_tables[0];
+    let b = table.lookup_nfd("b").unwrap().0;
+    let n = table.lookup_nfd("n").unwrap().0;
+    let h = table.lookup_nfd("h").unwrap().0;
+    let b_node = GuessNode {
+        lanes: table.get(CharDefId(b)).matching_lanes(),
+        ..seg(b)
+    };
+    let n_node = GuessNode {
+        lanes: table.get(CharDefId(n)).matching_lanes(),
+        ..seg(n)
+    };
+    let h_node = GuessNode {
+        lanes: table.get(CharDefId(h)).matching_lanes(),
+        ..seg(h)
+    };
+    let low_v = widened_low_vowel(table);
+    let matched = [b_node, low_v.clone(), n_node, h_node, low_v];
+    // Unwritten `h` prevents exact match; the DP skips `h` and still recovers both `e` vowels.
+    assert_eq!(
+        render_match(
+            table,
+            &matched,
+            GuessSpelling::recover_underspecified("bene")
+        ),
+        "benhe"
+    );
+    // With prefix `e` stripped from `eabana`, the DP prefers the contiguous stem `bana` over stealing prefix `e`.
+    let matched_pref = [
+        widened_low_vowel(table),
+        GuessNode {
+            lanes: table.get(CharDefId(b)).matching_lanes(),
+            ..seg(b)
+        },
+        GuessNode {
+            lanes: table.get(CharDefId(h)).matching_lanes(),
+            ..seg(h)
+        },
+        widened_low_vowel(table),
+        GuessNode {
+            lanes: table.get(CharDefId(n)).matching_lanes(),
+            ..seg(n)
+        },
+        widened_low_vowel(table),
+    ];
+    assert_eq!(
+        render_match(
+            table,
+            &matched_pref,
+            GuessSpelling::recover_underspecified("eabana")
+        ),
+        "abhana"
+    );
+}
+
+#[test]
+fn recover_underspecified_falls_back_cleanly_on_mismatch_and_ambiguous_alignment() {
+    let g = harmony_recovery_grammar();
+    let table = &g.char_tables[0];
+    let b = table.lookup_nfd("b").unwrap().0;
+    let b_node = GuessNode {
+        lanes: table.get(CharDefId(b)).matching_lanes(),
+        ..seg(b)
+    };
+    let low_v = widened_low_vowel(table);
+
+    // No match in input -> falls back to FIRST_REPRESENTATION.
+    assert_eq!(
+        render_match(
+            table,
+            &[b_node.clone(), low_v.clone()],
+            GuessSpelling::recover_underspecified("zzz")
+        ),
+        "ba"
+    );
+    // Ambiguous repeated pattern -> deterministic, bounded, picks earliest exact match.
+    assert_eq!(
+        render_match(
+            table,
+            &[low_v.clone(), b_node],
+            GuessSpelling::recover_underspecified("ebabe")
+        ),
+        "eb"
+    );
+    // Prefers skipping trailing nodes with zero interior char gap over leaping across `b` to grab the second `e`.
+    assert_eq!(
+        render_match(
+            table,
+            &[low_v.clone(), low_v.clone(), low_v],
+            GuessSpelling::recover_underspecified("ebe")
+        ),
+        "eaa"
+    );
+}
