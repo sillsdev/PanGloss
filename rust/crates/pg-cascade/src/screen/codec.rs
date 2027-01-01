@@ -312,6 +312,7 @@ pub(super) fn decode_screen_bytes(
         coreach: Arc::new(None),
         surface: Arc::new(None),
         top_mode: TopMode::Base,
+        overlay_surface: None,
         guess_top: None,
         extra_top: None,
         extra_mark: None,

@@ -1251,6 +1251,98 @@ impl ScreenSession {
         }
     }
 
+    /// Whether this session's base Tier-1 `SurfaceNfa` is attached.
+    pub(crate) fn has_surface_nfa(&self) -> bool {
+        match &self.answerer {
+            Answerer::Screen(screen) => screen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .has_surface_nfa(),
+            Answerer::Refused(_) => false,
+        }
+    }
+
+    /// Whether `surface` was compiled for this session's lower layers and `extra`.
+    pub(crate) fn extra_surface_matches(
+        &self,
+        extra: &pg_cascade::ExtraTop,
+        surface: &pg_cascade::ExtraSurface,
+    ) -> bool {
+        match &self.answerer {
+            Answerer::Screen(screen) => screen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extra_surface_matches(extra, surface),
+            Answerer::Refused(_) => false,
+        }
+    }
+
+    /// Ensures `top`'s Tier-1 [`pg_cascade::ExtraSurface`] is compiled for this session's base `SurfaceNfa`.
+    /// Returns `Ok(None)` when there is no base `SurfaceNfa` or the overlay acceptor exceeds build caps.
+    pub(crate) fn ensure_extra_surface(
+        &self,
+        top: &supplied::SuppliedTop,
+        interrupt: &pg_cascade::Interrupt,
+    ) -> Result<Option<u64>, CompileSuppliedErr> {
+        if self.refusal.is_some() {
+            return Ok(None);
+        }
+        let Some(base_bytes) = self.compiled_cost().and_then(|c| c.surface_nfa_bytes) else {
+            return Ok(None);
+        };
+        if let Some(cached) = top.cached_extra_surface() {
+            return match cached {
+                Some(es) if self.extra_surface_matches(top.extra_top(), &es) => {
+                    Ok(Some(es.serialized_bytes()))
+                }
+                _ => Ok(None),
+            };
+        }
+        if interrupt.why().is_some() {
+            return Err(CompileSuppliedErr::Transient);
+        }
+        let _build_guard = top.extra_surface_build_lock();
+        if let Some(cached) = top.cached_extra_surface() {
+            return match cached {
+                Some(es) if self.extra_surface_matches(top.extra_top(), &es) => {
+                    Ok(Some(es.serialized_bytes()))
+                }
+                _ => Ok(None),
+            };
+        }
+        if interrupt.why().is_some() {
+            return Err(CompileSuppliedErr::Transient);
+        }
+        let snapshot = match &self.answerer {
+            Answerer::Screen(screen) => {
+                let guard = screen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if self.guess_overlay {
+                    guard.fork_without_guess_top()
+                } else {
+                    guard.fork()
+                }
+            }
+            Answerer::Refused(_) => return Ok(None),
+        };
+        let max_bytes = pg_cascade::screen::SurfaceBuildCaps::default()
+            .max_bytes
+            .saturating_sub(base_bytes);
+        let caps = pg_cascade::screen::SurfaceBuildCaps {
+            max_bytes,
+            ..pg_cascade::screen::SurfaceBuildCaps::default()
+        };
+        let built = snapshot
+            .build_extra_surface_nfa(top.extra_top(), caps, interrupt)
+            .map_err(|_| CompileSuppliedErr::Transient)?;
+        let bytes = built
+            .as_ref()
+            .map(pg_cascade::ExtraSurface::serialized_bytes);
+        top.set_extra_surface(built);
+        Ok(bytes)
+    }
+
     /// Screens each cached NFD wordform through `TopMode::Replace(top)` on a forked screen with no locks held (#1698).
     /// Returns `Some(keep)` where `true` means `No` or `InvalidShape`; returns `None` if refused or `NoLayers`.
     pub(crate) fn screen_replace_words(

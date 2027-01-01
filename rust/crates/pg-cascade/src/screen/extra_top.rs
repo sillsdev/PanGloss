@@ -72,6 +72,29 @@ impl ExtraTop {
     }
 }
 
+/// Compiled Tier-1 surface acceptor for `extra ∘ Z`, bound to the exact lower-layer stack it was built from.
+#[derive(Clone)]
+pub struct ExtraSurface {
+    pub(super) nfa: Arc<super::surface_acceptor::SurfaceNfa>,
+    tables: Arc<Vec<Arc<Table>>>,
+    ids: Arc<Vec<usize>>,
+    extra_table: Arc<Table>,
+}
+
+impl ExtraSurface {
+    /// Serialized payload size in bytes of the compiled acceptor.
+    pub fn serialized_bytes(&self) -> u64 {
+        self.nfa.serialized_bytes()
+    }
+
+    /// Whether this acceptor was built from `screen`'s lower layers and `extra_table`.
+    pub(super) fn matches(&self, screen: &Screen, extra_table: &Arc<Table>) -> bool {
+        Arc::ptr_eq(&self.tables, &screen.tables)
+            && Arc::ptr_eq(&self.ids, &screen.ids)
+            && Arc::ptr_eq(&self.extra_table, extra_table)
+    }
+}
+
 /// Which top layer(s) the screen tests against the lower layers `Z`.
 #[derive(Clone, Default)]
 pub(super) enum TopMode {
@@ -107,6 +130,7 @@ impl Screen {
         } else {
             s.top_mode = TopMode::Union(extra);
         }
+        s.overlay_surface = None;
         s
     }
 
@@ -121,7 +145,48 @@ impl Screen {
         } else {
             s.top_mode = TopMode::Replace(top);
         }
+        s.overlay_surface = None;
         s
+    }
+
+    /// Builds a Tier-1 [`ExtraSurface`] for `extra ∘ Z` against this screen's lower layers (`Ok(None)` when ineligible or over `caps`).
+    pub fn build_extra_surface_nfa(
+        &self,
+        extra: &ExtraTop,
+        caps: super::SurfaceBuildCaps,
+        interrupt: &crate::Interrupt,
+    ) -> Result<Option<ExtraSurface>, crate::InterruptReason> {
+        if self.refusal.is_some()
+            || self.guess_top.is_some()
+            || !self.marks.is_empty()
+            || self.extra_top.is_some()
+            || self.extra_mark.is_some()
+            || extra.universe != self.universe
+        {
+            return Ok(None);
+        }
+        let Some((&_first, tail)) = self.ids.split_first() else {
+            return Ok(None);
+        };
+        let built = super::surface_acceptor::SurfaceNfa::build_from_top(
+            &extra.table,
+            &self.tables,
+            tail,
+            self.universe,
+            caps,
+            interrupt,
+        )?;
+        Ok(built.map(|nfa| ExtraSurface {
+            nfa: Arc::new(nfa),
+            tables: Arc::clone(&self.tables),
+            ids: Arc::clone(&self.ids),
+            extra_table: Arc::clone(&extra.table),
+        }))
+    }
+
+    /// Whether `surface` was compiled for this screen's lower layers and `extra`.
+    pub fn extra_surface_matches(&self, extra: &ExtraTop, surface: &ExtraSurface) -> bool {
+        surface.matches(self, &extra.table)
     }
 
     /// Attaches `extra` as `(Lex ∪ extra) ∘ Z` in place, reusing this screen's scratch buffers.
@@ -133,6 +198,27 @@ impl Screen {
             return Err(ScreenReason::AlphabetMismatch);
         }
         self.top_mode = TopMode::Union(extra);
+        self.overlay_surface = None;
+        Ok(())
+    }
+
+    /// Attaches `extra` and its matching Tier-1 [`ExtraSurface`] as `(Lex ∪ extra) ∘ Z` in place.
+    pub fn set_union_top_with_surface(
+        &mut self,
+        extra: ExtraTop,
+        surface: ExtraSurface,
+    ) -> Result<(), ScreenReason> {
+        if self.guess_top.is_some() {
+            return Err(ScreenReason::SuppliedRoots);
+        }
+        if extra.universe != self.universe {
+            return Err(ScreenReason::AlphabetMismatch);
+        }
+        if !surface.matches(self, &extra.table) {
+            return Err(ScreenReason::SuppliedRoots);
+        }
+        self.top_mode = TopMode::Union(extra);
+        self.overlay_surface = Some(surface);
         Ok(())
     }
 
@@ -145,6 +231,27 @@ impl Screen {
             return Err(ScreenReason::AlphabetMismatch);
         }
         self.top_mode = TopMode::Replace(top);
+        self.overlay_surface = None;
+        Ok(())
+    }
+
+    /// Attaches `top` and its matching Tier-1 [`ExtraSurface`] as `top ∘ Z` in place.
+    pub fn set_replaced_top_with_surface(
+        &mut self,
+        top: ExtraTop,
+        surface: ExtraSurface,
+    ) -> Result<(), ScreenReason> {
+        if self.guess_top.is_some() {
+            return Err(ScreenReason::SuppliedRoots);
+        }
+        if top.universe != self.universe {
+            return Err(ScreenReason::AlphabetMismatch);
+        }
+        if !surface.matches(self, &top.table) {
+            return Err(ScreenReason::SuppliedRoots);
+        }
+        self.top_mode = TopMode::Replace(top);
+        self.overlay_surface = Some(surface);
         Ok(())
     }
 
@@ -154,6 +261,7 @@ impl Screen {
             return Err(ScreenReason::AlphabetMismatch);
         }
         self.top_mode = TopMode::Union(guess.clone());
+        self.overlay_surface = None;
         self.guess_top = Some(guess);
         Ok(())
     }
@@ -163,12 +271,14 @@ impl Screen {
         let mut s = self.fork();
         s.guess_top = None;
         s.top_mode = TopMode::Base;
+        s.overlay_surface = None;
         s
     }
 
     /// Restores the screen's resting top: `Lex`, or `Lex ∪ guess` when a guess top is set (preserving `self.coreach` for `Lex`).
     pub fn reset_top(&mut self) {
         self.top_mode = self.guess_top.clone().map_or(TopMode::Base, TopMode::Union);
+        self.overlay_surface = None;
     }
 
     /// Alphabet size of this screen.
@@ -176,10 +286,15 @@ impl Screen {
         self.universe
     }
 
-    /// Accounted bytes of base layer tables plus any attached [`ExtraTop`].
+    /// Accounted bytes of base layer tables plus any attached [`ExtraTop`] and [`ExtraSurface`].
     pub(super) fn held_bytes(&self) -> u64 {
         self.stats
             .table_bytes
             .saturating_add(self.top_mode.extra_bytes())
+            .saturating_add(
+                self.overlay_surface
+                    .as_ref()
+                    .map_or(0, ExtraSurface::serialized_bytes),
+            )
     }
 }

@@ -41,10 +41,15 @@ const MAX_TIER2_SCREEN_STATES: usize = 65_536;
 pub(super) const SUGGEST_SCREEN_MAX_STEPS: u64 = 250_000;
 
 /// Deterministic compiled-screen cost check: Tier-1 `SurfaceNfa` stays eligible only when active and within bounds.
-fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64, allow_tier1: bool) -> bool {
-    if allow_tier1 {
+fn cost_exceeds_bounds(
+    cost: CompiledScreenCost,
+    max_table_bytes: u64,
+    extra_surface_bytes: Option<u64>,
+) -> bool {
+    if let Some(extra_bytes) = extra_surface_bytes {
         if let Some(surface_bytes) = cost.surface_nfa_bytes {
-            return surface_bytes > max_table_bytes.saturating_mul(SURFACE_NFA_BYTES_FACTOR);
+            return surface_bytes.saturating_add(extra_bytes)
+                > max_table_bytes.saturating_mul(SURFACE_NFA_BYTES_FACTOR);
         }
     }
     cost.table_bytes > max_table_bytes
@@ -55,7 +60,7 @@ fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64, allow_tie
 /// Returns `true` when the built reduced screen exceeds the deterministic search cost gate, so `suggest`/`classify` leave it off.
 pub(super) fn costs_more_than_it_saves(
     screen: &crate::screen::ScreenSession,
-    allow_tier1: bool,
+    extra_surface_bytes: Option<u64>,
 ) -> bool {
     #[cfg(test)]
     let max_table_bytes = screen
@@ -65,7 +70,7 @@ pub(super) fn costs_more_than_it_saves(
     let max_table_bytes = MAX_SCREEN_TABLE_BYTES;
     screen
         .compiled_cost()
-        .is_some_and(|cost| cost_exceeds_bounds(cost, max_table_bytes, allow_tier1))
+        .is_some_and(|cost| cost_exceeds_bounds(cost, max_table_bytes, extra_surface_bytes))
 }
 
 /// Resolves the supplied-root overlay for `slot_idx` against `screen`, building lazily with `interrupt`.
@@ -133,6 +138,13 @@ fn supplied_overlay_non_blocking(
     }
 }
 
+/// True when `screen` needs a Tier-1 `ExtraSurface` build (Tier-2 exceeds bounds while base Tier-1 fits).
+fn needs_extra_surface_build(screen: &crate::screen::ScreenSession) -> bool {
+    costs_more_than_it_saves(screen, None)
+        && screen.has_surface_nfa()
+        && !costs_more_than_it_saves(screen, Some(0))
+}
+
 fn screen_state_with(
     screen: &crate::screen::ScreenSession,
     supplied: Result<crate::screen::SuppliedOverlay, crate::screen::CompileSuppliedErr>,
@@ -140,8 +152,26 @@ fn screen_state_with(
     let Ok(supplied) = supplied else {
         return ScreenState::Building;
     };
-    let allow_tier1 = !matches!(supplied, crate::screen::SuppliedOverlay::Ready(_));
-    if costs_more_than_it_saves(screen, allow_tier1) {
+    let extra_surface_bytes = match &supplied {
+        crate::screen::SuppliedOverlay::None => Some(0),
+        crate::screen::SuppliedOverlay::Fallback => None,
+        crate::screen::SuppliedOverlay::Ready(top) => match top.cached_extra_surface() {
+            Some(Some(es)) if screen.extra_surface_matches(top.extra_top(), &es) => {
+                Some(es.serialized_bytes())
+            }
+            Some(_) => None,
+            None => {
+                if !costs_more_than_it_saves(screen, None) {
+                    return ScreenState::Used;
+                }
+                if screen.has_surface_nfa() && !costs_more_than_it_saves(screen, Some(0)) {
+                    return ScreenState::Building;
+                }
+                return ScreenState::TooCostly;
+            }
+        },
+    };
+    if costs_more_than_it_saves(screen, extra_surface_bytes) {
         return ScreenState::TooCostly;
     }
     match supplied {
@@ -182,6 +212,14 @@ pub(super) fn screen_state_for_request(
         Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
         Ok(Some(screen)) => {
             let supplied = supplied_overlay_for(session, slot_idx, screen, interrupt);
+            if let Ok(crate::screen::SuppliedOverlay::Ready(top)) = &supplied {
+                if top.cached_extra_surface().is_none()
+                    && needs_extra_surface_build(screen)
+                    && screen.ensure_extra_surface(top, interrupt).is_err()
+                {
+                    return ScreenState::Building;
+                }
+            }
             screen_state_with(screen, supplied)
         }
         Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,
@@ -226,6 +264,15 @@ pub(super) fn ball_filter_with_detail_for_words(
     };
     if matches!(supplied, crate::screen::SuppliedOverlay::Fallback) {
         return None;
+    }
+    if let crate::screen::SuppliedOverlay::Ready(top) = &supplied {
+        if top.cached_extra_surface().is_none() && needs_extra_surface_build(screen) {
+            if let Err(crate::screen::CompileSuppliedErr::Transient) =
+                screen.ensure_extra_surface(top, &interrupt)
+            {
+                return Some((crate::screen::Ball::Stopped, None));
+            }
+        }
     }
     Some(screen.ball_filter_with_detail(word, edits, alphabet, bounds, budget, &supplied))
 }
@@ -292,6 +339,14 @@ pub(super) fn screen_rejects_words_with_max_steps<'a>(
     let Ok(supplied) = supplied_overlay_for(session, slot_idx, screen, &interrupt) else {
         return rejected;
     };
+    if let crate::screen::SuppliedOverlay::Ready(top) = &supplied {
+        if top.cached_extra_surface().is_none()
+            && needs_extra_surface_build(screen)
+            && screen.ensure_extra_surface(top, &interrupt).is_err()
+        {
+            return rejected;
+        }
+    }
     let _stopped = screen.screen_rejects_over(
         &entries,
         &supplied,
@@ -443,14 +498,14 @@ mod tests {
             max_table_states: MAX_TIER2_SCREEN_STATES,
             surface_nfa_bytes: None,
         };
-        assert!(!cost_exceeds_bounds(ok, MAX_SCREEN_TABLE_BYTES, true));
+        assert!(!cost_exceeds_bounds(ok, MAX_SCREEN_TABLE_BYTES, Some(0)));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
                 table_bytes: MAX_SCREEN_TABLE_BYTES + 1,
                 ..ok
             },
             MAX_SCREEN_TABLE_BYTES,
-            true
+            Some(0)
         ));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
@@ -458,7 +513,7 @@ mod tests {
                 ..ok
             },
             MAX_SCREEN_TABLE_BYTES,
-            true
+            Some(0)
         ));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
@@ -466,24 +521,33 @@ mod tests {
                 ..ok
             },
             MAX_SCREEN_TABLE_BYTES,
-            true
+            Some(0)
         ));
-        // Tier-1 SurfaceNfa stays eligible only when active (no SuppliedOverlay forcing Tier-2).
+        // Tier-1 SurfaceNfa stays eligible when base + extra overlay acceptor fit the Tier-1 bound.
         let tier1_ok = CompiledScreenCost {
             layers: MAX_SCREEN_LAYERS + 10,
             table_bytes: MAX_SCREEN_TABLE_BYTES * 2,
             max_table_states: MAX_TIER2_SCREEN_STATES * 2,
             surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES * SURFACE_NFA_BYTES_FACTOR),
         };
-        assert!(!cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES, true));
-        assert!(cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES, false));
+        assert!(!cost_exceeds_bounds(
+            tier1_ok,
+            MAX_SCREEN_TABLE_BYTES,
+            Some(0)
+        ));
+        assert!(cost_exceeds_bounds(
+            tier1_ok,
+            MAX_SCREEN_TABLE_BYTES,
+            Some(1)
+        ));
+        assert!(cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES, None));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
                 surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES * SURFACE_NFA_BYTES_FACTOR + 1),
                 ..tier1_ok
             },
             MAX_SCREEN_TABLE_BYTES,
-            true
+            Some(0)
         ));
     }
 
@@ -798,5 +862,176 @@ mod tests {
         );
         assert!(partial[0], "{partial:?}");
         assert!(!partial[3], "{partial:?}");
+    }
+
+    #[test]
+    fn tier1_only_grammar_keeps_max_edits_2_and_ball_with_supplied_stems() {
+        let segs: String = "abdefghijklmn"
+            .chars()
+            .map(|c| {
+                format!(
+                    r#"<SegmentDefinition id="s_{c}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#
+                )
+            })
+            .collect();
+        let pairs = [
+            ('f', 'g'),
+            ('g', 'h'),
+            ('h', 'i'),
+            ('i', 'j'),
+            ('j', 'k'),
+            ('k', 'l'),
+            ('l', 'm'),
+            ('m', 'n'),
+        ];
+        let mut rules = String::from(
+            r#"<PhonologicalRule id="pr"><Name>r</Name><PhoneticInput><PhoneticSequence><Segment segment="s_a" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s_b" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#,
+        );
+        let mut rule_ids = vec!["pr".to_string()];
+        for (i, (from, to)) in pairs.iter().enumerate() {
+            let id = format!("r{i}");
+            rules.push_str(&format!(
+                r#"<PhonologicalRule id="{id}"><Name>{id}</Name><PhoneticInput><PhoneticSequence><Segment segment="s_{from}" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="s_{to}" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#
+            ));
+            rule_ids.push(id);
+        }
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>Tier1Only</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>{segs}</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions>{rules}</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="{}" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="le" partOfSpeech="posN"><Allomorphs><Allomorph id="al"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs><MorphemeId>A</MorphemeId><Gloss>a</Gloss></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#,
+            rule_ids.join(" ")
+        );
+        let session = Session::open_hc_xml(&xml, pg_parse::EngineConfig::cli()).unwrap();
+        let screen = session
+            .screen_of(0, &pg_cascade::Interrupt::never())
+            .unwrap();
+        let cost = screen.compiled_cost().expect("compiled cost");
+        let base_surface = cost.surface_nfa_bytes.expect("tier-1 SurfaceNfa active");
+        assert!(
+            cost.table_bytes > base_surface,
+            "fixture must separate Tier-2 table_bytes ({}) from base SurfaceNfa ({base_surface})",
+            cost.table_bytes
+        );
+        // Set the test gate strictly below Tier-2 `table_bytes` so only Tier-1 keeps the screen `Used`.
+        let tier1_only_limit = cost.table_bytes - 1;
+        screen.set_search_table_bytes_limit_for_test(tier1_only_limit);
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+
+        let lexicon = session.lexicon().unwrap();
+        let sig = lexicon.catalog().signatures()[0].id.clone();
+        lexicon
+            .add(pg_lexicon::AddRequest {
+                stem: "ddd".into(),
+                gloss: String::new(),
+                signatures: vec![sig.clone()],
+                expected_revision: None,
+            })
+            .unwrap();
+
+        // Non-blocking lookup sees `Building` until the first request compiles `ExtraSurface`.
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Building);
+
+        let ask = |word: &str| {
+            let line = serde_json::json!({
+                "id": "s",
+                "op": "suggest",
+                "word": word,
+                "maxEdits": 2,
+            });
+            let response = crate::handle(
+                &session,
+                crate::Request::from_value(line).unwrap(),
+                &crate::CallCtx {
+                    cancel: &crate::CancelToken::new(),
+                    marks: None,
+                },
+            );
+            serde_json::to_value(response).unwrap()
+        };
+        let words = |answer: &serde_json::Value| -> Vec<String> {
+            answer["results"][0]["suggestions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["word"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // d=0: supplied stem is accepted directly.
+        let d0 = ask("ddd");
+        assert_eq!(d0["results"][0]["status"], "accepted", "{d0}");
+        // d=1 and d=2: Tier-1 overlay stays `Used` at `maxEditsApplied: 2` and recovers `"ddd"`.
+        let d1 = ask("dde");
+        assert_eq!(d1["screen"], "used", "{d1}");
+        assert_eq!(d1["maxEditsApplied"], 2, "{d1}");
+        assert!(words(&d1).iter().any(|w| w == "ddd"), "{d1}");
+        let d2 = ask("dee");
+        assert_eq!(d2["screen"], "used", "{d2}");
+        assert_eq!(d2["maxEditsApplied"], 2, "{d2}");
+        assert!(words(&d2).iter().any(|w| w == "ddd"), "{d2}");
+        // Cached `ExtraSurface` keeps non-blocking `screen_state_of` at `Used`.
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+
+        // Edit-2 ball under the Tier-1 overlay keeps `"ddd"` and excludes unrelated `"eee"`.
+        let cancel = crate::CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        let crate::screen::Ball::Filter(ball) = ball_filter_for_words(
+            &session,
+            0,
+            "dee",
+            2,
+            session.alphabet_of(0),
+            &bounds,
+            Duration::from_secs(5),
+        )
+        .expect("tier-1 ball runs under supplied overlay") else {
+            panic!("expected Ball::Filter");
+        };
+        assert_eq!(
+            ball_excludes_words(&session, 0, &ball, ["ddd", "eee"].iter().copied()),
+            Some(vec![false, true])
+        );
+
+        // Lowering the limit below `(base + extra).div_ceil(3)` trips `TooCostly`.
+        let sup = supplied_overlay_non_blocking(&session, 0, screen)
+            .expect("cached")
+            .clone();
+        let extra_bytes = match &sup {
+            crate::screen::SuppliedOverlay::Ready(top) => top
+                .cached_extra_surface()
+                .flatten()
+                .expect("cached extra surface")
+                .serialized_bytes(),
+            _ => panic!("expected SuppliedOverlay::Ready"),
+        };
+        let min_limit = (base_surface + extra_bytes).div_ceil(SURFACE_NFA_BYTES_FACTOR);
+        screen.set_search_table_bytes_limit_for_test(min_limit - 1);
+        assert_eq!(screen_state_of(&session, 0), ScreenState::TooCostly);
+        screen.set_search_table_bytes_limit_for_test(tier1_only_limit);
+        assert_eq!(screen_state_of(&session, 0), ScreenState::Used);
+
+        // Adding another stem (new revision) invalidates the old `BallFilter` and rebuilds.
+        lexicon
+            .add(pg_lexicon::AddRequest {
+                stem: "eee".into(),
+                gloss: String::new(),
+                signatures: vec![sig],
+                expected_revision: None,
+            })
+            .unwrap();
+        assert_eq!(
+            ball_excludes_words(&session, 0, &ball, ["ddd", "eee"].iter().copied()),
+            None
+        );
+        let after = ask("dee");
+        assert_eq!(after["screen"], "used", "{after}");
+        assert_eq!(after["maxEditsApplied"], 2, "{after}");
+        assert!(words(&after).iter().any(|w| w == "eee"), "{after}");
     }
 }

@@ -45,22 +45,35 @@ impl SurfaceNfa {
         caps: SurfaceBuildCaps,
         interrupt: &Interrupt,
     ) -> Result<Option<Self>, InterruptReason> {
-        if ids.is_empty() || ids.len() > caps.max_layers {
+        let Some((&first, tail)) = ids.split_first() else {
+            return Ok(None);
+        };
+        Self::build_from_top(&tables[first], tables, tail, universe, caps, interrupt)
+    }
+
+    /// Builds a bisimulation-reduced epsilon-free surface NFA for `top ∘ tail` (`Ok(None)` when over `caps`).
+    pub(in crate::screen) fn build_from_top(
+        top: &Table,
+        tables: &[Arc<Table>],
+        tail: &[usize],
+        universe: usize,
+        caps: SurfaceBuildCaps,
+        interrupt: &Interrupt,
+    ) -> Result<Option<Self>, InterruptReason> {
+        if tail.len() >= caps.max_layers {
             return Ok(None);
         }
         let Ok(universe_u32) = u32::try_from(universe) else {
             return Ok(None);
         };
         check_interrupt(interrupt)?;
-        let Some((s0, f0, r0)) =
-            table_output_nfa(&tables[ids[0]], caps.max_compose_arcs, interrupt)?
-        else {
+        let Some((s0, f0, r0)) = table_output_nfa(top, caps.max_compose_arcs, interrupt)? else {
             return Ok(None);
         };
         let Some((mut s, mut f, mut r)) = reduce_layer_nfa(s0, &f0, r0, caps, interrupt)? else {
             return Ok(None);
         };
-        for &id in &ids[1..] {
+        for &id in tail {
             // The empty language is a fixed point under any transducer image.
             if f.len() == 1 && !f[0] && r[0].is_empty() {
                 break;

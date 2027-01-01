@@ -552,3 +552,134 @@ fn surface_nfa_presorted_ball_arcs_handles_revisited_unsorted_states() {
     assert_eq!(got2, want2);
     assert_eq!(got2, vec![vec![0, 3], vec![3]]);
 }
+
+#[test]
+fn extra_surface_matches_tier2_for_union_and_replace_and_rejects_foreign_screen() {
+    use super::extra_top::ExtraTop;
+
+    // Base lexicon accepts `[0]` -> `[0]`; extra accepts `[1]` -> `[3]` and `[0]` -> `[0]` (overlap tests dedup).
+    let l0 = layer_from_arcs(4, 2, &[1], &[(0, EPS, 0, 1)]);
+    let l1 = layer_from_arcs(
+        4,
+        1,
+        &[0],
+        &[(0, 0, 0, 0), (0, 1, 3, 0), (0, 2, 2, 0), (0, 3, 3, 0)],
+    );
+    let s_extra = layer_from_arcs(4, 3, &[1, 2], &[(0, EPS, 1, 1), (0, EPS, 0, 2)]);
+    let raw = vec![l0, l1];
+    let reduced = ScreenLayers::build_per_layer(&raw, ReduceCaps::default());
+    let extra_raw = [s_extra];
+    let extra_reduced = ScreenLayers::build_per_layer(&extra_raw, ReduceCaps::default());
+    let extra = ExtraTop::read(extra_reduced.refs()[0], super::SUPPLIED_TOP_MAX_BYTES).unwrap();
+
+    let mut base = Screen::new(&reduced.refs(), ScreenCaps::default());
+    assert!(base
+        .add_surface_nfa(SurfaceBuildCaps::default(), &Interrupt::never())
+        .unwrap());
+    let es = base
+        .build_extra_surface_nfa(&extra, SurfaceBuildCaps::default(), &Interrupt::never())
+        .unwrap()
+        .expect("extra surface builds");
+    assert!(base.extra_surface_matches(&extra, &es));
+
+    // A separate screen with distinct `tables`/`ids` Arcs must reject the foreign `ExtraSurface`.
+    let mut foreign = Screen::new(&reduced.refs(), ScreenCaps::default());
+    assert!(!foreign.extra_surface_matches(&extra, &es));
+    assert_eq!(
+        foreign.set_union_top_with_surface(extra.clone(), es.clone()),
+        Err(ScreenReason::SuppliedRoots)
+    );
+    assert_eq!(
+        foreign.set_replaced_top_with_surface(extra.clone(), es.clone()),
+        Err(ScreenReason::SuppliedRoots)
+    );
+
+    // Union mode matches Tier-2 for every word up to length 3 and for ball survivors.
+    let mut union_t1 = base.fork();
+    union_t1
+        .set_union_top_with_surface(extra.clone(), es.clone())
+        .unwrap();
+    let mut union_t2 = base.fork();
+    union_t2.drop_surface_nfa();
+    union_t2.set_union_top(extra.clone()).unwrap();
+    for len in 0..=3 {
+        let total = 4usize.pow(len as u32);
+        for mut code in 0..total {
+            let mut w = Vec::with_capacity(len);
+            for _ in 0..len {
+                w.push((code % 4) as Token);
+                code /= 4;
+            }
+            assert_eq!(union_t1.screen(&w), union_t2.screen(&w), "union word {w:?}");
+        }
+    }
+    assert_eq!(union_t1.screen(&[0]), Screened::Yes);
+    assert_eq!(union_t1.screen(&[3]), Screened::Yes);
+    assert_eq!(union_t1.screen(&[2]), Screened::No);
+
+    let ball = Ball {
+        finals: vec![false, true],
+        arcs: vec![vec![(3, 1), (0, 1), (2, 1)], vec![]],
+    };
+    let got = union_t1
+        .surface_survivors_stoppable(&ball, 100, 8, &mut || false)
+        .expect("union surface active")
+        .expect("uncapped");
+    let want = match union_t2.screen_ball(&ball, &mut |_| false) {
+        BallOutcome::Survivors(b) => b.strings(100, 8).unwrap(),
+        _ => panic!("expected survivors"),
+    };
+    assert_eq!(got, want);
+    assert_eq!(got, vec![vec![0], vec![3]]);
+    assert_eq!(
+        union_t1.surface_survivors_stoppable_with_phase(&ball, 1, 8, &mut || false),
+        Some((
+            Err(SurfaceBallStop::Capped),
+            Some(SurfaceBallPhase::Strings)
+        ))
+    );
+
+    // Byte cap counts base + extra surface + extra table bytes.
+    let mut tight = union_t1.fork();
+    tight.caps.max_bytes = es.serialized_bytes();
+    assert_eq!(
+        tight.screen(&[3]),
+        Screened::Undecided(ScreenReason::ByteCap)
+    );
+    assert_eq!(
+        tight.surface_survivors_stoppable_with_phase(&ball, 100, 8, &mut || false),
+        Some((
+            Err(SurfaceBallStop::ByteCap),
+            Some(SurfaceBallPhase::Forward)
+        ))
+    );
+
+    // `reset_top()` clears `overlay_surface`, restoring base-only answers.
+    union_t1.reset_top();
+    assert_eq!(union_t1.screen(&[0]), Screened::Yes);
+    assert_eq!(union_t1.screen(&[3]), Screened::No);
+
+    // Replace mode accepts only `extra ∘ Z` (`[0]` and `[3]`).
+    let s_only = layer_from_arcs(4, 2, &[1], &[(0, EPS, 1, 1)]);
+    let only_raw = [s_only];
+    let only_reduced = ScreenLayers::build_per_layer(&only_raw, ReduceCaps::default());
+    let only_extra = ExtraTop::read(only_reduced.refs()[0], super::SUPPLIED_TOP_MAX_BYTES).unwrap();
+    let only_es = base
+        .build_extra_surface_nfa(
+            &only_extra,
+            SurfaceBuildCaps::default(),
+            &Interrupt::never(),
+        )
+        .unwrap()
+        .expect("replace extra surface builds");
+    let mut replace_t1 = base.fork();
+    replace_t1
+        .set_replaced_top_with_surface(only_extra, only_es)
+        .unwrap();
+    assert_eq!(replace_t1.screen(&[0]), Screened::No);
+    assert_eq!(replace_t1.screen(&[3]), Screened::Yes);
+    assert_eq!(
+        replace_t1.surface_survivors_stoppable(&ball, 100, 8, &mut || false),
+        Some(Ok(vec![vec![3]]))
+    );
+}
