@@ -8,10 +8,16 @@
 //! foma. Every layer contains the identity from its start state: a net that does not pass the
 //! linear test is widened with an identity loop at a new start state (a superset).
 //!
-//! An iterative deletion subrule is built with both environments dropped: HC rescans the edited
-//! string after each deletion, so an environment that holds only after an earlier deletion is outside
-//! the one-pass net (plan section 19.x, option b). That costs precision, never recall. A simultaneous
-//! deletion reads its environments on the unchanged input and keeps them.
+//! A multi-token iterative deletion drops both environments (`compile_block` ignores environments).
+//! Simultaneous deletions read environments on the unchanged input (`||`). Single-token iterative
+//! deletions keep their environments via foma's directional `//` (mirrored for R->L): with `|lhs|
+//! == 1`, HC's monotone cursor visits each node once, so the scanned side holds the exact output
+//! prefix/suffix (lower tape) and the unscanned side holds the untouched input (upper tape); every
+//! branch offers `| lhs`, parallel rules keep all subrule alternatives (`pair_filter` is skipped
+//! if any `|rhs| >= 2`), alpha constraints in environments widen to class membership, quantifiers
+//! lower to `Slot::Repeat`, anchors `.#.` ignore optional boundaries, and literal boundaries in
+//! environments widen to `Slot::Union(all_boundaries)`. Oversized rules still widen soundly via
+//! `widen_for_size`.
 
 use std::collections::BTreeSet;
 
@@ -81,11 +87,11 @@ pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
     None
 }
 
-/// The rule with iterative deletion environments dropped; a simultaneous rule reads them on its unchanged input and keeps them.
+/// Drops environments only for multi-token iterative deletions; single-token iterative deletions keep them via `//` (module header).
 fn widened(r: &RewriteRuleDef) -> RewriteRuleDef {
     let mut w = synthesis_view(r);
     for s in &mut w.subrules {
-        if r.mode == RewriteMode::Iterative && s.rhs.nodes.is_empty() && !r.lhs.nodes.is_empty() {
+        if r.mode == RewriteMode::Iterative && s.rhs.nodes.is_empty() && r.lhs.nodes.len() >= 2 {
             s.left_env = None;
             s.right_env = None;
         }
@@ -191,7 +197,7 @@ fn widen_for_size(g: &Grammar, r: &RewriteRuleDef) -> (RewriteRuleDef, bool) {
     (w, has_env || mode_widened || cross_product_widened)
 }
 
-/// Whether the layer is built from the rule without its environments (iterative epenthesis, iterative deletion) that the rule has.
+/// Whether the layer is built from the rule without its environments (iterative epenthesis, multi-token iterative deletion) that the rule has.
 fn dropped_environments(r: &RewriteRuleDef) -> bool {
     let has_env = r
         .subrules
@@ -200,7 +206,7 @@ fn dropped_environments(r: &RewriteRuleDef) -> bool {
     let iterative = r.mode == RewriteMode::Iterative;
     let epenthesis = is_free_insertion_rule(r);
     let deletion =
-        iterative && !r.lhs.nodes.is_empty() && r.subrules.iter().any(|s| s.rhs.nodes.is_empty());
+        iterative && r.lhs.nodes.len() >= 2 && r.subrules.iter().any(|s| s.rhs.nodes.is_empty());
     has_env && (epenthesis || deletion)
 }
 
@@ -274,7 +280,7 @@ fn rewrites_of(g: &Grammar) -> Vec<(usize, usize, &RewriteRuleDef)> {
     out
 }
 
-/// The rewrite rules of every stratum as the cascade's joint closure sees them (iterative deletion environments dropped), in cascade order; the one list [`compile_nets`] and the environment witness both close the rows under.
+/// The rewrite rules of every stratum as the cascade's joint closure sees them (multi-token iterative deletion environments dropped), in cascade order; the one list [`compile_nets`] and the environment witness both close the rows under.
 pub(crate) fn closure_rules(g: &Grammar) -> Result<Vec<RewriteRuleDef>, BuildError> {
     let list = rewrites_of(g);
     for (_, _, r) in &list {
@@ -1126,5 +1132,160 @@ mod tests {
             refused.what.ends_with(&format!(" after {spent} units")),
             "expected trailing spent units in detail: {refused:?}"
         );
+    }
+
+    fn deletion_rule_xml(mode: &str, focus: &[&str], subrules: &str, roots: &[&str]) -> String {
+        let lhs: String = focus
+            .iter()
+            .map(|s| format!(r#"<Segment segment="{s}" />"#))
+            .collect();
+        let entries: String = roots
+            .iter()
+            .enumerate()
+            .map(|(i, root)| {
+                format!(
+                    r#"<LexicalEntry id="le{i}" partOfSpeech="posN"><Allomorphs><Allomorph id="al{i}"><PhoneticShape>{root}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M{i}</MorphemeId><Gloss>{root}</Gloss></LexicalEntry>"#
+                )
+            })
+            .collect();
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>IterDelTest</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="pr" multipleApplicationOrder="{mode}"><Name>r</Name>
+<PhoneticInput><PhoneticSequence>{lhs}</PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules>{subrules}</PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries>{entries}</LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#,
+            seg_defs("atkbxy")
+        )
+    }
+
+    fn del_subrule(left: Option<char>, right: Option<char>) -> String {
+        let side = |tag: &str, ch: Option<char>| {
+            ch.map(|c| {
+                format!(
+                    r#"<{tag}><PhoneticTemplate><PhoneticSequence><Segment segment="s_{c}" /></PhoneticSequence></PhoneticTemplate></{tag}>"#
+                )
+            })
+            .unwrap_or_default()
+        };
+        format!(
+            r#"<PhonologicalSubrule><PhoneticOutput><PhoneticSequence /></PhoneticOutput><Environment>{}{}</Environment></PhonologicalSubrule>"#,
+            side("LeftEnvironment", left),
+            side("RightEnvironment", right)
+        )
+    }
+
+    #[test]
+    fn single_token_iterative_deletion_keeps_environments_and_rejects_wrong_context() {
+        for mode in ["leftToRightIterative", "rightToLeftIterative"] {
+            let xml =
+                deletion_rule_xml(mode, &["s_t"], &del_subrule(Some('a'), None), &["at", "kt"]);
+            let g = pg_grammar::load(&xml).expect("grammar loads");
+            let PhonRuleDef::Rewrite(orig) = &g.prules[0] else {
+                panic!("expected rewrite rule");
+            };
+            let w = widened(orig);
+            assert!(w.subrules[0].left_env.is_some(), "{mode}");
+            assert!(!dropped_environments(orig), "{mode}");
+
+            let (yes_valid_del, widened_count) = screen_accepts(&g, "a");
+            assert!(yes_valid_del, "{mode}: at -> a must pass");
+            assert_eq!(widened_count, 0, "{mode}");
+            assert!(screen_accepts(&g, "at").0, "{mode}: identity at");
+            assert!(screen_accepts(&g, "kt").0, "{mode}: identity kt");
+            // Deleting `t` after `k` violates `a _` and must be rejected.
+            assert!(
+                !screen_accepts(&g, "k").0,
+                "{mode}: kt -> k violates left env a _ and must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn multi_token_iterative_deletion_still_drops_environments() {
+        for mode in ["leftToRightIterative", "rightToLeftIterative"] {
+            let xml = deletion_rule_xml(
+                mode,
+                &["s_t", "s_k"],
+                &del_subrule(Some('a'), None),
+                &["atk", "btk"],
+            );
+            let g = pg_grammar::load(&xml).expect("grammar loads");
+            let PhonRuleDef::Rewrite(orig) = &g.prules[0] else {
+                panic!("expected rewrite rule");
+            };
+            let w = widened(orig);
+            assert!(w.subrules[0].left_env.is_none(), "{mode}");
+            assert!(w.subrules[0].right_env.is_none(), "{mode}");
+            assert!(dropped_environments(orig), "{mode}");
+        }
+    }
+
+    #[test]
+    fn oversized_single_token_iterative_deletion_widens_soundly_via_ladder() {
+        let lefts = ['a', 'e', 'i', 'o', 'u', 'y', 'b', 'c', 'd'];
+        let rights = ['f', 'g', 'h', 'j', 'k', 'l', 'm', 'n', 'p'];
+        let mut subrules = String::new();
+        for &l in &lefts {
+            for &r in &rights {
+                subrules.push_str(&format!(
+                    r#"<PhonologicalSubrule><PhoneticOutput><PhoneticSequence /></PhoneticOutput><Environment>
+<LeftEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="s_{l}" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment>
+<RightEnvironment><PhoneticTemplate><PhoneticSequence><Segment segment="s_{r}" /></PhoneticSequence></PhoneticTemplate></RightEnvironment>
+</Environment></PhonologicalSubrule>"#
+                ));
+            }
+        }
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>OversizedIterDel</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+{}
+</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="pr" multipleApplicationOrder="leftToRightIterative"><Name>r</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="s_t" /></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules>{subrules}</PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="pr" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries><LexicalEntry id="le0" partOfSpeech="posN"><Allomorphs><Allomorph id="al0"><PhoneticShape>atf</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M0</MorphemeId><Gloss>atf</Gloss></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#,
+            seg_defs("aeiouybcdfghjklmnpqrstxz")
+        );
+        let g = pg_grammar::load(&xml).expect("grammar loads");
+        let PhonRuleDef::Rewrite(orig) = &g.prules[0] else {
+            panic!("expected rewrite rule");
+        };
+        let (widened_rule, did_widen) = widen_for_size(&g, orig);
+        assert!(did_widen);
+        assert_eq!(widened_rule.subrules.len(), 9);
+        assert!(widened_rule
+            .subrules
+            .iter()
+            .all(|s| s.left_env.is_none() && s.right_env.is_some()));
+
+        let (yes, widened_count) = screen_accepts(&g, "af");
+        assert!(yes);
+        assert_eq!(widened_count, 1);
+        // Deleting `t` before `z` (never in any right env) must still be rejected.
+        let xml2 = xml.replace(
+            "<PhoneticShape>atf</PhoneticShape>",
+            "<PhoneticShape>atz</PhoneticShape>",
+        );
+        let g2 = pg_grammar::load(&xml2).expect("grammar loads");
+        assert!(!screen_accepts(&g2, "az").0);
     }
 }
