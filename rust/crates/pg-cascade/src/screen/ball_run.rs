@@ -9,7 +9,7 @@ use super::ball::Ball;
 #[cfg(test)]
 use super::Mutation;
 use super::{ReduceStop, Scratch, Screen, ScreenCaps, ScreenReason, Table, TopMode, EPS};
-use crate::layer::{LabelTable, TokenNfa};
+use crate::layer::{LabelTable, SetOut, TokenNfa};
 
 /// Smallest automaton worth determinising; tests determinise every one.
 pub(super) const DETERMINISE_MIN_STATES: usize = if cfg!(test) { 0 } else { 24 };
@@ -361,7 +361,7 @@ impl Screen {
     }
 
     /// `image_t(f) ∩ b`, unioned over `tables`: the strings of `b` that any of them writes from some string of `f`.
-    fn image(
+    pub(super) fn image(
         &mut self,
         tables: &[&Table],
         f: &TokenNfa,
@@ -370,7 +370,11 @@ impl Screen {
         steps: &mut u64,
         stop: &mut dyn FnMut(u64) -> bool,
     ) -> Result<TokenNfa, Halt> {
+        if f.is_empty() || b.is_empty() {
+            return Ok(TokenNfa::empty());
+        }
         let caps = self.caps;
+        let universe = self.universe;
         let Scratch { reduce, labels, .. } = &mut self.scratch;
         let held = self.stats.table_bytes + kept_bytes + f.bytes();
         #[cfg(test)]
@@ -401,6 +405,8 @@ impl Screen {
         let mut i = 0;
         let mut ev: Vec<u32> = Vec::new();
         let mut av: Vec<(u32, u32)> = Vec::new();
+        let mut fidx = FIndex::new(universe);
+        let mut f_hits: Vec<u32> = Vec::new();
         while i < nodes.len() {
             if *steps > caps.max_steps {
                 return cap(ScreenReason::StepCap);
@@ -436,35 +442,79 @@ impl Screen {
                 continue;
             }
             let t = tables[ti as usize];
+            let tab = &t.labels;
             let frow = f.row(fs);
-            let lab: &LabelTable = labels;
-            let reads = |inp: u32| {
-                frow.iter()
-                    .filter(move |&&(label, _)| lab.contains(label, inp))
-            };
-            t.each_quiet(q, |inp, to| {
+            for &(inp, to) in &t.quiet[q as usize] {
+                *steps += 1;
                 if inp == EPS {
                     ev.push(intern((ti, to, fs, bq), &mut nodes));
                 } else {
-                    for &(_, f2) in reads(inp) {
+                    fidx.ensure_loaded(fs, frow, labels);
+                    fidx.each_matching(frow, labels, tab, inp, |f2| {
                         ev.push(intern((ti, to, f2, bq), &mut nodes));
-                    }
+                    });
                 }
-            });
+            }
             for &(blabel, b2) in b.row(bq) {
-                if labels.is_set(blabel) {
-                    *steps += labels.op_cost();
-                }
-                for o in labels.members(blabel) {
-                    t.each_writing(q, o, |inp, to| {
-                        if inp == EPS {
-                            av.push((o, intern((ti, to, fs, b2), &mut nodes)));
-                        } else {
-                            for &(_, f2) in reads(inp) {
-                                av.push((o, intern((ti, to, f2, b2), &mut nodes)));
+                let b_cost = if labels.is_set(blabel) {
+                    labels.op_cost()
+                } else {
+                    1
+                };
+                *steps += b_cost;
+                *steps += t.each_narrow_matching(q, labels, blabel, |o, inp, to| {
+                    if inp == EPS {
+                        av.push((o, intern((ti, to, fs, b2), &mut nodes)));
+                    } else {
+                        fidx.ensure_loaded(fs, frow, labels);
+                        fidx.each_matching(frow, labels, tab, inp, |f2| {
+                            av.push((o, intern((ti, to, f2, b2), &mut nodes)));
+                        });
+                    }
+                });
+                for w in &t.wide[q as usize] {
+                    *steps += b_cost;
+                    match w.out {
+                        SetOut::Same => {
+                            if w.input == EPS || !labels.meets(blabel, tab, w.input) {
+                                continue;
+                            }
+                            fidx.ensure_loaded(fs, frow, labels);
+                            if !fidx.may_overlap_two(labels, blabel, tab, w.input) {
+                                continue;
+                            }
+                            if let Some(bw) = meet_fast(labels, blabel, tab, w.input) {
+                                fidx.each_same_meet(frow, labels, bw, |out, f2| {
+                                    av.push((out, intern((ti, w.to, f2, b2), &mut nodes)));
+                                });
                             }
                         }
-                    });
+                        SetOut::Any(r) => {
+                            if !labels.meets(blabel, tab, r) {
+                                continue;
+                            }
+                            if w.input == EPS {
+                                if let Some(out) = meet_fast(labels, blabel, tab, r) {
+                                    av.push((out, intern((ti, w.to, fs, b2), &mut nodes)));
+                                }
+                            } else {
+                                fidx.ensure_loaded(fs, frow, labels);
+                                f_hits.clear();
+                                fidx.each_matching(frow, labels, tab, w.input, |f2| {
+                                    f_hits.push(f2);
+                                });
+                                if f_hits.is_empty() {
+                                    continue;
+                                }
+                                if let Some(out) = meet_fast(labels, blabel, tab, r) {
+                                    for &f2 in &f_hits {
+                                        av.push((out, intern((ti, w.to, f2, b2), &mut nodes)));
+                                    }
+                                }
+                            }
+                        }
+                        SetOut::Eps => {}
+                    }
                 }
             }
             *steps += (ev.len() + av.len() + frow.len()) as u64 + 1;
@@ -506,6 +556,298 @@ impl Screen {
                 Some(&mut stop_now),
             )
             .map_err(halt_of)
+    }
+}
+
+/// Cross-table set intersection avoiding heap allocation for alphabets up to 256 tokens.
+fn meet_fast(labels: &mut LabelTable, a: u32, tab: &LabelTable, b: u32) -> Option<u32> {
+    match (labels.is_set(a), tab.is_set(b)) {
+        (false, false) => (a == b).then_some(a),
+        (false, true) => tab.contains(b, a).then_some(a),
+        (true, false) => labels.contains(a, b).then_some(b),
+        (true, true) => {
+            let aw = labels.set_words(a);
+            let bw = tab.set_words(b);
+            let stride = aw.len();
+            if stride > 4 {
+                return labels.meet(a, tab, b);
+            }
+            let mut tmp = [0u64; 4];
+            let mut ones = 0u32;
+            let mut sub_a = true;
+            for i in 0..stride {
+                let x = aw[i];
+                let y = bw[i];
+                let m = x & y;
+                tmp[i] = m;
+                ones += m.count_ones();
+                sub_a &= x & !y == 0;
+            }
+            if ones == 0 {
+                return None;
+            }
+            if sub_a {
+                return Some(a);
+            }
+            if ones == 1 {
+                for (i, &w) in tmp[..stride].iter().enumerate() {
+                    if w != 0 {
+                        return Some(i as u32 * 64 + w.trailing_zeros());
+                    }
+                }
+            }
+            labels.acc_clear();
+            labels.acc_add_words(&tmp[..stride]);
+            Some(labels.acc_finish())
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) const F_INDEX_MIN_ROW: usize = FIndex::MIN_ROW;
+
+/// Reusable per-state index over one row of `f` inside `image()`.
+struct FIndex {
+    universe: usize,
+    can_index: bool,
+    empty: bool,
+    indexed: bool,
+    loaded_fs: u32,
+    union: Vec<u64>,
+    singles: Vec<(u32, u32)>,
+    sets: Vec<(u32, u32)>,
+    gen: u32,
+    stamp: Vec<u32>,
+    head: Vec<u32>,
+    chain: Vec<(u32, u32)>,
+}
+
+impl FIndex {
+    /// Alphabets above this size skip the per-token array and scan `frow` directly.
+    const MAX_UNIVERSE: usize = 4096;
+    /// Rows shorter than this are faster to scan directly than to index.
+    const MIN_ROW: usize = 5;
+
+    fn new(universe: usize) -> Self {
+        Self {
+            universe,
+            can_index: universe <= Self::MAX_UNIVERSE,
+            empty: false,
+            indexed: false,
+            loaded_fs: u32::MAX,
+            union: Vec::new(),
+            singles: Vec::new(),
+            sets: Vec::new(),
+            gen: 0,
+            stamp: Vec::new(),
+            head: Vec::new(),
+            chain: Vec::new(),
+        }
+    }
+
+    fn ensure_loaded(&mut self, fs: u32, frow: &[(u32, u32)], labels: &LabelTable) {
+        if self.loaded_fs == fs {
+            return;
+        }
+        self.loaded_fs = fs;
+        if frow.is_empty() {
+            self.empty = true;
+            self.indexed = false;
+            return;
+        }
+        self.empty = false;
+        if !self.can_index || frow.len() < Self::MIN_ROW {
+            self.indexed = false;
+            return;
+        }
+        self.indexed = true;
+        if self.union.is_empty() {
+            let stride = self.universe.div_ceil(64);
+            self.union.resize(stride, 0);
+            self.stamp.resize(self.universe, 0);
+            self.head.resize(self.universe, 0);
+        } else {
+            self.union.fill(0);
+        }
+        self.singles.clear();
+        self.sets.clear();
+        self.chain.clear();
+        self.gen = self.gen.wrapping_add(1);
+        if self.gen == 0 {
+            self.stamp.fill(0);
+            self.gen = 1;
+        }
+        for &(flabel, f2) in frow {
+            if labels.is_set(flabel) {
+                for (u, &w) in self.union.iter_mut().zip(labels.set_words(flabel)) {
+                    *u |= w;
+                }
+                self.sets.push((flabel, f2));
+            } else {
+                let idx = flabel as usize;
+                self.union[idx / 64] |= 1u64 << (idx % 64);
+                self.singles.push((flabel, f2));
+                let prev = if self.stamp[idx] == self.gen {
+                    self.head[idx]
+                } else {
+                    self.stamp[idx] = self.gen;
+                    u32::MAX
+                };
+                self.head[idx] = self.chain.len() as u32;
+                self.chain.push((f2, prev));
+            }
+        }
+    }
+
+    fn each_tok(&self, tok: u32, mut emit: impl FnMut(u32)) {
+        let idx = tok as usize;
+        if idx >= self.stamp.len() || self.stamp[idx] != self.gen {
+            return;
+        }
+        let mut at = self.head[idx];
+        while at != u32::MAX {
+            let (f2, next) = self.chain[at as usize];
+            emit(f2);
+            at = next;
+        }
+    }
+
+    fn has_tok(&self, tok: u32) -> bool {
+        let idx = tok as usize;
+        (idx / 64) < self.union.len() && (self.union[idx / 64] >> (idx % 64)) & 1 != 0
+    }
+
+    /// Cheap necessary check that the row union intersects `a ∩ b`.
+    fn may_overlap_two(&self, labels: &LabelTable, a: u32, tab: &LabelTable, b: u32) -> bool {
+        if self.empty {
+            return false;
+        }
+        if !self.indexed {
+            return true;
+        }
+        match (labels.is_set(a), tab.is_set(b)) {
+            (false, _) => self.has_tok(a),
+            (true, false) => self.has_tok(b),
+            (true, true) => self
+                .union
+                .iter()
+                .zip(labels.set_words(a))
+                .zip(tab.set_words(b))
+                .any(|((&u, &x), &y)| u & x & y != 0),
+        }
+    }
+
+    fn each_matching(
+        &self,
+        frow: &[(u32, u32)],
+        labels: &LabelTable,
+        tab: &LabelTable,
+        inp: u32,
+        mut emit: impl FnMut(u32),
+    ) {
+        if self.empty {
+            return;
+        }
+        if !self.indexed {
+            for &(flabel, f2) in frow {
+                if labels.meets(flabel, tab, inp) {
+                    emit(f2);
+                }
+            }
+            return;
+        }
+        if !tab.is_set(inp) {
+            if !self.has_tok(inp) {
+                return;
+            }
+            self.each_tok(inp, &mut emit);
+            for &(flabel, f2) in &self.sets {
+                if labels.contains(flabel, inp) {
+                    emit(f2);
+                }
+            }
+        } else {
+            if !self
+                .union
+                .iter()
+                .zip(tab.set_words(inp))
+                .any(|(a, b)| a & b != 0)
+            {
+                return;
+            }
+            for &(flabel, f2) in &self.sets {
+                if labels.meets(flabel, tab, inp) {
+                    emit(f2);
+                }
+            }
+            if (tab.len_of(inp) as usize) < self.singles.len() {
+                for tok in tab.members(inp) {
+                    self.each_tok(tok, &mut emit);
+                }
+            } else {
+                for &(tok, f2) in &self.singles {
+                    if tab.contains(inp, tok) {
+                        emit(f2);
+                    }
+                }
+            }
+        }
+    }
+
+    fn each_same_meet(
+        &self,
+        frow: &[(u32, u32)],
+        labels: &mut LabelTable,
+        bw: u32,
+        mut emit: impl FnMut(u32, u32),
+    ) {
+        if self.empty {
+            return;
+        }
+        if !self.indexed {
+            for &(flabel, f2) in frow {
+                if let Some(out) = labels.meet_local(bw, flabel) {
+                    emit(out, f2);
+                }
+            }
+            return;
+        }
+        if !labels.is_set(bw) {
+            if !self.has_tok(bw) {
+                return;
+            }
+            self.each_tok(bw, |f2| emit(bw, f2));
+            for &(flabel, f2) in &self.sets {
+                if labels.contains(flabel, bw) {
+                    emit(bw, f2);
+                }
+            }
+        } else {
+            if !self
+                .union
+                .iter()
+                .zip(labels.set_words(bw))
+                .any(|(a, b)| a & b != 0)
+            {
+                return;
+            }
+            for &(flabel, f2) in &self.sets {
+                if let Some(out) = labels.meet_local(bw, flabel) {
+                    emit(out, f2);
+                }
+            }
+            if (labels.len_of(bw) as usize) < self.singles.len() {
+                for tok in labels.members(bw) {
+                    self.each_tok(tok, |f2| emit(tok, f2));
+                }
+            } else {
+                for &(tok, f2) in &self.singles {
+                    if labels.contains(bw, tok) {
+                        emit(tok, f2);
+                    }
+                }
+            }
+        }
     }
 }
 
