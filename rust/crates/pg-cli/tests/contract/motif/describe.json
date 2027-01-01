@@ -354,6 +354,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--added-word-stress",
+                  "takes_value": false
+                },
+                {
                   "name": "--lang",
                   "takes_value": true
                 },

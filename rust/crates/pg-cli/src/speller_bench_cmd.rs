@@ -45,6 +45,11 @@ pub(crate) const FLAGS: &[FlagSpec] = &[
         summary: "optional Morph-LM penalty weight in edit units per nat (>= 0.0)",
     },
     FlagSpec {
+        name: "--added-word-stress",
+        takes_value: false,
+        summary: "also evaluate aggregate-only vouched-word and added-stem hijack/recall stress buckets",
+    },
+    FlagSpec {
         name: "--lang",
         takes_value: true,
         summary: "BCP 47 language tag (default: und); selects CLDR keyboard layout when available",
@@ -204,6 +209,7 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         contextual_path: parsed.value("--contextual").map(str::to_owned),
         dump_cases_path: parsed.value("--dump-cases").map(str::to_owned),
         lm_units_per_nat,
+        added_word_stress: parsed.has("--added-word-stress"),
         lang,
         seed,
         max_candidates,

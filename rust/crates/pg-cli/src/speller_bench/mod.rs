@@ -4,6 +4,7 @@
 //! coverage, false-accept rate, seeded suggest tiers, and Unicode fuzz cases. Output is
 //! aggregate-only (no raw held-out words and no local filesystem paths).
 
+mod added_words;
 mod corrupt;
 mod dictionary;
 mod dump;
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
+pub use added_words::{AddedWordStressReport, HijackBucketReport, RecallBucketReport};
 pub use dictionary::IncumbentMeta;
 pub use fuzz::FuzzReport;
 
@@ -121,6 +123,7 @@ pub struct SpellerBenchConfig {
     pub contextual_path: Option<String>,
     pub dump_cases_path: Option<String>,
     pub lm_units_per_nat: Option<f64>,
+    pub added_word_stress: bool,
     pub lang: String,
     pub seed: u64,
     pub max_candidates: u64,
@@ -236,6 +239,8 @@ pub struct SpellerBenchReport {
     pub contextual: Option<BTreeMap<String, SuggestTierReport>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub morphlm: Option<pg_service::ranking::MorphLmReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_word_stress: Option<AddedWordStressReport>,
 }
 
 /// Sentence field in `--contextual` JSONL: either pre-tokenized words or whitespace-delimited text.
@@ -1081,6 +1086,23 @@ pub fn run_speller_bench(
         None => None,
     };
 
+    let added_word_stress = if config.added_word_stress {
+        let alphabet = corrupt::corpus_alphabet(&corpus);
+        Some(
+            added_words::run_added_word_stress(
+                &session,
+                &grammar_sha,
+                &accepted_words,
+                &alphabet,
+                config,
+                cost_table.as_ref(),
+            )
+            .map_err(SpellerBenchError::Internal)?,
+        )
+    } else {
+        None
+    };
+
     Ok(SpellerBenchReport {
         schema: SCHEMA.to_string(),
         schema_version: SCHEMA_VERSION,
@@ -1112,6 +1134,7 @@ pub fn run_speller_bench(
         lm_units_per_nat: config.lm_units_per_nat,
         contextual,
         morphlm: session.morphlm_report_of(0).cloned(),
+        added_word_stress,
     })
 }
 
@@ -1165,6 +1188,7 @@ mod tests {
             contextual_path: None,
             dump_cases_path: None,
             lm_units_per_nat: None,
+            added_word_stress: false,
             lang: "und".to_string(),
             seed: 42,
             max_candidates: 20_000,
@@ -1206,6 +1230,7 @@ mod tests {
             contextual_path: None,
             dump_cases_path: None,
             lm_units_per_nat: None,
+            added_word_stress: false,
             lang: "und".to_string(),
             seed: 42,
             max_candidates: 1,
@@ -1298,6 +1323,7 @@ mod tests {
             contextual_path: Some(ctx_path.display().to_string()),
             dump_cases_path: None,
             lm_units_per_nat: Some(0.0),
+            added_word_stress: false,
             lang: "und".to_string(),
             seed: 42,
             max_candidates: 20_000,
