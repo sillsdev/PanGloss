@@ -419,12 +419,36 @@ pub(super) fn close_rule(
                         continue;
                     };
                     let mut output = Vec::with_capacity(out.len());
+                    let subrule_may_be_empty =
+                        super::intermediate::subrule_has_negated_var(rule, &rule.subrules[subrule])
+                            || rule.subrules[subrule].rhs.nodes.iter().any(|node| {
+                                // `PatternNode::CharDef` carries no alpha vars or `NaturalClassKind::Segments`.
+                                matches!(node, PatternNode::Context(context) if super::intermediate::context_may_be_empty(
+                                    g,
+                                    table,
+                                    context,
+                                    &pg_rules::rewrite::mut_shape::node_pins(g, table, node),
+                                    g.phon_features.len(),
+                                    type_lane,
+                                ))
+                            });
+                    let focus_ids: Vec<CharDefId> = tuple
+                        .iter()
+                        .flatten()
+                        .map(|&row| bundles.rows[row].0)
+                        .collect();
                     for node in out {
                         output.push(match node {
                             BlockNode::Boundary(id) => id,
                             BlockNode::Segment { mut lanes, .. } => {
                                 lanes[type_lane] = TYPE_SEGMENT_BITS;
-                                bundles.intern(lanes, &rule.xml_id)?
+                                let empty = subrule_may_be_empty && lanes.contains(&0);
+                                bundles.intern_derived_from(
+                                    &focus_ids,
+                                    lanes,
+                                    &rule.xml_id,
+                                    empty,
+                                )?
                             }
                         });
                     }

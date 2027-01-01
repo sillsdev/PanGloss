@@ -36,8 +36,8 @@ pub(crate) struct PrivateRow {
     pub id: CharDefId,
     /// Attested segments compatible with the row; empty means it is written as nothing.
     pub spellings: Vec<CharDefId>,
-    /// Some lane is zero: an alpha output wrote any value (or no value, which is written as nothing).
-    pub any_value: bool,
+    /// Whether some realization of the row's zero lanes may match no non-empty segment.
+    pub may_be_empty: bool,
 }
 
 /// One rule's minimized relation, in cascade order.
