@@ -105,6 +105,12 @@ pub(super) struct MorphLmRerank<'a> {
 /// Minimum Edit-1 survivor pool size when MorphLM reranking is active.
 #[cfg(feature = "morphlm")]
 const MORPHLM_EDIT1_OVERSAMPLE_MIN: usize = 20;
+/// Lower bound on wall-clock time reserved for Phase-2 MorphLM context parsing and scoring.
+#[cfg(feature = "morphlm")]
+const MORPHLM_PHASE2_RESERVE_MIN: Duration = Duration::from_millis(100);
+/// Upper bound on wall-clock time reserved for Phase-2 MorphLM context parsing and scoring.
+#[cfg(feature = "morphlm")]
+const MORPHLM_PHASE2_RESERVE_MAX: Duration = Duration::from_millis(300);
 
 /// One language's search.
 struct Search<'a> {
@@ -226,9 +232,42 @@ impl<'a> Search<'a> {
         self.may_stop_with_floor(from_stage, None)
     }
 
-    /// Effective survivor cap for Tier-0/Edit-1 (`edit1_oversample_max` when MorphLM reranking is active, else `self.max`).
-    pub(super) fn edit1_target_max(&self) -> usize {
+    /// Wall-clock reserve kept for Phase 2 when oversampling Edit-1 under a finite deadline (`None` in deterministic mode).
+    #[cfg(feature = "morphlm")]
+    fn phase2_reserve(&self) -> Option<Duration> {
+        if self.edit1_oversample_max.is_none() || self.timeout == Duration::MAX {
+            return None;
+        }
+        let scaled =
+            (self.timeout / 4).clamp(MORPHLM_PHASE2_RESERVE_MIN, MORPHLM_PHASE2_RESERVE_MAX);
+        Some(scaled.min(self.timeout / 2))
+    }
+
+    /// True once `max` verified suggestions exist and remaining time is within the Phase-2 reserve.
+    #[cfg(feature = "morphlm")]
+    fn oversample_budget_spent(&self) -> bool {
+        self.phase2_reserve()
+            .is_some_and(|reserve| self.found.len() >= self.max && self.remaining() <= reserve)
+    }
+
+    /// True once `max` verified suggestions exist and remaining time is within the Phase-2 reserve.
+    #[cfg(not(feature = "morphlm"))]
+    fn oversample_budget_spent(&self) -> bool {
+        false
+    }
+
+    /// Static Tier-0/Edit-1 survivor cap used when truncating so already-verified candidates are kept for Phase 2.
+    pub(super) fn edit1_keep_max(&self) -> usize {
         self.edit1_oversample_max.unwrap_or(self.max)
+    }
+
+    /// Effective survivor cap for Tier-0/Edit-1 (`edit1_oversample_max` when MorphLM reranking is active and budget permits, else `self.max`).
+    pub(super) fn edit1_target_max(&self) -> usize {
+        if self.oversample_budget_spent() {
+            self.max
+        } else {
+            self.edit1_keep_max()
+        }
     }
 
     /// Like `Self::may_stop`, using `remaining_floor` as the tight lower bound for stage 2 when survivors are ordered prior-first.
@@ -828,9 +867,9 @@ fn search_language(
             {
                 let has_ctx = !request.context_left.is_empty() || !request.context_right.is_empty();
                 let remaining = search.remaining();
-                let skip_for_budget = has_ctx && remaining.is_zero();
+                let skip_for_budget = remaining.is_zero();
                 if !skip_for_budget && !search.bounds.is_cancelled() {
-                    let ctx_bounds = search.bounds.within(remaining);
+                    let ctx_bounds = search.bounds.within_from_now(remaining);
                     let prepared_ctx = has_ctx
                         .then(|| {
                             pool::prepare_morphlm_context(session, slot_idx, request, &ctx_bounds)
@@ -867,8 +906,8 @@ fn search_language(
                         lm.runtime,
                         lm.lm_units_per_nat,
                         &lm_signals,
-                    );
-                    true
+                        &ctx_bounds,
+                    )
                 } else {
                     false
                 }

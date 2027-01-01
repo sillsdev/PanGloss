@@ -14,17 +14,17 @@ use crate::bounds::Bounds;
 use crate::envelope::Request;
 use crate::ops::stems::{LikelyProperNoun, StemChoice, StemParse, SuggestedGloss};
 use crate::ops::suggest::{
-    run_grammar_with_scorer, SuggestRequest, SuggestWeightsUsed, SuggestionKind,
+    run_grammar_with_scorer, SuggestRequest, SuggestWeightsUsed, Suggestion, SuggestionKind,
 };
 use crate::pack_payload::{
     build_pack_metadata, encode_pack_metadata, encode_runtime_payload, PACK_METADATA_VERSION,
     RUNTIME_PAYLOAD_FORMAT_VERSION,
 };
 use crate::ranking::{
-    morphlm_grammar_hash, morphlm_vocab_hash, CachedSuggestFeatures, CandidateOrigin,
-    CandidateScorer, ContextSignals, MorphLmRuntime, MorphLmScorer, MorphLmStatus, MorphLmToken,
-    PredictFeatures, SignalStore, StemScorer, SuggestFeatures, SuggestScore, SuggestSearchPolicy,
-    WeightedLinearScorer,
+    morphlm_grammar_hash, morphlm_vocab_hash, rerank_morphlm_suggestions, CachedSuggestFeatures,
+    CandidateOrigin, CandidateScorer, ContextSignals, MorphLmRuntime, MorphLmScorer, MorphLmStatus,
+    MorphLmToken, PredictFeatures, SignalStore, StemScorer, SuggestFeatures, SuggestScore,
+    SuggestSearchPolicy, WeightedLinearScorer,
 };
 use crate::session::{GrammarSource, LoadReport, Session};
 use crate::{CallCtx, CancelToken};
@@ -1662,4 +1662,246 @@ fn two_phase_morphlm_skips_edit2_oversamples_edit1_and_respects_budget() {
     assert!(zero_bounds.remaining_time() == Some(std::time::Duration::ZERO));
     let ans_zero = crate::ops::suggest::run(&session, &req_w30, &zero_bounds).expect("zero bound");
     assert!(!ans_zero.results[0].scoring_basis.morph_lm);
+}
+
+#[test]
+fn rerank_morphlm_suggestions_respects_deadline_and_cancel_without_context() {
+    let (grammar, source, session) =
+        load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let cfg = ModelConfig {
+        max_seq_len: 16,
+        n_roots: grammar.morphemes.len().max(16),
+        n_pos: 12,
+        n_root_pos: 12,
+        n_morph: 16,
+        n_slot: 12,
+        n_ord: 17,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 107, Precision::I8);
+    model.grammar_hash = morphlm_grammar_hash(&source.semantic_hash);
+    model.vocab_hash = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let rt = Arc::new(
+        MorphLmRuntime::from_model(Arc::new(model))
+            .expect("runtime")
+            .with_lexicon(&grammar),
+    );
+    let scorer = WeightedLinearScorer::new(Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = SignalStore::empty();
+    let v = session.check_word_bounded_of(0, "kib", &bounds);
+    assert_eq!(v.status, crate::verdict::Status::Accepted);
+    let base_suggestions = vec![Suggestion {
+        word: "kib".to_string(),
+        kind: crate::ops::suggest::SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 100,
+        base_cost_units: 100,
+        penalty_units: 0,
+        search_index: 0,
+        from_grammar: true,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: true,
+    }];
+    let readings: Vec<&[WordAnalysis]> = vec![v.structured.as_slice()];
+
+    // Zero-remaining bound (no context) skips reranking without mutating suggestions.
+    let zero_bounds = bounds.within(std::time::Duration::ZERO);
+    let mut zero_sugg = base_suggestions.clone();
+    assert!(!rerank_morphlm_suggestions(
+        &mut zero_sugg,
+        &readings,
+        &scorer,
+        &rt,
+        30.0,
+        &signals,
+        &zero_bounds,
+    ));
+    assert_eq!(zero_sugg, base_suggestions);
+
+    // Forced deadline (no context) skips reranking without mutating suggestions.
+    let timed_bounds = bounds.within(std::time::Duration::from_secs(5));
+    let mut forced_sugg = base_suggestions.clone();
+    let applied = crate::bounds::with_deadline_passed(|| {
+        rerank_morphlm_suggestions(
+            &mut forced_sugg,
+            &readings,
+            &scorer,
+            &rt,
+            30.0,
+            &signals,
+            &timed_bounds,
+        )
+    });
+    assert!(!applied);
+    assert_eq!(forced_sugg, base_suggestions);
+
+    // Cancelled token (no context) skips reranking without mutating suggestions.
+    cancel.cancel();
+    let mut cancelled_sugg = base_suggestions.clone();
+    assert!(!rerank_morphlm_suggestions(
+        &mut cancelled_sugg,
+        &readings,
+        &scorer,
+        &rt,
+        30.0,
+        &signals,
+        &bounds,
+    ));
+    assert_eq!(cancelled_sugg, base_suggestions);
+}
+
+#[test]
+fn suggest_skips_uncontextual_phase2_when_budget_expired() {
+    let (grammar, source, session) =
+        load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let cfg = ModelConfig {
+        max_seq_len: 16,
+        n_roots: grammar.morphemes.len().max(16),
+        n_pos: 12,
+        n_root_pos: 12,
+        n_morph: 16,
+        n_slot: 12,
+        n_ord: 17,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 109, Precision::I8);
+    model.grammar_hash = morphlm_grammar_hash(&source.semantic_hash);
+    model.vocab_hash = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let rt = Arc::new(
+        MorphLmRuntime::from_model(Arc::new(model))
+            .expect("runtime")
+            .with_lexicon(&grammar),
+    );
+    session.set_morphlm_of(0, rt);
+
+    // Without context, an expired deadline must still skip Phase 2.
+    let req_noctx: SuggestRequest = serde_json::from_value(json!({
+        "word": "vom",
+        "maxEdits": 1,
+        "maxSuggestions": 5,
+        "lmUnitsPerNat": 30.0
+    }))
+    .unwrap();
+    let zero_bounds = bounds.within(std::time::Duration::ZERO);
+    let ans = crate::ops::suggest::run(&session, &req_noctx, &zero_bounds).expect("zero bound");
+    assert!(!ans.results[0].scoring_basis.morph_lm);
+}
+
+#[test]
+fn rerank_morphlm_suggestions_respects_server_time_and_all_none_scores() {
+    let (grammar, source, session) =
+        load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let cancel = CancelToken::new();
+    let req_limits = crate::envelope::Limits {
+        time_ms: Some(0),
+        ..Default::default()
+    };
+    let server_ceilings = crate::envelope::Limits {
+        time_ms: Some(0),
+        ..Default::default()
+    };
+    let server_zero_bounds = Bounds::new(Some(&req_limits), &server_ceilings, None, &cancel)
+        .expect("bounds with server_time=0 and request timeout_ms=0");
+    assert_eq!(server_zero_bounds.requested_time(), None);
+    assert_eq!(
+        server_zero_bounds.remaining_time(),
+        Some(std::time::Duration::ZERO)
+    );
+
+    let cfg = ModelConfig {
+        max_seq_len: 16,
+        n_roots: grammar.morphemes.len().max(16),
+        n_pos: 12,
+        n_root_pos: 12,
+        n_morph: 16,
+        n_slot: 12,
+        n_ord: 17,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 113, Precision::I8);
+    model.grammar_hash = morphlm_grammar_hash(&source.semantic_hash);
+    model.vocab_hash = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let rt = Arc::new(
+        MorphLmRuntime::from_model(Arc::new(model))
+            .expect("runtime")
+            .with_lexicon(&grammar),
+    );
+    let scorer = WeightedLinearScorer::new(Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = SignalStore::empty();
+    let unbounded = Bounds::unbounded(&cancel);
+    let v = session.check_word_bounded_of(0, "kib", &unbounded);
+    assert_eq!(v.status, crate::verdict::Status::Accepted);
+    let base_suggestions = vec![Suggestion {
+        word: "kib".to_string(),
+        kind: crate::ops::suggest::SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 100,
+        base_cost_units: 100,
+        penalty_units: 0,
+        search_index: 0,
+        from_grammar: true,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: true,
+    }];
+    let readings: Vec<&[WordAnalysis]> = vec![v.structured.as_slice()];
+
+    let mut sugg = base_suggestions.clone();
+    assert!(!rerank_morphlm_suggestions(
+        &mut sugg,
+        &readings,
+        &scorer,
+        &rt,
+        30.0,
+        &signals,
+        &server_zero_bounds,
+    ));
+    assert_eq!(sugg, base_suggestions);
+
+    // When every score_readings_* call returns None, reranking returns false without sorting.
+    let mut oob = v.structured[0].clone();
+    oob.morpheme_ids = vec![999_999];
+    oob.pos_id = Some(999_999);
+    let oob_slice = [oob];
+    let oob_readings: Vec<&[WordAnalysis]> = vec![oob_slice.as_slice(), oob_slice.as_slice()];
+    let mut unsorted = vec![
+        Suggestion {
+            cost_units: 200,
+            base_cost_units: 200,
+            word: "zzz".to_string(),
+            ..base_suggestions[0].clone()
+        },
+        Suggestion {
+            cost_units: 100,
+            base_cost_units: 100,
+            word: "aaa".to_string(),
+            ..base_suggestions[0].clone()
+        },
+    ];
+    let before = unsorted.clone();
+    assert!(!rerank_morphlm_suggestions(
+        &mut unsorted,
+        &oob_readings,
+        &scorer,
+        &rt,
+        30.0,
+        &signals,
+        &unbounded,
+    ));
+    assert_eq!(unsorted, before);
 }

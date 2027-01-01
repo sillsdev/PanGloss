@@ -495,6 +495,18 @@ impl Bounds {
         narrowed
     }
 
+    /// Like [`Self::within`], but anchors the narrowed clock at `now` so an already-remaining duration is not double-subtracted.
+    pub fn within_from_now(&self, remaining: Duration) -> Bounds {
+        if remaining == Duration::MAX {
+            return self.clone();
+        }
+        let own = self.remaining_time();
+        let mut narrowed = self.clone();
+        narrowed.started = web_time::Instant::now();
+        narrowed.time = Some(own.map_or(remaining, |t| t.min(remaining)));
+        narrowed
+    }
+
     /// The shared cancel flag, for a scan that reads it itself.
     pub fn cancel_flag(&self) -> pg_fst::work::CancelFlag {
         self.cancel.flag()
@@ -667,6 +679,35 @@ mod tests {
         assert_eq!(
             interrupt.why(),
             Some(pg_cascade::InterruptReason::Cancelled)
+        );
+    }
+
+    #[test]
+    fn within_from_now_anchors_clock_at_now() {
+        let cancel = CancelToken::new();
+        let mut bounds = Bounds::unbounded(&cancel);
+        bounds.started = web_time::Instant::now() - Duration::from_millis(1200);
+        bounds.time = Some(Duration::from_millis(2000));
+
+        let remaining = Duration::from_millis(800);
+        let old = bounds.within(remaining);
+        assert!(
+            old.remaining_time().is_some_and(|r| r.is_zero()),
+            "within double-subtracts elapsed time from already-remaining durations"
+        );
+
+        let fresh = bounds.within_from_now(remaining);
+        let fresh_rem = fresh.remaining_time().expect("bounded");
+        assert!(
+            fresh_rem > Duration::from_millis(600) && fresh_rem <= remaining,
+            "within_from_now should preserve ~800ms remaining, got {fresh_rem:?}"
+        );
+
+        let zero = bounds.within(Duration::ZERO);
+        assert_eq!(
+            zero.within_from_now(remaining).remaining_time(),
+            Some(Duration::ZERO),
+            "within_from_now must never extend an already-exhausted bound"
         );
     }
 }

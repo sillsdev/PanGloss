@@ -1929,3 +1929,99 @@ fn costed_ball_cheap_confusable_keeps_stage_floor_sound_under_prior_first() {
         group.suggestions
     );
 }
+
+#[cfg(feature = "morphlm")]
+#[test]
+fn morphlm_edit1_oversample_respects_phase2_reserve_and_deterministic_mode() {
+    let session = guessing(EngineConfig::cli());
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::new(std::sync::Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = crate::ranking::SignalStore::empty();
+    let screening = super::Screening {
+        stage: None,
+        state: ScreenState::Used,
+        ball: true,
+        scorer: &scorer,
+        signals: &signals,
+    };
+    let make_suggestion = |i: usize| super::Suggestion {
+        word: format!("w{i}"),
+        kind: super::SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 100 + i as u64,
+        base_cost_units: 100 + i as u64,
+        penalty_units: 0,
+        search_index: i as u32,
+        from_grammar: true,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: false,
+    };
+    let max = 5usize;
+
+    // Finite timeout with time above reserve keeps oversampling to max.max(20).
+    let mut roomy = super::Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now(),
+        web_time::Duration::from_millis(2000),
+        max,
+    );
+    roomy.edit1_oversample_max = Some(max.max(20));
+    roomy.policy.stages_strictly_ordered = true;
+    roomy.found = (0..max).map(make_suggestion).collect();
+    assert_eq!(roomy.edit1_target_max(), 20);
+    assert!(!roomy.may_stop(1));
+
+    // Finite timeout inside the 300ms reserve stops oversampling once max verified hits exist.
+    let mut tight = super::Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now() - web_time::Duration::from_millis(1800),
+        web_time::Duration::from_millis(2000),
+        max,
+    );
+    tight.edit1_oversample_max = Some(max.max(20));
+    tight.policy.stages_strictly_ordered = true;
+    tight.found = (0..max - 1).map(make_suggestion).collect();
+    assert_eq!(
+        tight.edit1_target_max(),
+        20,
+        "fewer than max hits must keep searching even inside the reserve"
+    );
+    assert!(!tight.may_stop(1));
+    tight.found.push(make_suggestion(max - 1));
+    assert_eq!(tight.edit1_target_max(), max);
+    assert_eq!(
+        tight.edit1_keep_max(),
+        20,
+        "truncation cap stays at oversample max so already-verified hits are preserved"
+    );
+    assert!(tight.may_stop(1));
+
+    // Deterministic timeoutMs == 0 (Duration::MAX) never consults the clock.
+    let mut det = super::Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now() - web_time::Duration::from_secs(60),
+        web_time::Duration::MAX,
+        max,
+    );
+    det.edit1_oversample_max = Some(max.max(20));
+    det.policy.stages_strictly_ordered = true;
+    det.found = (0..max).map(make_suggestion).collect();
+    assert_eq!(det.edit1_target_max(), 20);
+    assert!(!det.may_stop(1));
+}

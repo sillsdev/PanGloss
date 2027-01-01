@@ -895,7 +895,14 @@ fn logit_nll_from_log_z(logits: &[f32], log_z: f64, target: usize) -> Option<f64
     nll.is_finite().then_some(nll.max(0.0))
 }
 
-/// Reranks Phase-1 grammar suggestions with a single masked-context backbone pass (when context is set).
+fn deadline_or_cancelled(bounds: &crate::bounds::Bounds) -> bool {
+    matches!(
+        bounds.stop_now(0),
+        Some(crate::StopReason::Cancelled | crate::StopReason::Deadline)
+    ) || bounds.remaining_time().is_some_and(|r| r.is_zero())
+}
+
+/// Reranks Phase-1 grammar suggestions with a single masked-context backbone pass (when context is set); returns `false` if skipped.
 pub(crate) fn rerank_morphlm_suggestions(
     suggestions: &mut [Suggestion],
     readings_by_idx: &[&[WordAnalysis]],
@@ -903,9 +910,14 @@ pub(crate) fn rerank_morphlm_suggestions(
     runtime: &MorphLmRuntime,
     lm_units_per_nat: f64,
     signals: &SignalStore<'_>,
-) {
-    if lm_units_per_nat <= 0.0 || !lm_units_per_nat.is_finite() || suggestions.is_empty() {
-        return;
+    bounds: &crate::bounds::Bounds,
+) -> bool {
+    if lm_units_per_nat <= 0.0
+        || !lm_units_per_nat.is_finite()
+        || suggestions.is_empty()
+        || deadline_or_cancelled(bounds)
+    {
+        return false;
     }
     let eligible: Vec<usize> = suggestions
         .iter()
@@ -923,8 +935,8 @@ pub(crate) fn rerank_morphlm_suggestions(
                 .then_some(idx)
         })
         .collect();
-    if eligible.is_empty() {
-        return;
+    if eligible.is_empty() || deadline_or_cancelled(bounds) {
+        return false;
     }
     let reading_slices: Vec<&[WordAnalysis]> =
         eligible.iter().map(|&idx| readings_by_idx[idx]).collect();
@@ -933,10 +945,21 @@ pub(crate) fn rerank_morphlm_suggestions(
         Some(target) if target < context.sentence_tokens.len() => {
             runtime.score_readings_batch_nll_ctx(context.sentence_tokens, target, &reading_slices)
         }
-        _ => runtime.score_readings_batch_nll(&reading_slices),
+        _ => {
+            let mut out = Vec::with_capacity(reading_slices.len());
+            for readings in &reading_slices {
+                if deadline_or_cancelled(bounds) {
+                    return false;
+                }
+                out.push(runtime.score_readings_nll(readings));
+            }
+            out
+        }
     };
+    let mut any_scored = false;
     for (idx, nll) in eligible.into_iter().zip(nlls) {
         let Some(nll) = nll else { continue };
+        any_scored = true;
         let lm_penalty = (nll * lm_units_per_nat * (UNIT as f64))
             .round()
             .min(f64::from(u32::MAX)) as u64;
@@ -961,7 +984,10 @@ pub(crate) fn rerank_morphlm_suggestions(
         s.cost_units = rescored.cost_units;
         s.penalty_units = rescored.penalty_units;
     }
-    base.sort_suggest(suggestions);
+    if any_scored {
+        base.sort_suggest(suggestions);
+    }
+    any_scored
 }
 
 /// Loads and verifies optional `MLM1` bytes (without `MLV1`); mismatches and corrupt payloads degrade to `None`.

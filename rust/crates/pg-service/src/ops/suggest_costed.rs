@@ -377,7 +377,7 @@ impl Search<'_> {
         self.settle = None;
         if !went_on {
             self.scorer.sort_suggest(&mut self.found);
-            self.found.truncate(self.edit1_target_max());
+            self.found.truncate(self.edit1_keep_max());
             return None;
         }
         if !can_edit2 {
@@ -749,13 +749,14 @@ impl Search<'_> {
         }
         self.apply_lowered_edit1(lowered);
         let mut skipped_promoted = false;
+        let target_max = self.edit1_target_max();
         if self.policy.stages_strictly_ordered
             && !self.policy.has_dynamic_signals
-            && self.found.len() >= self.edit1_target_max()
+            && self.found.len() >= target_max
         {
             if let Some(kth_raw) = self
                 .found
-                .get(self.edit1_target_max() - 1)
+                .get(target_max - 1)
                 .filter(|s| !s.from_override && s.edits == 1)
                 .and_then(|s| one_cost(&s.word.nfd().collect::<String>()))
             {
@@ -782,7 +783,7 @@ impl Search<'_> {
             } else {
                 self.scorer.sort_suggest(&mut self.found);
             }
-            let keep_max = self.edit1_target_max();
+            let keep_max = self.edit1_keep_max();
             if self.found.len() > keep_max {
                 self.found.truncate(keep_max);
                 self.more_after_full = true;
@@ -919,7 +920,7 @@ impl Search<'_> {
             return false;
         }
         let base_room = self.max.saturating_sub(start);
-        let room = self.edit1_target_max().saturating_sub(start);
+        let room = self.edit1_keep_max().saturating_sub(start);
         let more = if tail.len() > room {
             tail.truncate(room);
             true

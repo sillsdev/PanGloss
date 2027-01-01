@@ -77,6 +77,28 @@ fn trim_outer_punct(word: &str) -> &str {
     word.trim_matches(|c: char| !c.is_alphanumeric() && !is_combining_mark(c))
 }
 
+/// Yields `(slot_idx, word)` outward from `target_idx = left.len()` so nearest neighbors parse first.
+#[cfg(feature = "morphlm")]
+pub(super) fn outward_context_order<'a>(
+    left: &'a [String],
+    right: &'a [String],
+) -> Vec<(usize, &'a str)> {
+    let target_idx = left.len();
+    let mut order = Vec::with_capacity(left.len() + right.len());
+    let max_dist = left.len().max(right.len());
+    for dist in 1..=max_dist {
+        if dist <= left.len() {
+            let slot_idx = target_idx - dist;
+            order.push((slot_idx, left[slot_idx].as_str()));
+        }
+        if dist <= right.len() {
+            let slot_idx = target_idx + dist;
+            order.push((slot_idx, right[dist - 1].as_str()));
+        }
+    }
+    order
+}
+
 #[cfg(feature = "morphlm")]
 pub(super) fn prepare_morphlm_context(
     session: &Session,
@@ -123,7 +145,7 @@ pub(super) fn prepare_morphlm_context(
                     *stopped = true;
                     return Some((None, false));
                 }
-                bounds.within(left)
+                bounds.within_from_now(left)
             }
             None => bounds.clone(),
         };
@@ -150,14 +172,10 @@ pub(super) fn prepare_morphlm_context(
         Some((Some(verdict), false))
     };
 
-    let mut slots = Vec::with_capacity(left_slice.len() + 1 + right_slice.len());
-    for word in left_slice {
-        slots.push(parse_word(word, &mut stopped));
-    }
-    let target_idx = slots.len();
-    slots.push(None);
-    for word in right_slice {
-        slots.push(parse_word(word, &mut stopped));
+    let target_idx = left_slice.len();
+    let mut slots = vec![None; left_slice.len() + 1 + right_slice.len()];
+    for (pos, word) in outward_context_order(left_slice, right_slice) {
+        slots[pos] = parse_word(word, &mut stopped);
     }
     Some(PreparedContext { slots, target_idx })
 }
@@ -218,8 +236,7 @@ fn rerank_cached_answer(
             if weight > 0.0 && !group.suggestions.is_empty() && !bounds.is_cancelled() {
                 let has_ctx = !request.context_left.is_empty() || !request.context_right.is_empty();
                 let ctx_bounds = bounds.within(timeout_duration(request.timeout_ms));
-                let skip_for_budget =
-                    has_ctx && ctx_bounds.remaining_time().is_some_and(|r| r.is_zero());
+                let skip_for_budget = ctx_bounds.remaining_time().is_some_and(|r| r.is_zero());
                 if !skip_for_budget {
                     let prepared_ctx = has_ctx
                         .then(|| prepare_morphlm_context(session, slot_idx, request, &ctx_bounds))
@@ -257,15 +274,15 @@ fn rerank_cached_answer(
                             _ => empty_readings,
                         })
                         .collect();
-                    ranking::rerank_morphlm_suggestions(
+                    group.scoring_basis.morph_lm = ranking::rerank_morphlm_suggestions(
                         &mut group.suggestions,
                         &readings_by_idx,
                         &scorer,
                         runtime,
                         weight,
                         &signals,
+                        &ctx_bounds,
                     );
-                    group.scoring_basis.morph_lm = true;
                 }
             }
         }
@@ -617,7 +634,7 @@ fn run_pooled_with_doc(
 
 #[cfg(all(test, feature = "morphlm"))]
 mod tests {
-    use super::trim_outer_punct;
+    use super::{outward_context_order, trim_outer_punct};
 
     #[test]
     fn trim_outer_punct_preserves_combining_marks_for_morphlm() {
@@ -628,5 +645,32 @@ mod tests {
         assert_eq!(trim_outer_punct("Lazaro."), "Lazaro");
         assert_eq!(trim_outer_punct("(ng'ombe),"), "ng'ombe");
         assert_eq!(trim_outer_punct("mwana-ume!"), "mwana-ume");
+    }
+
+    #[test]
+    fn outward_context_order_visits_closest_neighbors_first_and_preserves_slots() {
+        let left: Vec<String> = ["l0", "l1", "l2"].into_iter().map(str::to_owned).collect();
+        let right: Vec<String> = ["r0", "r1"].into_iter().map(str::to_owned).collect();
+        let order = outward_context_order(&left, &right);
+        assert_eq!(
+            order,
+            vec![(2, "l2"), (4, "r0"), (1, "l1"), (5, "r1"), (0, "l0")]
+        );
+        let mut slots = vec!["<target>"; left.len() + 1 + right.len()];
+        for (pos, word) in order {
+            slots[pos] = word;
+        }
+        assert_eq!(slots, vec!["l0", "l1", "l2", "<target>", "r0", "r1"]);
+
+        let empty_left: Vec<String> = Vec::new();
+        assert_eq!(
+            outward_context_order(&empty_left, &right),
+            vec![(1, "r0"), (2, "r1")]
+        );
+        let empty_right: Vec<String> = Vec::new();
+        assert_eq!(
+            outward_context_order(&left, &empty_right),
+            vec![(2, "l2"), (1, "l1"), (0, "l0")]
+        );
     }
 }

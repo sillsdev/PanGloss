@@ -162,6 +162,10 @@ pub struct FarReport {
     pub status_breakdown: BTreeMap<String, u64>,
 }
 
+fn is_zero_u64(n: &u64) -> bool {
+    *n == 0
+}
+
 /// Aggregate accuracy and latency metrics for one suggest perturbation tier.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,6 +183,10 @@ pub struct SuggestTierReport {
     pub latency_p95_ms: f64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub limit_counts: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stop_reason_counts: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub morph_lm_applied_count: u64,
 }
 
 /// Full benchmark metrics for one speller engine (grammar or incumbent dictionary).
@@ -555,6 +563,8 @@ struct SuggestWordOutcome {
     complete: bool,
     screen_state: Option<String>,
     limits: Vec<String>,
+    stop_reason: Option<String>,
+    morph_lm_applied: bool,
 }
 
 fn suggest_grammar_word(
@@ -609,14 +619,24 @@ fn suggest_grammar_word(
                         complete: true,
                         screen_state,
                         limits: Vec::new(),
+                        stop_reason: None,
+                        morph_lm_applied: false,
                     });
                 };
+                let stop_reason = group.stop_reason.and_then(|r| {
+                    serde_json::to_value(r)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                });
+                let morph_lm_applied = group.scoring_basis.morph_lm;
                 let words = group.suggestions.into_iter().map(|s| s.word).collect();
                 Ok(SuggestWordOutcome {
                     words,
                     complete: group.complete,
                     screen_state,
                     limits: group.limits,
+                    stop_reason,
+                    morph_lm_applied,
                 })
             } else {
                 Err("unexpected answer body for suggest".to_string())
@@ -728,7 +748,7 @@ fn evaluate_suggest_tiers<F>(
     mut suggest_fn: F,
 ) -> Result<BTreeMap<String, SuggestTierReport>, String>
 where
-    F: FnMut(&str) -> Result<(Vec<String>, bool, Vec<String>), String>,
+    F: FnMut(&str) -> Result<SuggestWordOutcome, String>,
 {
     let mut out = BTreeMap::new();
     for (tier, pairs) in tiers {
@@ -737,19 +757,27 @@ where
         let mut top5 = 0usize;
         let mut complete_count = 0usize;
         let mut limit_counts: BTreeMap<String, u64> = BTreeMap::new();
+        let mut stop_reason_counts: BTreeMap<String, u64> = BTreeMap::new();
+        let mut morph_lm_applied_count = 0u64;
         let mut latencies = Vec::with_capacity(pairs.len());
         for (typo, target) in pairs {
             let target_nfc: String = target.nfc().collect();
             let started = Instant::now();
-            let (suggestions, complete, limits) = suggest_fn(typo)?;
+            let outcome = suggest_fn(typo)?;
             latencies.push(started.elapsed().as_secs_f64() * 1000.0);
-            if complete {
+            if outcome.complete {
                 complete_count += 1;
             }
-            for limit in limits {
+            for limit in outcome.limits {
                 *limit_counts.entry(limit).or_insert(0) += 1;
             }
-            if let Some(pos) = suggestions.iter().position(|s| s == &target_nfc) {
+            if let Some(reason) = outcome.stop_reason {
+                *stop_reason_counts.entry(reason).or_insert(0) += 1;
+            }
+            if outcome.morph_lm_applied {
+                morph_lm_applied_count += 1;
+            }
+            if let Some(pos) = outcome.words.iter().position(|s| s == &target_nfc) {
                 if pos < 1 {
                     top1 += 1;
                 }
@@ -777,6 +805,8 @@ where
                 latency_p50_ms: percentile_ms(&mut latencies, 0.50),
                 latency_p95_ms: percentile_ms(&mut latencies, 0.95),
                 limit_counts,
+                stop_reason_counts,
+                morph_lm_applied_count,
             },
         );
     }
@@ -877,10 +907,10 @@ pub fn run_speller_bench(
     let mut screen_states_set = BTreeSet::new();
     let grammar_suggest = evaluate_suggest_tiers(&tiers, |typo| {
         let out = suggest_grammar_word(&session, typo, config, cost_table.as_ref(), &[], &[])?;
-        if let Some(s) = out.screen_state {
-            screen_states_set.insert(s);
+        if let Some(s) = out.screen_state.as_deref() {
+            screen_states_set.insert(s.to_owned());
         }
-        Ok((out.words, out.complete, out.limits))
+        Ok(out)
     })
     .map_err(SpellerBenchError::Internal)?;
 
@@ -901,6 +931,8 @@ pub fn run_speller_bench(
                 let mut top5 = 0usize;
                 let mut complete_count = 0usize;
                 let mut limit_counts: BTreeMap<String, u64> = BTreeMap::new();
+                let mut stop_reason_counts: BTreeMap<String, u64> = BTreeMap::new();
+                let mut morph_lm_applied_count = 0u64;
                 let mut latencies = Vec::with_capacity(rows.len());
                 for row in &rows {
                     let gold_nfc: String = row.gold.nfc().collect();
@@ -923,6 +955,12 @@ pub fn run_speller_bench(
                     }
                     for limit in out.limits {
                         *limit_counts.entry(limit).or_insert(0) += 1;
+                    }
+                    if let Some(reason) = out.stop_reason {
+                        *stop_reason_counts.entry(reason).or_insert(0) += 1;
+                    }
+                    if out.morph_lm_applied {
+                        morph_lm_applied_count += 1;
                     }
                     if let Some(pos) = out.words.iter().position(|s| s == &gold_nfc) {
                         if pos < 1 {
@@ -952,6 +990,8 @@ pub fn run_speller_bench(
                         latency_p50_ms: percentile_ms(&mut latencies, 0.50),
                         latency_p95_ms: percentile_ms(&mut latencies, 0.95),
                         limit_counts,
+                        stop_reason_counts,
+                        morph_lm_applied_count,
                     },
                 );
             }
@@ -1000,9 +1040,16 @@ pub fn run_speller_bench(
                 far_from_statuses(never_forms.len(), &statuses)
             });
             let suggest = evaluate_suggest_tiers(&tiers, |typo| {
-                let (suggestions, complete, _) =
+                let (words, complete, _) =
                     dictionary::suggest(&inc.pack, typo, config.max_edits, config.top_k, casing);
-                Ok((suggestions, complete, Vec::new()))
+                Ok(SuggestWordOutcome {
+                    words,
+                    complete,
+                    screen_state: None,
+                    limits: Vec::new(),
+                    stop_reason: None,
+                    morph_lm_applied: false,
+                })
             })
             .map_err(SpellerBenchError::Internal)?;
             let fuzz_report = fuzz::run_fuzz(|word| {
@@ -1266,19 +1313,32 @@ mod tests {
         let report = evaluate_suggest_tiers(&tiers, |_| {
             idx += 1;
             if idx == 1 {
-                Ok((
-                    vec!["cd".to_string()],
-                    false,
-                    vec!["ball_capped".to_string(), "ball_capped_strings".to_string()],
-                ))
+                Ok(SuggestWordOutcome {
+                    words: vec!["cd".to_string()],
+                    complete: false,
+                    screen_state: None,
+                    limits: vec!["ball_capped".to_string(), "ball_capped_strings".to_string()],
+                    stop_reason: Some("deadline".to_string()),
+                    morph_lm_applied: true,
+                })
             } else {
-                Ok((vec![], false, vec!["ball_capped".to_string()]))
+                Ok(SuggestWordOutcome {
+                    words: vec![],
+                    complete: false,
+                    screen_state: None,
+                    limits: vec!["ball_capped".to_string()],
+                    stop_reason: Some("max_suggestions".to_string()),
+                    morph_lm_applied: false,
+                })
             }
         })
         .expect("evaluate tiers");
         let d2 = &report["d2"];
         assert_eq!(d2.limit_counts.get("ball_capped"), Some(&2));
         assert_eq!(d2.limit_counts.get("ball_capped_strings"), Some(&1));
+        assert_eq!(d2.stop_reason_counts.get("deadline"), Some(&1));
+        assert_eq!(d2.stop_reason_counts.get("max_suggestions"), Some(&1));
+        assert_eq!(d2.morph_lm_applied_count, 1);
         let json = serde_json::to_value(d2).expect("serialize SuggestTierReport");
         assert_eq!(
             json["limitCounts"],
@@ -1287,6 +1347,14 @@ mod tests {
                 "ball_capped_strings": 1,
             })
         );
+        assert_eq!(
+            json["stopReasonCounts"],
+            serde_json::json!({
+                "deadline": 1,
+                "max_suggestions": 1,
+            })
+        );
+        assert_eq!(json["morphLmAppliedCount"], serde_json::json!(1));
         let empty = SuggestTierReport {
             count: 0,
             top1: 0,
@@ -1300,9 +1368,13 @@ mod tests {
             latency_p50_ms: 0.0,
             latency_p95_ms: 0.0,
             limit_counts: BTreeMap::new(),
+            stop_reason_counts: BTreeMap::new(),
+            morph_lm_applied_count: 0,
         };
         let empty_json = serde_json::to_value(&empty).expect("serialize empty SuggestTierReport");
         assert!(empty_json.get("limitCounts").is_none());
+        assert!(empty_json.get("stopReasonCounts").is_none());
+        assert!(empty_json.get("morphLmAppliedCount").is_none());
     }
 
     fn strip_wall_clock_fields(value: &mut serde_json::Value) {
