@@ -88,12 +88,55 @@ fn edges_bytes(edges: usize) -> usize {
     chunk(16 + edges * std::mem::size_of::<Edge>())
 }
 
+/// Cached capacity and accounted table bytes for one `FxHashMap`, so `accounted()` skips `buckets_of`/`table_bytes` when nothing grew.
+#[derive(Default)]
+struct TableCache {
+    cap: usize,
+    buckets: usize,
+    bytes: usize,
+}
+
+impl TableCache {
+    #[inline]
+    fn sync(&mut self, cap: usize, slot: usize) -> bool {
+        if cap == self.cap {
+            return false;
+        }
+        self.cap = cap;
+        self.buckets = buckets_of(cap);
+        self.bytes = table_bytes(self.buckets, slot);
+        true
+    }
+
+    #[inline]
+    fn projected(&self, cap: usize, slot: usize, grow: bool) -> usize {
+        if !grow && cap == self.cap {
+            return self.bytes;
+        }
+        let mut buckets = if cap == self.cap {
+            self.buckets
+        } else {
+            buckets_of(cap)
+        };
+        if grow {
+            buckets = grown_buckets(buckets);
+        }
+        table_bytes(buckets, slot)
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     nodes: FxHashMap<Shape, u32>,
     /// The interned shape of each node, in node order.
     shapes: Vec<Shape>,
     rows: FxHashMap<RowKey, Row>,
+    node_table: TableCache,
+    row_table: TableCache,
+    shapes_cap: usize,
+    shapes_table_bytes: usize,
+    /// Cached sum of `node_table.bytes + row_table.bytes + shapes_table_bytes`.
+    tables_bytes: usize,
     /// Heap bytes of the interned shapes, each distinct allocation once.
     shape_bytes: usize,
     /// Heap bytes of the rows' edge arrays.
@@ -106,26 +149,57 @@ struct Inner {
 }
 
 impl Inner {
+    /// Refresh cached table byte counts for any container whose capacity changed.
+    #[inline]
+    fn sync_tables(&mut self) {
+        let node_changed = self.node_table.sync(self.nodes.capacity(), NODE_SLOT);
+        let row_changed = self.row_table.sync(self.rows.capacity(), ROW_SLOT);
+        let shapes_cap = self.shapes.capacity();
+        let shapes_changed = shapes_cap != self.shapes_cap;
+        if shapes_changed {
+            self.shapes_cap = shapes_cap;
+            self.shapes_table_bytes = chunk(shapes_cap * SHAPE_SLOT);
+        }
+        if node_changed || row_changed || shapes_changed {
+            self.tables_bytes =
+                self.node_table.bytes + self.row_table.bytes + self.shapes_table_bytes;
+        }
+    }
+
     /// Real heap bytes held, tables included at one and a half times their size so a resize's old and new tables fit, after adding the given nodes, rows and bytes; zero while nothing is held.
     fn accounted(&self, extra_nodes: usize, extra_rows: usize, extra_bytes: usize) -> usize {
         if self.nodes.is_empty() && self.rows.is_empty() && extra_nodes == 0 && extra_rows == 0 {
             return 0;
         }
-        let mut node_buckets = buckets_of(self.nodes.capacity());
-        if self.nodes.len() + extra_nodes > self.nodes.capacity() {
-            node_buckets = grown_buckets(node_buckets);
-        }
-        let mut row_buckets = buckets_of(self.rows.capacity());
-        if self.rows.len() + extra_rows > self.rows.capacity() {
-            row_buckets = grown_buckets(row_buckets);
-        }
-        let mut shapes_capacity = self.shapes.capacity();
-        if self.shapes.len() + extra_nodes > shapes_capacity {
-            shapes_capacity = (shapes_capacity * 2).max(4);
-        }
-        let tables = table_bytes(node_buckets, NODE_SLOT)
-            + table_bytes(row_buckets, ROW_SLOT)
-            + chunk(shapes_capacity * SHAPE_SLOT);
+        let node_cap = self.nodes.capacity();
+        let row_cap = self.rows.capacity();
+        let shapes_cap = self.shapes.capacity();
+        let node_grow = self.nodes.len() + extra_nodes > node_cap;
+        let row_grow = self.rows.len() + extra_rows > row_cap;
+        let shapes_grow = self.shapes.len() + extra_nodes > shapes_cap;
+        let tables = if !node_grow
+            && !row_grow
+            && !shapes_grow
+            && node_cap == self.node_table.cap
+            && row_cap == self.row_table.cap
+            && shapes_cap == self.shapes_cap
+        {
+            self.tables_bytes
+        } else {
+            let shapes_bytes = if !shapes_grow && shapes_cap == self.shapes_cap {
+                self.shapes_table_bytes
+            } else {
+                let cap = if shapes_grow {
+                    (shapes_cap * 2).max(4)
+                } else {
+                    shapes_cap
+                };
+                chunk(cap * SHAPE_SLOT)
+            };
+            self.node_table.projected(node_cap, NODE_SLOT, node_grow)
+                + self.row_table.projected(row_cap, ROW_SLOT, row_grow)
+                + shapes_bytes
+        };
         self.shape_bytes + self.edge_bytes + extra_bytes + tables + tables / 2
     }
 
@@ -164,7 +238,12 @@ impl Inner {
 
     /// Give back what the additions did not use.
     fn settle(&mut self, work: &WorkBudget) {
-        let held = self.accounted(0, 0, 0);
+        self.sync_tables();
+        let held = if self.nodes.is_empty() && self.rows.is_empty() {
+            0
+        } else {
+            self.shape_bytes + self.edge_bytes + self.tables_bytes + self.tables_bytes / 2
+        };
         if !self.charge_to(work, held) {
             self.kill(work);
         }
@@ -643,5 +722,87 @@ mod tests {
         assert_eq!(work.used(), 4);
         assert_eq!(granted, 16);
         assert_eq!(work.counted_free(), 16);
+    }
+
+    fn reference_accounted(
+        inner: &Inner,
+        extra_nodes: usize,
+        extra_rows: usize,
+        extra_bytes: usize,
+    ) -> usize {
+        if inner.nodes.is_empty() && inner.rows.is_empty() && extra_nodes == 0 && extra_rows == 0 {
+            return 0;
+        }
+        let mut node_buckets = buckets_of(inner.nodes.capacity());
+        if inner.nodes.len() + extra_nodes > inner.nodes.capacity() {
+            node_buckets = grown_buckets(node_buckets);
+        }
+        let mut row_buckets = buckets_of(inner.rows.capacity());
+        if inner.rows.len() + extra_rows > inner.rows.capacity() {
+            row_buckets = grown_buckets(row_buckets);
+        }
+        let mut shapes_capacity = inner.shapes.capacity();
+        if inner.shapes.len() + extra_nodes > shapes_capacity {
+            shapes_capacity = (shapes_capacity * 2).max(4);
+        }
+        let tables = table_bytes(node_buckets, NODE_SLOT)
+            + table_bytes(row_buckets, ROW_SLOT)
+            + chunk(shapes_capacity * SHAPE_SLOT);
+        inner.shape_bytes + inner.edge_bytes + extra_bytes + tables + tables / 2
+    }
+
+    #[test]
+    fn incremental_accounted_matches_reference_across_growth_and_kill() {
+        let g = graph();
+        let check = |g: &ShapeGraph| {
+            let inner = g.inner.borrow();
+            for (en, er, eb) in [(0, 0, 0), (1, 0, 64), (0, 1, 32), (1, 1, 96)] {
+                assert_eq!(
+                    inner.accounted(en, er, eb),
+                    reference_accounted(&inner, en, er, eb),
+                    "mismatch for nodes={} rows={} extra=({en},{er},{eb})",
+                    inner.nodes.len(),
+                    inner.rows.len()
+                );
+            }
+            assert_eq!(inner.charged, reference_accounted(&inner, 0, 0, 0));
+        };
+        check(&g);
+        let mut node_caps = Vec::new();
+        let mut row_caps = Vec::new();
+        let mut shape_caps = Vec::new();
+        for i in 1..200u32 {
+            g.record(R, true, &shape(i), &[(Some(A), shape(i + 1000))], 9)
+                .unwrap();
+            let inner = g.inner.borrow();
+            if node_caps.last() != Some(&inner.nodes.capacity()) {
+                node_caps.push(inner.nodes.capacity());
+            }
+            if row_caps.last() != Some(&inner.rows.capacity()) {
+                row_caps.push(inner.rows.capacity());
+            }
+            if shape_caps.last() != Some(&inner.shapes.capacity()) {
+                shape_caps.push(inner.shapes.capacity());
+            }
+            drop(inner);
+            check(&g);
+        }
+        assert!(
+            node_caps.len() > 2,
+            "expected multiple node growths: {node_caps:?}"
+        );
+        assert!(
+            row_caps.len() > 2,
+            "expected multiple row growths: {row_caps:?}"
+        );
+        assert!(
+            shape_caps.len() > 2,
+            "expected multiple shape growths: {shape_caps:?}"
+        );
+
+        g.inner.borrow_mut().kill(&g.work);
+        assert!(g.is_dead());
+        check(&g);
+        assert_eq!(g.bytes(), 0);
     }
 }

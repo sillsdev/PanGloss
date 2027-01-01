@@ -7,7 +7,7 @@ use crate::bridge::{BridgeError, PatternBridge, StrRepMatcher};
 use crate::trace::TraceHandle;
 use crate::word::morph_layout::{MorphGroup, MorphLayout};
 use crate::word::{MorphRecord, MorphStatus, Word};
-use pg_fst::{CompileInput, CompileNode, Direction, Fst, FstResult, Segment};
+use pg_fst::{CompileInput, CompileNode, Direction, Fst, FstResult, Segment, SegmentLanes};
 use pg_grammar_model::chardef::CharDefId;
 use pg_grammar_model::model::{Grammar, Pattern, PatternNode, SimpleContext, TableId};
 use pg_shape::{CdSet, NodeKind, Shape, ShapeBuilder, NO_CHAR_DEF};
@@ -47,12 +47,12 @@ pub(crate) fn segs_of(
         (None, None) => 0,
     }
     .max(shape.feat_width() as usize);
-    let row = |i: usize| -> Vec<u64> {
-        let mut lanes = Vec::with_capacity(row_capacity);
+    let row = |i: usize| -> SegmentLanes {
+        let mut lanes = SegmentLanes::with_capacity(row_capacity);
         lanes.extend_from_slice(shape.node_lanes(i));
         lanes
     };
-    let with_id = |i: usize, mut lanes: Vec<u64>| -> Vec<u64> {
+    let with_id = |i: usize, mut lanes: SegmentLanes| -> SegmentLanes {
         if let Some(w) = id_width {
             // Only reached on ≤64-def tables, so a `Singleton` shift can never overflow.
             if let Some(bits) = id_bits(i) {

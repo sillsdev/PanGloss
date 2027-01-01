@@ -11,7 +11,7 @@ fn advance_reuses_storage_and_preserves_optional_fanout() {
     let inst = || Inst {
         state: fst.start as usize,
         ann_index: 0,
-        registers: Rc::from(vec![Packed::UNSET; fst.register_count as usize * 2]),
+        registers: Regs::from_slice(&vec![Packed::UNSET; fst.register_count as usize * 2]),
         record: None,
     };
     for optional_count in [0, 1, 8] {
@@ -153,7 +153,7 @@ fn seen_answers_as_a_hash_set_across_the_switch() {
         let inst = Inst {
             state,
             ann_index: (next() % 4) as usize,
-            registers: Rc::from(registers.clone()),
+            registers: Regs::from_slice(&registers),
             record: None,
         };
         let expected = reference.insert((inst.state, inst.ann_index, registers.clone()));
@@ -177,14 +177,14 @@ fn seen_answers_as_a_hash_set_across_the_switch() {
 /// A ceiling hit while one start position fills the reused set leaves nothing charged once the set is reset, so the next start position begins at zero.
 #[test]
 fn seen_reset_after_a_ceiling_hit_holds_no_charge() {
-    let registers: Rc<[Packed]> = Rc::from(vec![Packed::UNSET; 2]);
+    let registers = Regs::from_slice(&[Packed::UNSET; 2]);
     let inst = |state| Inst {
         state,
         ann_index: 0,
-        registers: Rc::clone(&registers),
+        registers: registers.clone(),
         record: None,
     };
-    let one_entry = SMALL_ENTRY_BYTES + std::mem::size_of_val(&*registers);
+    let one_entry = SMALL_ENTRY_BYTES + registers.heap_bytes();
     let budget = crate::work::WorkBudget::new(usize::MAX / 2).with_retained_cap(Some(one_entry));
     let _scope = budget.enter();
     let mut seen = Seen::new();
@@ -303,4 +303,39 @@ fn profile_reset_turns_timing_off() {
     assert!(!profile::enabled(), "reset restores the off state");
     assert!(profile::start().is_none());
     assert_eq!(profile::snapshot().0, 0, "reset clears counters");
+}
+
+#[test]
+fn regs_inline_and_shared_preserve_cow_and_size_bounds() {
+    use super::registers::INLINE_REGS;
+    assert!(std::mem::size_of::<Regs>() <= 40);
+    assert!(std::mem::size_of::<Segment>() <= 72);
+
+    // Inline: <= INLINE_REGS slots stay inline with zero heap bytes and independent clones.
+    let small = vec![Packed::at(1, true); INLINE_REGS];
+    let mut a = Regs::from_slice(&small);
+    let b = a.clone();
+    assert_eq!(a.heap_bytes(), 0);
+    assert!(!a.is_shared());
+    a.writable()[0] = Packed::at(9, false);
+    assert_eq!(b[0], Packed::at(1, true));
+    assert_eq!(a[0], Packed::at(9, false));
+
+    // Spilled: > INLINE_REGS slots share via Rc and copy lazily on write.
+    let large = vec![Packed::at(2, true); INLINE_REGS + 2];
+    let mut c = Regs::from_slice(&large);
+    let d = c.clone();
+    assert!(c.heap_bytes() > 0);
+    assert!(c.is_shared());
+    c.writable()[0] = Packed::at(7, false);
+    assert!(!c.is_shared());
+    assert_eq!(d[0], Packed::at(2, true));
+    assert_eq!(c[0], Packed::at(7, false));
+
+    // SegmentLanes stays inline for <= 4 lanes and spills cleanly beyond 4.
+    let seg_small = Segment::new(crate::SegmentLanes::from_slice(&[1, 2, 3, 4]));
+    assert!(!seg_small.lanes.spilled());
+    let seg_big = Segment::new(crate::SegmentLanes::from_slice(&[1, 2, 3, 4, 5]));
+    assert!(seg_big.lanes.spilled());
+    assert_eq!(seg_big.lanes.as_slice(), &[1, 2, 3, 4, 5]);
 }

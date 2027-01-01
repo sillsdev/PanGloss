@@ -17,7 +17,7 @@ mod scratch;
 mod visited;
 use self::group_end::{GroupEndMask, TailReach};
 use self::hashing::distinct;
-use self::registers::{writable, Inst, Packed};
+use self::registers::{Inst, Packed, Regs};
 use self::result::{FstResult, Segment};
 use self::scratch::Scratch;
 use self::visited::Insert;
@@ -431,7 +431,7 @@ impl<'f> Transduce<'f> {
         let start_ann = inst.ann_index;
         let next_index = start_ann + 1; // GetNextNonoverlappingAnnotationIndex, linear
         let end = self.ann_end(start_ann);
-        // Borrowed straight from the CSR pool; most arcs have an EMPTY command range, so `Rc::make_mut` deep-copies the shared register scaffold only when an arc genuinely writes.
+        // Borrowed straight from the CSR pool; most arcs have an EMPTY command range, so `Regs::writable` deep-copies a shared register scaffold only when an arc genuinely writes (inline files write in place).
         // See `docs/research/pg-fst-traverse-design-notes.md` for why finisher command ranges are unaffected.
         let arc_cmds = &self.fst.commands[arc.cmd_lo as usize..arc.cmd_hi as usize];
 
@@ -452,10 +452,10 @@ impl<'f> Transduce<'f> {
             }
 
             if !arc_cmds.is_empty() {
-                if Rc::strong_count(&inst.registers) > 1 {
+                if inst.registers.is_shared() {
                     pg_cost::add_registers(inst.registers.len());
                 }
-                let regs = writable(&mut inst.registers);
+                let regs = inst.registers.writable();
                 Self::execute_commands(
                     regs,
                     arc_cmds,
@@ -492,10 +492,10 @@ impl<'f> Transduce<'f> {
         } else {
             let next_offset = self.end_pos();
             if !arc_cmds.is_empty() {
-                if Rc::strong_count(&inst.registers) > 1 {
+                if inst.registers.is_shared() {
                     pg_cost::add_registers(inst.registers.len());
                 }
-                let regs = writable(&mut inst.registers);
+                let regs = inst.registers.writable();
                 Self::execute_commands(
                     regs,
                     arc_cmds,
@@ -557,7 +557,7 @@ impl<'f> Transduce<'f> {
             insts.push(Inst {
                 state: self.fst.start() as usize,
                 ann_index: *ann_index,
-                registers: Rc::from(&*registers),
+                registers: Regs::from_slice(registers),
                 record: None,
             });
             init_anns.insert(*ann_index);
@@ -673,7 +673,7 @@ impl<'f> Transduce<'f> {
                         };
                         if tail_reach[slot].reaches(self, inst.ann_index) {
                             // The cut charges its command writes but not the result: the arc that made this instance paid, and the walk this replaces merges walks that end alike and pays for one result where the cut makes each, so charging the result could cost more. Every walk to the end writes the loop destinations from the last segment it passes: the end of the input, as `advance` does when no segment follows.
-                            let regs = writable(&mut inst.registers);
+                            let regs = inst.registers.writable();
                             Self::execute_commands(
                                 regs,
                                 cmds,

@@ -21,7 +21,7 @@ impl Rng {
 
 fn seg(lane: u64, optional: bool, iterative: bool) -> Segment {
     Segment {
-        lanes: vec![lane],
+        lanes: smallvec::smallvec![lane],
         optional,
         iterative,
         explicit_full: Vec::new(),

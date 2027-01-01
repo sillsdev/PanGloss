@@ -333,31 +333,77 @@ impl StrRepMatcher {
         lanes[self.width + cd as usize / 63] = 1 << (cd % 63);
     }
 
-    pub(crate) fn input(self, lanes: &mut Vec<u64>, cd: u32, set: &pg_shape::CdSet) {
+    pub(crate) fn input(self, lanes: &mut impl LaneVec, cd: u32, set: &pg_shape::CdSet) {
         let chunks = self.count.div_ceil(63);
         if cd == pg_shape::NO_CHAR_DEF && matches!(set, pg_shape::CdSet::Unrestricted) {
-            lanes.resize(self.width + chunks, UNCONSTRAINED);
+            lanes.resize_lanes(self.width + chunks, UNCONSTRAINED);
             return;
         }
         // A producer may have trimmed trailing unconstrained feature lanes; restore them as unconstrained before the identity chunks, or the gap would read as a feature constraint.
-        if lanes.len() < self.width {
-            lanes.resize(self.width, UNCONSTRAINED);
+        if lanes.lanes_len() < self.width {
+            lanes.resize_lanes(self.width, UNCONSTRAINED);
         }
         // The high bit keeps an unrelated chunk nonempty without matching any literal constraint.
-        lanes.resize(self.width + chunks, 1 << 63);
+        lanes.resize_lanes(self.width + chunks, 1 << 63);
         if cd != pg_shape::NO_CHAR_DEF {
             assert!(
                 (cd as usize) < self.count,
                 "StrRep input is outside its table"
             );
-            lanes[self.width + cd as usize / 63] |= 1 << (cd % 63);
+            lanes.or_lane(self.width + cd as usize / 63, 1 << (cd % 63));
         } else if let pg_shape::CdSet::Members(bits) = set {
             for id in 0..self.count as u32 {
                 if bits.contains(id) {
-                    lanes[self.width + id as usize / 63] |= 1 << (id % 63);
+                    lanes.or_lane(self.width + id as usize / 63, 1 << (id % 63));
                 }
             }
         }
+    }
+}
+
+/// Shared lane buffer interface so `push_id_lane` and `StrRepMatcher::input` write into either `Vec<u64>` or inline `SegmentLanes`.
+pub(crate) trait LaneVec {
+    fn lanes_len(&self) -> usize;
+    fn push_lane(&mut self, value: u64);
+    fn resize_lanes(&mut self, new_len: usize, value: u64);
+    fn or_lane(&mut self, index: usize, value: u64);
+}
+
+impl LaneVec for Vec<u64> {
+    #[inline]
+    fn lanes_len(&self) -> usize {
+        self.len()
+    }
+    #[inline]
+    fn push_lane(&mut self, value: u64) {
+        self.push(value);
+    }
+    #[inline]
+    fn resize_lanes(&mut self, new_len: usize, value: u64) {
+        self.resize(new_len, value);
+    }
+    #[inline]
+    fn or_lane(&mut self, index: usize, value: u64) {
+        self[index] |= value;
+    }
+}
+
+impl LaneVec for pg_fst::SegmentLanes {
+    #[inline]
+    fn lanes_len(&self) -> usize {
+        self.len()
+    }
+    #[inline]
+    fn push_lane(&mut self, value: u64) {
+        self.push(value);
+    }
+    #[inline]
+    fn resize_lanes(&mut self, new_len: usize, value: u64) {
+        self.resize(new_len, value);
+    }
+    #[inline]
+    fn or_lane(&mut self, index: usize, value: u64) {
+        self[index] |= value;
     }
 }
 
@@ -374,15 +420,15 @@ pub(crate) fn id_lane_width(grammar: &Grammar, table: TableId) -> Option<usize> 
 /// Pad `lanes` with `UNCONSTRAINED` up to the identity-lane index `w`, then push the membership
 /// bitset `bits` there. (`lanes` may be shorter than `w` if a producer trimmed trailing
 /// unconstrained feature lanes; padding preserves that meaning.)
-pub(crate) fn push_id_lane(lanes: &mut Vec<u64>, w: usize, bits: u64) {
+pub(crate) fn push_id_lane(lanes: &mut impl LaneVec, w: usize, bits: u64) {
     debug_assert!(
-        lanes.len() <= w,
+        lanes.lanes_len() <= w,
         "feature lanes wider than the id-lane index"
     );
-    while lanes.len() < w {
-        lanes.push(UNCONSTRAINED);
+    while lanes.lanes_len() < w {
+        lanes.push_lane(UNCONSTRAINED);
     }
-    lanes.push(bits);
+    lanes.push_lane(bits);
 }
 
 impl<'g> PatternBridge<'g> {

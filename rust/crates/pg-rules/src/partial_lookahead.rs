@@ -494,7 +494,7 @@ mod tests {
 
     fn seg_node(lanes: &[u64]) -> Segment {
         Segment {
-            lanes: lanes.to_vec(),
+            lanes: pg_fst::SegmentLanes::from_slice(lanes),
             optional: false,
             iterative: false,
             explicit_full: Vec::new(),
@@ -515,7 +515,7 @@ mod tests {
         ));
         // Optional node between `a` and `c` may be skipped once the run has started.
         let opt_b = Segment {
-            lanes: b,
+            lanes: b.into(),
             optional: true,
             iterative: false,
             explicit_full: Vec::new(),
@@ -523,7 +523,7 @@ mod tests {
         assert!(run_occurs(&[seg_node(&a), opt_b, seg_node(&c)], &run));
         // Kleene star node matches repeated elements of a run.
         let star_a = Segment {
-            lanes: a.clone(),
+            lanes: a.clone().into(),
             optional: true,
             iterative: true,
             explicit_full: Vec::new(),

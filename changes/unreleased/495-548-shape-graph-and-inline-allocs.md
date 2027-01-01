@@ -1,0 +1,1 @@
+- Avoid repeated per-call capacity accounting in the per-word shape graph and inline small FST segment lanes (<= 4) and traversal capture register files (<= 8 slots) to cut parser heap allocations without changing analyses or work budgets (#495, #548).

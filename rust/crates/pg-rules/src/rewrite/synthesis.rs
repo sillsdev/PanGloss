@@ -169,8 +169,9 @@ pub(super) fn synthesize_sites(
                         ms.nodes[n].dirty
                             || !matches!(ms.nodes[n].kind, NodeKind::Segment | NodeKind::Boundary)
                     }) || nodes.iter().enumerate().any(|(i, &node)| {
-                        let segment = Segment::new(ms.nodes[node].lanes.clone())
-                            .with_explicit_full(segment_full_markers(&ms.nodes[node]));
+                        let segment =
+                            Segment::new(pg_fst::SegmentLanes::from_slice(&ms.nodes[node].lanes))
+                                .with_explicit_full(segment_full_markers(&ms.nodes[node]));
                         !synthesis_constraint_matches(g, &segment, &lhs_lanes[i])
                     }) || !pattern_defaults_ok(g, ms, &nodes, &lhs_lanes)
                     {
