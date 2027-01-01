@@ -634,6 +634,13 @@ fn a_guess_top_survives_resets_and_refuses_supplied_and_replaced_tops() {
         guessed.set_replaced_top(extra.clone()).err(),
         Some(ScreenReason::SuppliedRoots)
     );
+    let mut unguessed = guessed.fork_without_guess_top();
+    assert_eq!(unguessed.screen(&[1]), Screened::No);
+    assert_ne!(unguessed.screen(&[0]), Screened::No);
+    unguessed.set_union_top(extra.clone()).unwrap();
+    assert_ne!(unguessed.screen(&[1]), Screened::No);
+    unguessed.reset_top();
+    assert_eq!(unguessed.screen(&[1]), Screened::No);
     assert_eq!(
         guessed.with_extra_top(extra).refusal(),
         Some(ScreenReason::SuppliedRoots)

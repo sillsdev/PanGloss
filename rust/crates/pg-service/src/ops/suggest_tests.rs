@@ -507,6 +507,18 @@ mod screen {
         let answer = ask(&session, json!({"word": "gad", "maxEdits": 2}));
         assert_eq!(answer["screen"], json!(ScreenState::Used), "{answer}");
         assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
+        // Pruning for suggest runs without the Σ* guess overlay, so a guess-only word is rejected while `ga` is kept.
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let rejected = crate::ops::suggest_screen::screen_rejects_words(
+            &session,
+            0,
+            &bounds,
+            ["ga", "gad", "gag"].into_iter(),
+            3,
+            || false,
+        );
+        assert_eq!(rejected, vec![false, false, true]);
     }
 
     #[test]

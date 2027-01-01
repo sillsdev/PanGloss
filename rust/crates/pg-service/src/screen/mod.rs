@@ -646,7 +646,7 @@ impl ScreenSession {
             return self;
         }
         let refusal = BuildRefusal {
-            code: "construct.pattern-root-allomorph".to_string(),
+            code: guess::PATTERN_ROOT_REFUSAL.to_string(),
             detail: "not modelled: pattern root allomorph: guessing roots has no overlay for this screen"
                 .to_string(),
         };
@@ -661,9 +661,16 @@ impl ScreenSession {
         grammar: Arc<Grammar>,
         caps: ScreenCaps,
         query_caps: QueryCaps,
-        limits: BuildLimits,
+        mut limits: BuildLimits,
         reduce_caps: ReduceCaps,
     ) -> Result<Self, InterruptReason> {
+        let guess_skipped_stage = limits.template_stage.pays()
+            && limits.guess.unwrap_or(grammar.guess_roots)
+            && guess::has_pattern_root(&grammar);
+        if guess_skipped_stage {
+            // Skip the stage cascade up front so only the stage is refused while the plain screen keeps the guess overlay.
+            limits.template_stage = StageChoice::Off;
+        }
         let interrupt = &limits.interrupt;
         let mut meter = BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1)
             .with_interrupt(interrupt.clone());
@@ -686,10 +693,15 @@ impl ScreenSession {
                     &mut damaged,
                 );
                 if let Some(cached) = cached {
+                    let stage = if guess_skipped_stage {
+                        StageStatus::Refused(guess::PATTERN_ROOT_REFUSAL.to_string())
+                    } else {
+                        status
+                    };
                     return Ok(Self::from_cached_screen(
                         grammar,
                         cached,
-                        status,
+                        stage,
                         build_limits,
                         caps,
                         query_caps,
@@ -806,7 +818,11 @@ impl ScreenSession {
                     &mut meter,
                     &mut damaged,
                 )?;
-                stage = built.stage;
+                stage = if guess_skipped_stage {
+                    StageStatus::Refused(guess::PATTERN_ROOT_REFUSAL.to_string())
+                } else {
+                    built.stage
+                };
                 staged_cache_hit = built.staged_layer_hit;
                 plain_screen_cache_hit = built.plain_screen_hit;
                 staged_screen_cache_hit = built.staged_screen_hit;

@@ -3,6 +3,9 @@
 use pg_cascade::ExtraTop;
 use pg_grammar::model::Grammar;
 
+/// Refusal code reported when guessing roots on a pattern-root grammar cannot use an overlay or stage.
+pub(super) const PATTERN_ROOT_REFUSAL: &str = "construct.pattern-root-allomorph";
+
 /// Whether any root allomorph is a lexical pattern, the only shape HC guesses from.
 pub(super) fn has_pattern_root(g: &Grammar) -> bool {
     g.entries

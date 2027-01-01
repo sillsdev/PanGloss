@@ -158,6 +158,14 @@ impl Screen {
         Ok(())
     }
 
+    /// A screen sharing the lower layers `Z` without any attached `guess_top`, for non-guessing callers.
+    pub fn fork_without_guess_top(&self) -> Screen {
+        let mut s = self.fork();
+        s.guess_top = None;
+        s.top_mode = TopMode::Base;
+        s
+    }
+
     /// Restores the screen's resting top: `Lex`, or `Lex ∪ guess` when a guess top is set (preserving `self.coreach` for `Lex`).
     pub fn reset_top(&mut self) {
         self.top_mode = self.guess_top.clone().map_or(TopMode::Base, TopMode::Union);

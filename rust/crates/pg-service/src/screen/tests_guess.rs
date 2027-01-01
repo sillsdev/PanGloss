@@ -5,7 +5,11 @@ use std::sync::Arc;
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
-use super::{BuildLimits, ScreenSession, Verdict, Word};
+use super::guess::PATTERN_ROOT_REFUSAL;
+use super::{
+    BuildLimits, ScreenSession, StageChoice, StageStatus, SuppliedOverlay, Verdict, Word,
+    STAGE_PAYS_WORDS,
+};
 
 const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
 
@@ -115,4 +119,97 @@ fn the_session_setting_overrides_the_grammars_guess_roots() {
     let on = build(&grammar(false), Some(true));
     assert!(on.guess_overlay);
     assert!(off.refusal().is_none() && on.refusal().is_none());
+}
+
+#[test]
+fn a_guessing_pattern_root_grammar_refuses_only_the_stage_not_the_screen() {
+    let templated = PATTERN_GRAMMAR
+        .replace(
+            r#"<Stratum characterDefinitionTable="t1" morphologicalRules="mrEd">"#,
+            r#"<Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="">"#,
+        )
+        .replace(
+            r#"<MorphologicalRule id="mrEd" requiredPartsOfSpeech="posV">"#,
+            r#"<MorphologicalRule id="mrEd" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV" multipleApplication="1">"#,
+        )
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            r#"</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate final="true"><Name>T</Name><Slot optional="true" morphologicalRules="mrEd"><Name>s1</Name></Slot><Slot optional="true" morphologicalRules="mrEd"><Name>s2</Name></Slot><Slot optional="true" morphologicalRules="mrEd"><Name>s3</Name></Slot></AffixTemplate></AffixTemplates>"#,
+        );
+    let mut g = pg_grammar::load(&templated).expect("the templated pattern fixture loads");
+    g.guess_roots = true;
+    let g = Arc::new(g);
+    for choice in [StageChoice::On, StageChoice::ForWords(STAGE_PAYS_WORDS)] {
+        let session = ScreenSession::build_within(
+            Arc::clone(&g),
+            BuildLimits {
+                template_stage: choice,
+                ..BuildLimits::default()
+            },
+        )
+        .expect("an uninterrupted build");
+        assert!(
+            session.refusal().is_none(),
+            "only the stage should be refused, not the whole screen: {:?}",
+            session.refusal()
+        );
+        assert_eq!(
+            session.stage,
+            StageStatus::Refused(PATTERN_ROOT_REFUSAL.to_string())
+        );
+        assert!(session.guess_overlay);
+        for (word, verdict) in PROBE.iter().zip(verdicts(&session)) {
+            if parses(&g, word, true) {
+                assert_ne!(
+                    verdict,
+                    Verdict::No,
+                    "{word}: HC parses it with guessing on"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn non_guessing_reject_pruning_drops_guess_only_words_on_a_guessing_screen() {
+    let g = grammar(true);
+    let session = build(&g, None);
+    assert!(session.guess_overlay);
+    let words: Vec<Word> = PROBE
+        .iter()
+        .enumerate()
+        .map(|(index, w)| Word {
+            index,
+            wordform: (*w).to_string(),
+            count: 1,
+        })
+        .collect();
+    let mut rejected = vec![false; PROBE.len()];
+    let stopped = session.screen_rejects_over(
+        &words,
+        &SuppliedOverlay::None,
+        None,
+        u64::MAX,
+        || false,
+        |idx| rejected[idx] = true,
+    );
+    assert!(!stopped);
+    let mut guess_only_rejected = 0;
+    for ((word, &is_rejected), plain_verdict) in PROBE.iter().zip(&rejected).zip(verdicts(&session))
+    {
+        if parses(&g, word, false) {
+            assert!(!is_rejected, "{word}: HC parses it without guessing");
+        } else if is_rejected && parses(&g, word, true) {
+            assert_ne!(
+                plain_verdict,
+                Verdict::No,
+                "{word}: plain guessing screen must not reject a guessed word"
+            );
+            guess_only_rejected += 1;
+        }
+    }
+    assert!(
+        guess_only_rejected > 0,
+        "suggest/classify pruning should run without the Σ* guess overlay"
+    );
 }

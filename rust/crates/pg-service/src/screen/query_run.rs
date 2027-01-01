@@ -30,7 +30,7 @@ pub(super) const MAX_CELL_BYTES: u64 = 1 << 30;
 pub(super) const CELLS_BUDGET: &str = "budget.query-answers";
 
 /// The refusal code of every query on a screen that keeps the guessed-root overlay: the query cascade has no layer for a guessed root.
-pub(super) const GUESS_QUERY_REFUSAL: &str = "construct.pattern-root-allomorph";
+pub(super) const GUESS_QUERY_REFUSAL: &str = super::guess::PATTERN_ROOT_REFUSAL;
 
 /// One query's answer to one wordform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
