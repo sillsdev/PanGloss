@@ -1,0 +1,1 @@
+- Unknown commands, removed `describe`, and `--describe` with extra arguments emit `pangloss.error` JSON under `--json` (before `--`), and `grammar-health` reports missing grammars as `grammar_load_failed` instead of `internal` (#642).

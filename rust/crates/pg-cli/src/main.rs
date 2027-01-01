@@ -268,14 +268,18 @@ fn run() -> ExitCode {
     match args.get(1).map(String::as_str) {
         Some("--version") | Some("-V") => build_info::print_version(),
         Some("--describe") => surface::run_describe(&args[2..]),
-        Some("describe") => surface::top_usage_error(
+        Some("describe") => surface::top_usage_error_for(
+            "describe",
             "the `describe` subcommand was removed: run `pangloss --describe`",
+            &args[2..],
         ),
         Some("--help") | Some("-h") => surface::run_top_help(),
         Some(name) => match surface::find_command(name) {
             Some(_) if cli_args::wants_help(&args[2..]) => surface::run_command_help(name),
             Some(spec) => (spec.handler)(&args[2..]),
-            None => surface::top_usage_error(&format!("unknown command `{name}`")),
+            None => {
+                surface::top_usage_error_for(name, &format!("unknown command `{name}`"), &args[2..])
+            }
         },
         None => surface::top_usage_error("missing command"),
     }

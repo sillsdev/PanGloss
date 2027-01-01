@@ -628,13 +628,16 @@ fn derivation_seed(
     if !non_heads.is_empty() {
         return None;
     }
-    // A realizational rule never occupies a trail slot, so the trail cannot place it; it is unapplied first.
+    // Only prepend a realizational rule when the trail did not already place it, or it would be queued twice and refused on its second application.
     let mut realizational = Vec::new();
     for &m in &r.morphemes {
         if let Some(rule) = rule_of_morpheme(g, m) {
             if matches!(g.mrules[rule.0 as usize], MorphRuleDef::Realizational(_)) {
                 covered.push(m);
-                realizational.push(GenMorpheme::Rule(rule));
+                let item = GenMorpheme::Rule(rule);
+                if !seed.contains(&item) {
+                    realizational.push(item);
+                }
             }
         }
     }
@@ -647,6 +650,23 @@ fn derivation_seed(
     (have == covered).then_some((root, realizational))
 }
 
+/// The realizational features carried by `others`' realizational rules, unified into one `FeatureStruct`.
+fn realizational_features(g: &Grammar, others: &[GenMorpheme]) -> FeatureStruct {
+    let mut real_fs = FeatureStruct::EMPTY;
+    for other in others {
+        if let GenMorpheme::Rule(rule) = other {
+            if let MorphRuleDef::Realizational(def) = &g.mrules[rule.0 as usize] {
+                if let Some(unified) =
+                    pg_featstruct::unify(&real_fs, g.fs_interner.get(def.real_fs))
+                {
+                    real_fs = unified;
+                }
+            }
+        }
+    }
+    real_fs
+}
+
 /// Every answer `generate` gives from `r`'s seed. It renders each segment's first spelling, so the word it makes is matched to the surface the reading's own spans index, not to the input spelling.
 fn generate_answers(
     g: &std::sync::Arc<Grammar>,
@@ -655,10 +675,11 @@ fn generate_answers(
 ) -> GenerateAnswers {
     let (root, order) = (*root, *order);
     let morpher = Morpher::new(g.clone(), usize::MAX);
+    let real_fs = realizational_features(g, others);
     let outcome = morpher.generate_words_traced(
         root,
         others,
-        FeatureStruct::EMPTY,
+        real_fs,
         &TracedGenerateLimits {
             work_limit: 200_000,
             timeout: None,
@@ -726,22 +747,29 @@ struct GenerateAnswers {
     generated: Vec<String>,
 }
 
-/// Why the gate cannot compare a reading, each with a ratchet pinned to the suite at `conformance.commit`: a new one fails the gate.
+/// Why the gate cannot compare a reading, each pinned to an exact count for the suite at `conformance.commit`: rising above or falling below the bound fails the gate.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Exclusion {
     /// More than one assignment of non-head roots to compounding steps generates the reading's surface, and the assignments give the morphs different spans, so none is the reading's own.
     AmbiguousCompounds,
-    /// A realizational rule fires only for a seed carrying its realizational features, and this gate seeds none.
+    /// A realizational reading that `generate` failed to reproduce even when seeded with its own realizational features.
     Realizational,
     /// A compound rule that lets its non-head carry affixes (#905, divergence 143): the reading's spans omit the non-head's own rules and `generate` takes only a bare non-head root, so no seed reproduces it.
     AffixedNonHead,
 }
 
 impl Exclusion {
+    const ALL: [Exclusion; 3] = [
+        Exclusion::AmbiguousCompounds,
+        Exclusion::Realizational,
+        Exclusion::AffixedNonHead,
+    ];
+
+    /// Exact expected exclusion count; `assert_eq!` fails on both increases and decreases.
     const fn bound(self) -> usize {
         match self {
             Exclusion::AmbiguousCompounds => 0,
-            Exclusion::Realizational => 3,
+            Exclusion::Realizational => 0,
             Exclusion::AffixedNonHead => 6,
         }
     }
@@ -931,10 +959,12 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
     unexplained("generate made no such surface", &sweep.no_surface);
     unexplained("surface without spans", &sweep.surface_without_spans);
     unexplained("projection failures", &sweep.projection_failures);
-    for (exclusion, count) in &sweep.excluded {
-        assert!(
-            *count <= exclusion.bound(),
-            "{exclusion:?}: {count} readings excluded, bound {}",
+    for exclusion in Exclusion::ALL {
+        let count = sweep.excluded.get(&exclusion).copied().unwrap_or(0);
+        assert_eq!(
+            count,
+            exclusion.bound(),
+            "{exclusion:?}: {count} readings excluded, pinned bound {} (update the bound when the count moves)",
             exclusion.bound()
         );
     }
