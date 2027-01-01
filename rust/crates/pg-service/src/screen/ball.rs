@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use pg_cascade::screen::{ball_build, BallOutcome, BallPhase, ScreenReason, StringsStop};
+use pg_cascade::screen::{
+    ball_build, BallOutcome, BallPhase, ScreenReason, StringsStop, SurfaceBallStop,
+};
 use unicode_normalization::char::canonical_combining_class;
 
 use super::outcome::Tokenized;
@@ -222,7 +224,7 @@ impl ScreenSession {
         let interrupt = bounds.interrupt_within(timeout);
         let mut stop_now = || interrupt.why().is_some();
         let mut stop = |_: u64| interrupt.why().is_some();
-        let (outcome, phase) = {
+        let direct_strings = {
             let mut guard = screen
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -260,46 +262,95 @@ impl ScreenSession {
                     );
                 }
             };
-            guard.screen_ball_with_phase(&ball, &mut stop)
+            if let Some(res) =
+                guard.surface_survivors_stoppable(&ball, MAX_SURVIVORS, MAX_TOKENS, &mut stop_now)
+            {
+                Ok(res)
+            } else {
+                Err(guard.screen_ball_with_phase(&ball, &mut stop))
+            }
         };
-        let survivors = match outcome {
-            BallOutcome::Stopped => {
-                return (
-                    Survivors::Stopped,
-                    phase.map(|p| BallDetail {
-                        phase: phase_code(p),
-                        cap: None,
-                    }),
-                );
-            }
-            BallOutcome::Undecided(reason) => {
-                let detail = phase.zip(cap_kind(reason)).map(|(p, cap)| BallDetail {
-                    phase: phase_code(p),
-                    cap: Some(cap),
-                });
-                return (Survivors::Undecided(reason.code().to_string()), detail);
-            }
-            BallOutcome::Survivors(s) => s,
-        };
-        let strings = match survivors.strings_stoppable(MAX_SURVIVORS, MAX_TOKENS, &mut stop_now) {
-            Ok(strings) => strings,
-            Err(StringsStop::Capped) => {
-                return (
-                    Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
-                    Some(BallDetail {
-                        phase: BallPhaseCode::Strings,
-                        cap: Some(BallCapKind::Survivors),
-                    }),
-                );
-            }
-            Err(StringsStop::Stopped) => {
-                return (
-                    Survivors::Stopped,
-                    Some(BallDetail {
-                        phase: BallPhaseCode::Strings,
-                        cap: None,
-                    }),
-                );
+        let strings = match direct_strings {
+            Ok(res) => match res {
+                Ok(strings) => strings,
+                Err(SurfaceBallStop::StepCap) => {
+                    return (
+                        Survivors::Undecided(ScreenReason::StepCap.code().to_string()),
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Forward,
+                            cap: Some(BallCapKind::Steps),
+                        }),
+                    );
+                }
+                Err(SurfaceBallStop::ByteCap) => {
+                    return (
+                        Survivors::Undecided(ScreenReason::ByteCap.code().to_string()),
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Forward,
+                            cap: Some(BallCapKind::Bytes),
+                        }),
+                    );
+                }
+                Err(SurfaceBallStop::Capped) => {
+                    return (
+                        Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Strings,
+                            cap: Some(BallCapKind::Survivors),
+                        }),
+                    );
+                }
+                Err(SurfaceBallStop::Stopped) => {
+                    return (
+                        Survivors::Stopped,
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Strings,
+                            cap: None,
+                        }),
+                    );
+                }
+            },
+            Err((outcome, phase)) => {
+                let survivors = match outcome {
+                    BallOutcome::Stopped => {
+                        return (
+                            Survivors::Stopped,
+                            phase.map(|p| BallDetail {
+                                phase: phase_code(p),
+                                cap: None,
+                            }),
+                        );
+                    }
+                    BallOutcome::Undecided(reason) => {
+                        let detail = phase.zip(cap_kind(reason)).map(|(p, cap)| BallDetail {
+                            phase: phase_code(p),
+                            cap: Some(cap),
+                        });
+                        return (Survivors::Undecided(reason.code().to_string()), detail);
+                    }
+                    BallOutcome::Survivors(s) => s,
+                };
+                match survivors.strings_stoppable(MAX_SURVIVORS, MAX_TOKENS, &mut stop_now) {
+                    Ok(strings) => strings,
+                    Err(StringsStop::Capped) => {
+                        return (
+                            Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                            Some(BallDetail {
+                                phase: BallPhaseCode::Strings,
+                                cap: Some(BallCapKind::Survivors),
+                            }),
+                        );
+                    }
+                    Err(StringsStop::Stopped) => {
+                        return (
+                            Survivors::Stopped,
+                            Some(BallDetail {
+                                phase: BallPhaseCode::Strings,
+                                cap: None,
+                            }),
+                        );
+                    }
+                }
             }
         };
         let words = strings

@@ -117,6 +117,10 @@ mod pin_readout_tests;
 #[cfg(test)]
 mod set_arc_tests;
 pub(crate) mod shared;
+pub mod surface_acceptor;
+pub use surface_acceptor::{SurfaceBallStop, SurfaceBuildCaps, SurfaceNfa};
+#[cfg(test)]
+mod surface_acceptor_tests;
 mod table;
 #[cfg(test)]
 mod table_tests;
@@ -250,6 +254,8 @@ pub struct CompiledScreenCost {
     pub table_bytes: u64,
     /// Maximum state count in any single reduced table.
     pub max_table_states: usize,
+    /// Serialized byte size of the Tier-1 surface NFA when built.
+    pub surface_nfa_bytes: Option<u64>,
 }
 
 /// A test turns one of these on to prove the comparison with the product can go red.
@@ -298,12 +304,7 @@ type Stop = ScreenReason;
 /// Optional cooperative stop callback with decoupled borrow and closure lifetimes.
 pub(super) type StopCb<'a, 'b> = Option<&'a mut (dyn FnMut(u64) -> bool + 'b)>;
 
-pub(super) fn trim_vec<T>(v: &mut Vec<T>, max_elems: usize) {
-    v.clear();
-    if v.capacity() > max_elems {
-        v.shrink_to(max_elems);
-    }
-}
+pub(super) use shared::trim_vec;
 
 /// Scratch of one screen: the raw pre-image, its reduction and the stamped dense node index. Reused by
 /// every pre-image of every word and reset between pre-images (no semantic state survives a pre-image).
@@ -324,6 +325,8 @@ pub(crate) struct Scratch {
     fused: FusedScratch,
     /// The buffers of the top-layer emptiness check.
     top: TopScratch,
+    /// Reusable buffers for the Tier-1 surface NFA, allocated on first use.
+    nfa: Option<surface_acceptor::NfaScratch>,
 }
 
 impl Default for Scratch {
@@ -335,22 +338,15 @@ impl Default for Scratch {
 impl Scratch {
     #[cfg(test)]
     pub(crate) fn with_dense_limit(limit: usize) -> Self {
-        Scratch {
-            reduce: ReduceScratch::default(),
-            labels: LabelTable::default(),
-            parts: Vec::new(),
-            members: Vec::new(),
-            tcache: Vec::new(),
-            dense: DenseIndex::with_limit(limit),
-            nodes: Vec::new(),
-            ids: FxHashMap::default(),
-            fused: FusedScratch::default(),
-            top: TopScratch::default(),
-        }
+        Self::build_scratch(limit)
     }
 
     #[cfg(not(test))]
     fn with_dense_limit(limit: usize) -> Self {
+        Self::build_scratch(limit)
+    }
+
+    fn build_scratch(limit: usize) -> Self {
         Scratch {
             reduce: ReduceScratch::default(),
             labels: LabelTable::default(),
@@ -362,6 +358,7 @@ impl Scratch {
             ids: FxHashMap::default(),
             fused: FusedScratch::default(),
             top: TopScratch::default(),
+            nfa: None,
         }
     }
 
@@ -382,6 +379,9 @@ impl Scratch {
         self.reduce.trim(buf_cap);
         self.fused.trim(buf_cap);
         self.top.trim(buf_cap);
+        if let Some(nfa) = self.nfa.as_mut() {
+            nfa.trim(buf_cap);
+        }
     }
 
     #[cfg(test)]
@@ -681,6 +681,8 @@ pub struct Screen {
     ok_above: Arc<Vec<bool>>,
     /// Which (top, last-layer) pairs of the fused search can reach acceptance whatever the word; built once with the tables.
     coreach: Arc<Option<coreach::CoReach>>,
+    /// Compiled epsilon-free surface NFA for Tier-1 yes/no and edit-ball screening on the base stack.
+    surface: Arc<Option<surface_acceptor::SurfaceNfa>>,
     /// Active top-layer overlay mode (`Base`, `Union(S)`, or `Replace(S)`).
     top_mode: TopMode,
     /// Extra top-layer table index in `self.tables` for `S ∘ Marked(Z)` in query chains (#1582).
@@ -726,6 +728,7 @@ impl Screen {
             stats: ScreenStats::default(),
             ok_above: Arc::new(Vec::new()),
             coreach: Arc::new(None),
+            surface: Arc::new(None),
             top_mode: TopMode::Base,
             extra_top: None,
             extra_mark: None,
@@ -867,6 +870,7 @@ impl Screen {
             },
             ok_above: Arc::clone(&self.ok_above),
             coreach: Arc::clone(&self.coreach),
+            surface: Arc::clone(&self.surface),
             top_mode: self.top_mode.clone(),
             extra_top: self.extra_top,
             extra_mark: self.extra_mark,
@@ -913,6 +917,7 @@ impl Screen {
                 .map(|t| t.finals.len())
                 .max()
                 .unwrap_or(0),
+            surface_nfa_bytes: self.surface_nfa_bytes(),
         }
     }
 
@@ -961,7 +966,7 @@ impl Screen {
         &mut self,
         word: &[Token],
         max_steps: u64,
-        stop: StopCb<'_, '_>,
+        mut stop: StopCb<'_, '_>,
     ) -> Option<Screened> {
         if let Some(r) = self.refusal {
             self.stats.undecided += 1;
@@ -970,6 +975,9 @@ impl Screen {
         if word.iter().any(|&t| t as usize >= self.universe) {
             self.stats.undecided += 1;
             return Some(Screened::Undecided(ScreenReason::TokenOutsideAlphabet));
+        }
+        if let Some(ans) = self.try_surface_screen(word, max_steps, stop.as_deref_mut()) {
+            return ans;
         }
         let saved = self.caps.max_steps;
         self.caps.max_steps = max_steps;

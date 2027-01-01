@@ -167,6 +167,7 @@ impl Screen {
             stats: ScreenStats::default(),
             ok_above: Arc::new(Vec::new()),
             coreach: Arc::new(None),
+            surface: Arc::new(None),
             top_mode: TopMode::Base,
             extra_top: None,
             extra_mark: None,
@@ -299,5 +300,12 @@ impl Screen {
         me.extra_mark = extra_mark_id;
         me.stats.table_bytes = table_bytes;
         me
+    }
+}
+
+pub(crate) fn trim_vec<T>(v: &mut Vec<T>, max_elems: usize) {
+    v.clear();
+    if v.capacity() > max_elems {
+        v.shrink_to(max_elems);
     }
 }

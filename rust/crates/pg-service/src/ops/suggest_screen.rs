@@ -29,19 +29,22 @@ pub enum ScreenState {
     Failed,
 }
 
-/// Distinct reduced table bytes allowed before `screen_state_of` returns `TooCostly`.
+/// Distinct reduced table bytes allowed before Tier-2 `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_TABLE_BYTES: u64 = 16 * 1024 * 1024;
-/// Maximum state count in any single reduced table before `screen_state_of` returns `TooCostly`.
-const MAX_SCREEN_TABLE_STATES: usize = 65_536;
-/// Maximum compiled layers before `screen_state_of` returns `TooCostly`.
+/// Maximum compiled layers before Tier-2 `screen_state_of` returns `TooCostly`.
 const MAX_SCREEN_LAYERS: usize = 128;
+/// Estimated Tier-2 per-state cost ceiling (in table states) replaced by Tier-1 when `surface_nfa_bytes` fits.
+const MAX_TIER2_SCREEN_STATES: usize = 65_536;
 /// Per-candidate screen step cap during `suggest` / `classify` so slow screens fall through to parsing instead of stalling.
 pub(super) const SUGGEST_SCREEN_MAX_STEPS: u64 = 250_000;
 
-/// Deterministic compiled-screen cost check against fixed byte, state, and layer bounds.
+/// Deterministic compiled-screen cost check: Tier-1 `SurfaceNfa` stays eligible whenever its bytes fit.
 fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64) -> bool {
+    if let Some(surface_bytes) = cost.surface_nfa_bytes {
+        return surface_bytes > max_table_bytes;
+    }
     cost.table_bytes > max_table_bytes
-        || cost.max_table_states > MAX_SCREEN_TABLE_STATES
+        || cost.max_table_states > MAX_TIER2_SCREEN_STATES
         || cost.layers > MAX_SCREEN_LAYERS
 }
 
@@ -252,7 +255,8 @@ mod tests {
         let screen = session
             .screen_of(0, &pg_cascade::Interrupt::never())
             .expect("the screen builds");
-        let bytes = screen.compiled_cost().expect("compiled cost").table_bytes;
+        let cost = screen.compiled_cost().expect("compiled cost");
+        let bytes = cost.surface_nfa_bytes.unwrap_or(cost.table_bytes);
         assert!(bytes > 0);
         screen.set_search_table_bytes_limit_for_test(bytes - 1);
         assert_eq!(screen_state_of(&session, 0), ScreenState::TooCostly);
@@ -334,7 +338,8 @@ mod tests {
         let ok = CompiledScreenCost {
             layers: MAX_SCREEN_LAYERS,
             table_bytes: MAX_SCREEN_TABLE_BYTES,
-            max_table_states: MAX_SCREEN_TABLE_STATES,
+            max_table_states: MAX_TIER2_SCREEN_STATES,
+            surface_nfa_bytes: None,
         };
         assert!(!cost_exceeds_bounds(ok, MAX_SCREEN_TABLE_BYTES));
         assert!(cost_exceeds_bounds(
@@ -346,7 +351,7 @@ mod tests {
         ));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
-                max_table_states: MAX_SCREEN_TABLE_STATES + 1,
+                max_table_states: MAX_TIER2_SCREEN_STATES + 1,
                 ..ok
             },
             MAX_SCREEN_TABLE_BYTES
@@ -355,6 +360,21 @@ mod tests {
             CompiledScreenCost {
                 layers: MAX_SCREEN_LAYERS + 1,
                 ..ok
+            },
+            MAX_SCREEN_TABLE_BYTES
+        ));
+        // Tier-1 SurfaceNfa stays eligible even when Tier-2 state, byte, and layer counts exceed bounds.
+        let tier1_ok = CompiledScreenCost {
+            layers: MAX_SCREEN_LAYERS + 10,
+            table_bytes: MAX_SCREEN_TABLE_BYTES * 2,
+            max_table_states: MAX_TIER2_SCREEN_STATES * 2,
+            surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES),
+        };
+        assert!(!cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES));
+        assert!(cost_exceeds_bounds(
+            CompiledScreenCost {
+                surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES + 1),
+                ..tier1_ok
             },
             MAX_SCREEN_TABLE_BYTES
         ));

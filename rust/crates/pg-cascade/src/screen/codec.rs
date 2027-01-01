@@ -11,8 +11,8 @@ use crate::codec::{CodecError, DecodeLimits};
 use crate::layer::reduce::SET;
 use crate::layer::{LabelTable, SetArc, SetOut};
 
-/// Binary format version for `Screen::encode_tables` and `Screen::decode_tables` (v3: equal co-reachability rows and columns are stored once).
-pub const SCREEN_CODEC_VERSION: u32 = 3;
+/// Binary format version for `Screen::encode_tables` and `Screen::decode_tables` (v4: optional trailing Tier-1 `SurfaceNfa`).
+pub const SCREEN_CODEC_VERSION: u32 = 4;
 
 const MAGIC: [u8; 4] = *b"PGSR";
 
@@ -173,6 +173,13 @@ pub(super) fn encode_screen_into(screen: &Screen, out: &mut Vec<u8>) -> bool {
             }
         }
     }
+    match (*screen.surface).as_ref() {
+        None => w.u8(0),
+        Some(nfa) => {
+            w.u8(1);
+            nfa.encode_into(w.out);
+        }
+    }
     true
 }
 
@@ -302,6 +309,7 @@ pub(super) fn decode_screen_bytes(
         },
         ok_above: Arc::new(Vec::new()),
         coreach: Arc::new(None),
+        surface: Arc::new(None),
         top_mode: TopMode::Base,
         extra_top: None,
         extra_mark: None,
@@ -348,10 +356,31 @@ pub(super) fn decode_screen_bytes(
         }
     };
 
+    let surface = match r.u8()? {
+        0 => None,
+        1 => {
+            let (nfa, used) = super::surface_acceptor::SurfaceNfa::decode_from(
+                &bytes[r.pos..],
+                me.universe,
+                limits,
+                super::surface_acceptor::SURFACE_NFA_MAX_BYTES,
+            )?;
+            r.pos += used;
+            Some(nfa)
+        }
+        other => {
+            return Err(CodecError::InvalidDiscriminant {
+                kind: "surface",
+                value: other,
+            });
+        }
+    };
+
     if r.remaining() != 0 {
         return Err(CodecError::TrailingBytes);
     }
     me.coreach = Arc::new(coreach);
+    me.surface = Arc::new(surface);
     me.ok_above = Arc::new(me.identity_above());
     Ok(me)
 }
@@ -884,6 +913,7 @@ mod tests {
         bytes.extend_from_slice(&1u32.to_le_bytes()); // ids len
         bytes.extend_from_slice(&0u32.to_le_bytes()); // ids[0]
         bytes.push(0); // coreach = None
+        bytes.push(0); // surface = None
 
         assert!(matches!(
             Screen::decode_tables(&bytes, DecodeLimits::default(), ScreenCaps::default()).err(),
