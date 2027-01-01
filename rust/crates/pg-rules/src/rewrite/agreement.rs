@@ -321,7 +321,11 @@ fn push_binding_nodes<'a>(
     }
 }
 
-pub(super) fn synthesis_constraint_matches(g: &Grammar, segment: &Segment, lanes: &[u64]) -> bool {
+pub(in crate::rewrite) fn synthesis_constraint_matches(
+    g: &Grammar,
+    segment: &Segment,
+    lanes: &[u64],
+) -> bool {
     pg_featstruct::flat_unifiable(&segment.lanes, lanes)
         && (0..g.phon_features.len()).all(|f| {
             let actual = segment.lanes.get(f).copied().unwrap_or(u64::MAX);

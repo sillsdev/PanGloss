@@ -21,6 +21,8 @@ mod metathesis_gate;
 mod morph_gate;
 #[path = "../mpr_allocation.rs"]
 mod mpr_allocation;
+#[path = "../multi_segment_deletion_pruning.rs"]
+mod multi_segment_deletion_pruning;
 #[path = "../non_head_root_filter_gate.rs"]
 mod non_head_root_filter_gate;
 #[path = "../nonhead_resolution_gate.rs"]
