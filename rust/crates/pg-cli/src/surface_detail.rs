@@ -123,6 +123,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
             with_default(INT_OR_UNBOUNDED, "5000000000")
         }
         ("batch", "--stats") => NONE,
+        ("parse" | "batch", "--training-counts") => at(PATH, Level::Experimental),
         ("parse" | "batch" | "translate-diff", "--name") => at(NONE, Level::Experimental),
         ("parse" | "batch" | "translate-diff", "--translate") => {
             at(optional(choice(&["explain", "ir"])), Level::Experimental)
@@ -294,6 +295,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--morph-spans"
         | "--rules-fired"
         | "--morph-occurrences"
+        | "--rank-readings"
         | "--query-fields"
         | "--analysis-facts"
         | "--work-columns"
@@ -331,6 +333,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--analysis-facts"
         | "--engine"
         | "--partials"
+        | "--rank-readings"
         | "--start"
         | "--refuse-listed-stem-guesses"
         | "--remove-redundant-deletion-unapplications" => at(d, Experimental),

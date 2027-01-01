@@ -9,6 +9,7 @@ use super::shape::{Shape, ShapeReading, ShapeRoot};
 use crate::ranking::SurfaceWordCounts;
 use crate::suggest_weights::Frequency;
 use crate::Session;
+use pg_grammar::model::Grammar;
 
 /// The most morphemes and groups a grammar may have and still take counts; past it the document is refused.
 pub const MAX_INVENTORY: usize = 2_000_000;
@@ -355,6 +356,19 @@ impl Training {
         stats: &MorphemeStats,
         limit: usize,
     ) -> Result<Self, LoadError> {
+        Self::load_against(session.grammar_of(slot_idx), stats, limit)
+    }
+
+    /// Reads `stats` against `grammar` alone, for a caller with no [`Session`] (a command ranking readings).
+    pub fn load_for_grammar(grammar: &Grammar, stats: &MorphemeStats) -> Result<Self, LoadError> {
+        Self::load_against(grammar, stats, MAX_INVENTORY)
+    }
+
+    fn load_against(
+        grammar: &Grammar,
+        stats: &MorphemeStats,
+        limit: usize,
+    ) -> Result<Self, LoadError> {
         if stats.schema != SCHEMA || stats.schema_version != SCHEMA_VERSION {
             return Err(LoadError::Format(format!(
                 "the document is not {SCHEMA} version {SCHEMA_VERSION}"
@@ -366,7 +380,7 @@ impl Training {
                 stats.split_scale
             )));
         }
-        let inventory = Inventory::of(session.grammar_of(slot_idx)).map_err(LoadError::Format)?;
+        let inventory = Inventory::of(grammar).map_err(LoadError::Format)?;
         let size = inventory.morphemes.len() + inventory.groups.len();
         if size > limit {
             return Err(LoadError::TooLarge { size });

@@ -497,6 +497,34 @@ pub(crate) fn load_pack_training_into_session(
     }
 }
 
+/// Reads a `.pgpack` `TRNG` payload against `grammar` alone, for a command with no [`Session`] (`parse` and `batch` ranking readings).
+///
+/// Fails with the same reasons `load_pack_training_into_session` reports: a corrupt envelope, an
+/// inventory the grammar does not have (`inventory_digest`), or a document that cannot be read.
+pub fn load_pack_training_for_grammar(
+    grammar: &pg_grammar::model::Grammar,
+    training_bytes: &[u8],
+    max_bytes: usize,
+) -> Result<Training, Box<TrainingMismatch>> {
+    let (envelope, _) = decode_pack_morpheme_stats_with_counts(training_bytes, max_bytes)?;
+    Training::load_for_grammar(grammar, &envelope.stats).map_err(|err| {
+        let (reason, grammar_digest) = match &err {
+            LoadError::Inventory { grammar, .. } => ("inventory_digest", Some(grammar.clone())),
+            LoadError::Format(_) => ("document", None),
+            LoadError::Row(_) => ("row", None),
+            LoadError::TooLarge { .. } => ("too_large", None),
+        };
+        Box::new(TrainingMismatch {
+            reason: reason.to_string(),
+            message: err.to_string(),
+            document_digest: Some(envelope.stats.inventory_digest.clone()),
+            grammar_digest,
+            document_grammar_id: envelope.grammar_id.clone(),
+            grammar_id: None,
+        })
+    })
+}
+
 /// Computes the grammar's `pangloss.morpheme-stats` inventory digest for pack-time checks.
 pub fn inventory_digest_of(grammar: &pg_grammar::model::Grammar) -> Result<String, String> {
     super::inventory::Inventory::of(grammar).map(|inv| inv.digest)
@@ -640,6 +668,35 @@ mod tests {
         assert_eq!(report.status, TrainingCountsStatus::Ignored);
         assert_eq!(report.mismatch.as_ref().unwrap().reason, "row");
         assert!(session3.training().is_none());
+    }
+
+    #[test]
+    fn pack_training_reads_against_a_grammar_alone_and_scores_a_reading() {
+        let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+        let stats = sample_stats(&session);
+        let bytes = encode_pack_morpheme_stats(&stats, None, None, None, None).unwrap();
+        let training = load_pack_training_for_grammar(session.grammar(), &bytes, 1024 * 1024)
+            .expect("matching inventory loads");
+        let morpher = session.parse_morpher();
+        let outcome = morpher.parse_word_opts("a", &morpher.project_parse_options());
+        let scores = super::super::reading_rank::shape_scores(&training, &outcome.structured);
+        assert_eq!(scores.len(), outcome.structured.len());
+        assert!(scores
+            .iter()
+            .all(|s| s.is_some_and(|p| p > 0.0 && p <= 1.0)));
+
+        let mut stale = stats;
+        stale.inventory_digest = "sha256:0000".into();
+        let bytes = encode_pack_morpheme_stats(&stale, None, None, None, None).unwrap();
+        let Err(err) = load_pack_training_for_grammar(session.grammar(), &bytes, 1024 * 1024)
+        else {
+            panic!("another inventory is refused");
+        };
+        assert_eq!(err.reason, "inventory_digest");
+        let Err(err) = load_pack_training_for_grammar(session.grammar(), b"{not-json", 1024) else {
+            panic!("a corrupt envelope is refused");
+        };
+        assert_eq!(err.reason, "decode_error");
     }
 
     #[test]

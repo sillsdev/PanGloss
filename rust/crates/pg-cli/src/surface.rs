@@ -317,6 +317,16 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "add surface-ordered morphOccurrences (preserving repeated affixes and compound members with optional application and subsumed) to each --analyses reading; requires --analyses; combines with --stats, --morph-spans, --rules-fired, --query-fields and --analysis-facts",
     },
     FlagSpec {
+        name: "--rank-readings",
+        takes_value: false,
+        summary: "list each word's --analyses readings by word-shape probability, best first, and add shapeScore to each scored reading; reads the TRNG counts of a .pgpack grammar, or --training-counts; refused without either; requires --analyses (unreleased, #2139)",
+    },
+    FlagSpec {
+        name: "--training-counts",
+        takes_value: true,
+        summary: "pangloss.morpheme-stats/2 counts (from `pangloss morpheme-stats`) to score readings with; implies --rank-readings; requires --analyses; the grammar must be the one the counts were made from (unreleased, #2139)",
+    },
+    FlagSpec {
         name: "--retire",
         takes_value: true,
         summary: "entry or allomorph guids (repeatable or comma-separated): what-if-retire; parse with them deleted in memory and write one pangloss.retire row per word to --retire-out; needs a .fwdata, .fwbackup or snapshot .json grammar",
@@ -670,6 +680,16 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         name: "--morph-occurrences",
         takes_value: false,
         summary: "add surface-ordered morphOccurrences to each analysis in --trace-details output (requires --trace-details)",
+    },
+    FlagSpec {
+        name: "--rank-readings",
+        takes_value: false,
+        summary: "print a reading: line per reading (shapeScore, or - when it has none, then its gloss), best first by word-shape probability, and order --gloss lines the same way; reads the TRNG counts of a .pgpack grammar, or --training-counts; refused without either (unreleased, #2139)",
+    },
+    FlagSpec {
+        name: "--training-counts",
+        takes_value: true,
+        summary: "pangloss.morpheme-stats/2 counts (from `pangloss morpheme-stats`) to rank readings with; implies --rank-readings; the grammar must be the one the counts were made from (unreleased, #2139)",
     },
     FlagSpec {
         name: "--name",

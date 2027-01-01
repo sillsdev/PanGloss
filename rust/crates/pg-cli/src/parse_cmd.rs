@@ -12,6 +12,7 @@ use pg_service::translation::{TranslationAnswer, TranslationMode};
 use pg_service::{rich_trace, CallCtx, CancelToken};
 use pg_stats::WorkCap;
 
+use crate::rank_readings::{self, PackInput};
 use crate::{
     cli_args, diagnostic, grammar_health, load_diagnostic_grammar, load_grammar_with_wfi_glosses,
     parse_word_mem_cap, parse_work_cap, retire, validate_details, DEFAULT_WORK_CAP,
@@ -144,12 +145,36 @@ fn run_parse_impl(
             "--refuse-listed-stem-guesses requires guessing to be enabled (remove --guess=false)",
         ));
     }
+    let ranking = rank_readings::Request::of(parsed);
+    if let Some(ranking) = &ranking {
+        ranking.refuse_with(&[
+            ("--trace", trace_dest.is_some()),
+            ("--rule-costs", rule_costs.is_some()),
+            ("--translate", translate.is_enabled()),
+            ("--without", without_arg.is_some()),
+            ("a rejection trace", diagnostic.is_some()),
+        ])?;
+    }
     let [grammar_path, word] = parsed.positionals() else {
         unreachable!("the parser enforces parse's two positionals");
     };
+    let is_pack = crate::serve::is_pgpack_path(grammar_path);
+    if is_pack {
+        PackInput::refuse_with(&[
+            ("--trace-details", trace_details),
+            ("--without", without_arg.is_some()),
+            ("a rejection trace", diagnostic.is_some()),
+            ("--include-wfi-glosses", include_wfi_glosses),
+        ])?;
+    }
+    let mut pack_training = None;
 
     let mut diagnostic_slots = None;
-    let (grammar, warnings, trace_metadata) = if let Some(options) = &diagnostic {
+    let (grammar, warnings, trace_metadata) = if is_pack {
+        let (grammar, metadata, training) = PackInput::open(grammar_path)?.for_parse();
+        pack_training = training;
+        (grammar, Vec::new(), metadata)
+    } else if let Some(options) = &diagnostic {
         options.distinct_from(std::iter::once(grammar_path.as_str()))?;
         let (loaded, slots) = load_diagnostic_grammar(grammar_path)?;
         diagnostic_slots = Some(slots);
@@ -175,6 +200,10 @@ fn run_parse_impl(
             "--refuse-listed-stem-guesses requires guessing to be enabled (pass --guess)",
         ));
     }
+    let ranker = ranking
+        .as_ref()
+        .map(|ranking| ranking.ranker(&grammar, pack_training.as_ref()))
+        .transpose()?;
     let config = crate::engine_config(work_cap, word_mem_cap, word_timeout)
         .with_redundant_deletions(redundant_deletions_arg)
         .with_guess(guess_arg)
@@ -215,7 +244,7 @@ fn run_parse_impl(
         trace.finish()?;
         println!("{}\t{}", word, outcome.signature());
         print_guessed_line(guess, outcome.guessed);
-        print_gloss_lines(&grammar, &outcome.structured, word, gloss);
+        print_gloss_lines(&grammar, &outcome.structured, None, word, gloss);
         if let Some(note) = incomplete_parse_note(outcome.stop_reasons()) {
             crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
         }
@@ -267,7 +296,12 @@ fn run_parse_impl(
     if let Some(costs) = &parts.rule_costs {
         println!("ruleCosts:\t{costs}");
     }
-    print_gloss_lines(session.grammar(), &parts.structured, word, gloss);
+    let ranked = ranker.as_ref().map(|ranker| ranker.rank(&parts.structured));
+    if let Some(ranked) = &ranked {
+        rank_readings::print_reading_lines(session.grammar(), &parts.structured, ranked, word);
+    }
+    let order = ranked.as_ref().map(|ranked| ranked.order.as_slice());
+    print_gloss_lines(session.grammar(), &parts.structured, order, word, gloss);
     if let Some(translation) = &parts.translation {
         print_translation_lines(translation, translate)?;
     }
@@ -457,13 +491,21 @@ fn print_translation_lines(
     Ok(())
 }
 
-/// For each analysis, prints a `gloss:` line when `--gloss` was given; reads `.structured`, not `.analyses`, since `gloss_bundle` needs numeric morpheme ordinals.
-fn print_gloss_lines(grammar: &Grammar, structured: &[WordAnalysis], word: &str, gloss: bool) {
+/// For each analysis, prints a `gloss:` line when `--gloss` was given, in `order` when `--rank-readings` gave one; reads `.structured`, not `.analyses`, since `gloss_bundle` needs numeric morpheme ordinals.
+fn print_gloss_lines(
+    grammar: &Grammar,
+    structured: &[WordAnalysis],
+    order: Option<&[usize]>,
+    word: &str,
+    gloss: bool,
+) {
     if !gloss {
         return;
     }
-    for analysis in structured {
-        let bundle = pg_realize::gloss_bundle(grammar, analysis);
+    let listed: Vec<usize> =
+        order.map_or_else(|| (0..structured.len()).collect(), <[usize]>::to_vec);
+    for index in listed {
+        let bundle = pg_realize::gloss_bundle(grammar, &structured[index]);
         println!("gloss:\t{}", pg_realize::leipzig(&bundle, word));
     }
 }

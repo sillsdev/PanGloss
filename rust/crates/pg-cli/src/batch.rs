@@ -546,6 +546,20 @@ fn run_batch_impl(
     if name && !translate.is_enabled() {
         return Err(crate::cli_error::usage("--name requires --translate"));
     }
+    let ranking = crate::rank_readings::Request::of(parsed);
+    if let Some(ranking) = &ranking {
+        ranking.check_batch(
+            parsed,
+            diagnostic.is_some(),
+            analyses_path_arg.as_deref(),
+            out_path,
+        )?;
+    }
+    let is_pack = crate::serve::is_pgpack_path(grammar_path);
+    if is_pack {
+        crate::rank_readings::PackInput::refuse_in_batch(parsed, diagnostic.is_some())?;
+    }
+    let mut pack_training = None;
     if include_wfi_glosses && !translate.is_enabled() {
         return Err(crate::cli_error::usage(
             "--include-wfi-glosses requires --translate",
@@ -571,6 +585,10 @@ fn run_batch_impl(
     let loaded = if diagnostic.is_some() {
         let (loaded, slots) = load_diagnostic_grammar(grammar_path)?;
         diagnostic_slots = Some(slots);
+        loaded
+    } else if is_pack {
+        let (loaded, training) = crate::rank_readings::PackInput::open(grammar_path)?.for_batch();
+        pack_training = training;
         loaded
     } else if let Some(ids) = &without_arg {
         let (grammar, warnings) =
@@ -626,6 +644,10 @@ fn run_batch_impl(
     let stats_collector =
         stats_requested.then(|| stats_cmd::BatchStatsCollector::new(stats_profile, &grammar));
     grammar_health::echo_load_warnings(&warnings);
+    let ranker = ranking
+        .as_ref()
+        .map(|ranking| ranking.ranker(&grammar, pack_training.as_ref()))
+        .transpose()?;
     let always_enforce_final_templates =
         always_enforce_final_templates_arg.unwrap_or(grammar.always_enforce_final_templates);
     let guess = guess_arg.unwrap_or(grammar.guess_roots);
@@ -1173,6 +1195,7 @@ fn run_batch_impl(
                     screened,
                     morph_occurrences,
                     row_translation,
+                    ranker.as_ref(),
                 )
                 .map_err(analyses_error)?;
             }
@@ -1235,6 +1258,7 @@ fn run_batch_impl(
                         screened,
                         morph_occurrences,
                         row_translation,
+                        ranker.as_ref(),
                     ) {
                         ordered.fail(analyses_error(e));
                         return;

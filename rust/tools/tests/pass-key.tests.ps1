@@ -135,6 +135,28 @@ Test-Case 'an edit or another commit in machine/ gives check and test no key, an
     Assert-NoKey (Get-Key $g) 'not a checkout'
 }
 
+Test-Case 'an ignored edit in machine/ gives no key, build output under bin/ and obj/ is let through, and a skip-worktree bit there gives none' {
+    $exclude = "$(Invoke-Git "$($f.Repo)/machine" rev-parse --path-format=absolute --git-path info/exclude)"
+    $saved = if (Test-Path -LiteralPath $exclude) { [IO.File]::ReadAllText($exclude) } else { '' }
+    try {
+        Add-LfText $exclude "ignored.cs`nbin/`nobj/`n"
+        Write-LfText "$($f.Repo)/machine/ignored.cs" "class H;`n"
+        Assert-NoKey (Get-Key $f) 'machine/ has local changes: !! ignored.cs'
+        Remove-Item "$($f.Repo)/machine/ignored.cs"
+        New-Item -ItemType Directory -Force "$($f.Repo)/machine/bin", "$($f.Repo)/machine/src/obj/Debug" | Out-Null
+        Write-LfText "$($f.Repo)/machine/bin/x.dll" 'x'
+        Write-LfText "$($f.Repo)/machine/src/obj/Debug/y.dll" 'y'
+        Assert-Equal $base (Get-Key $f).Key
+        Invoke-Git "$($f.Repo)/machine" update-index --skip-worktree e.cs | Out-Null
+        Assert-NoKey (Get-Key $f) 'assume-unchanged or skip-worktree'
+        Invoke-Git "$($f.Repo)/machine" update-index --no-skip-worktree e.cs | Out-Null
+    } finally {
+        Remove-Item -Recurse -Force "$($f.Repo)/machine/bin", "$($f.Repo)/machine/src" -ErrorAction SilentlyContinue
+        [IO.File]::WriteAllText($exclude, $saved, $script:Utf8NoBom)
+    }
+    Assert-Equal $base (Get-Key $f).Key
+}
+
 Test-Case 'a symbolic link in a stamped data folder, to a file or a folder, gives no key' -LinuxOnly 'makes symbolic links' {
     $corpus = "$($f.Root)/corpus"
     New-Item -ItemType Directory -Force "$corpus/sub", "$($f.Root)/outside" | Out-Null
@@ -146,6 +168,15 @@ Test-Case 'a symbolic link in a stamped data folder, to a file or a folder, give
         Assert-NoKey (Get-Key $f -Extra $with) 'symbolic link'
         (Get-Item -LiteralPath $link.Path -Force).Delete()
     }
+}
+
+Test-Case 'a symbolic link as the stamped data folder itself gives no key, before anything is walked' -LinuxOnly 'makes symbolic links' {
+    New-Item -ItemType Directory -Force "$($f.Root)/outside" | Out-Null
+    Write-LfText "$($f.Root)/outside/w.txt" "w`n"
+    $linked = "$($f.Root)/corpus-link"
+    New-Item -ItemType SymbolicLink -Path $linked -Target "$($f.Root)/outside" | Out-Null
+    Assert-NoKey (Get-Key $f -Extra @{ PANGLOSS_CORPUS_ROOT = $linked }) 'symbolic link'
+    (Get-Item -LiteralPath $linked -Force).Delete()
 }
 
 Test-Case 'compiler, script and git variables change the key, and an empty refused one still refuses' {
@@ -236,6 +267,26 @@ Test-Case 'canary 10: an untouched run is not voided' {
     Assert-False $r.Voided $r.Reason
 }
 
+Test-Case 'canary 11: a tracked file swapped for other content with an older write time still changes the key and voids a run' {
+    $lib = "$($f.Repo)/rust/crates/a/src/lib.rs"
+    $old = [IO.File]::GetLastWriteTimeUtc($lib)
+    # Same length as the committed text, so size and every other stat field but the write time match the index entry.
+    Write-LfText $lib "pub fn b() {}`n"
+    [IO.File]::SetLastWriteTimeUtc($lib, $old.AddDays(-30))
+    $swapped = (Get-Key $f).Key
+    Assert-True ($swapped -and $swapped -ne $base) 'content swap with an older write time'
+    Invoke-Git $f.Repo checkout --quiet -- rust | Out-Null
+    Assert-Equal $base (Get-Key $f).Key
+    $r = Invoke-Void $f {
+        Write-LfText $lib "pub fn b() {}`n"
+        [IO.File]::SetLastWriteTimeUtc($lib, $old.AddDays(-30))
+    }
+    Assert-True $r.Voided 'the older-dated swap voids a run'
+    Assert-True ($r.Reason -match 'inputs changed|written during the run') $r.Reason
+    Invoke-Git $f.Repo checkout --quiet -- rust | Out-Null
+    Assert-Equal $base (Get-Key $f).Key
+}
+
 Test-Case 'a tree edited during the run creates the void file' {
     $r = Invoke-Void $f { Add-LfText "$($f.Repo)/rust/crates/a/src/lib.rs" "// x`n" }
     Assert-True $r.Voided
@@ -287,10 +338,15 @@ Test-Case 'the target marker: a new folder is trusted; an unmarked own one loses
     Write-LfText "$shared/.pg-built-here" "/elsewhere`n"
     Assert-False (Confirm-PgTargetTrust -TargetDir $shared -RepoRoot $f.Repo -CrateNames @('pg-a'))
     New-Item -ItemType Directory -Force $mine | Out-Null
-    Assert-True (Confirm-PgTargetTrust -TargetDir 'target/' -RepoRoot $f.Repo -CrateNames @('pg-a')) 'a relative folder starts in rust/'
     Write-LfText "$target/.pg-built-here" "/elsewhere`n"
     Assert-True (Confirm-PgTargetTrust -TargetDir $target -RepoRoot $f.Repo -CrateNames @('pg-a')) 'a copied marker resets and is replaced'
     Assert-False (Test-Path $mine)
+    # The copied marker makes the relative form reset rust/target, not the current folder.
+    New-Item -ItemType Directory -Force $mine | Out-Null
+    Write-LfText "$target/.pg-built-here" "/elsewhere`n"
+    Assert-True (Confirm-PgTargetTrust -TargetDir 'target/' -RepoRoot $f.Repo -CrateNames @('pg-a')) 'a relative folder starts in rust/'
+    Assert-False (Test-Path $mine) 'the relative folder is rust/target: its copied marker reset it'
+    Assert-Equal ([IO.Path]::GetFullPath($f.Repo)) "$(Get-Content -LiteralPath "$target/.pg-built-here" -TotalCount 1)"
     Remove-Item -Recurse -Force $target
 }
 
