@@ -218,7 +218,7 @@ fn describe_lists_why_not_with_its_flags() {
     }
     assert_eq!(
         cmd["positionals"],
-        serde_json::json!(["grammar", "word|queries.jsonl"])
+        serde_json::json!(["grammar", "word|queries.jsonl", "output.jsonl?"])
     );
 }
 
@@ -368,11 +368,28 @@ fn a_morpheme_co_occurrence_exclusion_is_an_adhoc_prohibition() {
 }
 
 #[test]
-fn a_failure_outside_the_named_kinds_is_unknown_with_a_stop_reason() {
+fn a_stem_name_failure_reports_the_required_stem_name() {
     let r = answer_on(
         "../../../pg-parse/tests/data/trace-family.xml",
         "toy",
         &["--expect", "eTay@aTayRestricted"],
+    );
+    assert_eq!(r["result"], "rejected", "{r}");
+    assert_eq!(failure_kind(&r), "stem_name", "{r}");
+    assert_eq!(r["failure"]["hc_reason"], "RequiredStemName", "{r}");
+    assert_eq!(r["failure"]["stem_name"], "snPast", "{r}");
+    assert_eq!(
+        r["failure"]["morphs"][0]["allomorph"], "aTayRestricted",
+        "{r}"
+    );
+}
+
+#[test]
+fn a_failure_outside_the_named_kinds_is_unknown_with_a_stop_reason() {
+    let r = answer_on(
+        "why-not-surface-mismatch.xml",
+        "talk",
+        &["--expect", "eTal,mrSufK"],
     );
     assert_eq!(r["result"], "unknown", "{r}");
     assert_eq!(r["stop"], "unclassified_failure");
@@ -506,6 +523,20 @@ fn the_suite_runner_writes_one_row_per_query_in_the_suite_shape() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", stderr(&o));
+    let out_pos = dir.join("o-pos.jsonl");
+    let o_pos = Command::new(BIN)
+        .arg("why-not")
+        .arg(data("../../../pg-parse/tests/data/trace-family.xml"))
+        .arg(&queries)
+        .arg(&out_pos)
+        .output()
+        .unwrap();
+    assert!(o_pos.status.success(), "{}", stderr(&o_pos));
+    assert_eq!(
+        std::fs::read_to_string(&out).unwrap(),
+        std::fs::read_to_string(&out_pos).unwrap(),
+        "3rd positional <output.jsonl> must match --out <output.jsonl>"
+    );
     let rows: Vec<Value> = std::fs::read_to_string(&out)
         .unwrap()
         .lines()
@@ -615,7 +646,7 @@ fn a_category_clash_names_the_affix_whose_stem_requirement_the_root_refuses() {
     let f = &r["failure"];
     assert_eq!(f["object"]["type"], "rule", "{r}");
     assert_eq!(f["object"]["id"], "mrSufT", "{r}");
-    assert_eq!(f["hc_reason"], "LexicalLookupFeatures");
+    assert_eq!(f["hc_reason"], "RequiredSyntacticFeatureStruct");
     assert!(!f["features"].as_array().unwrap().is_empty(), "{r}");
 }
 
@@ -860,6 +891,7 @@ fn describe_declares_the_why_not_capability() {
             "required_slot_empty",
             "feature_clash",
             "adhoc_prohibition",
+            "stem_name",
             "other_gate",
             "required_co_occurrence",
             "listed_stem_guess_refused"
@@ -892,6 +924,11 @@ fn every_declared_kind_is_really_answered_and_the_rest_are_unknown() {
             "../../../pg-parse/tests/data/trace-family.xml",
             "kibuton",
             &["--expect", "eKib,mrPast2,mrPl"],
+        ),
+        answer_on(
+            "../../../pg-parse/tests/data/trace-family.xml",
+            "toy",
+            &["--expect", "eTay@aTayRestricted"],
         ),
         answer_on(
             &disjunctive_fixture(),

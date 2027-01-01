@@ -22,6 +22,7 @@ use crate::{MatchedListedStem, Morpher, RefusedListedStemGuess, UnsegmentableAt}
 
 mod derivation;
 mod environment;
+mod gates;
 mod naming;
 pub(super) mod pins;
 #[cfg(test)]
@@ -302,7 +303,7 @@ impl<'a> Searcher<'a> {
             ));
         }
         let best = self.best_failure(pinned, pins, root_index)?;
-        Some(self.classify(word, best, pins, pinned.len() - 1))
+        Some(self.classify(word, best, pins, root_index, pinned.len() - 1))
     }
 
     /// The pinned allomorphs whose input pattern, environments included, did not match during synthesis: the cause a later `PartialParse` leaves unnamed. Each is named by its grammar key.
@@ -437,6 +438,7 @@ impl<'a> Searcher<'a> {
         input: &str,
         node: &TraceNode,
         pins: &[Pin],
+        root_index: usize,
         others: usize,
     ) -> WhyNotOutcome {
         let reason = node
@@ -484,6 +486,18 @@ impl<'a> Searcher<'a> {
                     &format!("the pinned morphs synthesize to \"{synthesized}\", not to the word; the surface form comes from every allomorph shape and phonological rule together, so no single grammar object is named"),
                 );
             }
+            FailureReason::BoundRoot
+            | FailureReason::RequiredStemName
+            | FailureReason::ExcludedStemName => {
+                self.stem_name_failure(word, node, pins, root_index)
+            }
+            FailureReason::RequiredSyntacticFeatureStruct => {
+                self.syn_feature_clash_failure(word, context, pins)
+            }
+            FailureReason::RequiredMprFeatures | FailureReason::ExcludedMprFeatures => {
+                self.mpr_feature_clash_failure(word, reason, context, pins)
+            }
+            FailureReason::ObligatorySyntacticFeatures => self.obligatory_features_failure(word),
             other => {
                 return stop(
                     StopReason::UnclassifiedFailure,

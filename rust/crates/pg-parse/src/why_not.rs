@@ -160,13 +160,13 @@ impl FailureKind {
             FailureKind::NoMorphMatch
             | FailureKind::EnvironmentUnmet
             | FailureKind::AdhocProhibition
+            | FailureKind::StemName
             | FailureKind::OtherGate
             | FailureKind::RequiredSlotEmpty
             | FailureKind::FeatureClash
             | FailureKind::RequiredCoOccurrence
             | FailureKind::ListedStemGuessRefused => true,
             FailureKind::SlotOrder
-            | FailureKind::StemName
             | FailureKind::InflectionClass
             | FailureKind::SurfaceMismatch => false,
         }

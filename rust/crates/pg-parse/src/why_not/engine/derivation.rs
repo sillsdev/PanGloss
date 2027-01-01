@@ -267,7 +267,7 @@ impl Searcher<'_> {
             kind: FailureKind::FeatureClash,
             plain,
             position: Some(position),
-            hc_reason: Some("LexicalLookupFeatures".to_string()),
+            hc_reason: Some("RequiredSyntacticFeatureStruct".to_string()),
             provenance: Provenance::HcReported,
             object: Some(FailureObject {
                 kind: ObjectType::Rule,
@@ -304,41 +304,57 @@ impl Searcher<'_> {
     ) {
         let system = &self.g.syn_features;
         for (feat, want) in required.entries() {
-            let Some(have) = actual.get(*feat) else {
-                continue;
-            };
             let Some(def) = system.features.get(feat.0 as usize) else {
                 continue;
             };
+            let segment = self.syn_feature_name(*feat);
             let path = if prefix.is_empty() {
-                def.xml_id.clone()
+                segment
             } else {
-                format!("{prefix}.{}", def.xml_id)
+                format!("{prefix}/{segment}")
+            };
+            let have = actual.get(*feat);
+            let symbol_names = |bits: pg_featstruct::SymbolBits| {
+                let SynFeatureKind::Symbolic { symbols, .. } = &def.kind else {
+                    return None;
+                };
+                Some(
+                    symbols
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| bits.get(*i as u32))
+                        .map(|(_, (id, _))| id.as_str())
+                        .collect::<Vec<_>>()
+                        .join("|"),
+                )
             };
             match (want, have) {
-                (FeatureValue::Symbolic(w), FeatureValue::Symbolic(h)) => {
+                (FeatureValue::Symbolic(w), Some(FeatureValue::Symbolic(h))) => {
                     if !w.overlaps(false, *h, false, 0) {
-                        let SynFeatureKind::Symbolic { symbols, .. } = &def.kind else {
-                            continue;
-                        };
-                        let names = |bits: pg_featstruct::SymbolBits| {
-                            symbols
-                                .iter()
-                                .enumerate()
-                                .filter(|(i, _)| bits.get(*i as u32))
-                                .map(|(_, (id, _))| id.as_str())
-                                .collect::<Vec<_>>()
-                                .join("|")
-                        };
+                        if let (Some(required), Some(actual)) = (symbol_names(*w), symbol_names(*h))
+                        {
+                            out.push(FeatureDiff {
+                                path,
+                                required,
+                                actual,
+                            });
+                        }
+                    }
+                }
+                (FeatureValue::Symbolic(w), None) => {
+                    if let Some(required) = symbol_names(*w) {
                         out.push(FeatureDiff {
                             path,
-                            required: names(*w),
-                            actual: names(*h),
+                            required,
+                            actual: "(unspecified)".to_string(),
                         });
                     }
                 }
-                (FeatureValue::Complex(w), FeatureValue::Complex(h)) => {
+                (FeatureValue::Complex(w), Some(FeatureValue::Complex(h))) => {
                     self.feature_clashes(w, h, &path, out);
+                }
+                (FeatureValue::Complex(w), None) => {
+                    self.feature_clashes(w, &FeatureStruct::EMPTY, &path, out);
                 }
                 _ => {}
             }

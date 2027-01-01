@@ -289,5 +289,81 @@ run_case \
   $'[FAIL] edge-cases/no-crash (8ms) expected crash, engine produced output' \
   "UNEXPECTED expect_crash"
 
+# why-not sidecar grading (PROTOCOL.md section 11)
+wn_case="$repo/conformance/edge-cases/wn"
+mkdir -p "$wn_case"
+: > "$wn_case/grammar.xml"
+cat > "$repo/rust/target/release/pangloss" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = "why-not" ]; then
+  cat "$FAKE_WHYNOT_OUTPUT" > "$4"
+fi
+exit 0
+SH
+chmod +x "$repo/rust/target/release/pangloss"
+
+run_whynot_case() {
+  local name="$1"
+  local want_exit="$2"
+  local whynot_yaml="$3"
+  local whynot_out="$4"
+  local want_substr="${5:-}"
+
+  printf '%s\n' "$whynot_yaml" > "$wn_case/whynot.yaml"
+  printf '%s\n' "$whynot_out" > "$tmp/whynot.out"
+  printf '%s\n' '# empty' > "$repo/rust/tools/known-conformance-divergences.txt"
+  rm -f "$repo/conformance/status.yaml"
+  : > "$tmp/driver.out"
+
+  set +e
+  got_out="$(PATH="$tmp/bin:$PATH" FAKE_DRIVER_EXIT=0 FAKE_DRIVER_OUTPUT="$tmp/driver.out" \
+    FAKE_WHYNOT_OUTPUT="$tmp/whynot.out" bash "$repo/rust/tools/run-conformance.sh" --skip-build 2>&1)"
+  got_exit=$?
+  set -e
+
+  if [ "$got_exit" -ne "$want_exit" ]; then
+    echo "FAIL: $name (exit $got_exit, wanted $want_exit)"
+    echo "  output: $got_out"
+    failed=$((failed + 1))
+    return
+  fi
+  if [ -n "$want_substr" ] && [[ "$got_out" != *"$want_substr"* ]]; then
+    echo "FAIL: $name (missing '$want_substr')"
+    echo "  output: $got_out"
+    failed=$((failed + 1))
+    return
+  fi
+  echo "PASS: $name"
+  passed=$((passed + 1))
+}
+
+run_whynot_case \
+  "whynot asserted row passes on deep subset match and pending row is skipped" \
+  0 \
+  $'rows:\n  - word: kap\n    status: asserted\n    expect:\n      - { morpheme: ROOT, allomorph: aRestricted }\n    result: rejected\n    failure:\n      kind: stem_name\n      hc_reason: RequiredStemName\n      stem_name: snP1\n      morphs:\n        - { morpheme: ROOT, allomorph: aRestricted }\n  - word: tada\n    status: pending\n    expect:\n      - { morpheme: TA, allomorph: subTa }\n    result: rejected\n    failure:\n      kind: adhoc_prohibition\n      hc_reason: AllomorphCoOccurrenceRules\n      morphs:\n        - { morpheme: TA, allomorph: subTa }\n        - { morpheme: DA, allomorph: aDa }' \
+  $'{"word":"kap","expect":[{"morpheme":"ROOT","allomorph":"aRestricted"}],"result":"rejected","failure":{"kind":"stem_name","hc_reason":"RequiredStemName","stem_name":"snP1","plain":"extra","morphs":[{"morpheme":"ROOT","allomorph":"aRestricted","entry_guid":"g"}]}}' \
+  "why-not: 1 passed, 0 failed, 1 pending"
+
+run_whynot_case \
+  "whynot feature_clash matches features as a set and environment ignores omitted index" \
+  0 \
+  $'rows:\n  - word: wamwi\n    status: asserted\n    expect:\n      - { morpheme: WAM, allomorph: aWam }\n      - { morpheme: FA, allomorph: subFa }\n    result: rejected\n    failure:\n      kind: feature_clash\n      hc_reason: RequiredSyntacticFeatureStruct\n      features:\n        - { path: head/featNum, required: pl, actual: sg }\n        - { path: head/featPers, required: "1", actual: "(unspecified)" }\n      morphs:\n        - { morpheme: FA, allomorph: subFa }\n  - word: axa\n    status: asserted\n    expect:\n      - { morpheme: ORD, allomorph: aKit }\n    result: rejected\n    failure:\n      kind: environment_unmet\n      hc_reason: Environments\n      environment: { allomorph_id: aKit }' \
+  $'{"word":"wamwi","expect":[{"morpheme":"WAM","allomorph":"aWam"},{"morpheme":"FA","allomorph":"subFa"}],"result":"rejected","failure":{"kind":"feature_clash","hc_reason":"RequiredSyntacticFeatureStruct","features":[{"path":"head/featPers","required":"1","actual":"(unspecified)"},{"path":"head/featNum","required":"pl","actual":"sg"}],"morphs":[{"morpheme":"FA","allomorph":"subFa"}]}}\n{"word":"axa","expect":[{"morpheme":"ORD","allomorph":"aKit"}],"result":"rejected","failure":{"kind":"environment_unmet","hc_reason":"Environments","environment":{"allomorph_id":"aKit","index":2}}}' \
+  "why-not: 2 passed, 0 failed, 0 pending"
+
+run_whynot_case \
+  "whynot unknown result fails distinctly" \
+  1 \
+  $'rows:\n  - word: kap\n    status: asserted\n    expect:\n      - { morpheme: ROOT, allomorph: aRestricted }\n    result: rejected\n    failure:\n      kind: stem_name\n      hc_reason: RequiredStemName' \
+  $'{"word":"kap","expect":[{"morpheme":"ROOT","allomorph":"aRestricted"}],"result":"unknown","stop":{"reason":"unclassified_failure","note":"boom"}}' \
+  "UNKNOWN edge-cases/wn kap: unclassified_failure"
+
+run_whynot_case \
+  "whynot wrong hc_reason fails" \
+  1 \
+  $'rows:\n  - word: wamwi\n    status: asserted\n    expect:\n      - { morpheme: WAM, allomorph: aWam }\n    result: rejected\n    failure:\n      kind: feature_clash\n      hc_reason: RequiredSyntacticFeatureStruct\n      features:\n        - { path: head/featNum, required: pl, actual: sg }' \
+  $'{"word":"wamwi","expect":[{"morpheme":"WAM","allomorph":"aWam"}],"result":"rejected","failure":{"kind":"feature_clash","hc_reason":"LexicalLookupFeatures","features":[{"path":"head/featNum","required":"pl","actual":"sg"}]}}' \
+  "FAIL edge-cases/wn wamwi: failure mismatch"
+
 echo "run-conformance tests: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

@@ -187,6 +187,7 @@ fn describe_json_publishes_the_why_not_capability_and_its_answered_kinds() {
             "required_slot_empty",
             "feature_clash",
             "adhoc_prohibition",
+            "stem_name",
             "other_gate",
             "required_co_occurrence",
             "listed_stem_guess_refused"

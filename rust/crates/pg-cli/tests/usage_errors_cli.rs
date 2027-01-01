@@ -199,11 +199,36 @@ fn an_output_that_was_positional_is_refused_naming_out() {
         &["batch", "g.xml", "w.txt", "o.tsv"][..],
         &["import", "p.fwdata", "o.json"],
         &["grammar-health", "g.xml", "o.json"],
-        &["why-not", "g.xml", "queries.jsonl", "o.jsonl"],
         &["phonology-examples", "g.xml", "request.json", "o.json"],
     ] {
         assert_usage_error(args, "pass --out <path>");
     }
+}
+
+#[test]
+fn why_not_refuses_conflicting_output_arguments() {
+    assert_usage_error(
+        &[
+            "why-not",
+            "g.xml",
+            "queries.jsonl",
+            "o.jsonl",
+            "--out",
+            "o2.jsonl",
+        ],
+        "not both",
+    );
+    assert_usage_error(
+        &[
+            "why-not",
+            "g.xml",
+            "queries.jsonl",
+            "o.jsonl",
+            "--expect",
+            "m1",
+        ],
+        "suite form",
+    );
 }
 
 #[test]

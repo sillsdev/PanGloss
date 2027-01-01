@@ -758,7 +758,8 @@
               "name": "why-not",
               "positionals": [
                 "grammar",
-                "word|queries.jsonl"
+                "word|queries.jsonl",
+                "output.jsonl?"
               ]
             },
             {
@@ -4029,6 +4030,7 @@
                 "required_slot_empty",
                 "feature_clash",
                 "adhoc_prohibition",
+                "stem_name",
                 "other_gate",
                 "required_co_occurrence",
                 "listed_stem_guess_refused"
