@@ -117,7 +117,21 @@ impl CachedTable {
     }
 }
 
-type TableSlot = Arc<OnceLock<Result<CachedTable, ScreenReason>>>;
+struct TableEntry {
+    table: OnceLock<Result<CachedTable, ScreenReason>>,
+    state_map: OnceLock<Result<Arc<FxHashMap<u32, u32>>, ScreenReason>>,
+}
+
+impl TableEntry {
+    fn new() -> Self {
+        Self {
+            table: OnceLock::new(),
+            state_map: OnceLock::new(),
+        }
+    }
+}
+
+type TableSlot = Arc<TableEntry>;
 
 /// Thread-safe cache of `Table::read` results and their hashes, keyed by layer pool id.
 pub(crate) struct TableCache {
@@ -171,9 +185,9 @@ impl TableCache {
             if id >= guard.len() {
                 guard.resize_with(id + 1, || None);
             }
-            Arc::clone(guard[id].get_or_insert_with(|| Arc::new(OnceLock::new())))
+            Arc::clone(guard[id].get_or_insert_with(|| Arc::new(TableEntry::new())))
         };
-        let res = cell.get_or_init(|| {
+        let res = cell.table.get_or_init(|| {
             CachedTable::read_with_options(
                 layer,
                 self.budget,
@@ -184,7 +198,27 @@ impl TableCache {
         match res {
             Ok(ct) if ct.table.bytes() > max_bytes => Err(ScreenReason::ByteCap),
             Ok(ct) if keep_state_map && ct.state_map.is_none() => {
-                CachedTable::read_with_options(layer, max_bytes, self.shared.as_deref(), true)
+                // Upgrade and cache `state_map` once so later tag-only queries avoid re-reading `layer`.
+                let map_res = cell.state_map.get_or_init(|| {
+                    Table::read_with_map(layer, self.budget, true).map(|(_, map)| {
+                        Arc::new(map.expect("keep_map=true always returns a state map"))
+                    })
+                });
+                match map_res {
+                    Ok(map) => Ok(CachedTable {
+                        state_map: Some(Arc::clone(map)),
+                        ..ct.clone()
+                    }),
+                    Err(ScreenReason::ByteCap) if max_bytes > self.budget => {
+                        Table::read_with_map(layer, max_bytes, true).map(|(_, map)| CachedTable {
+                            state_map: Some(Arc::new(
+                                map.expect("keep_map=true always returns a state map"),
+                            )),
+                            ..ct.clone()
+                        })
+                    }
+                    Err(r) => Err(*r),
+                }
             }
             Ok(ct) => Ok(ct.clone()),
             Err(ScreenReason::ByteCap) if max_bytes > self.budget => {
@@ -205,7 +239,7 @@ impl TableCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .filter(|slot| slot.as_ref().is_some_and(|c| c.get().is_some()))
+            .filter(|slot| slot.as_ref().is_some_and(|c| c.table.get().is_some()))
             .count()
     }
 }

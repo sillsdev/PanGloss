@@ -994,9 +994,39 @@ fn query_base_indexed_build_matches_standalone_on_large_lexicon() {
         "20k-root Lex 10 queries: QueryBase init={base_init_ms:.2}ms, indexed build={indexed_ms:.2}ms, standalone build={alone_ms:.2}ms"
     );
     let mut set = base.build_set(members);
-    let word = &roots[1_999][..];
-    let got = set.answer(word, |_| true);
-    assert_eq!(got[1], Some(QueryAnswer::Maybe));
-    assert_eq!(got[0], Some(QueryAnswer::No));
-    assert_eq!(alone_built.len(), specs.len());
+    let mut alone_set = QuerySet::new(&ls, caps, alone_built);
+    for w in [&roots[0][..], &roots[1_999][..], &roots[17_991][..]] {
+        let got = set.answer(w, |_| true);
+        let want = alone_set.answer(w, |_| true);
+        assert_eq!(got, want, "word {w:?}");
+    }
+    assert_eq!(
+        set.answer(&roots[1_999][..], |_| true)[1],
+        Some(QueryAnswer::Maybe)
+    );
+    assert_eq!(
+        set.answer(&roots[1_999][..], |_| true)[0],
+        Some(QueryAnswer::No)
+    );
+}
+
+#[test]
+fn table_cache_upgrades_and_reuses_state_map_after_plain_read() {
+    let ls = layers();
+    let caps = caps_for_reduction("raw");
+    let red = ls[0].reduced(caps.reduce);
+    let cache = crate::screen::shared::TableCache::new(caps.screen.max_bytes);
+    let plain = cache
+        .get_base(0, &red, caps.screen.max_bytes, false)
+        .unwrap();
+    assert!(plain.state_map.is_none());
+    let first = cache
+        .get_base(0, &red, caps.screen.max_bytes, true)
+        .unwrap();
+    let second = cache
+        .get_base(0, &red, caps.screen.max_bytes, true)
+        .unwrap();
+    let m1 = first.state_map.as_ref().expect("upgraded state map");
+    let m2 = second.state_map.as_ref().expect("cached state map");
+    assert!(std::sync::Arc::ptr_eq(m1, m2));
 }
