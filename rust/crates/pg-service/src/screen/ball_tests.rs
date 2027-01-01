@@ -136,7 +136,7 @@ fn a_cap_is_undecided_for_the_whole_ball_and_a_refusal_carries_its_code() {
         Ball::Undecided(Undecided::Capped)
     ));
     assert!(matches!(
-        capped.ball_filter("q", 1, &alphabet, &bounds, wait),
+        capped.ball_filter("qq", 1, &alphabet, &bounds, wait),
         Ball::Undecided(Undecided::OffAlphabet)
     ));
     // a grammar the build refuses, never answered as a ball
@@ -225,8 +225,16 @@ fn units_outside_the_grammar_are_reported_and_a_word_with_one_is_undecided() {
         .words
         .iter()
         .all(|w| w.chars().all(|c| "atk".contains(c))));
+    // One off-alphabet unit within edit budget 1 is decided and matches per-candidate screening.
+    let Survivors::Words(off1) = session.survivors("ka\u{14b}", 1, &alphabet, &bounds, wait) else {
+        panic!("one off-alphabet unit at edits=1 is decided");
+    };
+    let want = kept_one_by_one(&session, &generated("ka\u{14b}", 1, &alphabet));
+    let got: BTreeSet<String> = off1.words.into_iter().collect();
+    assert_eq!(got, want);
+    // Two off-alphabet units at edits=1 exceed the budget and stay undecided.
     assert_eq!(
-        session.survivors("ka\u{14b}", 1, &alphabet, &bounds, wait),
+        session.survivors("k\u{14b}\u{14b}", 1, &alphabet, &bounds, wait),
         Survivors::Undecided("construct.unknown-character".to_string())
     );
 }
@@ -391,7 +399,7 @@ fn ball_filter_with_detail_reports_phase_codes() {
     );
 
     let (off_ball, off_detail) =
-        capped.ball_filter_with_detail("q", 1, &alphabet, &bounds, Duration::from_secs(60), &base);
+        capped.ball_filter_with_detail("qq", 1, &alphabet, &bounds, Duration::from_secs(60), &base);
     assert!(matches!(off_ball, Ball::Undecided(Undecided::OffAlphabet)));
     assert_eq!(off_detail, None);
 }
@@ -464,4 +472,105 @@ fn surface_nfa_forward_step_cap_and_exhaustive_phase_mapping() {
             cap: Some(BallCapKind::Steps),
         })
     );
+}
+
+#[test]
+fn off_alphabet_query_chars_within_budget_match_one_by_one_without_off_alphabet_refusal() {
+    let g = grammar();
+    let alphabet = alphabet_of(&g);
+    let session = ScreenSession::build(Arc::new(g));
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let wait = Duration::from_secs(60);
+    let base = super::SuppliedOverlay::None;
+
+    // Cover substitution (d=1, d=2), deletion (d=1), insertion+substitution (d=2), and >budget.
+    for (typo, k) in [
+        ("kaq", 1u8),
+        ("kaq", 2u8),
+        ("kqx", 2u8),
+        ("katq", 1u8),
+        ("kq", 2u8),
+        ("qkat", 1u8),
+    ] {
+        let (ball, detail) =
+            session.ball_filter_with_detail(typo, k, &alphabet, &bounds, wait, &base);
+        let Ball::Filter(filter) = ball else {
+            panic!("expected Filter for {typo:?} k={k}, got {ball:?}");
+        };
+        assert_eq!(detail, None);
+        let want = kept_one_by_one(&session, &generated(typo, k, &alphabet));
+        let got: BTreeSet<String> = filter.words().map(str::to_string).collect();
+        assert_eq!(got, want, "{typo:?} k={k}");
+    }
+
+    // Specific typo forms against the fixture grammar's accepted words.
+    let accepted: BTreeSet<String> = kept_one_by_one(
+        &session,
+        &BTreeSet::from(["kat".to_string(), "tak".to_string(), "kata".to_string()]),
+    );
+    assert!(
+        !accepted.is_empty(),
+        "fixture must accept at least one word"
+    );
+    for target in &accepted {
+        let chars: Vec<char> = target.chars().collect();
+        // Substitute last char with off-alphabet `q` (d=1).
+        let mut sub1: String = chars[..chars.len() - 1].iter().collect();
+        sub1.push('q');
+        // Append off-alphabet `q` (d=1 deletion).
+        let del1 = format!("{target}q");
+        let (Ball::Filter(f_sub1), _) =
+            session.ball_filter_with_detail(&sub1, 1, &alphabet, &bounds, wait, &base)
+        else {
+            panic!("sub1 {sub1:?} must return Filter");
+        };
+        assert!(
+            f_sub1.words().any(|w| w == target),
+            "sub1 {sub1:?} missed {target:?}"
+        );
+        let (Ball::Filter(f_del1), _) =
+            session.ball_filter_with_detail(&del1, 1, &alphabet, &bounds, wait, &base)
+        else {
+            panic!("del1 {del1:?} must return Filter");
+        };
+        assert!(
+            f_del1.words().any(|w| w == target),
+            "del1 {del1:?} missed {target:?}"
+        );
+        if chars.len() >= 3 {
+            // Substitute two chars with off-alphabet `q`, `x` (d=2).
+            let mut sub2 = chars.clone();
+            sub2[0] = 'q';
+            sub2[chars.len() - 1] = 'x';
+            let sub2: String = sub2.into_iter().collect();
+            let (Ball::Filter(f_sub2), _) =
+                session.ball_filter_with_detail(&sub2, 2, &alphabet, &bounds, wait, &base)
+            else {
+                panic!("sub2 {sub2:?} must return Filter");
+            };
+            assert!(
+                f_sub2.words().any(|w| w == target),
+                "sub2 {sub2:?} missed {target:?}"
+            );
+            // Drop one char and replace another with `q` (d=2 insertion + substitution).
+            let mut ins_sub = chars[..chars.len() - 1].to_vec();
+            ins_sub[0] = 'q';
+            let ins_sub: String = ins_sub.into_iter().collect();
+            let (Ball::Filter(f_is), _) =
+                session.ball_filter_with_detail(&ins_sub, 2, &alphabet, &bounds, wait, &base)
+            else {
+                panic!("ins_sub {ins_sub:?} must return Filter");
+            };
+            assert!(
+                f_is.words().any(|w| w == target),
+                "ins_sub {ins_sub:?} missed {target:?}"
+            );
+        }
+    }
+
+    assert!(matches!(
+        session.ball_filter("qqq", 2, &alphabet, &bounds, wait),
+        Ball::Undecided(Undecided::OffAlphabet)
+    ));
 }

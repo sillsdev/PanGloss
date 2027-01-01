@@ -450,3 +450,119 @@ fn edit_ball_and_strings_and_reduce_stop_cooperatively() {
     assert!(matches!(stop_outcome, BallOutcome::Stopped));
     assert_eq!(stop_phase, Some(super::BallPhase::Load));
 }
+
+#[test]
+fn off_alphabet_query_units_match_edit_closure_and_surface_nfa() {
+    const OFF: u32 = 99;
+    let mut rng = Rng(0x0ff_a19);
+    for inst in 0..40 {
+        let (uni, built) = built_stack(&mut rng, inst);
+        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+        let mut screen = Screen::new(&refs, ScreenCaps::default());
+        let alpha = alphabet(uni);
+        let query_letter = |u: ball_build::QueryUnit<'_>| match u {
+            ball_build::QueryUnit::Tokens(toks) => (toks[0], false),
+            ball_build::QueryUnit::OffAlphabet(_) => (u32::MAX, false),
+        };
+        let off_closure = |w: &[Option<Token>], k: u8| -> BTreeSet<Vec<Token>> {
+            let mut all: BTreeSet<Vec<Option<Token>>> = BTreeSet::from([w.to_vec()]);
+            for _ in 0..k {
+                let mut next = Vec::new();
+                for cur in &all {
+                    for i in 0..cur.len() {
+                        let mut d = cur.clone();
+                        d.remove(i);
+                        next.push(d);
+                        for t in 0..uni {
+                            if cur[i] != Some(t) {
+                                let mut s = cur.clone();
+                                s[i] = Some(t);
+                                next.push(s);
+                            }
+                        }
+                        if i + 1 < cur.len() && cur[i] != cur[i + 1] {
+                            let mut s = cur.clone();
+                            s.swap(i, i + 1);
+                            next.push(s);
+                        }
+                    }
+                    for i in 0..=cur.len() {
+                        for t in 0..uni {
+                            let mut s = cur.clone();
+                            s.insert(i, Some(t));
+                            next.push(s);
+                        }
+                    }
+                }
+                all.extend(next);
+            }
+            all.into_iter()
+                .filter_map(|s| s.into_iter().collect())
+                .collect()
+        };
+        let base: Vec<Token> = random_word(&mut rng, uni).into_iter().take(2).collect();
+        let mut with_one: Vec<Option<Token>> = base.iter().copied().map(Some).collect();
+        with_one.push(None);
+        let mut with_two: Vec<Option<Token>> = vec![None];
+        with_two.extend(base.iter().copied().map(Some));
+        with_two.push(None);
+        for (sample, k) in [(&with_one, 1u8), (&with_one, 2u8), (&with_two, 2u8)] {
+            let tok_bufs: Vec<Vec<Token>> = sample
+                .iter()
+                .map(|t| t.map_or_else(Vec::new, |v| vec![v]))
+                .collect();
+            let q: Vec<ball_build::QueryUnit<'_>> = sample
+                .iter()
+                .enumerate()
+                .map(|(i, t)| match t {
+                    Some(_) => ball_build::QueryUnit::Tokens(tok_bufs[i].as_slice()),
+                    None => ball_build::QueryUnit::OffAlphabet(OFF),
+                })
+                .collect();
+            let b = ball_build::edit_ball_query_stoppable(
+                &q,
+                &alpha,
+                k,
+                u64::MAX,
+                &query_letter,
+                &mut || false,
+            )
+            .expect("off-alphabet ball builds");
+            assert!(
+                b.max_token().is_none_or(|t| t < uni),
+                "no sentinel leaks into Ball arcs"
+            );
+            let want_ball = off_closure(sample, k);
+            assert_eq!(strings_of(&b), want_ball, "{sample:?} k={k}");
+            let want_surv: BTreeSet<Vec<Token>> = want_ball
+                .into_iter()
+                .filter(|c| screen.screen(c) == Screened::Yes)
+                .collect();
+            if let BallOutcome::Survivors(got) = screen.screen_ball(&b, &mut |_| false) {
+                assert_eq!(strings_of(&got), want_surv, "screen_ball {sample:?} k={k}");
+            }
+            if let Some(Ok(nfa_got)) =
+                screen.surface_survivors_stoppable(&b, 1 << 20, 64, &mut || false)
+            {
+                let nfa_set: BTreeSet<Vec<Token>> = nfa_got.into_iter().collect();
+                assert_eq!(nfa_set, want_surv, "surface_nfa {sample:?} k={k}");
+            }
+        }
+    }
+    // More off-alphabet positions than edits leaves an empty language with no sentinels.
+    let alpha = alphabet(2);
+    let q = [
+        ball_build::QueryUnit::OffAlphabet(0),
+        ball_build::QueryUnit::OffAlphabet(1),
+    ];
+    let b = ball_build::edit_ball_query_stoppable(
+        &q,
+        &alpha,
+        1,
+        u64::MAX,
+        &|_| (u32::MAX, false),
+        &mut || false,
+    )
+    .expect("over-budget off-alphabet ball builds empty");
+    assert!(strings_of(&b).is_empty());
+}

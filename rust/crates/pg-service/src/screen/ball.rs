@@ -202,19 +202,44 @@ impl ScreenSession {
                 None,
             );
         };
+        enum OwnedUnit {
+            Tokens(Vec<u32>),
+            Off(u32),
+        }
         let tokens = |unit: &str| -> Option<Vec<u32>> {
             unit.chars().map(|c| ids.get(&c).copied()).collect()
         };
-        let Some(word_tokens) = units(lower)
-            .into_iter()
-            .map(tokens)
-            .collect::<Option<Vec<_>>>()
-        else {
+        let mut owned_units = Vec::new();
+        let mut off_texts: Vec<String> = Vec::new();
+        let mut off_ids: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+        let mut off_positions = 0usize;
+        for unit in units(lower) {
+            match tokens(unit) {
+                Some(t) => owned_units.push(OwnedUnit::Tokens(t)),
+                None => {
+                    off_positions += 1;
+                    let id = *off_ids.entry(unit.to_string()).or_insert_with(|| {
+                        let id = off_texts.len() as u32;
+                        off_texts.push(unit.to_string());
+                        id
+                    });
+                    owned_units.push(OwnedUnit::Off(id));
+                }
+            }
+        }
+        if off_positions > edits as usize {
             return (
                 Survivors::Undecided(ScreenReason::TokenOutsideAlphabet.code().to_string()),
                 None,
             );
-        };
+        }
+        let word_units: Vec<ball_build::QueryUnit<'_>> = owned_units
+            .iter()
+            .map(|u| match u {
+                OwnedUnit::Tokens(t) => ball_build::QueryUnit::Tokens(t.as_slice()),
+                OwnedUnit::Off(id) => ball_build::QueryUnit::OffAlphabet(*id),
+            })
+            .collect();
         let mut letters = Vec::new();
         let mut outside_alphabet = Vec::new();
         for unit in alphabet.unit_list() {
@@ -232,8 +257,13 @@ impl ScreenSession {
             .map(String::as_str)
             .collect();
         let classes = std::cell::RefCell::new(std::collections::HashMap::<String, u32>::new());
-        let letter = |unit: &[u32]| -> (u32, bool) {
-            let text: String = unit.iter().filter_map(|t| by_token.get(t)).collect();
+        let letter = |unit: ball_build::QueryUnit<'_>| -> (u32, bool) {
+            let text: String = match unit {
+                ball_build::QueryUnit::Tokens(toks) => {
+                    toks.iter().filter_map(|t| by_token.get(t)).collect()
+                }
+                ball_build::QueryUnit::OffAlphabet(id) => off_texts[id as usize].clone(),
+            };
             let mut classes = classes.borrow_mut();
             let next = classes.len() as u32;
             let class = *classes.entry(strip(&text)).or_insert(next);
@@ -260,8 +290,8 @@ impl ScreenSession {
                 let code = ScreenReason::SuppliedRoots.code().to_string();
                 return (Survivors::Undecided(code), None);
             };
-            let ball = match ball_build::edit_ball_stoppable(
-                &word_tokens,
+            let ball = match ball_build::edit_ball_query_stoppable(
+                &word_units,
                 &letters,
                 edits,
                 guard.byte_budget(),

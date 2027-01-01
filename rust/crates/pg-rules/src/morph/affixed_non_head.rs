@@ -20,8 +20,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use pg_grammar_model::model::{
-    CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, RootAllomorphDef, StratumId,
-    TemplateId,
+    AllomorphId, CompoundingRuleDef, Grammar, LexEntryDef, MRuleId, MorphRuleDef, MorphemeId,
+    RootAllomorphDef, StratumId, TemplateId,
 };
 use pg_shape::Shape;
 use rustc_hash::FxHashSet as HashSet;
@@ -40,7 +40,7 @@ use crate::grammar_facts::GrammarFacts;
 use crate::stratum::synthesis_slots::member_can_finish;
 use crate::stratum::{RootEnds, RuleRef, SelectedLookup};
 use crate::word::key::WordKey;
-use crate::word::{ResolvedRoot, Word};
+use crate::word::{MorphRecord, ResolvedRoot, RuntimeRoot, Word};
 
 /// The fixed bound on affix applications on one non-head. It has no knob.
 pub const MAX_AFFIXES: usize = 2;
@@ -408,7 +408,10 @@ impl<'a> Filter<'a> {
             depth,
             &mut |start, wanted| match first.filter(|_| start == 0) {
                 Some(first) => Some(first.ends.clone()),
-                None => self.root_ends(shape, start, wanted).map(|found| found.ends),
+                None => self
+                    .root_ends(shape, start, wanted)
+                    .filter(|found| found.all_roots)
+                    .map(|found| found.ends),
             },
         )
     }
@@ -455,16 +458,17 @@ pub(super) fn first_member_ends(
         return pg_fst::work::consume().then_some(kept);
     }
     let found = filter.root_ends(probe, 0, u64::MAX)?;
-    let outermost = filter.outermost(probe, 0, filter.allowed.longest, Some(&found))?;
+    let outermost = found
+        .all_roots
+        .then(|| filter.outermost(probe, 0, filter.allowed.longest, Some(&found)))
+        .flatten()?;
     let bare = |mask: &u64| mask >> BARE & 1 != 0;
     let ends = Rc::new(FirstMemberEnds {
         outermost,
         bare: if rule.require_affixed_non_head {
             Some(vec![false; found.ends.len()])
         } else {
-            found
-                .all_roots
-                .then(|| found.ends.iter().map(bare).collect())
+            Some(found.ends.iter().map(bare).collect())
         },
     });
     if let Some(memo) = memo {
@@ -587,18 +591,28 @@ pub(crate) fn template_admits(g: &Grammar, stratum: StratumId, member: &Word) ->
 fn non_head_with_trail(
     g: &Grammar,
     entry: &LexEntryDef,
-    allo_id: pg_grammar_model::model::AllomorphId,
+    allo_id: AllomorphId,
     allo: &RootAllomorphDef,
     analysed: &Word,
 ) -> Word {
     let mut nh = lexicon_non_head_word(g, entry, allo_id, allo);
+    attach_trail(&mut nh, analysed);
+    nh
+}
+
+fn attach_trail(nh: &mut Word, analysed: &Word) {
     let rules = analysed.trail.rules();
     let allomorphs = analysed.trail.allomorphs();
     for (rule, allomorph) in rules.into_iter().zip(allomorphs) {
         nh.trail.push(rule, allomorph);
     }
     nh.mrule_app_index = nh.trail.len() as i32 - 1;
-    nh
+}
+
+#[derive(PartialEq, Eq)]
+enum FoundRoot {
+    Grammar(AllomorphId),
+    Supplied(String),
 }
 
 /// The unapplications of one level: every allowed rule applied to every word of `frontier` (each with its state in `Chains`), or with a `filter` only those that can still lead to a root in `depth` applications; `given` is the filter's answer for the split itself.
@@ -672,7 +686,7 @@ fn readings_of(
     w: &Word,
     filter: SelectedLookup,
     out: &mut Vec<Word>,
-) -> Vec<pg_grammar_model::model::AllomorphId> {
+) -> Vec<FoundRoot> {
     let rules: Vec<MRuleId> = w.trail.rules().into_iter().flatten().collect();
     let initial_need = MprNeed::for_restrictions(&rule.non_head_prod_restrictions_mpr);
     let any_blockable = rules.iter().any(|&id| g.mrules[id.0 as usize].blockable());
@@ -693,10 +707,52 @@ fn readings_of(
     let mut kept = Vec::new();
     let multi = active_strata.len() > 1;
     let mut seen_grammar = Vec::new();
+    let mut seen_supplied = Vec::new();
     for &stratum in active_strata {
         for root in filter.search(stratum, &w.shape, None) {
-            let ResolvedRoot::Grammar(allo_id, le_id) = root else {
-                continue;
+            let (allo_id, le_id) = match root {
+                ResolvedRoot::Grammar(allo_id, le_id) => (allo_id, le_id),
+                ResolvedRoot::Supplied(root) => {
+                    if multi {
+                        if seen_supplied.contains(&root.realization_id) {
+                            continue;
+                        }
+                        seen_supplied.push(root.realization_id.clone());
+                    }
+                    let Some(need) = need_unblocked.as_ref() else {
+                        continue;
+                    };
+                    if !pg_featstruct::is_unifiable(&w.syn_fs, &root.syn_fs) {
+                        continue;
+                    }
+                    let mpr_ok = match need {
+                        MprNeed::Satisfied => true,
+                        MprNeed::Need(s) => s.overlaps(&root.mpr),
+                    };
+                    if !mpr_ok {
+                        continue;
+                    }
+                    let table = &g.char_tables[g.strata[root.stratum.0 as usize].table.0 as usize];
+                    let Ok(shape) =
+                        crate::shape_feat::segment_with_features(g, table, &root.lexical_spelling)
+                    else {
+                        continue;
+                    };
+                    kept.push(FoundRoot::Supplied(root.realization_id.clone()));
+                    let mut nh = Word::new(shape, root.stratum);
+                    nh.syn_fs = root.syn_fs.clone();
+                    nh.mpr = root.mpr.clone();
+                    nh.root_allomorph = Some(AllomorphId::GUESSED);
+                    nh.set_root_runtime_id(Some(root.realization_id.clone()));
+                    nh.morphs =
+                        vec![
+                            MorphRecord::new(AllomorphId::GUESSED, MorphemeId::GUESSED, 0)
+                                .with_runtime_root(RuntimeRoot::Supplied(root)),
+                        ];
+                    attach_trail(&mut nh, w);
+                    out.push(nh);
+                    continue;
+                }
             };
             if multi {
                 let pair = (allo_id, le_id);
@@ -722,7 +778,7 @@ fn readings_of(
             let Some(allo) = entry.allomorphs.iter().find(|a| a.id == allo_id) else {
                 continue;
             };
-            kept.push(allo_id);
+            kept.push(FoundRoot::Grammar(allo_id));
             out.push(non_head_with_trail(g, entry, allo_id, allo, w));
         }
     }
@@ -887,4 +943,211 @@ fn search_members(
         }
     });
     (out, cut)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stats::StatsCollector;
+    use crate::stratum::{NonHeadLookup, RootOracle};
+    use crate::word::{SuppliedAuthorityData, SuppliedRootData};
+    use pg_featstruct::FeatureStruct;
+    use pg_grammar_model::model::{MprId, MprSet};
+
+    const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>SuppliedAffixedNonHeadInvented</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech>
+      <PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <MorphologicalPhonologicalRuleFeatures>
+      <MorphologicalPhonologicalRuleFeature id="mA">classA</MorphologicalPhonologicalRuleFeature>
+    </MorphologicalPhonologicalRuleFeatures>
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="c0"><Representations><Representation>-</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c1"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c2"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c3"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c4"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="cr1">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="cr1" inflectBeforeCompounding="true" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>NN</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="h0" /><InsertSegments><PhoneticShape>-</PhoneticShape></InsertSegments><CopyFromInput index="n0" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <MorphologicalRule id="rcA" requiredPartsOfSpeech="posN">
+            <Name>rcA</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_rcA">
+                <MorphologicalInput requiredMPRFeatures="mA"><PhoneticSequence id="st_rcA"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>m</PhoneticShape></InsertSegments><CopyFromInput index="st_rcA" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>CMPA</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate requiredPartsOfSpeech="posN" final="false"><Name>Cmp</Name><Slot morphologicalRules="rcA"><Name>NC.cmp</Name></Slot></AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="epat" partOfSpeech="posN" ruleFeatures="mA">
+            <Allomorphs><Allomorph id="apat"><PhoneticShape>pat</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>PAT</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="epv" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="apv"><PhoneticShape>tat</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>TAT</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+
+    struct SuppliedOnlyLookup {
+        target: Vec<u32>,
+        roots: Vec<SuppliedRootData>,
+        report_all_roots: bool,
+    }
+
+    impl RootOracle for SuppliedOnlyLookup {
+        fn search(
+            &self,
+            _stratum: StratumId,
+            shape: &Shape,
+            _stats: Option<&StatsCollector>,
+        ) -> Vec<ResolvedRoot> {
+            let cds: Vec<u32> = shape.interior().map(|(_, _, cd, _)| cd).collect();
+            if cds == self.target {
+                self.roots
+                    .iter()
+                    .cloned()
+                    .map(ResolvedRoot::Supplied)
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    impl NonHeadLookup for SuppliedOnlyLookup {
+        fn root_ends(
+            &self,
+            _stratum: StratumId,
+            _rule: MRuleId,
+            shape: &Shape,
+            _start: usize,
+            _wanted: u64,
+        ) -> Option<RootEnds> {
+            Some(RootEnds {
+                ends: vec![0; shape.len() + 1],
+                all_roots: self.report_all_roots,
+            })
+        }
+    }
+
+    fn supplied(id: &str, syn_fs: FeatureStruct, mpr: MprSet) -> SuppliedRootData {
+        SuppliedRootData {
+            entry_id: id.into(),
+            realization_id: format!("{id}:r"),
+            authority: SuppliedAuthorityData::Supplied,
+            lexical_spelling: "pat".into(),
+            gloss: id.into(),
+            syn_fs,
+            mpr,
+            stratum: StratumId(0),
+        }
+    }
+
+    #[test]
+    fn supplied_root_is_resolved_in_affixed_non_head_and_respects_syn_and_mpr_gates() {
+        let g = pg_grammar::load(XML).expect("synthetic grammar loads");
+        let rule = match &g.mrules[0] {
+            MorphRuleDef::Compounding(def) => def,
+            other => panic!("expected compounding rule, got {other:?}"),
+        };
+        let table = &g.char_tables[g.strata[0].table.0 as usize];
+        let pat_shape = crate::shape_feat::segment_with_features(&g, table, "pat").unwrap();
+        let mpat_shape = crate::shape_feat::segment_with_features(&g, table, "mpat").unwrap();
+        let pat_cds: Vec<u32> = pat_shape.interior().map(|(_, _, cd, _)| cd).collect();
+        let n_fs = g.fs_interner.get(g.entries[0].syn_fs).clone();
+        let bad_syn_fs = g.fs_interner.get(g.entries[1].syn_fs).clone();
+        let mut m_a = MprSet::EMPTY;
+        m_a.insert(MprId(0));
+        let v_fs = g.fs_interner.get(rule.non_head_required_syn_fs).clone();
+        assert!(pg_featstruct::is_unifiable(&v_fs, &n_fs));
+        assert!(!pg_featstruct::is_unifiable(&v_fs, &bad_syn_fs));
+
+        let good = supplied("good", n_fs.clone(), m_a.clone());
+        let bad_mpr = supplied("bad_mpr", n_fs, MprSet::EMPTY);
+        let bad_syn = supplied("bad_syn", bad_syn_fs, m_a);
+        let lookup = SuppliedOnlyLookup {
+            target: pat_cds.clone(),
+            roots: vec![good.clone(), bad_mpr, bad_syn],
+            report_all_roots: false,
+        };
+        let selected = SelectedLookup {
+            lookup: &lookup,
+            rule_filter: None,
+        };
+        let cache = RuleCache::build(&g);
+        let ctx = Ctx {
+            cache: &cache,
+            mrid: MRuleId(0),
+            memo: None,
+        };
+        // With supplied roots in play, `first_member_ends` must not prune splits via the grammar-only index.
+        assert!(first_member_ends(
+            &g,
+            rule,
+            Some(ctx),
+            StratumId(0),
+            &[StratumId(0)],
+            &mpat_shape,
+            selected,
+        )
+        .is_none());
+
+        let words = resolve_affixed_non_head(
+            &g,
+            rule,
+            Some(ctx),
+            StratumId(0),
+            &[StratumId(0)],
+            &mpat_shape,
+            selected,
+            None,
+        );
+        assert_eq!(
+            words.len(),
+            1,
+            "only the syn_fs- and MPR-matching supplied root survives"
+        );
+        let nh = &words[0];
+        assert_eq!(nh.root_allomorph, Some(AllomorphId::GUESSED));
+        assert!(matches!(
+            nh.root_runtime(),
+            Some(RuntimeRoot::Supplied(data)) if data.realization_id == good.realization_id
+        ));
+        assert!(
+            nh.trail.rules().into_iter().flatten().count() >= 1,
+            "supplied non-head must carry the unapplied affix trail"
+        );
+    }
 }

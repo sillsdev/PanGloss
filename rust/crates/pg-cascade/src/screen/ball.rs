@@ -142,6 +142,19 @@ pub mod build {
         MUTATION.with(|c| c.get()) == Some(m)
     }
 
+    /// One unit of a query word: either tape tokens in the screen alphabet, or an off-alphabet unit identified by ID.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum QueryUnit<'a> {
+        Tokens(&'a [Token]),
+        OffAlphabet(u32),
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    enum UnitKey {
+        Tokens(Vec<Token>),
+        OffAlphabet(u32),
+    }
+
     /// Bytes the next edit round may build: its raw arcs before they are sorted and merged.
     fn round_bytes(n: &UnitNfa, alpha: usize) -> u64 {
         let arcs: u64 = n.arcs.iter().map(|r| r.len() as u64).sum();
@@ -188,21 +201,48 @@ pub mod build {
         letter: &dyn Fn(&[Token]) -> (u32, bool),
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<Ball, BuildStop> {
-        let mut table: Vec<Vec<Token>> = Vec::new();
-        let mut index: FxHashMap<Vec<Token>, u32> = FxHashMap::default();
-        let mut id_of = |u: &Vec<Token>, table: &mut Vec<Vec<Token>>| -> u32 {
+        let query: Vec<QueryUnit<'_>> = word
+            .iter()
+            .map(|u| QueryUnit::Tokens(u.as_slice()))
+            .collect();
+        let query_letter = |u: QueryUnit<'_>| match u {
+            QueryUnit::Tokens(toks) => letter(toks),
+            QueryUnit::OffAlphabet(_) => unreachable!("edit_ball_stoppable passes only tokens"),
+        };
+        edit_ball_query_stoppable(&query, alphabet, k, max_bytes, &query_letter, stop)
+    }
+
+    /// Like [`edit_ball_stoppable`], accepting off-alphabet query units that can only be deleted, substituted, or swapped away.
+    pub fn edit_ball_query_stoppable(
+        word: &[QueryUnit<'_>],
+        alphabet: &[Vec<Token>],
+        k: u8,
+        max_bytes: u64,
+        letter: &dyn Fn(QueryUnit<'_>) -> (u32, bool),
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<Ball, BuildStop> {
+        let mut table: Vec<UnitKey> = Vec::new();
+        let mut index: FxHashMap<UnitKey, u32> = FxHashMap::default();
+        let mut id_of = |u: UnitKey, table: &mut Vec<UnitKey>| -> u32 {
             *index.entry(u.clone()).or_insert_with(|| {
-                table.push(u.clone());
+                table.push(u);
                 table.len() as u32 - 1
             })
         };
-        let alpha: Vec<u32> = alphabet.iter().map(|u| id_of(u, &mut table)).collect();
+        let alpha: Vec<u32> = alphabet
+            .iter()
+            .map(|u| id_of(UnitKey::Tokens(u.clone()), &mut table))
+            .collect();
         let mut nfa = UnitNfa {
             arcs: Vec::new(),
             finals: Vec::new(),
         };
-        for (i, u) in word.iter().enumerate() {
-            let id = id_of(u, &mut table);
+        for (i, &u) in word.iter().enumerate() {
+            let key = match u {
+                QueryUnit::Tokens(toks) => UnitKey::Tokens(toks.to_vec()),
+                QueryUnit::OffAlphabet(id) => UnitKey::OffAlphabet(id),
+            };
+            let id = id_of(key, &mut table);
             nfa.arcs.push(vec![(id, i as u32 + 1)]);
             nfa.finals.push(false);
         }
@@ -216,7 +256,13 @@ pub mod build {
         } else {
             k
         };
-        let letters: Vec<(u32, bool)> = table.iter().map(|u| letter(u)).collect();
+        let letters: Vec<(u32, bool)> = table
+            .iter()
+            .map(|u| match u {
+                UnitKey::Tokens(toks) => letter(QueryUnit::Tokens(toks)),
+                UnitKey::OffAlphabet(id) => letter(QueryUnit::OffAlphabet(*id)),
+            })
+            .collect();
         for _ in 0..k {
             if stop() {
                 return Err(BuildStop::Stopped);
@@ -238,7 +284,7 @@ pub mod build {
     fn edit1(
         n: &UnitNfa,
         alpha: &[u32],
-        table: &[Vec<Token>],
+        table: &[UnitKey],
         letters: &[(u32, bool)],
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<UnitNfa, BuildStop> {
@@ -326,7 +372,7 @@ pub mod build {
 
     fn expand(
         n: &UnitNfa,
-        table: &[Vec<Token>],
+        table: &[UnitKey],
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<Ball, BuildStop> {
         let mut arcs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n.arcs.len()];
@@ -336,7 +382,9 @@ pub mod build {
                 return Err(BuildStop::Stopped);
             }
             for &(u, t) in &n.arcs[s] {
-                let toks = &table[u as usize];
+                let UnitKey::Tokens(toks) = &table[u as usize] else {
+                    continue;
+                };
                 let mut from = s as u32;
                 for (i, &tok) in toks.iter().enumerate() {
                     let to = if i + 1 == toks.len() {

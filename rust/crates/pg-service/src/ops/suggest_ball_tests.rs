@@ -206,8 +206,8 @@ fn ball_agrees_on_each_fallback(table: Option<&Value>) {
             let entered_edit2 = edits == 2
                 && (hits.iter().all(|s| s.edits >= 2)
                     || (table.is_some() && hits.iter().any(|s| s.edits == 1)));
-            if word == "qat" || entered_edit2 {
-                // An off-alphabet word at any edit; at two edits when edit-2 actually runs, the untaped alphabet letter `z`.
+            if entered_edit2 {
+                // At two edits when edit-2 actually runs, the untaped alphabet letter `z`.
                 assert!(
                     notes.iter().any(|n| n == "ball_off_alphabet"),
                     "{word:?} E={edits}: {notes:?}"
@@ -225,7 +225,7 @@ fn ball_agrees_on_each_fallback(table: Option<&Value>) {
     }
     assert!(screened > 100, "the screen excluded nothing: {screened}");
     assert!(found > 3, "nothing was suggested: {found}");
-    assert!(noted >= 4, "the off-alphabet fallback ran {noted} times");
+    assert!(noted >= 2, "the off-alphabet fallback ran {noted} times");
 }
 
 /// The words a group suggests, with kind, edits and cost, sorted so only the set is compared.
