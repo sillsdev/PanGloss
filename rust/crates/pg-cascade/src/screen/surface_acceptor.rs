@@ -301,10 +301,29 @@ impl SurfaceNfa {
             return Ok(Vec::new());
         }
         // `ball.arcs` is ordered by unit ID rather than token ID; pre-sort once before BFS.
+        let mut visits = 0u32;
+        let mut ball_bytes = base_bytes.saturating_add(
+            (ball.arcs.len() as u64)
+                .saturating_add(1)
+                .saturating_mul(std::mem::size_of::<u32>() as u64),
+        );
+        if ball_bytes > max_bytes {
+            return Err(SurfaceBallStop::ByteCap);
+        }
         sc.b_row.clear();
         sc.b_sorted.clear();
         sc.b_row.push(0);
         for arcs in &ball.arcs {
+            if (visits & WALK_POLL_MASK) == 0 && stop() {
+                return Err(SurfaceBallStop::Stopped);
+            }
+            visits = visits.wrapping_add(1);
+            ball_bytes = ball_bytes.saturating_add(
+                (arcs.len() as u64).saturating_mul(std::mem::size_of::<(u32, u32)>() as u64),
+            );
+            if ball_bytes > max_bytes {
+                return Err(SurfaceBallStop::ByteCap);
+            }
             let lo = sc.b_sorted.len();
             sc.b_sorted.extend_from_slice(arcs);
             if arcs.len() > 1 {
@@ -325,7 +344,6 @@ impl SurfaceNfa {
         sc.p_finals
             .push(self.finals[self.start as usize] && ball.finals[0]);
         let mut i = 0usize;
-        let mut visits = 0u32;
         let mut steps = 0u64;
         while i < sc.p_nodes.len() {
             if (visits & WALK_POLL_MASK) == 0 && stop() {
@@ -389,7 +407,7 @@ impl SurfaceNfa {
                     bi = b_end;
                 }
             }
-            let used = base_bytes
+            let used = ball_bytes
                 .saturating_add((sc.p_nodes.len() as u64).saturating_mul(48))
                 .saturating_add((sc.p_tok.len() as u64).saturating_mul(8));
             if used > max_bytes {

@@ -494,7 +494,7 @@ fn surface_nfa_collapses_dead_input_suffix_across_many_finals() {
 
 #[test]
 fn surface_nfa_presorted_ball_arcs_handles_revisited_unsorted_states() {
-    // Accepts {0, 1, 2, 3}*{3} via two parallel loops so BFS visits ball state 1 from multiple NFA states.
+    // Accepts (0|1)*3 | (0|1)*02*3 so BFS visits ball state 1 from both NFA states 0 and 1.
     let l0 = layer_from_arcs(
         4,
         3,
@@ -515,12 +515,12 @@ fn surface_nfa_presorted_ball_arcs_handles_revisited_unsorted_states() {
         .add_surface_nfa(SurfaceBuildCaps::default(), &Interrupt::never())
         .unwrap());
 
-    // Acyclic ball revisiting unsorted state 1 (duplicate token 3) with empty state 2.
+    // Acyclic ball revisiting unsorted state 1 (duplicate `(3, 3)` arc) with empty state 2.
     let ball = Ball {
         finals: vec![false, false, false, true],
         arcs: vec![
             vec![(2, 1), (0, 1), (1, 1)],
-            vec![(3, 3), (1, 2), (2, 2), (0, 2), (3, 2)],
+            vec![(3, 3), (1, 2), (2, 2), (0, 2), (3, 2), (3, 3)],
             vec![],
             vec![],
         ],
@@ -535,4 +535,20 @@ fn surface_nfa_presorted_ball_arcs_handles_revisited_unsorted_states() {
     };
     assert_eq!(got, want);
     assert!(!got.is_empty());
+
+    // Second back-to-back call ensures `NfaScratch::{b_row, b_sorted}` does not leak across calls.
+    let second = Ball {
+        finals: vec![false, false, true],
+        arcs: vec![vec![(3, 2), (0, 1)], vec![(3, 2)], vec![]],
+    };
+    let got2 = screen
+        .surface_survivors_stoppable(&second, 200, 3, &mut || false)
+        .expect("surface active")
+        .expect("uncapped");
+    let want2 = match screen.screen_ball(&second, &mut |_| false) {
+        BallOutcome::Survivors(b) => b.strings(200, 3).unwrap(),
+        _ => panic!("expected survivors"),
+    };
+    assert_eq!(got2, want2);
+    assert_eq!(got2, vec![vec![0, 3], vec![3]]);
 }
