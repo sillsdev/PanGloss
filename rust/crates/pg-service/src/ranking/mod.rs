@@ -8,6 +8,8 @@
 
 #[cfg(feature = "morphlm")]
 mod morphlm;
+#[cfg(feature = "morphlm")]
+mod morphlm_load;
 mod scorer;
 mod signals;
 mod surface_word_counts;
@@ -32,15 +34,16 @@ use crate::ops::suggest::SuggestGroup;
 use crate::verdict::Status;
 use crate::Session;
 
+#[cfg(feature = "morphlm")]
+pub(crate) use morphlm::rerank_morphlm_suggestions;
+#[cfg(feature = "morphlm")]
+pub use morphlm::{MorphLmRuntime, MorphLmScorer, MorphLmVocab};
 #[cfg(all(test, feature = "morphlm"))]
-pub(crate) use morphlm::load_verified_morphlm;
+pub(crate) use morphlm_load::load_verified_morphlm;
 #[cfg(feature = "morphlm")]
-pub(crate) use morphlm::{load_verified_morphlm_with_vocab, rerank_morphlm_suggestions};
+pub(crate) use morphlm_load::load_verified_morphlm_with_vocab;
 #[cfg(feature = "morphlm")]
-pub use morphlm::{
-    morphlm_grammar_hash, morphlm_vocab_hash, verify_morphlm_bytes, MorphLmRuntime, MorphLmScorer,
-    MorphLmVocab,
-};
+pub use morphlm_load::{morphlm_grammar_hash, morphlm_vocab_hash, verify_morphlm_bytes};
 pub(crate) use scorer::SettleAdapter;
 pub use scorer::{
     CachedSuggestFeatures, CandidateOrigin, CandidateScorer, PredictFeatures, StemFeatures,

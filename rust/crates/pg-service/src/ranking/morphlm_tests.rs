@@ -1094,7 +1094,7 @@ fn mlv1_dense_tables_map_keys_firing_order_and_fallbacks() {
 fn suggest_request_validates_lm_units_per_nat_and_isolates_cache_keys() {
     use crate::envelope::OpRequest;
     let base: SuggestRequest = serde_json::from_value(json!({
-        "word": "vxm",
+        "word": "vom",
         "maxEdits": 1
     }))
     .unwrap();
@@ -1200,7 +1200,10 @@ fn suggest_request_validates_lm_units_per_nat_and_isolates_cache_keys() {
     let costs_a = run_costs(&req_ctx_a);
     let costs_b = run_costs(&req_ctx_b);
     let costs_no_ctx_w = run_costs(&req_no_ctx_w);
-    assert!(!costs_a.is_empty());
+    assert!(
+        costs_a.len() >= 2,
+        "need >= 2 suggestions to verify relative LM shifts after cohort min_nll subtraction: {costs_a:?}"
+    );
     assert_ne!(costs_a, costs_no_ctx_w, "context must invoke cloze pass");
     assert_ne!(
         costs_a, costs_b,
@@ -1422,7 +1425,7 @@ fn mlv1_slot_guid_precedence_contiguous_ord_and_attached_punct_context() {
     let bounds = Bounds::unbounded(&cancel);
     let run_costs = |left: &[&str], right: &[&str]| -> Vec<(String, u64)> {
         let req: SuggestRequest = serde_json::from_value(json!({
-            "word": "vxm",
+            "word": "vom",
             "maxEdits": 1,
             "lmUnitsPerNat": 10.0,
             "contextLeft": left,
@@ -1439,7 +1442,10 @@ fn mlv1_slot_guid_precedence_contiguous_ord_and_attached_punct_context() {
     let costs_bare = run_costs(&["kib"], &["zod"]);
     let costs_punct = run_costs(&["„kib"], &["zod."]);
     let costs_unparsed = run_costs(&["zzzzz"], &["zzzzz"]);
-    assert!(!costs_bare.is_empty());
+    assert!(
+        costs_bare.len() >= 2,
+        "need >= 2 suggestions to verify relative LM shifts after cohort min_nll subtraction: {costs_bare:?}"
+    );
     assert_eq!(costs_punct, costs_bare);
     assert_ne!(costs_punct, costs_unparsed);
 }
@@ -1969,12 +1975,17 @@ fn reference_batch_nll_per_pos(
 
     let mut out = Vec::with_capacity(candidates.len());
     for readings in candidates {
-        let valid = valid_of(readings);
+        let mut valid: Vec<(usize, usize, usize)> = Vec::new();
+        for item in valid_of(readings) {
+            if !valid.iter().any(|&(p, r, _)| p == item.0 && r == item.1) {
+                valid.push(item);
+            }
+        }
         if valid.is_empty() {
             out.push(None);
             continue;
         }
-        let mut total = 0.0f64;
+        let mut nlls = Vec::with_capacity(valid.len());
         let mut ok = true;
         for &(pos_id, root_id, _) in &valid {
             let Some(pos_nll) = super::morphlm::logit_nll_from_log_z(pos_logits, pos_log_z, pos_id)
@@ -1994,9 +2005,12 @@ fn reference_batch_nll_per_pos(
                 ok = false;
                 break;
             };
-            total += pos_nll + root_nll;
+            nlls.push(pos_nll + root_nll);
         }
-        out.push(ok.then_some((total / (valid.len() as f64)).max(0.0)));
+        out.push(
+            ok.then(|| super::morphlm::combine_reading_nlls(&nlls))
+                .flatten(),
+        );
     }
     out
 }
@@ -2411,17 +2425,22 @@ fn rerank_morphlm_suggestions_multi_pos_matches_per_pos_scores() {
     ));
 
     let ref_nlls = reference_batch_nll_per_pos(&model, &ctx_left, &ctx_right, &reading_slices);
+    let min_nll = ref_nlls
+        .iter()
+        .filter_map(|v| *v)
+        .fold(f64::INFINITY, f64::min);
     let mut expected = base_suggestions;
     for (idx, nll) in ref_nlls.into_iter().enumerate() {
         let nll = nll.expect("reference nll");
-        let lm_penalty = (nll * lm_units_per_nat * (crate::cost_table::UNIT as f64))
-            .round()
-            .min(f64::from(u32::MAX)) as u64;
+        let lm_penalty =
+            ((nll - min_nll).max(0.0) * lm_units_per_nat * (crate::cost_table::UNIT as f64))
+                .round()
+                .min(f64::from(u32::MAX)) as u64;
         if lm_penalty == 0 {
             continue;
         }
         let s = &mut expected[idx];
-        let rescored = scorer.rerank_cached_with_penalty(
+        let rescored = scorer.rerank_cached_with_lm_penalty(
             &CachedSuggestFeatures {
                 word: &s.word,
                 kind: s.kind,
@@ -2431,7 +2450,8 @@ fn rerank_morphlm_suggestions_multi_pos_matches_per_pos_scores() {
                 from_grammar: s.from_grammar,
                 readings: reading_slices[idx],
             },
-            s.penalty_units.saturating_add(lm_penalty),
+            s.penalty_units,
+            lm_penalty,
             &signals,
         );
         s.cost_units = rescored.cost_units;
@@ -2440,4 +2460,440 @@ fn rerank_morphlm_suggestions_multi_pos_matches_per_pos_scores() {
     scorer.sort_suggest(&mut expected);
 
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn oov_added_root_imputes_pos_plus_median_root_and_no_pos_imputes_batch_median() {
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 5,
+        n_root_pos: 5,
+        n_roots: 8,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg.clone(), 211, Precision::F32);
+    // Make root 1 strongly favored, root 7 strongly disfavored, and POS 1 favored over POS 3.
+    model.head.root_b[1] += 8.0;
+    model.head.root_b[7] -= 8.0;
+    model.head.pos_b[1] += 6.0;
+    model.head.pos_b[3] -= 4.0;
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::new(model)).expect("runtime"));
+    let scorer = WeightedLinearScorer::default_scorer();
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+
+    let ctx_left = [analysis(&[1], 0, 1)];
+    let tokens = [word(&ctx_left), word(&[])];
+    let signals = SignalStore::empty().with_context(ContextSignals {
+        sentence_tokens: &tokens,
+        target_idx: Some(1),
+        ..Default::default()
+    });
+
+    let r_best = [analysis(&[1], 0, 1)];
+    let r_worst = [analysis(&[7], 0, 3)];
+    let r_added_pos1 = [analysis(&[u32::MAX], 0, 1)];
+    let r_added_pos3 = [analysis(&[u32::MAX], 0, 3)];
+    let r_no_pos = [analysis(&[u32::MAX], 0, 999)];
+
+    // Added-root candidates produce finite scores and are differentiated by P(pos | ctx).
+    let nlls = rt.score_readings_batch_nll_ctx(
+        &tokens,
+        1,
+        &[&r_best, &r_worst, &r_added_pos1, &r_added_pos3, &r_no_pos],
+    );
+    let n_best = nlls[0].expect("best in-vocab");
+    let n_worst = nlls[1].expect("worst in-vocab");
+    let n_add1 = nlls[2].expect("added root pos 1");
+    let n_add3 = nlls[3].expect("added root pos 3");
+    assert!(n_best.is_finite() && n_worst.is_finite() && n_add1.is_finite() && n_add3.is_finite());
+    assert!(
+        n_best < n_add1,
+        "in-vocab best ({n_best}) must beat added root pos1 ({n_add1})"
+    );
+    assert!(
+        n_add1 < n_add3,
+        "added root pos1 ({n_add1}) must beat added root pos3 ({n_add3})"
+    );
+    assert!(
+        n_add1 < n_worst,
+        "added root pos1 ({n_add1}) must beat worst tail ({n_worst})"
+    );
+    assert_eq!(
+        nlls[4], None,
+        "no in-vocab POS returns None from raw scorer"
+    );
+
+    // In rerank_morphlm_suggestions, neither added-root nor no-POS candidate gets a 0-penalty free-ride.
+    let make_sugg = |w: &str, idx: u32| Suggestion {
+        word: w.to_string(),
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 1_000,
+        base_cost_units: 1_000,
+        penalty_units: 0,
+        search_index: idx,
+        from_grammar: true,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: true,
+    };
+    let mut suggs = vec![
+        make_sugg("no_pos", 0),
+        make_sugg("added_pos3", 1),
+        make_sugg("added_pos1", 2),
+        make_sugg("worst_vocab", 3),
+        make_sugg("best_vocab", 4),
+    ];
+    let readings: Vec<&[WordAnalysis]> =
+        vec![&r_no_pos, &r_added_pos3, &r_added_pos1, &r_worst, &r_best];
+    assert!(rerank_morphlm_suggestions(
+        &mut suggs, &readings, &scorer, &rt, 30.0, &signals, &bounds,
+    ));
+    assert_eq!(suggs[0].word, "best_vocab");
+    assert_eq!(suggs[0].penalty_units, 0, "cohort min gets 0 delta penalty");
+    let no_pos_sugg = suggs.iter().find(|s| s.word == "no_pos").unwrap();
+    let add1_sugg = suggs.iter().find(|s| s.word == "added_pos1").unwrap();
+    let add3_sugg = suggs.iter().find(|s| s.word == "added_pos3").unwrap();
+    assert!(
+        no_pos_sugg.penalty_units > 0,
+        "no-POS candidate must not free-ride at 0"
+    );
+    assert!(
+        add1_sugg.penalty_units > 0,
+        "added-root candidate must not free-ride at 0"
+    );
+    assert!(
+        add1_sugg.cost_units < add3_sugg.cost_units,
+        "POS must differentiate added roots"
+    );
+
+    // Empty/degenerate root_logits falls back to finite MAX_OOV_ROOT_NLL.
+    let fb = super::morphlm::median_root_nll(&[], 1.0);
+    assert!(fb.is_finite() && fb > 0.0);
+    let fb_nan = super::morphlm::median_root_nll(&[f32::NAN], f64::NAN);
+    assert!(fb_nan.is_finite() && fb_nan > 0.0);
+}
+
+#[test]
+fn max_cost_does_not_collapse_morphlm_reranking() {
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_roots: 8,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 223, Precision::F32);
+    model.head.root_b[1] += 6.0;
+    model.head.root_b[2] += 2.0;
+    model.head.root_b[3] -= 4.0;
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::new(model)).expect("runtime"));
+    let scorer = WeightedLinearScorer::default_scorer();
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+
+    let r1 = [analysis(&[1], 0, 1)];
+    let r2 = [analysis(&[2], 0, 1)];
+    let r3 = [analysis(&[3], 0, 1)];
+    let readings: Vec<&[WordAnalysis]> = vec![&r3, &r2, &r1];
+
+    let make_sugg = |w: &str, idx: u32| Suggestion {
+        word: w.to_string(),
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 1_000,
+        base_cost_units: 1_000,
+        penalty_units: 0,
+        search_index: idx,
+        from_grammar: true,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: true,
+    };
+
+    for max_cost in [Some(1_500u64), Some(2_000u64), None] {
+        let signals = SignalStore::empty().with_max_cost_units(max_cost);
+        let mut suggs = vec![make_sugg("r3", 0), make_sugg("r2", 1), make_sugg("r1", 2)];
+        assert!(rerank_morphlm_suggestions(
+            &mut suggs, &readings, &scorer, &rt, 30.0, &signals, &bounds,
+        ));
+        let order: Vec<&str> = suggs.iter().map(|s| s.word.as_str()).collect();
+        assert_eq!(order, vec!["r1", "r2", "r3"], "max_cost={max_cost:?}");
+        assert!(
+            suggs[0].cost_units < suggs[1].cost_units && suggs[1].cost_units < suggs[2].cost_units,
+            "costs must not collapse under max_cost={max_cost:?}: {suggs:?}"
+        );
+    }
+
+    // MorphLmScorer::score_suggest also preserves ordering under max_cost = Some(1_500).
+    let lm_scorer = MorphLmScorer::new(scorer, rt).with_lm_units_per_nat(30.0);
+    let clamped = SignalStore::empty().with_max_cost_units(Some(1_500));
+    let score_of = |w: &str, r: &[WordAnalysis]| {
+        lm_scorer.score_suggest(
+            &SuggestFeatures {
+                word: w,
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: 1_000,
+                script_swapped: false,
+                origin: CandidateOrigin::Grammar,
+                readings: r,
+            },
+            &clamped,
+        )
+    };
+    let s1 = score_of("r1", &r1);
+    let s2 = score_of("r2", &r2);
+    let s3 = score_of("r3", &r3);
+    assert!(
+        s1.cost_units < s2.cost_units && s2.cost_units < s3.cost_units,
+        "score_suggest collapsed: s1={s1:?} s2={s2:?} s3={s3:?}"
+    );
+}
+
+#[test]
+fn ambiguous_readings_combine_via_neg_logsumexp() {
+    let single = super::morphlm::combine_reading_nlls(&[4.25]).expect("single");
+    assert_eq!(single, 4.25);
+
+    let skewed = super::morphlm::combine_reading_nlls(&[1.0, 12.0]).expect("skewed");
+    let balanced = super::morphlm::combine_reading_nlls(&[3.0, 3.0]).expect("balanced");
+    assert!(
+        (skewed - 1.0).abs() < 1e-3,
+        "expected ~1.0 nat, got {skewed}"
+    );
+    assert!(
+        skewed < balanced,
+        "skewed [1.0, 12.0] ({skewed}) must beat balanced [3.0, 3.0] ({balanced})"
+    );
+    assert_eq!(super::morphlm::combine_reading_nlls(&[0.0, 0.0]), Some(0.0));
+    assert_eq!(super::morphlm::combine_reading_nlls(&[]), None);
+    assert_eq!(super::morphlm::combine_reading_nlls(&[1.0, f64::NAN]), None);
+
+    // End-to-end check: a word with [good, rare] readings beats [mid, mid] under MorphLmRuntime.
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_roots: 8,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 227, Precision::F32);
+    model.head.root_b[1] += 10.0; // very likely
+    model.head.root_b[2] += 4.0; // moderate
+    model.head.root_b[3] += 4.0; // moderate
+    model.head.root_b[7] -= 10.0; // very rare
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::new(model)).expect("runtime"));
+    let ctx_left = [analysis(&[1], 0, 1)];
+    let tokens = [word(&ctx_left), word(&[])];
+    let c_skewed = [analysis(&[1], 0, 1), analysis(&[7], 0, 1)];
+    let c_balanced = [analysis(&[2], 0, 1), analysis(&[3], 0, 1)];
+    let scores = rt.score_readings_batch_nll_ctx(&tokens, 1, &[&c_skewed, &c_balanced]);
+    let s_skewed = scores[0].expect("skewed");
+    let s_balanced = scores[1].expect("balanced");
+    assert!(
+        s_skewed < s_balanced,
+        "end-to-end -logsumexp skewed={s_skewed} must beat balanced={s_balanced}"
+    );
+}
+
+#[test]
+fn morphlm_scorer_max_frequency_swing_is_finite_and_bounded() {
+    let model = Arc::new(MorphLm::synthetic(tiny_config(), 229, Precision::I8));
+    let rt = Arc::new(MorphLmRuntime::from_model(model).expect("runtime"));
+    let base = WeightedLinearScorer::default_scorer();
+    let empty = SignalStore::empty();
+
+    let zero_w = MorphLmScorer::new(base.clone(), Arc::clone(&rt)).with_lm_units_per_nat(0.0);
+    assert_eq!(zero_w.max_frequency_swing(&empty), 0.0);
+    assert_eq!(zero_w.max_prior_bonus(&empty), 0.0);
+
+    let pos_w = MorphLmScorer::new(base, rt).with_lm_units_per_nat(30.0);
+    let swing = pos_w.max_frequency_swing(&empty);
+    assert!(
+        swing.is_finite() && swing > 0.0,
+        "expected finite > 0, got {swing}"
+    );
+    let expected = (super::morphlm::MAX_LM_NATS * 30.0 * (crate::cost_table::UNIT as f64))
+        .ceil()
+        .min(f64::from(u32::MAX));
+    assert_eq!(swing, expected);
+    assert!(pos_w.max_prior_bonus(&empty).is_finite());
+}
+
+#[test]
+fn duplicate_pos_root_readings_do_not_inflate_logsumexp() {
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_roots: 8,
+        ..tiny_config()
+    };
+    let model = Arc::new(MorphLm::synthetic(cfg, 233, Precision::F32));
+    let rt = Arc::new(MorphLmRuntime::from_model(model).expect("runtime"));
+    let ctx_left = [analysis(&[1], 0, 1)];
+    let tokens = [word(&ctx_left), word(&[])];
+
+    // Three readings with the same (pos_id=1, root_id=2) across different affix shapes.
+    let single = [analysis(&[2], 0, 1)];
+    let dup_affixes = [
+        analysis(&[2], 0, 1),
+        analysis(&[5, 2], 1, 1),
+        analysis(&[2, 6], 0, 1),
+    ];
+    let distinct = [analysis(&[2], 0, 1), analysis(&[3], 0, 1)];
+
+    let scores = rt.score_readings_batch_nll_ctx(&tokens, 1, &[&single, &dup_affixes, &distinct]);
+    let s_single = scores[0].expect("single");
+    let s_dup = scores[1].expect("dup");
+    let s_distinct = scores[2].expect("distinct");
+    assert_eq!(
+        s_single, s_dup,
+        "duplicate (pos_id, root_id) readings must not gain a spurious ln(k) bonus"
+    );
+    assert_eq!(
+        rt.score_readings_nll_ctx(&tokens, 1, &dup_affixes),
+        Some(s_single)
+    );
+    assert!(
+        s_distinct < s_single,
+        "distinct (pos_id, root_id) readings must still marginalize via -logsumexp"
+    );
+}
+
+#[test]
+fn empty_readings_grammar_candidate_imputes_median_and_median_root_skips_special_ids() {
+    // 1. `median_root_nll` skips special ids 0..=3 (set to extremes) when len > 4.
+    let odd_logits = [100.0f32, 100.0, 100.0, 100.0, 1.0, 5.0, 3.0];
+    let med_odd = super::morphlm::median_root_nll(&odd_logits, 10.0);
+    assert!((med_odd - (10.0 - 3.0)).abs() < 1e-12, "got {med_odd}");
+
+    let even_logits = [-100.0f32, -100.0, -100.0, -100.0, 1.0, 7.0, 3.0, 5.0];
+    let med_even = super::morphlm::median_root_nll(&even_logits, 10.0);
+    assert!((med_even - (10.0 - 4.0)).abs() < 1e-12, "got {med_even}");
+
+    // Short vocab (len <= 4) uses all finite entries instead of returning empty.
+    let short_logits = [1.0f32, 3.0, 5.0];
+    let med_short = super::morphlm::median_root_nll(&short_logits, 10.0);
+    assert!((med_short - (10.0 - 3.0)).abs() < 1e-12, "got {med_short}");
+
+    // 2. Grammar candidate with empty readings slice stays eligible and gets batch median penalty.
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_roots: 8,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 239, Precision::F32);
+    model.head.root_b[4] += 6.0;
+    model.head.root_b[5] -= 6.0;
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::new(model)).expect("runtime"));
+    let scorer = WeightedLinearScorer::default_scorer();
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let signals = SignalStore::empty();
+
+    let r_best = [analysis(&[4], 0, 1)];
+    let r_worst = [analysis(&[5], 0, 1)];
+    let empty_r: [WordAnalysis; 0] = [];
+    let make_sugg = |w: &str, idx: u32| Suggestion {
+        word: w.to_string(),
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: None,
+        cost_units: 1_000,
+        base_cost_units: 1_000,
+        penalty_units: 0,
+        search_index: idx,
+        from_grammar: true,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: true,
+    };
+    let mut suggs = vec![
+        make_sugg("empty_readings", 0),
+        make_sugg("worst", 1),
+        make_sugg("best", 2),
+    ];
+    let readings: Vec<&[WordAnalysis]> = vec![&empty_r, &r_worst, &r_best];
+    assert!(rerank_morphlm_suggestions(
+        &mut suggs, &readings, &scorer, &rt, 30.0, &signals, &bounds,
+    ));
+    let order: Vec<&str> = suggs.iter().map(|s| s.word.as_str()).collect();
+    assert_eq!(order, vec!["best", "empty_readings", "worst"]);
+    assert_eq!(suggs[0].penalty_units, 0);
+    assert!(
+        suggs[1].penalty_units > 0 && suggs[1].penalty_units < suggs[2].penalty_units,
+        "empty-readings candidate must sit at cohort median, got {suggs:?}"
+    );
+}
+
+#[test]
+fn morphlm_rescore_clamps_trng_only_and_keeps_lm_monotonic() {
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_roots: 8,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 241, Precision::F32);
+    model.head.root_b[1] += 4.0;
+    model.head.root_b[2] -= 4.0;
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::new(model)).expect("runtime"));
+    let base = WeightedLinearScorer::default_scorer();
+    let lm_scorer = MorphLmScorer::new(base.clone(), rt).with_lm_units_per_nat(30.0);
+    let signals = SignalStore::empty().with_max_cost_units(Some(1_500));
+
+    let r1 = [analysis(&[1], 0, 1)];
+    let r2 = [analysis(&[2], 0, 1)];
+    fn feat<'a>(w: &'a str, r: &'a [WordAnalysis]) -> SuggestFeatures<'a> {
+        SuggestFeatures {
+            word: w,
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 1_000,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: r,
+        }
+    }
+
+    // With huge TRNG penalty (e.g. 5_000) above max_cost (1_500), TRNG is clamped to 1_500 while LM adds unclamped.
+    let s1 = lm_scorer.score_suggest(&feat("w1", &r1), &signals);
+    let s2 = lm_scorer.score_suggest(&feat("w2", &r2), &signals);
+    let res1 = lm_scorer.rescore_suggest_with_penalty(
+        &feat("w1", &r1),
+        s1.penalty_units + 5_000,
+        &signals,
+    );
+    let res2 = lm_scorer.rescore_suggest_with_penalty(
+        &feat("w2", &r2),
+        s2.penalty_units + 5_000,
+        &signals,
+    );
+
+    // Base clamped cost is 1_500; LM delta matches score_suggest's LM penalty exactly.
+    assert_eq!(res1.cost_units, 1_500 + s1.penalty_units);
+    assert_eq!(res2.cost_units, 1_500 + s2.penalty_units);
+    assert!(
+        res1.cost_units < res2.cost_units,
+        "LM ordering must stay intact when TRNG hits maxCost ceiling"
+    );
+    // Exact round-trip with score_suggest penalty remains identical.
+    assert_eq!(
+        lm_scorer.rescore_suggest_with_penalty(&feat("w1", &r1), s1.penalty_units, &signals),
+        s1
+    );
 }
