@@ -375,6 +375,7 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **query-shared-tables:** #1475, merged 2026-12-18. The queries of a run share plain tables and build in parallel, and a word with a plain `no` skips its marked chains.
 - **query-two-phase-aggregate:** #1481, merged 2026-12-19. One union query runs before the separate ones. On tam it removes almost no words with 18 to 20 broad marks (98% to 100% go on to the separate queries; measured on 5,000 words for this pass, not in the PR), so there it is mostly a cost; query-one-pass-marks would replace it.
 - **query-fused-marked-last:** #1547, merged 2026-12-21. The marked chain also searches the last layer with the top layer: 2x to 7x less CPU per phonological-rule mark on tam, about 1.8x on sme.
+- **surface-nfa-tier1:** #2115. Compiles a bisimulation-reduced epsilon-free `SurfaceNfa` (up to 16 MiB, 128 layers) for plain yes/no and edit-distance survivor screening on the base stack: 4/5 core grammars 0.09–0.41 MiB, yes/no 7.8–57x, edit-2 5.03–13.25x with 0 `ball_capped`, 0 FN/over across 73,168 queries (dev `[optimized]` gate); `sme` (55.57 MiB) falls back to Tier-2.
 
 ### shape-table
 - **Status:** landed (PR #488, v0.35.0 sweep). The one other owner-approved memo besides the root trie (`CLAUDE.md`).

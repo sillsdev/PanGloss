@@ -471,6 +471,13 @@ impl SurfaceNfa {
         if n == 0 {
             return Err(CodecError::InvalidLayer("surface NFA has no states"));
         }
+        if n > limits.max_states {
+            return Err(CodecError::LimitExceeded {
+                kind: "states",
+                value: n,
+                limit: limits.max_states,
+            });
+        }
         if (start as usize) >= n {
             return Err(CodecError::InvalidState {
                 state: start,
@@ -643,13 +650,20 @@ fn enum_flat(
 }
 
 impl super::Screen {
+    fn surface_eligible(&self) -> bool {
+        self.top_mode.is_base()
+            && self.marks.is_empty()
+            && self.extra_top.is_none()
+            && self.extra_mark.is_none()
+    }
+
     /// Builds and attaches a Tier-1 [`SurfaceNfa`] for the base stack when within `caps`.
     pub fn add_surface_nfa(
         &mut self,
         caps: SurfaceBuildCaps,
         interrupt: &crate::Interrupt,
     ) -> Result<bool, crate::InterruptReason> {
-        if self.refusal.is_some() || !self.top_mode.is_base() || !self.marks.is_empty() {
+        if self.refusal.is_some() || !self.surface_eligible() {
             return Ok(false);
         }
         let built =
@@ -680,7 +694,7 @@ impl super::Screen {
         if self.mutation.is_some() {
             return None;
         }
-        if !self.top_mode.is_base() || !self.marks.is_empty() {
+        if !self.surface_eligible() {
             return None;
         }
         let nfa = (*self.surface).as_ref()?;
@@ -725,7 +739,7 @@ impl super::Screen {
         if self.mutation.is_some() {
             return None;
         }
-        if self.refusal.is_some() || !self.top_mode.is_base() || !self.marks.is_empty() {
+        if self.refusal.is_some() || !self.surface_eligible() {
             return None;
         }
         if ball

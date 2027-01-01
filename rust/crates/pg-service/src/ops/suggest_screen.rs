@@ -38,10 +38,12 @@ const MAX_TIER2_SCREEN_STATES: usize = 65_536;
 /// Per-candidate screen step cap during `suggest` / `classify` so slow screens fall through to parsing instead of stalling.
 pub(super) const SUGGEST_SCREEN_MAX_STEPS: u64 = 250_000;
 
-/// Deterministic compiled-screen cost check: Tier-1 `SurfaceNfa` stays eligible whenever its bytes fit.
-fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64) -> bool {
-    if let Some(surface_bytes) = cost.surface_nfa_bytes {
-        return surface_bytes > max_table_bytes;
+/// Deterministic compiled-screen cost check: Tier-1 `SurfaceNfa` stays eligible only when active and within bounds.
+fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64, allow_tier1: bool) -> bool {
+    if allow_tier1 {
+        if let Some(surface_bytes) = cost.surface_nfa_bytes {
+            return surface_bytes > max_table_bytes;
+        }
     }
     cost.table_bytes > max_table_bytes
         || cost.max_table_states > MAX_TIER2_SCREEN_STATES
@@ -49,7 +51,10 @@ fn cost_exceeds_bounds(cost: CompiledScreenCost, max_table_bytes: u64) -> bool {
 }
 
 /// Returns `true` when the built reduced screen exceeds the deterministic search cost gate, so `suggest`/`classify` leave it off.
-pub(super) fn costs_more_than_it_saves(screen: &crate::screen::ScreenSession) -> bool {
+pub(super) fn costs_more_than_it_saves(
+    screen: &crate::screen::ScreenSession,
+    allow_tier1: bool,
+) -> bool {
     #[cfg(test)]
     let max_table_bytes = screen
         .search_table_bytes_limit_for_test()
@@ -58,7 +63,7 @@ pub(super) fn costs_more_than_it_saves(screen: &crate::screen::ScreenSession) ->
     let max_table_bytes = MAX_SCREEN_TABLE_BYTES;
     screen
         .compiled_cost()
-        .is_some_and(|cost| cost_exceeds_bounds(cost, max_table_bytes))
+        .is_some_and(|cost| cost_exceeds_bounds(cost, max_table_bytes, allow_tier1))
 }
 
 /// Resolves the cached supplied-root overlay for `slot_idx` against a ready `screen`.
@@ -89,13 +94,19 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
     }
     match session.screen_now_of(slot_idx) {
         Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
-        Ok(Some(screen)) if costs_more_than_it_saves(screen) => ScreenState::TooCostly,
-        Ok(Some(screen)) => match supplied_overlay_for(session, slot_idx, screen) {
-            crate::screen::SuppliedOverlay::None | crate::screen::SuppliedOverlay::Ready(_) => {
-                ScreenState::Used
+        Ok(Some(screen)) => {
+            let supplied = supplied_overlay_for(session, slot_idx, screen);
+            let allow_tier1 = !matches!(supplied, crate::screen::SuppliedOverlay::Ready(_));
+            if costs_more_than_it_saves(screen, allow_tier1) {
+                return ScreenState::TooCostly;
             }
-            crate::screen::SuppliedOverlay::Fallback => ScreenState::RootsSupplied,
-        },
+            match supplied {
+                crate::screen::SuppliedOverlay::None | crate::screen::SuppliedOverlay::Ready(_) => {
+                    ScreenState::Used
+                }
+                crate::screen::SuppliedOverlay::Fallback => ScreenState::RootsSupplied,
+            }
+        }
         Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,
         Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
     }
@@ -341,42 +352,47 @@ mod tests {
             max_table_states: MAX_TIER2_SCREEN_STATES,
             surface_nfa_bytes: None,
         };
-        assert!(!cost_exceeds_bounds(ok, MAX_SCREEN_TABLE_BYTES));
+        assert!(!cost_exceeds_bounds(ok, MAX_SCREEN_TABLE_BYTES, true));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
                 table_bytes: MAX_SCREEN_TABLE_BYTES + 1,
                 ..ok
             },
-            MAX_SCREEN_TABLE_BYTES
+            MAX_SCREEN_TABLE_BYTES,
+            true
         ));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
                 max_table_states: MAX_TIER2_SCREEN_STATES + 1,
                 ..ok
             },
-            MAX_SCREEN_TABLE_BYTES
+            MAX_SCREEN_TABLE_BYTES,
+            true
         ));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
                 layers: MAX_SCREEN_LAYERS + 1,
                 ..ok
             },
-            MAX_SCREEN_TABLE_BYTES
+            MAX_SCREEN_TABLE_BYTES,
+            true
         ));
-        // Tier-1 SurfaceNfa stays eligible even when Tier-2 state, byte, and layer counts exceed bounds.
+        // Tier-1 SurfaceNfa stays eligible only when active (no SuppliedOverlay forcing Tier-2).
         let tier1_ok = CompiledScreenCost {
             layers: MAX_SCREEN_LAYERS + 10,
             table_bytes: MAX_SCREEN_TABLE_BYTES * 2,
             max_table_states: MAX_TIER2_SCREEN_STATES * 2,
             surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES),
         };
-        assert!(!cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES));
+        assert!(!cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES, true));
+        assert!(cost_exceeds_bounds(tier1_ok, MAX_SCREEN_TABLE_BYTES, false));
         assert!(cost_exceeds_bounds(
             CompiledScreenCost {
                 surface_nfa_bytes: Some(MAX_SCREEN_TABLE_BYTES + 1),
                 ..tier1_ok
             },
-            MAX_SCREEN_TABLE_BYTES
+            MAX_SCREEN_TABLE_BYTES,
+            true
         ));
     }
 

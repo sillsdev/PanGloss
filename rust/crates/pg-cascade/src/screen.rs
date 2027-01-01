@@ -76,7 +76,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use rustc_hash::{FxHashMap, FxHasher};
 
 use super::budget::{BuildMeter, BuildRefused};
 use super::layer::{
@@ -849,102 +849,6 @@ impl Screen {
         caps: ScreenCaps,
     ) -> Result<Self, crate::codec::CodecError> {
         codec::decode_screen_bytes(bytes, limits, caps)
-    }
-
-    /// Another screen over the same tables with its own counters, for a second thread; the tables are shared, not copied.
-    pub fn fork(&self) -> Screen {
-        Screen {
-            tables: Arc::clone(&self.tables),
-            ids: Arc::clone(&self.ids),
-            plan: Arc::clone(&self.plan),
-            scratch: Scratch::default(),
-            marks: Arc::clone(&self.marks),
-            source: Arc::clone(&self.source),
-            universe: self.universe,
-            refusal: self.refusal,
-            caps: self.caps,
-            ceiling: self.ceiling,
-            stats: ScreenStats {
-                table_bytes: self.stats.table_bytes,
-                ..ScreenStats::default()
-            },
-            ok_above: Arc::clone(&self.ok_above),
-            coreach: Arc::clone(&self.coreach),
-            surface: Arc::clone(&self.surface),
-            top_mode: self.top_mode.clone(),
-            extra_top: self.extra_top,
-            extra_mark: self.extra_mark,
-            found: false,
-            cur_ok: false,
-            witness_steps: 0,
-            witness_min: self.witness_min,
-            witness_max: self.witness_max,
-            #[cfg(test)]
-            witness_hits: 0,
-            #[cfg(test)]
-            mutation: self.mutation,
-        }
-    }
-
-    /// Adds `other`'s per-word counters to this screen's, as if it had screened those words too.
-    pub fn absorb(&mut self, other: &ScreenStats) {
-        self.stats.preimages += other.preimages;
-        self.stats.cycle_skips += other.cycle_skips;
-        self.stats.peak_states = self.stats.peak_states.max(other.peak_states);
-        self.stats.steps += other.steps;
-        self.stats.yes += other.yes;
-        self.stats.no += other.no;
-        self.stats.undecided += other.undecided;
-    }
-
-    /// Why every word is `Undecided`, if the layers are not supported.
-    pub fn refusal(&self) -> Option<ScreenReason> {
-        self.refusal
-    }
-
-    pub fn stats(&self) -> ScreenStats {
-        self.stats
-    }
-
-    /// Returns deterministic size metrics for this compiled screen's reduced tables.
-    pub fn compiled_cost(&self) -> CompiledScreenCost {
-        CompiledScreenCost {
-            layers: self.ids.len(),
-            table_bytes: self.stats.table_bytes,
-            max_table_states: self
-                .tables
-                .iter()
-                .map(|t| t.finals.len())
-                .max()
-                .unwrap_or(0),
-            surface_nfa_bytes: self.surface_nfa_bytes(),
-        }
-    }
-
-    /// Adds bytes of `Arc<Table>` allocations not yet in `seen` (keyed by `Arc::as_ptr` address).
-    pub(crate) fn add_distinct_table_bytes(&self, seen: &mut FxHashSet<usize>) -> u64 {
-        let mut total = 0u64;
-        for table in self.tables.iter() {
-            if seen.insert(Arc::as_ptr(table) as usize) {
-                total += table.bytes();
-            }
-        }
-        total
-    }
-
-    /// The bytes a run may hold, after `begin_run` lowered them to the request's bound.
-    pub fn byte_budget(&self) -> u64 {
-        self.caps.max_bytes
-    }
-
-    /// Starts a run: zeroes every counter but `table_bytes` so the next words are counted alone, and holds each word's automata to `max_bytes` (never above the construction cap).
-    pub fn begin_run(&mut self, max_bytes: Option<u64>) {
-        self.caps.max_bytes = max_bytes.map_or(self.ceiling, |bytes| bytes.min(self.ceiling));
-        self.scratch.trim_excess(self.caps.max_bytes);
-        self.stats = ScreenStats {
-            table_bytes: self.stats.table_bytes,
-            ..ScreenStats::default()
-        };
     }
 
     pub fn screen(&mut self, word: &[Token]) -> Screened {

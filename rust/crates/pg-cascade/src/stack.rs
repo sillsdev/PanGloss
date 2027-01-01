@@ -91,7 +91,11 @@ impl CascadeLayers {
                     _ => {}
                 }
             }
-            let _ = screen.add_surface_nfa(SurfaceBuildCaps::default(), interrupt)?;
+            let surface_caps = SurfaceBuildCaps {
+                max_bytes: SurfaceBuildCaps::default().max_bytes.min(caps.max_bytes),
+                ..SurfaceBuildCaps::default()
+            };
+            let _ = screen.add_surface_nfa(surface_caps, interrupt)?;
         }
         Ok(screen)
     }

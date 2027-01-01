@@ -202,4 +202,14 @@ fn surface_nfa_respects_build_budgets_and_codec_rejects_bad_bytes() {
         encoded.len() as u64 - 1
     )
     .is_err());
+    assert!(SurfaceNfa::decode_from(
+        &encoded,
+        2,
+        DecodeLimits {
+            max_states: 1,
+            ..DecodeLimits::default()
+        },
+        1024
+    )
+    .is_err());
 }

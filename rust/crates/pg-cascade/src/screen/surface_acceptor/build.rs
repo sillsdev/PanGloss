@@ -11,6 +11,7 @@ use crate::{Interrupt, InterruptReason};
 
 /// `(input, output, target)` arc of a transducer layer during composition (`EPS` = empty side).
 type Pair = (u32, u32, u32);
+type PairRows = (u32, Vec<bool>, Vec<Vec<Pair>>);
 type NfaRows = (u32, Vec<bool>, Vec<Vec<(u32, u32)>>);
 
 impl SurfaceNfa {
@@ -30,14 +31,15 @@ impl SurfaceNfa {
         };
         check_interrupt(interrupt)?;
         let Some((mut s, mut f, mut r)) =
-            table_to_pairs(&tables[ids[0]], true, caps.max_compose_arcs)
+            table_to_pairs(&tables[ids[0]], true, caps.max_compose_arcs, interrupt)?
         else {
             return Ok(None);
         };
         let mut last_bisim = r.len();
         for (step, &id) in ids[1..].iter().enumerate() {
             check_interrupt(interrupt)?;
-            let Some((bs, bf, br)) = table_to_pairs(&tables[id], false, caps.max_compose_arcs)
+            let Some((bs, bf, br)) =
+                table_to_pairs(&tables[id], false, caps.max_compose_arcs, interrupt)?
             else {
                 return Ok(None);
             };
@@ -50,7 +52,9 @@ impl SurfaceNfa {
                 &br,
                 caps.max_compose_states,
                 caps.max_compose_arcs,
-            ) else {
+                interrupt,
+            )?
+            else {
                 return Ok(None);
             };
             s = ns;
@@ -73,7 +77,9 @@ impl SurfaceNfa {
             }
         }
         check_interrupt(interrupt)?;
-        let Some((es, ef, er)) = project_eps_free_nfa(s, &f, &r, caps.max_eps_free_arcs) else {
+        let Some((es, ef, er)) =
+            project_eps_free_nfa(s, &f, &r, caps.max_eps_free_arcs, interrupt)?
+        else {
             return Ok(None);
         };
         if ef.len() > caps.max_bisim_states {
@@ -126,16 +132,24 @@ fn check_interrupt(interrupt: &Interrupt) -> Result<(), InterruptReason> {
     Ok(())
 }
 
+fn arcs_over_cap(total: usize, row_len: usize, max_arcs: usize) -> bool {
+    total.checked_add(row_len).is_none_or(|sum| sum > max_arcs)
+}
+
 /// Expands a reduced `Table` into sorted `(input, output, to)` rows; `drop_input` sets input to `EPS` for layer 0.
 fn table_to_pairs(
     t: &Table,
     drop_input: bool,
     max_arcs: usize,
-) -> Option<(u32, Vec<bool>, Vec<Vec<Pair>>)> {
+    interrupt: &Interrupt,
+) -> Result<Option<PairRows>, InterruptReason> {
     let n = t.finals.len();
     let mut rows = Vec::with_capacity(n);
     let mut total = 0usize;
     for q in 0..n {
+        if (q & 255) == 0 {
+            check_interrupt(interrupt)?;
+        }
         let mut r: Vec<Pair> = Vec::new();
         for &(inp, to) in &t.quiet[q] {
             if drop_input || inp == EPS {
@@ -143,10 +157,13 @@ fn table_to_pairs(
             } else {
                 for x in t.labels.members(inp) {
                     r.push((x, EPS, to));
+                    if arcs_over_cap(total, r.len(), max_arcs) {
+                        return Ok(None);
+                    }
                 }
             }
-            if total + r.len() > max_arcs {
-                return None;
+            if arcs_over_cap(total, r.len(), max_arcs) {
+                return Ok(None);
             }
         }
         for &(out, inp, to) in &t.narrow[q] {
@@ -155,10 +172,13 @@ fn table_to_pairs(
             } else {
                 for x in t.labels.members(inp) {
                     r.push((x, out, to));
+                    if arcs_over_cap(total, r.len(), max_arcs) {
+                        return Ok(None);
+                    }
                 }
             }
-            if total + r.len() > max_arcs {
-                return None;
+            if arcs_over_cap(total, r.len(), max_arcs) {
+                return Ok(None);
             }
         }
         for a in &t.wide[q] {
@@ -169,41 +189,56 @@ fn table_to_pairs(
                     } else {
                         for x in t.labels.members(a.input) {
                             r.push((x, EPS, a.to));
+                            if arcs_over_cap(total, r.len(), max_arcs) {
+                                return Ok(None);
+                            }
                         }
                     }
                 }
                 SetOut::Same => {
                     for x in t.labels.members(a.input) {
                         r.push((if drop_input { EPS } else { x }, x, a.to));
+                        if arcs_over_cap(total, r.len(), max_arcs) {
+                            return Ok(None);
+                        }
                     }
                 }
                 SetOut::Any(out_lbl) => {
                     if drop_input || a.input == EPS {
                         for y in t.labels.members(out_lbl) {
                             r.push((EPS, y, a.to));
+                            if arcs_over_cap(total, r.len(), max_arcs) {
+                                return Ok(None);
+                            }
                         }
                     } else {
                         for x in t.labels.members(a.input) {
                             for y in t.labels.members(out_lbl) {
                                 r.push((x, y, a.to));
+                                if (r.len() & 1023) == 0 {
+                                    check_interrupt(interrupt)?;
+                                }
+                                if arcs_over_cap(total, r.len(), max_arcs) {
+                                    return Ok(None);
+                                }
                             }
                         }
                     }
                 }
             }
-            if total + r.len() > max_arcs {
-                return None;
+            if arcs_over_cap(total, r.len(), max_arcs) {
+                return Ok(None);
             }
         }
         r.sort_unstable();
         r.dedup();
-        total += r.len();
-        if total > max_arcs {
-            return None;
-        }
+        total = match total.checked_add(r.len()) {
+            Some(sum) if sum <= max_arcs => sum,
+            _ => return Ok(None),
+        };
         rows.push(r);
     }
-    Some((t.start, t.finals.clone(), rows))
+    Ok(Some((t.start, t.finals.clone(), rows)))
 }
 
 /// Composes transducer `A` with `B`, pruning pairs that cannot synchronize or reach acceptance.
@@ -217,7 +252,8 @@ fn compose_nfa_trimmed(
     rows_b: &[Vec<Pair>],
     max_states: usize,
     max_arcs: usize,
-) -> Option<(u32, Vec<bool>, Vec<Vec<Pair>>)> {
+    interrupt: &Interrupt,
+) -> Result<Option<PairRows>, InterruptReason> {
     let na = rows_a.len();
     let nb = rows_b.len();
     let mut a_eps_rev: Vec<Vec<u32>> = vec![Vec::new(); na];
@@ -296,7 +332,7 @@ fn compose_nfa_trimmed(
     };
     let start = (start_a, start_b);
     if !alive(start.0, start.1) {
-        return Some((0, vec![false], vec![Vec::new()]));
+        return Ok(Some((0, vec![false], vec![Vec::new()])));
     }
     let mut ids: FxHashMap<(u32, u32), u32> = FxHashMap::default();
     let mut order = vec![start];
@@ -305,6 +341,9 @@ fn compose_nfa_trimmed(
     let mut raw_arcs = 0usize;
     let mut i = 0usize;
     while i < order.len() {
+        if (i & 255) == 0 {
+            check_interrupt(interrupt)?;
+        }
         let (qa, qb) = order[i];
         i += 1;
         let mut row: Vec<Pair> = Vec::new();
@@ -321,6 +360,9 @@ fn compose_nfa_trimmed(
                     next
                 });
                 row.push((x, EPS, to));
+                if order.len() > max_states || arcs_over_cap(raw_arcs, row.len(), max_arcs) {
+                    return Ok(None);
+                }
                 continue;
             }
             let lo = b_row.partition_point(|&(bx, _, _)| bx < y);
@@ -337,6 +379,9 @@ fn compose_nfa_trimmed(
                     next
                 });
                 row.push((x, z, to));
+                if order.len() > max_states || arcs_over_cap(raw_arcs, row.len(), max_arcs) {
+                    return Ok(None);
+                }
             }
         }
         let lo = b_row.partition_point(|&(bx, _, _)| bx < EPS);
@@ -350,12 +395,18 @@ fn compose_nfa_trimmed(
                 next
             });
             row.push((EPS, z, to));
+            if order.len() > max_states || arcs_over_cap(raw_arcs, row.len(), max_arcs) {
+                return Ok(None);
+            }
         }
         row.sort_unstable();
         row.dedup();
-        raw_arcs += row.len();
-        if order.len() > max_states || raw_arcs > max_arcs {
-            return None;
+        raw_arcs = match raw_arcs.checked_add(row.len()) {
+            Some(sum) if sum <= max_arcs => sum,
+            _ => return Ok(None),
+        };
+        if order.len() > max_states {
+            return Ok(None);
         }
         rows.push(row);
     }
@@ -363,10 +414,10 @@ fn compose_nfa_trimmed(
         .iter()
         .map(|&(qa, qb)| finals_a[qa as usize] && finals_b[qb as usize])
         .collect();
-    Some(trim_pairs(0, &finals, &rows))
+    Ok(Some(trim_pairs(0, &finals, &rows)))
 }
 
-fn trim_pairs(start: u32, finals: &[bool], rows: &[Vec<Pair>]) -> (u32, Vec<bool>, Vec<Vec<Pair>>) {
+fn trim_pairs(start: u32, finals: &[bool], rows: &[Vec<Pair>]) -> PairRows {
     let n = rows.len();
     let mut rev: Vec<Vec<u32>> = vec![Vec::new(); n];
     for (u, r) in rows.iter().enumerate() {
@@ -422,7 +473,8 @@ fn project_eps_free_nfa(
     finals: &[bool],
     rows: &[Vec<Pair>],
     max_arcs: usize,
-) -> Option<NfaRows> {
+    interrupt: &Interrupt,
+) -> Result<Option<NfaRows>, InterruptReason> {
     let n = rows.len();
     let mut nfin = finals.to_vec();
     let mut out: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n];
@@ -430,6 +482,9 @@ fn project_eps_free_nfa(
     let mut stack = Vec::new();
     let mut total_arcs = 0usize;
     for q in 0..n {
+        if (q & 255) == 0 {
+            check_interrupt(interrupt)?;
+        }
         let mut r = Vec::new();
         seen[q] = q as u32;
         stack.push(q as u32);
@@ -443,15 +498,18 @@ fn project_eps_free_nfa(
                     }
                 } else {
                     r.push((y, to));
+                    if arcs_over_cap(total_arcs, r.len(), max_arcs) {
+                        return Ok(None);
+                    }
                 }
             }
         }
         r.sort_unstable();
         r.dedup();
-        total_arcs += r.len();
-        if total_arcs > max_arcs {
-            return None;
-        }
+        total_arcs = match total_arcs.checked_add(r.len()) {
+            Some(sum) if sum <= max_arcs => sum,
+            _ => return Ok(None),
+        };
         out[q] = r;
     }
     let mut map = vec![u32::MAX; n];
@@ -476,7 +534,7 @@ fn project_eps_free_nfa(
         r.dedup();
         frows.push(r);
     }
-    Some((0, ffin, frows))
+    Ok(Some((0, ffin, frows)))
 }
 
 fn bisim_pairs(
