@@ -25,7 +25,7 @@ or individual `-Phase` values `Prepare`, `Enqueue`, `Tag`, `Watch`, `Cleanup` wi
    renamed to it, and the fragments in `changes/unreleased/` are appended in file-name order and
    deleted (an existing `## 0.10.0` section is kept as is and fragments stay; with no fragments, no
    `## Unreleased` and no `## 0.10.0` it refuses). It stamps
-   `[workspace.package].version`, refreshes `Cargo.lock` offline through managed
+   `[workspace.package].version` and `packages/client/package.json`'s `version`, refreshes `Cargo.lock` offline through managed
    `pg.ps1 -Mode lock-refresh`, verifies that only local workspace-member version lines changed, runs
    the locked `pg.ps1 -Mode check`, commits `release: v0.10.0`, pushes the branch, and opens the PR
    with `gh pr create`. `-NoPush` stops after the local commit; `-DryRun` runs the preflight only.
@@ -77,7 +77,7 @@ Restore it, switch back (`git switch -`), and delete the local branch (`git bran
 The merge queue runs Rust CI on the commit that lands on `main` (there is no separate run on the push). The tag push
 starts `.github/workflows/release.yml`, which requires that run to be green (a `merge_group` run, or a `push` run for a commit
 that bypassed the queue) and polls only while it is still going. Release does not re-run lint, build + test or FST on that commit. Before building, release preflight confirms the tag commit is reachable
-from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
+from `origin/main`, the tag is annotated and matches the workspace version and `packages/client/package.json`, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
 `rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks six platform binaries (each runs `--version` and a tiny parse of a committed grammar) and the browser bundle, checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files alongside `THIRD_PARTY_NOTICES.md`, `pangloss-service.schema.json` (from `docs/formats/pangloss-service.schema.json`), and `pangloss-service-types.d.ts` (from `packages/service-types/index.d.ts`):
 
@@ -90,6 +90,7 @@ locked metadata validation, and the changelog has the version section. The workf
 | `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15` (cross-compiled, Rosetta 2) |
 | `pangloss-win-arm64.exe` | `aarch64-pc-windows-msvc` | `windows-11-arm` (native) |
 | `pangloss-wasm-web.tar.gz` | `wasm32-unknown-unknown` | `ubuntu-24.04` |
+| `pangloss-client.tgz` | `@pangloss/client` (Node/Web) | `ubuntu-24.04` |
 
 These are the 64-bit Windows, Linux (glibc) and macOS platforms; Alpine and 32-bit Arm are not published. No `.sha256` files are published: GitHub shows a SHA-256
 digest for every release asset (`gh release view <tag> --json assets`). Inside the run, each build job sends a `.sha256` beside its

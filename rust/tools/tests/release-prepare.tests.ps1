@@ -13,12 +13,13 @@ Test-Case 'prepare stamps workspace, lock, and changelog on release/vX.Y.Z from 
         Assert-Equal $fixture.Base (Invoke-TestGit -Repository $fixture.Repository -Arguments @('rev-parse', 'refs/heads/main')) 'local main must not move'
         Assert-Equal '' (Invoke-TestGit -Repository $fixture.Repository -Arguments @('tag', '--list')) 'prepare must not tag'
         Assert-True ((Get-Content (Join-Path $fixture.Repository 'rust\Cargo.toml') -Raw) -match 'version = "0\.7\.0"') 'workspace package version must be stamped'
+        Assert-True ((Get-Content (Join-Path $fixture.Repository 'packages\client\package.json') -Raw) -match '"version": "0\.7\.0"') '@pangloss/client version must be stamped'
         $updatedLock = Get-Content (Join-Path $fixture.Repository 'rust\Cargo.lock') -Raw
         Assert-True ($updatedLock -match 'name = "pg-cli"\r?\nversion = "?0\.7\.0') "managed refresh must update the lockfile package version: $updatedLock"
         Assert-Equal $fixture.Base (Invoke-TestGit -Repository $fixture.Repository -Arguments @('ls-remote', 'origin', 'refs/heads/main') | ForEach-Object { ($_ -split '\s+')[0] }) 'script must not push main'
         Assert-Equal 0 @(Invoke-TestGit -Repository $fixture.Repository -Arguments @('ls-remote', 'origin') | Where-Object { $_ -match 'release/' }).Count '-NoPush must not push the branch'
         $committedPaths = Invoke-TestGit -Repository $fixture.Repository -Arguments @('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')
-        Assert-Equal 'CHANGELOG.md`ndocs/development/release-receipt.txt`nrust/Cargo.lock`nrust/Cargo.toml' ($committedPaths -replace "`r", '' -replace "`n", '`n') 'commit should hold the changelog, version stamp, and lockfile'
+        Assert-Equal 'CHANGELOG.md`ndocs/development/release-receipt.txt`npackages/client/package.json`nrust/Cargo.lock`nrust/Cargo.toml' ($committedPaths -replace "`r", '' -replace "`n", '`n') 'commit should hold the changelog, version stamps, and lockfile'
         Assert-Equal '' (Invoke-TestGit -Repository $fixture.Repository -Arguments @('status', '--porcelain')) 'release commit must leave the tree clean'
     } finally { Remove-ReleaseFixture $fixture }
 }
