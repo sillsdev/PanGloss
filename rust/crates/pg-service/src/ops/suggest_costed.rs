@@ -409,21 +409,32 @@ impl Search<'_> {
         #[cfg(test)]
         EDIT2_ENTRIES.with(|c| c.set(c.get() + 1));
 
-        self.ball_screen(word, alphabet, 2, self.edit2_ball_limit());
+        let bf_outcome = self.ball_costed_screen(word, alphabet, 2, costing, &edit1, seen);
         if self.stop.is_some() {
             return None;
         }
-        if let Some(filter) = self.ball.take() {
-            self.run_costed_ball(
-                &filter,
-                seen,
-                &edit1,
-                alphabet,
-                costing,
-                base_made,
-                may_lower_edit1,
-            );
-            return None;
+        match bf_outcome {
+            Some(crate::screen::CostedBallOutcome::BestFirst(bf)) => {
+                self.budget.deactivate(SuggestStage::RootNgram);
+                self.run_costed_best_first(&bf, seen, &edit1, costing, base_made, may_lower_edit1);
+                return None;
+            }
+            Some(crate::screen::CostedBallOutcome::Filter(filter)) => {
+                self.budget.deactivate(SuggestStage::RootNgram);
+                self.run_costed_ball(
+                    &filter,
+                    seen,
+                    &edit1,
+                    alphabet,
+                    costing,
+                    base_made,
+                    may_lower_edit1,
+                );
+                return None;
+            }
+            Some(crate::screen::CostedBallOutcome::Undecided(_))
+            | Some(crate::screen::CostedBallOutcome::Stopped)
+            | None => {}
         }
 
         let seen_d2 = self.run_costed_fallback_edit2(
@@ -650,6 +661,142 @@ impl Search<'_> {
         None
     }
 
+    fn ball_costed_screen(
+        &mut self,
+        word: &str,
+        alphabet: &Alphabet,
+        edits: u8,
+        costing: &Costing,
+        edit1: &candidates::CostedEdit1,
+        seen: &HashSet<String>,
+    ) -> Option<crate::screen::CostedBallOutcome> {
+        use crate::screen::{CostedBallOutcome, Undecided};
+        self.ball = None;
+        self.ball_limited = false;
+        if !self.use_ball
+            || self.screen != crate::ops::suggest_screen::ScreenState::Used
+            || self.stop_now()
+        {
+            return None;
+        }
+        let budget = self.edit2_ball_limit().min(self.remaining());
+        let request = crate::ops::suggest_ball_cost::BestFirstBallRequest {
+            table: &costing.table,
+            max_cost: costing.max_cost.unwrap_or(u64::MAX),
+            max_results: seen
+                .len()
+                .saturating_add(edit1.one.len())
+                .saturating_add(costing.pool_cap)
+                .saturating_add(16),
+            max_pops: crate::ops::suggest_ball_cost::MAX_BEST_FIRST_POPS,
+            prefer_best_first: crate::ops::suggest_ball_cost::is_exact_d2_table(
+                &costing.table,
+                alphabet,
+                word,
+            ),
+        };
+        let (outcome, detail) = crate::ops::suggest_screen::ball_costed_with_detail_for_words(
+            self.session,
+            self.slot_idx,
+            word,
+            edits,
+            alphabet,
+            self.bounds,
+            budget,
+            &request,
+        )?;
+        match &outcome {
+            CostedBallOutcome::BestFirst(_) | CostedBallOutcome::Filter(_) => Some(outcome),
+            CostedBallOutcome::Undecided(why) => {
+                if matches!(why, Undecided::Capped) {
+                    self.ball_limited = true;
+                }
+                self.note(why.limit_code().to_string());
+                if matches!(why, Undecided::Capped) {
+                    if let Some(detail) = detail {
+                        self.note(detail.limit_code().to_string());
+                    }
+                }
+                Some(outcome)
+            }
+            CostedBallOutcome::Stopped => {
+                if self.bounds.is_cancelled() {
+                    self.stop = Some(StopReason::Cancelled);
+                } else if self.remaining().is_zero() {
+                    self.stop = Some(StopReason::Deadline);
+                } else {
+                    self.ball_limited = true;
+                    self.note("ball_stopped".to_string());
+                    if let Some(detail) = detail {
+                        self.note(detail.limit_code().to_string());
+                    }
+                }
+                Some(outcome)
+            }
+        }
+    }
+
+    fn run_costed_best_first(
+        &mut self,
+        bf: &crate::screen::CostedBallWords,
+        seen: &HashSet<String>,
+        edit1: &candidates::CostedEdit1,
+        costing: &Costing,
+        base_made: u64,
+        may_lower_edit1: bool,
+    ) {
+        let mut lowered: HashMap<String, u64> = HashMap::new();
+        let mut promoted: Vec<Candidate> = Vec::new();
+        let mut edit2: Vec<Candidate> = Vec::new();
+        let mut edit2_capped = false;
+        for (word, cost) in &bf.words {
+            if seen.contains(word) {
+                continue;
+            }
+            if let Some(&one_cost) = edit1.one.get(word) {
+                if may_lower_edit1 && *cost < one_cost {
+                    lowered.insert(word.clone(), *cost);
+                    if costing.max_cost.is_some_and(|m| one_cost > m) {
+                        promoted.push(Candidate {
+                            word: word.clone(),
+                            kind: Kind::Edit,
+                            edits: 1,
+                            cost: *cost,
+                        });
+                    }
+                }
+                continue;
+            }
+            if edit2.len() >= costing.pool_cap {
+                edit2_capped = true;
+                continue;
+            }
+            edit2.push(Candidate {
+                word: word.clone(),
+                kind: Kind::Edit,
+                edits: 2,
+                cost: *cost,
+            });
+        }
+        if bf.capped_results && edit2.len() >= costing.pool_cap {
+            edit2_capped = true;
+        }
+        promoted.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
+        self.finish_costed_ball_edit2(
+            BallEdit2 {
+                lowered,
+                promoted,
+                edit2,
+                stopped: false,
+            },
+            edit2_capped,
+            edit1,
+            costing,
+            base_made,
+            true,
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run_costed_ball(
         &mut self,
@@ -661,7 +808,7 @@ impl Search<'_> {
         base_made: u64,
         may_lower_edit1: bool,
     ) {
-        let mut ball = ball_costed_edit2(
+        let ball = ball_costed_edit2(
             filter,
             seen,
             edit1,
@@ -680,6 +827,18 @@ impl Search<'_> {
             });
             return;
         }
+        self.finish_costed_ball_edit2(ball, false, edit1, costing, base_made, false);
+    }
+
+    fn finish_costed_ball_edit2(
+        &mut self,
+        mut ball: BallEdit2,
+        mut edit2_capped: bool,
+        edit1: &candidates::CostedEdit1,
+        costing: &Costing,
+        base_made: u64,
+        already_sorted: bool,
+    ) {
         let one_cost = |w: &str| ball.lowered.get(w).or_else(|| edit1.one.get(w)).copied();
         if !self.verify_promoted(ball.promoted, &ball.lowered, true, one_cost) {
             return;
@@ -687,7 +846,7 @@ impl Search<'_> {
         let full = self.settle_edit1(
             &edit1.candidates,
             &ball.lowered,
-            !ball.edit2.is_empty(),
+            !ball.edit2.is_empty() || edit2_capped,
             || {
                 let mut settled: Vec<(u64, String)> = edit1
                     .one
@@ -716,13 +875,18 @@ impl Search<'_> {
                 ball.edit2.select_nth_unstable_by(costing.pool_cap - 1, cmp);
             }
             ball.edit2.truncate(costing.pool_cap);
+            edit2_capped = true;
+        }
+        if edit2_capped {
             self.note("cost_candidates_capped".to_string());
             self.pool_cut = Some(StopReason::WorkLimit);
         }
         self.made = base_made + ball.edit2.len() as u64;
         self.budget_stage = SuggestStage::Edit2;
         if !self.policy.has_dynamic_signals {
-            ball.edit2.sort_by(cmp);
+            if !already_sorted {
+                ball.edit2.sort_by(cmp);
+            }
             self.run_tier_inner(ball.edit2.into_iter(), false, true, None);
             return;
         }

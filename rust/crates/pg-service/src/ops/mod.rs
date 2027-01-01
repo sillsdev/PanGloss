@@ -35,6 +35,7 @@ pub mod stems_detail;
 mod stems_display;
 pub mod stems_group;
 pub mod suggest;
+pub(crate) mod suggest_ball_cost;
 pub(crate) mod suggest_budget;
 pub mod suggest_dictionary;
 mod suggest_screen;
