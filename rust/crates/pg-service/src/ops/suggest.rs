@@ -89,6 +89,23 @@ struct Screening<'a> {
     signals: &'a SignalStore<'a>,
 }
 
+/// Active Phase-2 MorphLM rerank parameters; Phase 1 searches with the base scorer.
+#[derive(Clone, Copy)]
+pub(super) struct MorphLmRerank<'a> {
+    #[cfg(feature = "morphlm")]
+    pub(super) base: &'a crate::ranking::WeightedLinearScorer,
+    #[cfg(feature = "morphlm")]
+    pub(super) runtime: &'a Arc<crate::ranking::MorphLmRuntime>,
+    #[cfg(feature = "morphlm")]
+    pub(super) lm_units_per_nat: f64,
+    #[cfg(not(feature = "morphlm"))]
+    _marker: std::marker::PhantomData<&'a ()>,
+}
+
+/// Minimum Edit-1 survivor pool size when MorphLM reranking is active.
+#[cfg(feature = "morphlm")]
+const MORPHLM_EDIT1_OVERSAMPLE_MIN: usize = 20;
+
 /// One language's search.
 struct Search<'a> {
     session: &'a Session,
@@ -100,6 +117,8 @@ struct Search<'a> {
     started: Instant,
     timeout: Duration,
     max: usize,
+    /// Wider survivor cap for Tier-0/Edit-1 when MorphLM reranking runs in Phase 2 (`None` leaves Edit-1 equal to `max`).
+    edit1_oversample_max: Option<usize>,
     found: Vec<Suggestion>,
     limits: Vec<String>,
     tried: u64,
@@ -169,6 +188,7 @@ impl<'a> Search<'a> {
             started,
             timeout,
             max,
+            edit1_oversample_max: None,
             found: Vec::new(),
             limits: Vec::new(),
             tried: 0,
@@ -206,13 +226,23 @@ impl<'a> Search<'a> {
         self.may_stop_with_floor(from_stage, None)
     }
 
+    /// Effective survivor cap for Tier-0/Edit-1 (`edit1_oversample_max` when MorphLM reranking is active, else `self.max`).
+    pub(super) fn edit1_target_max(&self) -> usize {
+        self.edit1_oversample_max.unwrap_or(self.max)
+    }
+
     /// Like `Self::may_stop`, using `remaining_floor` as the tight lower bound for stage 2 when survivors are ordered prior-first.
     fn may_stop_with_floor(&self, from_stage: usize, remaining_floor: Option<u64>) -> bool {
         #[cfg(test)]
         if crate::suggest_weights::tests::NO_EARLY_STOP.with(std::cell::Cell::get) {
             return false;
         }
-        if self.found.len() < self.max {
+        let target_max = if from_stage <= 1 {
+            self.edit1_target_max()
+        } else {
+            self.max
+        };
+        if self.found.len() < target_max {
             return false;
         }
         if !self.policy.has_dynamic_signals {
@@ -220,6 +250,7 @@ impl<'a> Search<'a> {
         }
         let mut scores: Vec<u64> = self.found.iter().map(|s| s.cost_units).collect();
         scores.sort_unstable();
+        // When Edit-1 is oversampled for MorphLM, keep checking the `self.max`-th best score against stage floors.
         let worst = scores[self.max - 1];
         let floor_settles = if from_stage == 2 {
             let active_floor = remaining_floor.unwrap_or(self.policy.stage_floors[2]);
@@ -724,6 +755,7 @@ fn pool_cut_reason(capped: bool, stopped: bool, cancelled: bool) -> Option<StopR
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn search_language(
     (session, slot_idx): (&Session, usize),
     sent_request: &SuggestRequest,
@@ -732,6 +764,7 @@ fn search_language(
     (started, timeout): (Instant, Duration),
     language: Option<String>,
     costing: Option<&Costing>,
+    morphlm_rerank: Option<MorphLmRerank<'_>>,
 ) -> SuggestGroup {
     // The search runs on NFD; the word as sent is kept for the positions a wrong-script fix reports.
     let sent = sent_request.word.as_str();
@@ -750,7 +783,15 @@ fn search_language(
     let mut search = Search::new(session, slot_idx, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
     search.typed = sent;
-    search.kept = request.include_analyses.then(HashMap::new);
+    #[cfg(feature = "morphlm")]
+    let keep_for_morphlm = morphlm_rerank.is_some();
+    #[cfg(not(feature = "morphlm"))]
+    let keep_for_morphlm = false;
+    search.kept = (request.include_analyses || keep_for_morphlm).then(HashMap::new);
+    #[cfg(feature = "morphlm")]
+    if morphlm_rerank.is_some() {
+        search.edit1_oversample_max = Some(max.max(MORPHLM_EDIT1_OVERSAMPLE_MIN));
+    }
     search.max_edits = max_edits;
     search.requested_max_edits = requested_max_edits;
     search.work = request.max_candidates;
@@ -780,21 +821,88 @@ fn search_language(
             suggestion.search_index = idx as u32;
         }
         search.scorer.sort_suggest(&mut search.found);
+        #[cfg(feature = "morphlm")]
+        let morph_lm_applied = if let Some(lm) = morphlm_rerank {
+            if !matches!(status, SuggestStatus::Accepted | SuggestStatus::Ignored)
+                && !search.found.is_empty()
+            {
+                let has_ctx = !request.context_left.is_empty() || !request.context_right.is_empty();
+                let remaining = search.remaining();
+                let skip_for_budget = has_ctx && remaining.is_zero();
+                if !skip_for_budget && !search.bounds.is_cancelled() {
+                    let ctx_bounds = search.bounds.within(remaining);
+                    let prepared_ctx = has_ctx
+                        .then(|| {
+                            pool::prepare_morphlm_context(session, slot_idx, request, &ctx_bounds)
+                        })
+                        .flatten();
+                    let ctx_tokens = prepared_ctx.as_ref().map(pool::PreparedContext::tokens);
+                    let mut lm_signals = search.signals.clone();
+                    if let (Some(prepared), Some(tokens)) =
+                        (prepared_ctx.as_ref(), ctx_tokens.as_deref())
+                    {
+                        lm_signals = lm_signals.with_context(crate::ranking::ContextSignals {
+                            sentence_tokens: tokens,
+                            target_idx: Some(prepared.target_idx),
+                            ..Default::default()
+                        });
+                    }
+                    let empty_readings: &[pg_parse::WordAnalysis] = &[];
+                    let readings_by_idx: Vec<&[pg_parse::WordAnalysis]> = search
+                        .found
+                        .iter()
+                        .map(|s| {
+                            search
+                                .kept
+                                .as_ref()
+                                .and_then(|map| map.get(&s.word))
+                                .filter(|v| v.status == Status::Accepted)
+                                .map_or(empty_readings, |v| v.structured.as_slice())
+                        })
+                        .collect();
+                    ranking::rerank_morphlm_suggestions(
+                        &mut search.found,
+                        &readings_by_idx,
+                        lm.base,
+                        lm.runtime,
+                        lm.lm_units_per_nat,
+                        &lm_signals,
+                    );
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        #[cfg(not(feature = "morphlm"))]
+        let morph_lm_applied = {
+            let _ = morphlm_rerank;
+            false
+        };
         if search.found.len() > search.max {
             search.found.truncate(search.max);
             search.more_after_full = true;
         }
-        if let Some(kept) = &search.kept {
-            readings::attach(session.grammar_of(slot_idx), &mut search.found, |word| {
-                kept.get(word).cloned()
-            });
+        if request.include_analyses {
+            if let Some(kept) = &search.kept {
+                readings::attach(session.grammar_of(slot_idx), &mut search.found, |word| {
+                    kept.get(word).cloned()
+                });
+            }
         }
         let stop_reason = search
             .stop
             .or(search.pool_cut)
             .or(search.more_after_full.then_some(StopReason::MaxSuggestions));
         let complete = stop_reason.is_none();
-        let scoring_basis = search.scorer.scoring_basis(search.signals);
+        let mut scoring_basis = search.scorer.scoring_basis(search.signals);
+        if morph_lm_applied {
+            scoring_basis.morph_lm = true;
+        }
         let status = match status {
             SuggestStatus::Accepted | SuggestStatus::Ignored => status,
             _ if search.found.is_empty() => SuggestStatus::None,
@@ -994,6 +1102,7 @@ fn search_grammar_slot(
         Option<&SurfaceWordCounts>,
     ),
     scorer: &dyn CandidateScorer,
+    morphlm_rerank: Option<MorphLmRerank<'_>>,
 ) -> SuggestGroup {
     // Scorers that price flat edits other than 1.0 give a request with no costTable the table of those prices.
     let flat = costing
@@ -1018,9 +1127,7 @@ fn search_grammar_slot(
     );
     let max_cost_units = request.max_cost.map(CostTable::units_of);
     let counts_active = scorer.uses_word_shape_signals();
-    let prepared_ctx = pool::prepare_morphlm_context(session, slot_idx, request, bounds);
-    let ctx_tokens = prepared_ctx.as_ref().map(|ctx| ctx.tokens());
-    let mut signals = ranking::suggest_signals(
+    let signals = ranking::suggest_signals(
         session,
         slot_idx,
         bounds,
@@ -1032,13 +1139,6 @@ fn search_grammar_slot(
         max_cost_units,
         min_edit,
     );
-    if let (Some(prepared), Some(tokens)) = (prepared_ctx.as_ref(), ctx_tokens.as_deref()) {
-        signals = signals.with_context(crate::ranking::ContextSignals {
-            sentence_tokens: tokens,
-            target_idx: Some(prepared.target_idx),
-            ..Default::default()
-        });
-    }
     search_language(
         (session, slot_idx),
         request,
@@ -1053,6 +1153,7 @@ fn search_grammar_slot(
         (started, timeout),
         language,
         effective_costing,
+        morphlm_rerank,
     )
 }
 
@@ -1091,6 +1192,7 @@ pub(crate) fn run_grammar_with_scorer(
         (costing.as_ref(), candidates::MAX_COSTED_CANDIDATES),
         (training, live_document, None),
         scorer,
+        None,
     ))
 }
 

@@ -486,10 +486,120 @@ impl MorphLmRuntime {
         if valid.is_empty() {
             return None;
         }
+        let (encoded, masked, target) = self.encode_context_window(sentence_tokens, target_idx);
+        let inputs = build_reading_inputs(&encoded);
+        let slices: Vec<&[ReadingInput<'_>]> = inputs.iter().map(Vec::as_slice).collect();
+        self.nll_after_pass(&slices, &masked, target, &valid)
+    }
+
+    /// Scores every candidate's readings with a single unmasked pass per candidate using only the POS and root heads.
+    pub fn score_readings_batch_nll(&self, candidates: &[&[WordAnalysis]]) -> Vec<Option<f64>> {
+        candidates
+            .iter()
+            .map(|readings| self.score_readings_nll(readings))
+            .collect()
+    }
+
+    /// Scores every candidate's readings against a single masked-context backbone pass.
+    pub fn score_readings_batch_nll_ctx(
+        &self,
+        sentence_tokens: &[MorphLmToken<'_>],
+        target_idx: usize,
+        candidates: &[&[WordAnalysis]],
+    ) -> Vec<Option<f64>> {
+        let len = sentence_tokens.len();
+        if target_idx >= len || candidates.is_empty() {
+            return vec![None; candidates.len()];
+        }
+        let per_cand_valid: Vec<Vec<(usize, usize, usize, usize)>> = candidates
+            .iter()
+            .map(|readings| self.valid_readings(readings))
+            .collect();
+        if per_cand_valid.iter().all(Vec::is_empty) {
+            return vec![None; candidates.len()];
+        }
+        let (encoded, masked, target) = self.encode_context_window(sentence_tokens, target_idx);
+        let inputs = build_reading_inputs(&encoded);
+        let slices: Vec<&[ReadingInput<'_>]> = inputs.iter().map(Vec::as_slice).collect();
+
+        let cfg = &self.model.config;
+        let Some(mut ws) = self.take_workspace() else {
+            return vec![None; candidates.len()];
+        };
+        let state =
+            self.model
+                .forward_masked_target(&slices, &masked, target, &mut ws, Backend::Auto);
+
+        let mut distinct_pos: Vec<usize> = Vec::new();
+        for valid in &per_cand_valid {
+            for &(_, pos_id, _, _) in valid {
+                if !distinct_pos.contains(&pos_id) {
+                    distinct_pos.push(pos_id);
+                }
+            }
+        }
+        let mut per_reading_nll: Vec<Vec<Option<f64>>> =
+            per_cand_valid.iter().map(|v| vec![None; v.len()]).collect();
+        let pos_logits = &state.pos_logits[..cfg.n_pos];
+        let pos_log_z = logit_log_z(pos_logits);
+        for pos_id in distinct_pos {
+            let Some(pos_nll) =
+                pos_log_z.and_then(|lz| logit_nll_from_log_z(pos_logits, lz, pos_id))
+            else {
+                continue;
+            };
+            self.model.forward_root_logits_from_hidden(
+                &state.hidden,
+                pos_id,
+                &mut ws,
+                Backend::Auto,
+            );
+            let root_logits = &ws.root_logits[..cfg.n_roots];
+            let Some(root_log_z) = logit_log_z(root_logits) else {
+                continue;
+            };
+            for (ci, valid) in per_cand_valid.iter().enumerate() {
+                for (ri, &(_, p, root_id, _)) in valid.iter().enumerate() {
+                    if p != pos_id {
+                        continue;
+                    }
+                    if let Some(root_nll) = logit_nll_from_log_z(root_logits, root_log_z, root_id) {
+                        let sum = pos_nll + root_nll;
+                        if sum.is_finite() {
+                            per_reading_nll[ci][ri] = Some(sum);
+                        }
+                    }
+                }
+            }
+        }
+        self.return_workspace(ws);
+
+        per_reading_nll
+            .into_iter()
+            .map(|vals| {
+                if vals.is_empty() {
+                    return None;
+                }
+                let mut total = 0.0f64;
+                for v in &vals {
+                    total += (*v)?;
+                }
+                let mean = total / (vals.len() as f64);
+                mean.is_finite().then_some(mean.max(0.0))
+            })
+            .collect()
+    }
+
+    fn encode_context_window(
+        &self,
+        sentence_tokens: &[MorphLmToken<'_>],
+        target_idx: usize,
+    ) -> (Vec<Vec<ContextReading>>, Vec<bool>, usize) {
+        let len = sentence_tokens.len();
         let window = self.model.config.max_seq_len.min(len);
         let start = target_idx.saturating_sub(window / 2).min(len - window);
         let target = target_idx - start;
-        let encoded: Vec<Vec<ContextReading>> = sentence_tokens[start..start + window]
+        let encoded = sentence_tokens[start..start + window]
             .iter()
             .enumerate()
             .map(|(t, token)| {
@@ -500,25 +610,35 @@ impl MorphLmRuntime {
                 }
             })
             .collect();
-        let inputs: Vec<Vec<ReadingInput<'_>>> = encoded
-            .iter()
-            .map(|readings| {
-                let weight = 1.0f32 / (readings.len() as f32);
-                readings
-                    .iter()
-                    .map(|r| ReadingInput {
-                        root_id: r.root_id,
-                        pos_id: r.pos_id,
-                        root_pos_id: r.root_pos_id,
-                        affixes: &r.affixes,
-                        weight,
-                    })
-                    .collect()
-            })
-            .collect();
-        let slices: Vec<&[ReadingInput<'_>]> = inputs.iter().map(Vec::as_slice).collect();
-        let masked: Vec<bool> = (0..window).map(|t| t == target).collect();
-        self.nll_after_pass(&slices, &masked, target, &valid)
+        let masked = (0..window).map(|t| t == target).collect();
+        (encoded, masked, target)
+    }
+
+    fn take_workspace(&self) -> Option<Workspace> {
+        let cfg = &self.model.config;
+        let mut pool = self
+            .workspaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pool.pop().or_else(|| allocate_checked_workspace(cfg).ok())
+    }
+
+    fn return_workspace(&self, ws: Workspace) {
+        let ws_bytes = self
+            .model
+            .config
+            .try_workspace_bytes()
+            .unwrap_or(usize::MAX);
+        if ws_bytes <= MAX_POOLED_WORKSPACE_BYTES {
+            let mut pool = self
+                .workspaces
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let next_bytes = pool.len().saturating_add(1).saturating_mul(ws_bytes);
+            if pool.len() < MAX_POOLED_WORKSPACES && next_bytes <= MAX_POOLED_WORKSPACE_BYTES {
+                pool.push(ws);
+            }
+        }
     }
 
     // `(reading index, pos_id, root_id, root_pos_id)` for each reading whose ids the model holds.
@@ -665,7 +785,7 @@ impl MorphLmRuntime {
         out
     }
 
-    // Runs the backbone once, then scores every reading from the hidden vector at `target`.
+    // Runs the backbone once, then scores every reading from the target hidden vector via the POS/root-only head.
     fn nll_after_pass(
         &self,
         tokens: &[&[ReadingInput<'_>]],
@@ -674,17 +794,13 @@ impl MorphLmRuntime {
         valid: &[(usize, usize, usize, usize)],
     ) -> Option<f64> {
         let cfg = &self.model.config;
-        let mut ws = {
-            let mut pool = self
-                .workspaces
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            pool.pop()
-        }
-        .or_else(|| allocate_checked_workspace(cfg).ok())?;
+        let mut ws = self.take_workspace()?;
 
-        self.model
-            .forward_readings(tokens, masked, &mut ws, Backend::Auto);
+        let state =
+            self.model
+                .forward_masked_target(tokens, masked, target, &mut ws, Backend::Auto);
+        let pos_logits = &state.pos_logits[..cfg.n_pos];
+        let pos_log_z = logit_log_z(pos_logits);
 
         let mut total_nll = 0.0f64;
         // Condition `root_logits` once per distinct `pos_id` rather than `argmax(pos_logits)`.
@@ -693,16 +809,26 @@ impl MorphLmRuntime {
             if valid[..idx].iter().any(|&(_, prev, _, _)| prev == pos_id) {
                 continue;
             }
-            self.model
-                .forward_head_at(target, Some(pos_id), None, &mut ws, Backend::Auto);
-            let Some(pos_nll) = logit_nll(&ws.pos_logits[..cfg.n_pos], pos_id) else {
+            let Some(pos_nll) =
+                pos_log_z.and_then(|lz| logit_nll_from_log_z(pos_logits, lz, pos_id))
+            else {
                 failed = true;
                 break;
             };
+            self.model.forward_root_logits_from_hidden(
+                &state.hidden,
+                pos_id,
+                &mut ws,
+                Backend::Auto,
+            );
             let root_logits = &ws.root_logits[..cfg.n_roots];
+            let Some(root_log_z) = logit_log_z(root_logits) else {
+                failed = true;
+                break;
+            };
             let mut ok = true;
             for &(_, _, root_id, _) in valid.iter().skip(idx).filter(|&&(_, p, _, _)| p == pos_id) {
-                let Some(root_nll) = logit_nll(root_logits, root_id) else {
+                let Some(root_nll) = logit_nll_from_log_z(root_logits, root_log_z, root_id) else {
                     ok = false;
                     break;
                 };
@@ -714,17 +840,7 @@ impl MorphLmRuntime {
             }
         }
 
-        let ws_bytes = cfg.try_workspace_bytes().unwrap_or(usize::MAX);
-        if ws_bytes <= MAX_POOLED_WORKSPACE_BYTES {
-            let mut pool = self
-                .workspaces
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let next_bytes = pool.len().saturating_add(1).saturating_mul(ws_bytes);
-            if pool.len() < MAX_POOLED_WORKSPACES && next_bytes <= MAX_POOLED_WORKSPACE_BYTES {
-                pool.push(ws);
-            }
-        }
+        self.return_workspace(ws);
         if failed {
             return None;
         }
@@ -733,10 +849,26 @@ impl MorphLmRuntime {
     }
 }
 
-fn logit_nll(logits: &[f32], target: usize) -> Option<f64> {
-    if target >= logits.len() {
-        return None;
-    }
+fn build_reading_inputs<'a>(encoded: &'a [Vec<ContextReading>]) -> Vec<Vec<ReadingInput<'a>>> {
+    encoded
+        .iter()
+        .map(|readings| {
+            let weight = 1.0f32 / (readings.len() as f32);
+            readings
+                .iter()
+                .map(|r| ReadingInput {
+                    root_id: r.root_id,
+                    pos_id: r.pos_id,
+                    root_pos_id: r.root_pos_id,
+                    affixes: &r.affixes,
+                    weight,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn logit_log_z(logits: &[f32]) -> Option<f64> {
     let mut max_v = f64::NEG_INFINITY;
     for &v in logits {
         let vf = f64::from(v);
@@ -752,8 +884,84 @@ fn logit_nll(logits: &[f32], target: usize) -> Option<f64> {
         return None;
     }
     let log_z = max_v + sum_exp.ln();
+    log_z.is_finite().then_some(log_z)
+}
+
+fn logit_nll_from_log_z(logits: &[f32], log_z: f64, target: usize) -> Option<f64> {
+    if target >= logits.len() {
+        return None;
+    }
     let nll = log_z - f64::from(logits[target]);
     nll.is_finite().then_some(nll.max(0.0))
+}
+
+/// Reranks Phase-1 grammar suggestions with a single masked-context backbone pass (when context is set).
+pub(crate) fn rerank_morphlm_suggestions(
+    suggestions: &mut [Suggestion],
+    readings_by_idx: &[&[WordAnalysis]],
+    base: &WeightedLinearScorer,
+    runtime: &MorphLmRuntime,
+    lm_units_per_nat: f64,
+    signals: &SignalStore<'_>,
+) {
+    if lm_units_per_nat <= 0.0 || !lm_units_per_nat.is_finite() || suggestions.is_empty() {
+        return;
+    }
+    let eligible: Vec<usize> = suggestions
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, s)| {
+            if !s.from_grammar
+                || s.from_override
+                || s.kind == crate::ops::suggest::SuggestionKind::Script
+            {
+                return None;
+            }
+            readings_by_idx
+                .get(idx)
+                .is_some_and(|r| !r.is_empty())
+                .then_some(idx)
+        })
+        .collect();
+    if eligible.is_empty() {
+        return;
+    }
+    let reading_slices: Vec<&[WordAnalysis]> =
+        eligible.iter().map(|&idx| readings_by_idx[idx]).collect();
+    let context = signals.context();
+    let nlls = match context.target_idx {
+        Some(target) if target < context.sentence_tokens.len() => {
+            runtime.score_readings_batch_nll_ctx(context.sentence_tokens, target, &reading_slices)
+        }
+        _ => runtime.score_readings_batch_nll(&reading_slices),
+    };
+    for (idx, nll) in eligible.into_iter().zip(nlls) {
+        let Some(nll) = nll else { continue };
+        let lm_penalty = (nll * lm_units_per_nat * (UNIT as f64))
+            .round()
+            .min(f64::from(u32::MAX)) as u64;
+        if lm_penalty == 0 {
+            continue;
+        }
+        let s = &mut suggestions[idx];
+        let total_penalty = s.penalty_units.saturating_add(lm_penalty);
+        let rescored = base.rerank_cached_with_penalty(
+            &CachedSuggestFeatures {
+                word: &s.word,
+                kind: s.kind,
+                edits: s.edits,
+                base_cost_units: s.base_cost_units,
+                script_swapped: !s.changes.is_empty(),
+                from_grammar: s.from_grammar,
+                readings: readings_by_idx[idx],
+            },
+            total_penalty,
+            signals,
+        );
+        s.cost_units = rescored.cost_units;
+        s.penalty_units = rescored.penalty_units;
+    }
+    base.sort_suggest(suggestions);
 }
 
 /// Loads and verifies optional `MLM1` bytes (without `MLV1`); mismatches and corrupt payloads degrade to `None`.

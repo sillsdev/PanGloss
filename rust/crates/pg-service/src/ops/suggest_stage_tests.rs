@@ -201,6 +201,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         // No reachable deadline: the searches compared here must end by their own limits, whatever the load.
         timeout: NEVER,
         max,
+        edit1_oversample_max: None,
         found: Vec::new(),
         limits: Vec::new(),
         tried: 0,

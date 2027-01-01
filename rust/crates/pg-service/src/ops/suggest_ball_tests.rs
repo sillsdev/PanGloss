@@ -1919,6 +1919,7 @@ fn costed_ball_cheap_confusable_keeps_stage_floor_sound_under_prior_first() {
         (Some(&costing), crate::candidates::MAX_COSTED_CANDIDATES),
         (None, None, Some(&doc)),
         &scorer,
+        None,
     );
     let words: Vec<&str> = group.suggestions.iter().map(|s| s.word.as_str()).collect();
     assert_eq!(
