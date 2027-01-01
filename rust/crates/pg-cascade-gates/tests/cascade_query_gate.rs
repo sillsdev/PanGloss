@@ -1352,10 +1352,10 @@ const EMPTY_PLANT_CELL: SuiteCell = SuiteCell {
 };
 
 /// A fixture where dropping one arc into a final state of the sites layer hides a word HC changes.
-const NARROW_PLANT_FIXTURE: &str = "class-deletion-reinsertion-strrep";
+const NARROW_PLANT_FIXTURE: &str = "iterative-epenthesis-cascade";
 
-/// (word, rule) pairs of HC-changed conformance words through a rule with a sites layer: calibrated at 39, re-measure when the corpus or word generation changes.
-const SITES_PAIRS_FLOOR: u64 = 30;
+/// (word, rule) pairs of HC-changed conformance words through a rule with a sites layer: calibrated at 19 after #694 kept single-token iterative deletion environments, re-measure when the corpus or word generation changes.
+const SITES_PAIRS_FLOOR: u64 = 15;
 
 /// A deleting rule beside partial rules breaks the per-layer tape premise for every later layer too (#728), so every phonological query of such a grammar is undecided.
 #[test]

@@ -1880,16 +1880,21 @@ fn simul_del_an_iterative_deletion_is_unchanged_and_matches_hc() {
     }
 }
 
-/// The environment is kept as a net constraint for simultaneous deletion only.
+/// Single-token simultaneous and iterative deletions carry their environments; multi-token iterative deletions do not.
 #[test]
-fn simul_del_only_a_simultaneous_deletion_net_carries_its_environment() {
+fn deletion_net_carries_environment_for_simul_and_single_token_iterative() {
     let at = |order: &str, env: Option<&str>| {
         let rule = rewrite_subs("prW", order, "ncT", &[(None, env, None)]);
         cascade_states(&[rule], &["prW"], None)
     };
     assert!(at("simultaneous", Some("ncA")) > at("simultaneous", None));
     for order in ITERATIVE {
-        assert_eq!(at(order, Some("ncA")), at(order, None), "{order}");
+        assert!(at(order, Some("ncA")) > at(order, None), "{order}");
+        let multi = |env: Option<&str>| {
+            let rule = rewrite_n("prW", order, &["ncT", "ncK"], &[], (env, None));
+            cascade_states(&[rule], &["prW"], None)
+        };
+        assert_eq!(multi(Some("ncA")), multi(None), "{order} multi-token");
     }
 }
 
@@ -2427,5 +2432,557 @@ fn simul_same_length_overlapping_focus_matches_hc_through_cascade_analyzer() {
     assert!(
         w6b_agree(&[chain], &["prChain"], &chain_roots, None, 5) >= 3,
         "chained multi-subrule overlap should match HC"
+    );
+}
+
+// ---- Single-token iterative deletion environments ----
+
+fn screen_verdict(xml_str: &str, word: &str) -> bool {
+    let grammar = pg_grammar::load(xml_str).unwrap_or_else(|e| panic!("{e}\n{xml_str}"));
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) =
+        build_cascade(&grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+    let reduced = layers.screen_layers(pg_cascade::layer::ReduceCaps::default());
+    let mut screen =
+        pg_cascade::screen::Screen::new(&reduced.refs(), pg_cascade::screen::ScreenCaps::default());
+    let chars: Vec<u32> = word
+        .chars()
+        .map(|c| *layers.char_ids.get(&c).expect("char in alphabet"))
+        .collect();
+    matches!(screen.screen(&chars), pg_cascade::screen::Screened::Yes)
+}
+
+fn iter_del_rule_xml(id: &str, order: &str, focus: &str, subs: &[(&[&str], &str, &str)]) -> String {
+    let sc = |c: &str| format!("<SimpleContext naturalClass=\"{c}\" />");
+    let subrules: String = subs
+        .iter()
+        .map(|(rhs, left_xml, right_xml)| {
+            let rhs_xml: String = rhs.iter().map(|c| sc(c)).collect();
+            let env = match (left_xml.is_empty(), right_xml.is_empty()) {
+                (true, true) => String::new(),
+                _ => {
+                    let l = if left_xml.is_empty() {
+                        String::new()
+                    } else {
+                        format!("<LeftEnvironment>{left_xml}</LeftEnvironment>")
+                    };
+                    let r = if right_xml.is_empty() {
+                        String::new()
+                    } else {
+                        format!("<RightEnvironment>{right_xml}</RightEnvironment>")
+                    };
+                    format!("<Environment>{l}{r}</Environment>")
+                }
+            };
+            format!(
+                "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{rhs_xml}</PhoneticSequence></PhoneticOutput>{env}</PhonologicalSubrule>"
+            )
+        })
+        .collect();
+    format!(
+        "<PhonologicalRule id=\"{id}\" multipleApplicationOrder=\"{order}\"><Name>{id}</Name>\
+         <PhoneticInput><PhoneticSequence>{}</PhoneticSequence></PhoneticInput>\
+         <PhonologicalSubrules>{subrules}</PhonologicalSubrules></PhonologicalRule>",
+        sc(focus)
+    )
+}
+
+fn tpl_seq(items: &[&str]) -> String {
+    tpl_seq_anchored(items, false, false)
+}
+
+fn tpl_seq_anchored(items: &[&str], initial: bool, fin: bool) -> String {
+    let mut flags = String::new();
+    if initial {
+        flags.push_str(" initialBoundaryCondition=\"true\"");
+    }
+    if fin {
+        flags.push_str(" finalBoundaryCondition=\"true\"");
+    }
+    let body: String = items.iter().copied().collect();
+    format!(
+        "<PhoneticTemplate{flags}><PhoneticSequence>{body}</PhoneticSequence></PhoneticTemplate>"
+    )
+}
+
+fn sc_xml(nc: &str) -> String {
+    format!("<SimpleContext naturalClass=\"{nc}\" />")
+}
+
+fn quant_xml(nc: &str, min: u32, max: Option<u32>) -> String {
+    let max_v = max.map_or("-1".to_owned(), |m| m.to_string());
+    format!(
+        "<OptionalSegmentSequence min=\"{min}\" max=\"{max_v}\">{}</OptionalSegmentSequence>",
+        sc_xml(nc)
+    )
+}
+
+fn bnd_marker_xml(id: &str) -> String {
+    format!("<BoundaryMarker boundary=\"{id}\" />")
+}
+
+/// Multi-subrule, multi-segment, self-feeding, and mixed iterative deletions match HC in both directions.
+#[test]
+fn iter_del_multi_subrule_feeding_and_mixed_match_hc() {
+    let roots = [
+        "att", "attt", "ttta", "atta", "atka", "ktka", "akat", "tat", "tkta", "akk", "takt",
+    ];
+    let a = sc_xml("ncA");
+    let t = sc_xml("ncT");
+    let k = sc_xml("ncK");
+    let tk = sc_xml("ncTK");
+    for order in ITERATIVE {
+        // Multi-subrule feeding chain: `t` deletes after `a` or before `t`.
+        let feed_two = iter_del_rule_xml(
+            "prW",
+            order,
+            "ncT",
+            &[(&[], &tpl_seq(&[&a]), ""), (&[], "", &tpl_seq(&[&t]))],
+        );
+        assert!(w6b_agree(&[feed_two], &["prW"], &roots, None, 5) >= 3);
+
+        // Multi-segment left and right environments (`a k _ k a`, `a _ t`, `a _ k`).
+        let multi_seg = iter_del_rule_xml(
+            "prW",
+            order,
+            "ncT",
+            &[
+                (&[], &tpl_seq(&[&a, &k]), &tpl_seq(&[&k, &a])),
+                (&[], &tpl_seq(&[&a]), &tpl_seq(&[&t])),
+                (&[], &tpl_seq(&[&a]), &tpl_seq(&[&k])),
+            ],
+        );
+        assert!(
+            w6b_agree(
+                &[multi_seg],
+                &["prW"],
+                &["aktka", "att", "atk", "ktk", "katt"],
+                None,
+                5
+            ) >= 2
+        );
+
+        // Deletion class `ncTK` feeding itself across adjacent deletable segments.
+        let self_feed = iter_del_rule_xml(
+            "prW",
+            order,
+            "ncTK",
+            &[
+                (&[], &tpl_seq(&[&a]), &tpl_seq(&[&tk])),
+                (&[], &tpl_seq(&[&tk]), &tpl_seq(&[&a])),
+            ],
+        );
+        assert!(
+            w6b_agree(
+                &[self_feed],
+                &["prW"],
+                &["atkat", "attka", "tka", "atk", "ktak"],
+                None,
+                5
+            ) >= 2
+        );
+
+        // Mixed deletion + substitution + expansion in one iterative rule.
+        let mixed = iter_del_rule_xml(
+            "prW",
+            order,
+            "ncT",
+            &[
+                (&[], &tpl_seq(&[&a]), &tpl_seq(&[&k])),
+                (&["ncK"], &tpl_seq(&[&k]), ""),
+                (&["ncK", "ncA"], "", &tpl_seq(&[&a])),
+            ],
+        );
+        assert!(
+            w6b_agree(
+                &[mixed],
+                &["prW"],
+                &["atk", "kt", "ta", "atka", "ktat", "atkt"],
+                None,
+                5
+            ) >= 2
+        );
+    }
+
+    // On `atkt`, deleting `t1` leaves `akt` where `t2` follows `k`, so both `ak` and `k` violate `a _`.
+    let rule = iter_del_rule_xml(
+        "prW",
+        "leftToRightIterative",
+        "ncT",
+        &[(&[], &tpl_seq(&[&a]), "")],
+    );
+    let base = xml(
+        &[&["a"], &["t"], &["k"]],
+        None,
+        &[linear(vec![], &["atkt", "kt"])],
+    );
+    let x = with_rules(&base, &w6b_classes(), &[rule], &["prW"]);
+    assert!(screen_verdict(&x, "atkt"));
+    assert!(screen_verdict(&x, "akt"));
+    assert!(screen_verdict(&x, "kt"));
+    assert!(
+        !screen_verdict(&x, "ak"),
+        "t2 after k violates left env a _"
+    );
+    assert!(!screen_verdict(&x, "k"), "t after k violates left env a _");
+}
+
+/// Anchors, boundaries (in roots and environments), quantifiers, and alpha variables match HC.
+#[test]
+fn iter_del_anchors_boundaries_quantifiers_and_alphas_match_hc() {
+    let a = sc_xml("ncA");
+    for order in ITERATIVE {
+        // Word anchors (`# _`, `_ #`, `# _ #`).
+        for (l, r, roots) in [
+            (
+                tpl_seq_anchored(&[], true, false),
+                String::new(),
+                vec!["tt", "tta", "att", "ta"],
+            ),
+            (
+                String::new(),
+                tpl_seq_anchored(&[], false, true),
+                vec!["tt", "att", "tta", "at"],
+            ),
+            (
+                tpl_seq_anchored(&[], true, false),
+                tpl_seq_anchored(&[], false, true),
+                vec!["t", "tt", "at", "ta"],
+            ),
+        ] {
+            let rule = iter_del_rule_xml("prW", order, "ncT", &[(&[], &l, &r)]);
+            assert!(
+                w6b_agree(&[rule], &["prW"], &roots, None, 5) >= 1,
+                "{order}"
+            );
+        }
+
+        // Morpheme boundary in input roots AND literal boundary in environments.
+        let bnd_roots = ["t+at", "ka+t", "ta+t", "a+t+a", "t+t+a", "at+k"];
+        let across = iter_del_rule_xml("prW", order, "ncT", &[(&[], &tpl_seq(&[&a]), "")]);
+        assert!(w6b_agree(&[across], &["prW"], &bnd_roots, Some("+"), 5) >= 1);
+
+        let bnd_env = iter_del_rule_xml(
+            "prW",
+            order,
+            "ncT",
+            &[(&[], &tpl_seq(&[&a, &bnd_marker_xml("bnd")]), "")],
+        );
+        let base_bnd = xml(
+            &[&["a"], &["t"], &["k"]],
+            Some("+"),
+            &[linear(vec![], &bnd_roots)],
+        );
+        let x_bnd = with_rules(&base_bnd, &w6b_classes(), &[bnd_env], &["prW"]);
+        assert!(agree_everywhere(&x_bnd, 5) >= 1, "{order} bnd_env");
+
+        // Quantifiers (`?`, `*`, `{1,2}`) inside left and right environments.
+        let q_rule = iter_del_rule_xml(
+            "prW",
+            order,
+            "ncT",
+            &[
+                (&[], &tpl_seq(&[&a, &quant_xml("ncK", 0, None)]), ""),
+                (&[], "", &tpl_seq(&[&quant_xml("ncK", 1, Some(2)), &a])),
+                (&[], &tpl_seq(&[&quant_xml("ncT", 0, Some(1)), &a]), ""),
+            ],
+        );
+        assert!(
+            w6b_agree(
+                &[q_rule],
+                &["prW"],
+                &["akkt", "at", "tka", "tkka", "tkkka", "tata", "ktk"],
+                None,
+                5
+            ) >= 2
+        );
+    }
+
+    // Alpha variable shared between focus and left environment (`plus` and `minus`).
+    let feat_segs = r#"<SegmentDefinition id="s_a"><Representations><Representation>a</Representation></Representations><FeatureValue feature="f0" symbolValues="f0M" /></SegmentDefinition>
+<SegmentDefinition id="s_t"><Representations><Representation>t</Representation></Representations><FeatureValue feature="f0" symbolValues="f0M" /></SegmentDefinition>
+<SegmentDefinition id="s_k"><Representations><Representation>k</Representation></Representations><FeatureValue feature="f0" symbolValues="f0N" /></SegmentDefinition>"#;
+    for order in ITERATIVE {
+        for polarity in ["plus", "minus"] {
+            let alpha_xml = format!(
+                r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>IterDelAlpha</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem><SymbolicFeature id="f0"><Name>f0</Name><Symbols><Symbol id="f0M">M</Symbol><Symbol id="f0N">N</Symbol></Symbols></SymbolicFeature></PhonologicalFeatureSystem>
+<NaturalClasses><FeatureNaturalClass id="ncAll"><Name>All</Name></FeatureNaturalClass></NaturalClasses>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>{feat_segs}</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions>
+<PhonologicalRule id="prW" multipleApplicationOrder="{order}"><Name>r</Name>
+<VariableFeatures><VariableFeature id="vf" name="alpha" phonologicalFeature="f0" /></VariableFeatures>
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass="ncAll"><AlphaVariables><AlphaVariable variableFeature="vf" polarity="plus" /></AlphaVariables></SimpleContext></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence /></PhoneticOutput>
+<Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncAll"><AlphaVariables><AlphaVariable variableFeature="vf" polarity="{polarity}" /></AlphaVariables></SimpleContext></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules>
+</PhonologicalRule>
+</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="prW" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries>
+<LexicalEntry id="le0" partOfSpeech="posN"><Allomorphs><Allomorph id="al0"><PhoneticShape>at</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M0</MorphemeId><Gloss>at</Gloss></LexicalEntry>
+<LexicalEntry id="le1" partOfSpeech="posN"><Allomorphs><Allomorph id="al1"><PhoneticShape>kt</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M1</MorphemeId><Gloss>kt</Gloss></LexicalEntry>
+<LexicalEntry id="le2" partOfSpeech="posN"><Allomorphs><Allomorph id="al2"><PhoneticShape>akk</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M2</MorphemeId><Gloss>akk</Gloss></LexicalEntry>
+<LexicalEntry id="le3" partOfSpeech="posN"><Allomorphs><Allomorph id="al3"><PhoneticShape>tta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M3</MorphemeId><Gloss>tta</Gloss></LexicalEntry>
+</LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+            );
+            assert!(agree_everywhere(&alpha_xml, 4) >= 1, "{order} {polarity}");
+        }
+    }
+}
+
+/// Seeded differential fuzz of single-token iterative deletion screens against HC `synthesize`.
+#[test]
+fn iter_del_randomized_differential_against_hc() {
+    const ROOT_POOL: &[&str] = &[
+        "aa", "at", "ak", "ta", "tt", "tk", "ka", "kt", "kk", "aat", "ata", "att", "atk", "aka",
+        "akt", "akk", "taa", "tat", "tak", "tta", "ttt", "ttk", "tka", "tkt", "tkk", "kaa", "kat",
+        "kak", "kta", "ktt", "ktk", "kka", "kkt", "atkt", "taka", "katk", "attk", "tkta", "akta",
+        "ktat",
+    ];
+    let mut rng = cascade_fuzz::rng::Rng::new(0x694_1de1_f00d_cafe);
+    let classes = ["ncA", "ncT", "ncK", "ncTK", "ncAT", "ncC"];
+    let mut total_rules = 0usize;
+    let mut total_hc_applied = 0usize;
+    let mut total_rejected_by_screen = 0usize;
+    let mut strictly_tighter_rules = 0usize;
+
+    let rand_env_atom = |rng: &mut cascade_fuzz::rng::Rng, classes: &[&str]| -> String {
+        let nc = classes[rng.below(classes.len())];
+        match rng.below(10) {
+            0 => quant_xml(nc, 0, Some(1)),
+            1 => quant_xml(nc, 0, None),
+            2 => quant_xml(nc, 1, Some(2)),
+            _ => sc_xml(nc),
+        }
+    };
+
+    let rand_env = |rng: &mut cascade_fuzz::rng::Rng, initial: bool, classes: &[&str]| -> String {
+        let kind = rng.below(6);
+        if kind == 0 {
+            return String::new();
+        }
+        let anchored = kind == 4;
+        let len = if anchored {
+            rng.below(2)
+        } else {
+            1 + rng.below(2)
+        };
+        let mut items: Vec<String> = Vec::with_capacity(len);
+        for _ in 0..len {
+            items.push(rand_env_atom(rng, classes));
+        }
+        if items.is_empty() && !anchored {
+            return String::new();
+        }
+        let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+        tpl_seq_anchored(&refs, anchored && initial, anchored && !initial)
+    };
+
+    let alphabet = ['a', 't', 'k'];
+    let words_no_bnd: Vec<String> = {
+        let mut out = Vec::new();
+        for len in 1..=4 {
+            let total = alphabet.len().pow(len);
+            for mut code in 0..total {
+                let mut w = String::with_capacity(len as usize);
+                for _ in 0..len {
+                    w.push(alphabet[code % alphabet.len()]);
+                    code /= alphabet.len();
+                }
+                out.push(w);
+            }
+        }
+        out
+    };
+
+    let rules_to_run = if cascade_fuzz::fuzz_scale().is_full() {
+        120
+    } else {
+        48
+    };
+
+    for seed in 0..rules_to_run {
+        let order = ITERATIVE[seed % ITERATIVE.len()];
+        let focus = classes[rng.below(classes.len())];
+        let num_subs = 1 + rng.below(3);
+        let mut subs_owned: Vec<(Vec<&str>, String, String)> = Vec::new();
+        for si in 0..num_subs {
+            // Ensure at least the first subrule is a deletion.
+            let rhs: Vec<&str> = if si == 0 {
+                vec![]
+            } else {
+                match rng.below(5) {
+                    0 | 1 => vec![],
+                    2 | 3 => vec![classes[rng.below(3)]],
+                    _ => vec![classes[rng.below(3)], classes[rng.below(3)]],
+                }
+            };
+            let mut l = rand_env(&mut rng, true, &classes);
+            let mut r = rand_env(&mut rng, false, &classes);
+            if si == 0 && l.is_empty() && r.is_empty() {
+                l = tpl_seq(&[&sc_xml(classes[rng.below(3)])]);
+            }
+            if rng.below(5) == 0 {
+                r = String::new();
+            }
+            subs_owned.push((rhs, l, r));
+        }
+        let subs_refs: Vec<(&[&str], &str, &str)> = subs_owned
+            .iter()
+            .map(|(rhs, l, r)| (rhs.as_slice(), l.as_str(), r.as_str()))
+            .collect();
+        let rule = iter_del_rule_xml("prW", order, focus, &subs_refs);
+
+        let roots: Vec<&'static str> = (0..6)
+            .map(|_| ROOT_POOL[rng.below(ROOT_POOL.len())])
+            .collect();
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &[linear(vec![], &roots)]);
+        let x = with_rules(&base, &w6b_classes(), &[rule], &["prW"]);
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{x}"));
+
+        // Build the new screen (environments kept) and a widened baseline (envs dropped).
+        let mut meter = BuildMeter::default_limits();
+        let (layers, _) =
+            build_cascade(&grammar, false, &mut meter).unwrap_or_else(|e| panic!("{}", e.text()));
+        let reduced = layers.screen_layers(pg_cascade::layer::ReduceCaps::default());
+        let mut screen = pg_cascade::screen::Screen::new(
+            &reduced.refs(),
+            pg_cascade::screen::ScreenCaps::default(),
+        );
+        let widens_rule = {
+            let mut g_wide = pg_grammar::load(&x).expect("reload widens_rule");
+            if let PhonRuleDef::Rewrite(r) = &mut g_wide.prules[0] {
+                for s in &mut r.subrules {
+                    if s.rhs.nodes.is_empty() {
+                        s.left_env = None;
+                        s.right_env = None;
+                    }
+                }
+            }
+            g_wide
+        };
+        let mut wide_meter = BuildMeter::default_limits();
+        let (wide_layers, _) = build_cascade(&widens_rule, false, &mut wide_meter)
+            .unwrap_or_else(|e| panic!("{}", e.text()));
+        let wide_reduced = wide_layers.screen_layers(pg_cascade::layer::ReduceCaps::default());
+        let mut wide_screen = pg_cascade::screen::Screen::new(
+            &wide_reduced.refs(),
+            pg_cascade::screen::ScreenCaps::default(),
+        );
+
+        let PhonRuleDef::Rewrite(pr) = &grammar.prules[0] else {
+            panic!("expected rewrite rule");
+        };
+        let table = &grammar.char_tables[0];
+        let feats = grammar.phon_features.len();
+        let wide = feats + 1;
+        let mut rule_tighter = false;
+        for root in &roots {
+            let mut b = pg_shape::ShapeBuilder::with_features(wide as u32);
+            for ch in root.chars() {
+                let id = table
+                    .lookup_nfd(&ch.to_string())
+                    .expect("root char in table");
+                let mut lanes = table.get(id).feature_lanes().to_vec();
+                lanes.resize(wide, 15);
+                b.push_segment_with_lanes(id.0, &lanes);
+            }
+            let shape = b.finish();
+            let outs = pg_rules::rewrite::synthesis::synthesize(&grammar, pr, &shape);
+            let applied = !outs.is_empty();
+            if applied {
+                total_hc_applied += 1;
+            }
+            let targets: Vec<Vec<String>> = if outs.is_empty() {
+                vec![vec![(*root).to_owned()]]
+            } else {
+                outs.iter()
+                    .map(|s| {
+                        let mut acc = vec![String::new()];
+                        for (j, _, cd, _) in s.interior() {
+                            let chars: Vec<String> = if cd != pg_shape::NO_CHAR_DEF {
+                                vec![table
+                                    .get(pg_grammar::chardef::CharDefId(cd))
+                                    .representations_nfd()[0]
+                                    .clone()]
+                            } else {
+                                let node_lanes = s.node_lanes(j);
+                                table
+                                    .iter()
+                                    .filter(|(_, def)| {
+                                        def.feature_lanes()
+                                            .iter()
+                                            .zip(node_lanes.iter())
+                                            .take(feats)
+                                            .all(|(a, b)| *a == 0 || *b == 0 || a & b != 0)
+                                    })
+                                    .map(|(_, def)| def.representations_nfd()[0].clone())
+                                    .collect()
+                            };
+                            let mut next = Vec::new();
+                            for prefix in &acc {
+                                for c in &chars {
+                                    next.push(format!("{prefix}{c}"));
+                                }
+                            }
+                            acc = next;
+                        }
+                        acc
+                    })
+                    .collect()
+            };
+            for out_words in targets {
+                let accepted = out_words.iter().any(|out_word| {
+                    let ids: Vec<u32> = out_word
+                        .chars()
+                        .map(|c| *layers.char_ids.get(&c).expect("char in alphabet"))
+                        .collect();
+                    matches!(screen.screen(&ids), pg_cascade::screen::Screened::Yes)
+                });
+                assert!(
+                    accepted,
+                    "seed {seed} ({order}): false negative for root {root:?} -> {out_words:?} (applied={applied})\n{x}"
+                );
+            }
+        }
+        for word in &words_no_bnd {
+            let ids: Vec<u32> = word
+                .chars()
+                .map(|c| *layers.char_ids.get(&c).expect("char in alphabet"))
+                .collect();
+            let new_yes = matches!(screen.screen(&ids), pg_cascade::screen::Screened::Yes);
+            if !new_yes {
+                total_rejected_by_screen += 1;
+                let wide_ids: Vec<u32> = word
+                    .chars()
+                    .map(|c| *wide_layers.char_ids.get(&c).expect("char in alphabet"))
+                    .collect();
+                if matches!(
+                    wide_screen.screen(&wide_ids),
+                    pg_cascade::screen::Screened::Yes
+                ) {
+                    rule_tighter = true;
+                }
+            }
+        }
+        if rule_tighter {
+            strictly_tighter_rules += 1;
+        }
+        total_rules += 1;
+    }
+
+    println!(
+        "ITER_DEL_FUZZ rules={total_rules} hc_applied={total_hc_applied} rejected={total_rejected_by_screen} strictly_tighter={strictly_tighter_rules}"
+    );
+    assert!(total_hc_applied > 0, "fuzz must exercise HC applications");
+    assert!(
+        strictly_tighter_rules > 0,
+        "keeping iterative deletion environments must strictly reject words unconstrained widening accepted"
     );
 }

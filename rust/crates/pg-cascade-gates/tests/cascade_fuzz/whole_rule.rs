@@ -351,11 +351,11 @@ fn plant_site(net: &foma::types::Fsm, plant: Plant) -> foma::types::Fsm {
         Plant::None => n,
         Plant::Empty => foma::structures::fsm_empty_set(),
         Plant::OneSiteLess => {
-            // Cut every input containing one symbol, the net's first ordinary one: the sites behind that symbol are lost.
+            // Cut every input containing one real token (skipping erased @PG_ markers): the sites behind that token are lost.
             let Some(sym) = n
                 .sigma
                 .iter()
-                .find(|x| x.number >= 3)
+                .find(|x| x.number >= 3 && !x.symbol.starts_with("@PG_"))
                 .map(|x| x.symbol.clone())
             else {
                 return foma::structures::fsm_empty_set();
