@@ -73,7 +73,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | pack | `--out`, `--text-policy`, `--tier0`, `--training-counts`, `--word-counts` (0.54.0), `--corpus-name`, `--corpus-rights`, `--attach-mlm`, `--attach-mlv`, `--no-screen`, `--template-stage`, `--compress`, `--license-class`, `--license-spdx`, `--sign-key`, `--key-id`, `--json`, `--diagnostics-out`, `--include-wfi-glosses` (unreleased, #1871) | 0.48.0 | V (planned) | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--json`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--json`, `--cache`, `--out`) | stable |
-| morpheme-stats | `--out`, `--threads`, `--work-cap`, `--word-mem-cap-mib`, `--word-timeout-ms` | 0.44.0 | none yet (#1337) | experimental |
+| morpheme-stats | `--out`, `--threads`, `--work-cap`, `--word-mem-cap-mib`, `--word-timeout-ms`, `--weighting`, `--em-rounds` (#2150) | 0.44.0 | none yet (#1337) | experimental |
 | readings-histogram | `--grammar`, `--limit` | 0.36.0 | Motif caller planned (#396) | experimental |
 | diagnostics out (`batch`, `parse`, `generate`, `why-not`, `import`, `analyze-text`, `phonology-examples`, `readings-histogram`, FST commands) | `--diagnostics-out` | 0.37.0 | none (no caller yet) | experimental |
 | export-fwmd | `--kind`, `--text`, `--parse-missing`, `--out`, `--json` | unreleased | D, L | experimental |
