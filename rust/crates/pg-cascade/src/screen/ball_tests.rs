@@ -1125,3 +1125,734 @@ mod image_tests {
         }
     }
 }
+
+mod best_first_tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::super::ball::Ball;
+    use super::super::best_first::{
+        BestFirstLimits, BestFirstStopReason, FlatEditCost, WeightedEditCost,
+    };
+    use crate::layer::Token;
+
+    /// Exact weighted Optimal String Alignment (restricted Damerau-Levenshtein) DP oracle.
+    fn brute_osa<C: WeightedEditCost>(q: &[Token], s: &[Token], cost: &C) -> Option<u64> {
+        let (m, n) = (q.len(), s.len());
+        let mut dp = vec![vec![None::<u64>; n + 1]; m + 1];
+        dp[0][0] = Some(0);
+        for i in 0..=m {
+            for j in 0..=n {
+                let Some(cur) = dp[i][j] else { continue };
+                let update = |cell: &mut Option<u64>, val: u64| {
+                    *cell = Some(cell.map_or(val, |prev| prev.min(val)));
+                };
+                if j < n {
+                    if let Some(c) = cost.insert(s[j]) {
+                        if let Some(v) = cur.checked_add(c) {
+                            update(&mut dp[i][j + 1], v);
+                        }
+                    }
+                }
+                if i < m {
+                    if let Some(c) = cost.delete(q[i]) {
+                        if let Some(v) = cur.checked_add(c) {
+                            update(&mut dp[i + 1][j], v);
+                        }
+                    }
+                }
+                if i < m && j < n {
+                    let c = if q[i] == s[j] {
+                        Some(0)
+                    } else {
+                        cost.substitute(q[i], s[j])
+                    };
+                    if let Some(c) = c {
+                        if let Some(v) = cur.checked_add(c) {
+                            update(&mut dp[i + 1][j + 1], v);
+                        }
+                    }
+                }
+                if i + 1 < m
+                    && j + 1 < n
+                    && q[i] != q[i + 1]
+                    && s[j] == q[i + 1]
+                    && s[j + 1] == q[i]
+                {
+                    if let Some(c) = cost.transpose(q[i], q[i + 1]) {
+                        if let Some(v) = cur.checked_add(c) {
+                            update(&mut dp[i + 2][j + 2], v);
+                        }
+                    }
+                }
+            }
+        }
+        dp[m][n]
+    }
+
+    /// Reference sorted list using `Ball::strings` + brute-force weighted OSA.
+    fn brute_top_k<C: WeightedEditCost>(
+        ball: &Ball,
+        query: &[Token],
+        cost: &C,
+        max_len: usize,
+        max_cost: u64,
+    ) -> Vec<(Vec<Token>, u64)> {
+        let mut all: Vec<(Vec<Token>, u64)> = ball
+            .strings(50_000, max_len)
+            .expect("small test ball enumerates")
+            .into_iter()
+            .filter_map(|s| {
+                let c = brute_osa(query, &s, cost)?;
+                (c <= max_cost).then_some((s, c))
+            })
+            .collect();
+        all.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        all
+    }
+
+    struct NonUniformCost {
+        allow_ins_zero: bool,
+        ban_sub_zero: bool,
+    }
+
+    impl WeightedEditCost for NonUniformCost {
+        fn insert(&self, tok: Token) -> Option<u64> {
+            if self.allow_ins_zero && tok == 0 {
+                return Some(0);
+            }
+            Some(10 + u64::from(tok) * 7)
+        }
+
+        fn delete(&self, q: Token) -> Option<u64> {
+            Some(12 + u64::from(q) * 5)
+        }
+
+        fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+            if q == tok {
+                return Some(0);
+            }
+            if self.ban_sub_zero && tok == 0 {
+                return None;
+            }
+            // Tokens (1, 2) act as a zero-cost diacritic/case pair.
+            if (q == 1 && tok == 2) || (q == 2 && tok == 1) {
+                return Some(0);
+            }
+            Some(4 + u64::from(q.abs_diff(tok)) * 6)
+        }
+
+        fn transpose(&self, q0: Token, q1: Token) -> Option<u64> {
+            Some(7 + u64::from((q0 + q1) % 3) * 4)
+        }
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    #[test]
+    fn best_first_does_not_prune_distinct_prefixes_sharing_ball_state_and_dedups_multipath() {
+        // State 1 serves two distinct prefixes; state 2 creates a duplicate `"ab"` path.
+        let ball = Ball {
+            finals: vec![false, false, false, true],
+            arcs: vec![
+                vec![(0, 1), (2, 1), (0, 2)],
+                vec![(1, 3)],
+                vec![(1, 3)],
+                vec![],
+            ],
+        };
+        let cost = FlatEditCost {
+            insert: 10,
+            delete: 10,
+            substitute: 15,
+            transpose: 8,
+        };
+        let out = ball.best_first_strings(
+            &[0, 1],
+            &cost,
+            BestFirstLimits {
+                max_cost: 50,
+                max_results: 10,
+                max_pops: 10_000,
+                interrupt: None,
+            },
+        );
+        assert_eq!(out.stop, BestFirstStopReason::Complete);
+        assert_eq!(out.results, vec![(vec![0, 1], 0), (vec![2, 1], 15)]);
+    }
+
+    #[test]
+    fn best_first_matches_brute_force_osa_on_random_acyclic_nfas() {
+        let mut rng = Rng(0x1946_A1B2_C3D4_E5F6);
+        for case in 0..80 {
+            let states = 2 + rng.below(6) as usize;
+            let alpha = 4u32;
+            let mut arcs = vec![Vec::new(); states];
+            for (s, row) in arcs.iter_mut().enumerate().take(states - 1) {
+                let edges = 1 + rng.below(5);
+                for _ in 0..edges {
+                    let to = (s + 1 + rng.below((states - s - 1) as u64) as usize) as u32;
+                    row.push((rng.below(alpha.into()) as u32, to));
+                }
+            }
+            let finals: Vec<bool> = (0..states)
+                .map(|s| s == states - 1 || rng.below(4) == 0)
+                .collect();
+            let ball = Ball { finals, arcs };
+            let q_len = rng.below(5) as usize;
+            let query: Vec<Token> = (0..q_len).map(|_| rng.below(alpha.into()) as u32).collect();
+            let cost = NonUniformCost {
+                allow_ins_zero: case % 3 == 0,
+                ban_sub_zero: case % 2 == 0,
+            };
+            let max_cost = 5 + rng.below(40);
+            let want = brute_top_k(&ball, &query, &cost, states, max_cost);
+            let got = ball.best_first_strings(
+                &query,
+                &cost,
+                BestFirstLimits {
+                    max_cost,
+                    max_results: 50_000,
+                    max_pops: 500_000,
+                    interrupt: None,
+                },
+            );
+            assert_eq!(got.stop, BestFirstStopReason::Complete, "case={case}");
+            assert_eq!(
+                got.results, want,
+                "case={case} query={query:?} max_cost={max_cost}"
+            );
+
+            // Check top-K early stop against the exact global prefix of `want`.
+            if want.len() > 2 {
+                let k = 1 + (rng.below((want.len() - 1) as u64) as usize);
+                let topk = ball.best_first_strings(
+                    &query,
+                    &cost,
+                    BestFirstLimits {
+                        max_cost,
+                        max_results: k,
+                        max_pops: 500_000,
+                        interrupt: None,
+                    },
+                );
+                assert_eq!(
+                    topk.stop,
+                    BestFirstStopReason::MaxResults,
+                    "case={case} k={k}"
+                );
+                assert_eq!(topk.results, want[..k], "case={case} k={k}");
+            }
+        }
+    }
+
+    #[test]
+    fn best_first_matches_brute_force_on_cyclic_ball_and_guards_zero_cost_cycle() {
+        // Sigma* over {0, 1, 2}.
+        let ball = Ball {
+            finals: vec![true],
+            arcs: vec![vec![(0, 0), (1, 0), (2, 0)]],
+        };
+        let query = [0, 1];
+        let cost = NonUniformCost {
+            allow_ins_zero: false,
+            ban_sub_zero: false,
+        };
+        let max_cost = 30;
+        let max_len = query.len() + (max_cost / 10) as usize + 1;
+        // Enumerate all strings over {0, 1, 2} up to `max_len` (`Ball::strings` caps on cycles).
+        let mut all_strings = vec![Vec::<Token>::new()];
+        let mut cur_start = 0usize;
+        for _ in 0..max_len {
+            let cur_end = all_strings.len();
+            for i in cur_start..cur_end {
+                let base = all_strings[i].clone();
+                for tok in 0..3u32 {
+                    let mut next = base.clone();
+                    next.push(tok);
+                    all_strings.push(next);
+                }
+            }
+            cur_start = cur_end;
+        }
+        let mut want: Vec<(Vec<Token>, u64)> = all_strings
+            .into_iter()
+            .filter_map(|s| {
+                let c = brute_osa(&query, &s, &cost)?;
+                (c <= max_cost).then_some((s, c))
+            })
+            .collect();
+        want.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let got = ball.best_first_strings(
+            &query,
+            &cost,
+            BestFirstLimits {
+                max_cost,
+                max_results: 50_000,
+                max_pops: 500_000,
+                interrupt: None,
+            },
+        );
+        assert_eq!(got.stop, BestFirstStopReason::Complete);
+        assert_eq!(got.results, want);
+
+        // Zero-cost insertion on a live cycle must fail closed.
+        let zero_ins = NonUniformCost {
+            allow_ins_zero: true,
+            ban_sub_zero: false,
+        };
+        let refused = ball.best_first_strings(
+            &query,
+            &zero_ins,
+            BestFirstLimits {
+                max_cost: 30,
+                max_results: 10,
+                max_pops: 10_000,
+                interrupt: None,
+            },
+        );
+        assert_eq!(refused.stop, BestFirstStopReason::ZeroCostCycle);
+        assert!(refused.results.is_empty());
+
+        // StepCap and Interrupt stop cooperatively.
+        let capped = ball.best_first_strings(
+            &query,
+            &cost,
+            BestFirstLimits {
+                max_cost: 100,
+                max_results: 10_000,
+                max_pops: 5,
+                interrupt: None,
+            },
+        );
+        assert_eq!(capped.stop, BestFirstStopReason::StepCap);
+
+        let flag = AtomicBool::new(true);
+        let stopped = ball.best_first_strings(
+            &query,
+            &cost,
+            BestFirstLimits {
+                max_cost: 100,
+                max_results: 10_000,
+                max_pops: 10_000,
+                interrupt: Some(&flag),
+            },
+        );
+        assert_eq!(stopped.stop, BestFirstStopReason::Interrupted);
+    }
+
+    #[test]
+    fn best_first_handles_empty_dead_and_disallowed_ops() {
+        let empty = Ball {
+            finals: Vec::new(),
+            arcs: Vec::new(),
+        };
+        let flat = FlatEditCost {
+            insert: 10,
+            delete: 10,
+            substitute: 10,
+            transpose: 10,
+        };
+        let out = empty.best_first_strings(
+            &[0],
+            &flat,
+            BestFirstLimits {
+                max_cost: 50,
+                max_results: 5,
+                max_pops: 100,
+                interrupt: None,
+            },
+        );
+        assert_eq!(out.stop, BestFirstStopReason::Complete);
+        assert!(out.results.is_empty());
+
+        // Empty query vs ball accepting empty string.
+        let eps = Ball {
+            finals: vec![true],
+            arcs: vec![vec![]],
+        };
+        let out_eps = eps.best_first_strings(
+            &[],
+            &flat,
+            BestFirstLimits {
+                max_cost: 0,
+                max_results: 5,
+                max_pops: 100,
+                interrupt: None,
+            },
+        );
+        assert_eq!(out_eps.stop, BestFirstStopReason::Complete);
+        assert_eq!(out_eps.results, vec![(vec![], 0)]);
+
+        // `max_results == 0` stops cleanly on a live ball.
+        let zero_k = eps.best_first_strings(
+            &[],
+            &flat,
+            BestFirstLimits {
+                max_cost: 0,
+                max_results: 0,
+                max_pops: 100,
+                interrupt: None,
+            },
+        );
+        assert_eq!(zero_k.stop, BestFirstStopReason::MaxResults);
+        assert!(zero_k.results.is_empty());
+
+        // No inserts allowed and ball is strictly longer than query -> pruned immediately.
+        struct NoIns;
+        impl WeightedEditCost for NoIns {
+            fn insert(&self, _: Token) -> Option<u64> {
+                None
+            }
+            fn delete(&self, _: Token) -> Option<u64> {
+                Some(10)
+            }
+            fn substitute(&self, q: Token, t: Token) -> Option<u64> {
+                Some(if q == t { 0 } else { 10 })
+            }
+            fn transpose(&self, _: Token, _: Token) -> Option<u64> {
+                None
+            }
+        }
+        let len2 = Ball {
+            finals: vec![false, false, true],
+            arcs: vec![vec![(0, 1)], vec![(0, 2)], vec![]],
+        };
+        let pruned = len2.best_first_strings(
+            &[0],
+            &NoIns,
+            BestFirstLimits {
+                max_cost: 100,
+                max_results: 5,
+                max_pops: 100,
+                interrupt: None,
+            },
+        );
+        assert_eq!(pruned.stop, BestFirstStopReason::Complete);
+        assert!(pruned.results.is_empty());
+        assert_eq!(pruned.pops, 0);
+    }
+
+    #[test]
+    fn best_first_extracts_top_20_from_million_survivor_ball_without_enumeration() {
+        // Sigma^6 over alphabet 0..10 accepts 1,000,000 distinct strings (5x MAX_SURVIVORS = 200,000).
+        let len = 6usize;
+        let alpha = 10u32;
+        let finals: Vec<bool> = (0..=len).map(|i| i == len).collect();
+        let arcs: Vec<Vec<(Token, u32)>> = (0..=len)
+            .map(|i| {
+                if i < len {
+                    (0..alpha).map(|t| (t, (i + 1) as u32)).collect()
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        let ball = Ball { finals, arcs };
+        let query = [0, 1, 2, 3, 4, 5];
+
+        struct KeyboardLike;
+        impl WeightedEditCost for KeyboardLike {
+            fn insert(&self, _: Token) -> Option<u64> {
+                Some(100)
+            }
+            fn delete(&self, _: Token) -> Option<u64> {
+                Some(100)
+            }
+            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+                if q == tok {
+                    Some(0)
+                } else if q.abs_diff(tok) == 1 {
+                    Some(10)
+                } else {
+                    Some(50)
+                }
+            }
+            fn transpose(&self, _: Token, _: Token) -> Option<u64> {
+                Some(40)
+            }
+        }
+
+        let started = std::time::Instant::now();
+        let out = ball.best_first_strings(
+            &query,
+            &KeyboardLike,
+            BestFirstLimits {
+                max_cost: 200,
+                max_results: 20,
+                max_pops: 100_000,
+                interrupt: None,
+            },
+        );
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "1M-survivor ball top-20: pops={} elapsed={elapsed_ms:.3}ms results={}",
+            out.pops,
+            out.results.len()
+        );
+        assert_eq!(out.stop, BestFirstStopReason::MaxResults);
+        assert_eq!(out.results.len(), 20);
+        // Exact match first (cost 0).
+        assert_eq!(out.results[0], (query.to_vec(), 0));
+        // Next 11 are all distance-1 neighbor substitutions (cost 10).
+        let mut expected_10 = Vec::new();
+        for pos in 0..len {
+            for tok in 0..alpha {
+                if query[pos].abs_diff(tok) == 1 {
+                    let mut w = query.to_vec();
+                    w[pos] = tok;
+                    expected_10.push((w, 10u64));
+                }
+            }
+        }
+        expected_10.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(expected_10.len(), 11);
+        assert_eq!(&out.results[1..12], expected_10.as_slice());
+        // Remaining 8 have cost 20 (two adjacent-neighbor substitutions) and are sorted lexicographically.
+        assert!(out.results[12..].iter().all(|(_, c)| *c == 20));
+        for pair in out.results[12..].windows(2) {
+            assert!(pair[0].0 < pair[1].0);
+        }
+        assert!(out.pops < 2_000, "too many pops on 1M ball: {}", out.pops);
+    }
+
+    #[test]
+    fn best_first_zero_cost_cycle_uses_exact_tarjan_scc_over_zero_insert_arcs() {
+        struct ZeroOnTok0;
+        impl WeightedEditCost for ZeroOnTok0 {
+            fn insert(&self, tok: Token) -> Option<u64> {
+                Some(if tok == 0 { 0 } else { 10 })
+            }
+            fn delete(&self, _: Token) -> Option<u64> {
+                Some(10)
+            }
+            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+                Some(if q == tok { 0 } else { 10 })
+            }
+            fn transpose(&self, _: Token, _: Token) -> Option<u64> {
+                Some(10)
+            }
+        }
+        let limits = BestFirstLimits {
+            max_cost: 20,
+            max_results: 20,
+            max_pops: 5_000,
+            interrupt: None,
+        };
+
+        // Mixed cycle: `0 --(1, ins=10)--> 1 --(0, ins=0)--> 0` is strictly positive per cycle.
+        let mixed = Ball {
+            finals: vec![true, false],
+            arcs: vec![vec![(1, 1)], vec![(0, 0)]],
+        };
+        let mixed_out = mixed.best_first_strings(&[], &ZeroOnTok0, limits);
+        assert_eq!(mixed_out.stop, BestFirstStopReason::Complete);
+        assert_eq!(
+            mixed_out.results,
+            vec![(vec![], 0), (vec![1, 0], 10), (vec![1, 0, 1, 0], 20)]
+        );
+
+        // Zero-cost bridge between two positive-cost cycles must NOT trigger `ZeroCostCycle`.
+        let bridged = Ball {
+            finals: vec![false, true],
+            arcs: vec![vec![(1, 0), (0, 1)], vec![(1, 1)]],
+        };
+        let bridged_out = bridged.best_first_strings(&[], &ZeroOnTok0, limits);
+        assert_eq!(bridged_out.stop, BestFirstStopReason::Complete);
+        assert!(bridged_out.results.contains(&(vec![0], 0)));
+        assert!(bridged_out.results.contains(&(vec![1, 0], 10)));
+
+        // Pure 2-node zero-cost cycle `0 --(0)--> 1 --(0)--> 0` must fail closed.
+        let pure_zero = Ball {
+            finals: vec![true, false],
+            arcs: vec![vec![(0, 1)], vec![(0, 0)]],
+        };
+        let refused = pure_zero.best_first_strings(&[], &ZeroOnTok0, limits);
+        assert_eq!(refused.stop, BestFirstStopReason::ZeroCostCycle);
+        assert!(refused.results.is_empty());
+    }
+
+    #[test]
+    fn best_first_returns_complete_when_k_equals_survivors_with_leftover_dead_end_entry() {
+        // State 2 stays in the heap at `f=10` (via `ins(9)=0`) but can only accept via `ins(2)=20 > 15`.
+        struct ExpensiveTok2;
+        impl WeightedEditCost for ExpensiveTok2 {
+            fn insert(&self, tok: Token) -> Option<u64> {
+                match tok {
+                    9 => Some(0),
+                    2 => Some(20),
+                    _ => Some(10),
+                }
+            }
+            fn delete(&self, _: Token) -> Option<u64> {
+                Some(10)
+            }
+            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+                Some(if q == tok { 0 } else { 10 })
+            }
+            fn transpose(&self, _: Token, _: Token) -> Option<u64> {
+                Some(10)
+            }
+        }
+        let ball = Ball {
+            finals: vec![false, true, false, true, false, true],
+            arcs: vec![
+                vec![(0, 1), (1, 2)],
+                vec![],
+                vec![(2, 3), (9, 4)],
+                vec![],
+                vec![(2, 5)],
+                vec![],
+            ],
+        };
+        let out = ball.best_first_strings(
+            &[0],
+            &ExpensiveTok2,
+            BestFirstLimits {
+                max_cost: 15,
+                max_results: 1,
+                max_pops: 100,
+                interrupt: None,
+            },
+        );
+        assert_eq!(out.stop, BestFirstStopReason::Complete);
+        assert_eq!(out.results, vec![(vec![0], 0)]);
+        assert!(out.pops > 1, "leftover heap entry must have been explored");
+    }
+
+    #[test]
+    fn best_first_covers_flat_ops_disallowed_delete_overflow_and_mid_tier_step_cap() {
+        let flat = FlatEditCost {
+            insert: 7,
+            delete: 9,
+            substitute: 11,
+            transpose: 5,
+        };
+        // Covers exact match (0), transpose (5), insert (7), delete (9), substitute (11).
+        let ball = Ball {
+            finals: vec![false, true, true, true],
+            arcs: vec![
+                vec![(0, 1), (1, 1), (2, 1)],
+                vec![(0, 2), (1, 2), (2, 2)],
+                vec![(0, 3)],
+                vec![],
+            ],
+        };
+        let out = ball.best_first_strings(
+            &[0, 1],
+            &flat,
+            BestFirstLimits {
+                max_cost: 15,
+                max_results: 50,
+                max_pops: 1_000,
+                interrupt: None,
+            },
+        );
+        assert_eq!(out.stop, BestFirstStopReason::Complete);
+        assert!(out.results.contains(&(vec![0, 1], 0)));
+        assert!(out.results.contains(&(vec![1, 0], 5)));
+        assert!(out.results.contains(&(vec![0, 1, 0], 7)));
+        assert!(out.results.contains(&(vec![0], 9)));
+        assert!(out.results.contains(&(vec![1], 9)));
+        assert!(out.results.contains(&(vec![0, 2], 11)));
+
+        // Disallowed delete prunes strictly shorter strings cleanly.
+        struct NoDel;
+        impl WeightedEditCost for NoDel {
+            fn insert(&self, _: Token) -> Option<u64> {
+                Some(10)
+            }
+            fn delete(&self, _: Token) -> Option<u64> {
+                None
+            }
+            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+                Some(if q == tok { 0 } else { 10 })
+            }
+            fn transpose(&self, _: Token, _: Token) -> Option<u64> {
+                Some(10)
+            }
+        }
+        let len1 = Ball {
+            finals: vec![false, true],
+            arcs: vec![vec![(0, 1)], vec![]],
+        };
+        let no_del = len1.best_first_strings(
+            &[0, 1],
+            &NoDel,
+            BestFirstLimits {
+                max_cost: 100,
+                max_results: 5,
+                max_pops: 100,
+                interrupt: None,
+            },
+        );
+        assert_eq!(no_del.stop, BestFirstStopReason::Complete);
+        assert!(no_del.results.is_empty());
+
+        // `u64::MAX` overflow never wraps to a small cost.
+        struct HugeCost;
+        impl WeightedEditCost for HugeCost {
+            fn insert(&self, _: Token) -> Option<u64> {
+                Some(u64::MAX - 1)
+            }
+            fn delete(&self, _: Token) -> Option<u64> {
+                Some(10)
+            }
+            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+                Some(if q == tok { 0 } else { u64::MAX - 1 })
+            }
+            fn transpose(&self, _: Token, _: Token) -> Option<u64> {
+                Some(u64::MAX - 1)
+            }
+        }
+        let len2 = Ball {
+            finals: vec![false, false, true],
+            arcs: vec![vec![(1, 1)], vec![(2, 2)], vec![]],
+        };
+        let ovf = len2.best_first_strings(
+            &[0, 0],
+            &HugeCost,
+            BestFirstLimits {
+                max_cost: u64::MAX,
+                max_results: 10,
+                max_pops: 100,
+                interrupt: None,
+            },
+        );
+        assert_eq!(ovf.stop, BestFirstStopReason::Complete);
+        assert!(ovf.results.is_empty());
+
+        // Mid-tier `StepCap` keeps the finished cost-0 tier and drops the incomplete cost-10 tier.
+        let tiered = Ball {
+            finals: vec![false, true],
+            arcs: vec![vec![(0, 1), (1, 1), (2, 1), (3, 1)], vec![]],
+        };
+        let capped = tiered.best_first_strings(
+            &[0],
+            &FlatEditCost {
+                insert: 10,
+                delete: 10,
+                substitute: 10,
+                transpose: 10,
+            },
+            BestFirstLimits {
+                max_cost: 20,
+                max_results: 10,
+                max_pops: 4,
+                interrupt: None,
+            },
+        );
+        assert_eq!(capped.stop, BestFirstStopReason::StepCap);
+        assert_eq!(capped.results, vec![(vec![0], 0)]);
+    }
+}
