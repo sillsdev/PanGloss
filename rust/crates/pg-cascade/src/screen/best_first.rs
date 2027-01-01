@@ -122,12 +122,20 @@ impl PrefixArena {
         }
     }
 
+    #[inline]
+    fn get(&self, parent: u32, tok: Token) -> Option<u32> {
+        self.intern.get(&(parent, tok)).copied()
+    }
+
     fn push(&mut self, parent: u32, tok: Token) -> u32 {
         if let Some(&id) = self.intern.get(&(parent, tok)) {
             return id;
         }
-        let id = self.nodes.len() as u32;
-        let len = self.nodes[parent as usize].len + 1;
+        let id = u32::try_from(self.nodes.len()).expect("prefix arena exceeded u32::MAX nodes");
+        let len = self.nodes[parent as usize]
+            .len
+            .checked_add(1)
+            .expect("prefix length exceeded u32::MAX");
         self.nodes.push(PrefixNode { parent, tok, len });
         self.intern.insert((parent, tok), id);
         id
@@ -158,11 +166,11 @@ struct HeapItem {
 
 impl Ord for HeapItem {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Reverse order turns `BinaryHeap` into a min-heap on `(f, g, -q_pos, len, prefix_id, state)`.
+        // Min-heap on `f`, breaking ties toward larger `g` (closer to goal), then `q_pos` desc, `len`, `prefix_id`, `state`.
         other
             .f
             .cmp(&self.f)
-            .then_with(|| other.g.cmp(&self.g))
+            .then_with(|| self.g.cmp(&other.g))
             .then_with(|| self.q_pos.cmp(&other.q_pos))
             .then_with(|| other.len.cmp(&self.len))
             .then_with(|| other.prefix_id.cmp(&self.prefix_id))
@@ -245,34 +253,31 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
         };
     }
 
-    // Kahn's algorithm on the live subgraph (both forward and reverse) to find exact `max_len` and cycles.
-    let mut out_deg = vec![0u32; n];
-    let mut in_deg = vec![0u32; n];
+    // Reverse Kahn's algorithm on the live subgraph computes exact `max_len` (LEN_INF when a cycle is reachable).
+    let mut rev_out_deg = vec![0u32; n];
     let mut live_rev: Vec<Vec<u32>> = vec![Vec::new(); n];
     for s in 0..n {
         if !live[s] {
             continue;
         }
+        let s_u32 = u32::try_from(s).expect("ball state count exceeded u32::MAX");
         for &(_, to) in &ball.arcs[s] {
             let t = to as usize;
             if live[t] {
-                out_deg[s] += 1;
-                in_deg[t] += 1;
-                live_rev[t].push(s as u32);
+                rev_out_deg[s] += 1;
+                live_rev[t].push(s_u32);
             }
         }
     }
-    let mut rev_out_deg = out_deg.clone();
     let mut max_len = vec![LEN_INF; n];
-    let mut q_rev: Vec<u32> = (0..n as u32)
-        .filter(|&s| live[s as usize] && rev_out_deg[s as usize] == 0)
+    let mut q_rev: Vec<u32> = (0..n)
+        .filter(|&s| live[s] && rev_out_deg[s] == 0)
+        .map(|s| u32::try_from(s).expect("ball state count exceeded u32::MAX"))
         .collect();
     for &s in &q_rev {
         max_len[s as usize] = 0;
     }
-    let mut acyclic_rev = vec![false; n];
     while let Some(v) = q_rev.pop() {
-        acyclic_rev[v as usize] = true;
         let mut best = 0u32;
         for &(_, to) in &ball.arcs[v as usize] {
             let t = to as usize;
@@ -289,27 +294,10 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
             }
         }
     }
-    let mut q_fwd: Vec<u32> = (0..n as u32)
-        .filter(|&s| live[s as usize] && in_deg[s as usize] == 0)
-        .collect();
-    let mut acyclic_fwd = vec![false; n];
-    while let Some(u) = q_fwd.pop() {
-        acyclic_fwd[u as usize] = true;
-        for &(_, to) in &ball.arcs[u as usize] {
-            let t = to as usize;
-            if live[t] {
-                let slot = &mut in_deg[t];
-                *slot -= 1;
-                if *slot == 0 {
-                    q_fwd.push(to);
-                }
-            }
-        }
-    }
-    let on_cycle = |s: usize| live[s] && !acyclic_rev[s] && !acyclic_fwd[s];
 
     let mut min_ins_cost: Option<u64> = None;
-    let mut has_zero_cost_cycle = false;
+    let mut zero_adj: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let mut has_self_zero = false;
     let mut ins_cache: FxHashMap<Token, Option<u64>> = FxHashMap::default();
     for s in 0..n {
         if !live[s] {
@@ -323,12 +311,17 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
             let ins = *ins_cache.entry(tok).or_insert_with(|| cost.insert(tok));
             if let Some(c) = ins {
                 min_ins_cost = Some(min_ins_cost.map_or(c, |m| m.min(c)));
-                if c == 0 && on_cycle(s) && on_cycle(t) {
-                    has_zero_cost_cycle = true;
+                if c == 0 {
+                    if s == t {
+                        has_self_zero = true;
+                    } else {
+                        zero_adj[s].push(to);
+                    }
                 }
             }
         }
     }
+    let has_zero_cost_cycle = has_self_zero || has_nontrivial_scc(&zero_adj, &live);
     let mut min_del_cost: Option<u64> = None;
     for &q in query {
         if let Some(c) = cost.delete(q) {
@@ -343,6 +336,68 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
         min_ins_cost,
         min_del_cost,
     }
+}
+
+/// Iterative Tarjan SCC over live zero-cost-insert arcs; returns true iff any SCC has size > 1.
+fn has_nontrivial_scc(adj: &[Vec<u32>], live: &[bool]) -> bool {
+    let n = adj.len();
+    let mut index = vec![u32::MAX; n];
+    let mut lowlink = vec![0u32; n];
+    let mut on_stack = vec![false; n];
+    let mut tarjan_stack = Vec::new();
+    let mut next_index = 0u32;
+    let mut call_stack: Vec<(u32, usize)> = Vec::new();
+    for start in 0..n {
+        if !live[start] || adj[start].is_empty() || index[start] != u32::MAX {
+            continue;
+        }
+        let s_u32 = u32::try_from(start).expect("ball state count exceeded u32::MAX");
+        index[start] = next_index;
+        lowlink[start] = next_index;
+        next_index += 1;
+        tarjan_stack.push(s_u32);
+        on_stack[start] = true;
+        call_stack.push((s_u32, 0));
+        while let Some((v, edge_idx)) = call_stack.last_mut() {
+            let vu = *v as usize;
+            if *edge_idx < adj[vu].len() {
+                let w = adj[vu][*edge_idx];
+                *edge_idx += 1;
+                let wu = w as usize;
+                if index[wu] == u32::MAX {
+                    index[wu] = next_index;
+                    lowlink[wu] = next_index;
+                    next_index += 1;
+                    tarjan_stack.push(w);
+                    on_stack[wu] = true;
+                    call_stack.push((w, 0));
+                } else if on_stack[wu] {
+                    lowlink[vu] = lowlink[vu].min(index[wu]);
+                }
+            } else {
+                let v_done = *v;
+                call_stack.pop();
+                if let Some(&(parent, _)) = call_stack.last() {
+                    let pu = parent as usize;
+                    lowlink[pu] = lowlink[pu].min(lowlink[vu]);
+                }
+                if lowlink[vu] == index[vu] {
+                    let mut size = 0usize;
+                    while let Some(w) = tarjan_stack.pop() {
+                        on_stack[w as usize] = false;
+                        size += 1;
+                        if w == v_done {
+                            break;
+                        }
+                    }
+                    if size > 1 {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 impl BallAnalysis {
@@ -436,6 +491,7 @@ impl Ball {
         heap.push(start);
 
         let mut pops = 0usize;
+        let mut raw_pops = 0usize;
         let flush_tier = |pending: &mut Vec<(Vec<Token>, u64)>,
                           results: &mut Vec<(Vec<Token>, u64)>,
                           max_results: usize|
@@ -453,31 +509,18 @@ impl Ball {
             false
         };
 
-        let push_state = |heap: &mut BinaryHeap<HeapItem>,
-                          best_cost: &mut FxHashMap<(u32, u32, u32), u64>,
-                          prefix_id: u32,
-                          prefix_len: u32,
-                          state: u32,
-                          q_pos: usize,
-                          g: u64| {
-            if g > limits.max_cost {
-                return;
-            }
-            let Some(h) = analysis.heuristic(state, q_pos, q_len) else {
-                return;
-            };
-            let Some(f) = g.checked_add(h) else {
-                return;
-            };
-            if f > limits.max_cost {
-                return;
-            }
-            let q_u32 = q_pos as u32;
+        let try_push_existing = |heap: &mut BinaryHeap<HeapItem>,
+                                 best_cost: &mut FxHashMap<(u32, u32, u32), u64>,
+                                 prefix_id: u32,
+                                 prefix_len: u32,
+                                 state: u32,
+                                 q_pos: usize,
+                                 g: u64,
+                                 f: u64| {
+            let q_u32 = u32::try_from(q_pos).expect("query length exceeded u32::MAX");
             let key = (prefix_id, state, q_u32);
-            if let Some(&prev) = best_cost.get(&key) {
-                if prev <= g {
-                    return;
-                }
+            if best_cost.get(&key).copied().is_some_and(|prev| prev <= g) {
+                return;
             }
             best_cost.insert(key, g);
             heap.push(HeapItem {
@@ -490,9 +533,18 @@ impl Ball {
             });
         };
 
+        let candidate_f = |state: u32, q_pos: usize, g: u64| -> Option<u64> {
+            if g > limits.max_cost {
+                return None;
+            }
+            let h = analysis.heuristic(state, q_pos, q_len)?;
+            let f = g.checked_add(h)?;
+            (f <= limits.max_cost).then_some(f)
+        };
+
         let mut stop_reason = BestFirstStopReason::Complete;
         while let Some(item) = heap.pop() {
-            if (pops & INTERRUPT_POLL_MASK) == 0
+            if (raw_pops & INTERRUPT_POLL_MASK) == 0
                 && limits
                     .interrupt
                     .is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
@@ -500,19 +552,22 @@ impl Ball {
                 stop_reason = BestFirstStopReason::Interrupted;
                 break;
             }
-            if pops >= limits.max_pops {
-                stop_reason = BestFirstStopReason::StepCap;
-                break;
-            }
+            raw_pops += 1;
+            // Flush any completed tier before enforcing `max_pops` so finished tiers are preserved.
             if let Some(tc) = tier_cost {
                 if item.f > tc {
-                    let hit_limit = flush_tier(&mut pending_tier, &mut results, limits.max_results);
+                    let overflowed =
+                        flush_tier(&mut pending_tier, &mut results, limits.max_results);
                     tier_cost = None;
-                    if hit_limit || results.len() >= limits.max_results {
+                    if overflowed {
                         stop_reason = BestFirstStopReason::MaxResults;
                         break;
                     }
                 }
+            }
+            if pops >= limits.max_pops {
+                stop_reason = BestFirstStopReason::StepCap;
+                break;
             }
             let key = (item.prefix_id, item.state, item.q_pos);
             if best_cost.get(&key).copied().is_some_and(|c| c < item.g) {
@@ -523,6 +578,11 @@ impl Ball {
             let q_pos = item.q_pos as usize;
             let state = item.state as usize;
             if q_pos == q_len && self.finals[state] && emitted.insert(item.prefix_id) {
+                // Once `results` is already full, finding one more survivor proves `MaxResults`.
+                if results.len() >= limits.max_results {
+                    stop_reason = BestFirstStopReason::MaxResults;
+                    break;
+                }
                 if tier_cost.is_none() {
                     tier_cost = Some(item.g);
                 }
@@ -536,16 +596,29 @@ impl Ball {
                 }
                 if let Some(op_cost) = cost.insert(tok) {
                     if let Some(ng) = item.g.checked_add(op_cost) {
-                        let next_prefix = arena.push(item.prefix_id, tok);
-                        push_state(
-                            &mut heap,
-                            &mut best_cost,
-                            next_prefix,
-                            item.len + 1,
-                            to,
-                            q_pos,
-                            ng,
-                        );
+                        if let Some(nf) = candidate_f(to, q_pos, ng) {
+                            let q_u32 = item.q_pos;
+                            if let Some(existing) = arena.get(item.prefix_id, tok) {
+                                if best_cost
+                                    .get(&(existing, to, q_u32))
+                                    .copied()
+                                    .is_some_and(|prev| prev <= ng)
+                                {
+                                    continue;
+                                }
+                            }
+                            let next_prefix = arena.push(item.prefix_id, tok);
+                            try_push_existing(
+                                &mut heap,
+                                &mut best_cost,
+                                next_prefix,
+                                item.len + 1,
+                                to,
+                                q_pos,
+                                ng,
+                                nf,
+                            );
+                        }
                     }
                 }
             }
@@ -555,15 +628,18 @@ impl Ball {
                 // 2. Delete: consume `q0` without emitting a token.
                 if let Some(op_cost) = cost.delete(q0) {
                     if let Some(ng) = item.g.checked_add(op_cost) {
-                        push_state(
-                            &mut heap,
-                            &mut best_cost,
-                            item.prefix_id,
-                            item.len,
-                            item.state,
-                            q_pos + 1,
-                            ng,
-                        );
+                        if let Some(nf) = candidate_f(item.state, q_pos + 1, ng) {
+                            try_push_existing(
+                                &mut heap,
+                                &mut best_cost,
+                                item.prefix_id,
+                                item.len,
+                                item.state,
+                                q_pos + 1,
+                                ng,
+                                nf,
+                            );
+                        }
                     }
                 }
 
@@ -579,16 +655,30 @@ impl Ball {
                     };
                     if let Some(op_cost) = op_cost {
                         if let Some(ng) = item.g.checked_add(op_cost) {
-                            let next_prefix = arena.push(item.prefix_id, tok);
-                            push_state(
-                                &mut heap,
-                                &mut best_cost,
-                                next_prefix,
-                                item.len + 1,
-                                to,
-                                q_pos + 1,
-                                ng,
-                            );
+                            if let Some(nf) = candidate_f(to, q_pos + 1, ng) {
+                                let nq_u32 = u32::try_from(q_pos + 1)
+                                    .expect("query length exceeded u32::MAX");
+                                if let Some(existing) = arena.get(item.prefix_id, tok) {
+                                    if best_cost
+                                        .get(&(existing, to, nq_u32))
+                                        .copied()
+                                        .is_some_and(|prev| prev <= ng)
+                                    {
+                                        continue;
+                                    }
+                                }
+                                let next_prefix = arena.push(item.prefix_id, tok);
+                                try_push_existing(
+                                    &mut heap,
+                                    &mut best_cost,
+                                    next_prefix,
+                                    item.len + 1,
+                                    to,
+                                    q_pos + 1,
+                                    ng,
+                                    nf,
+                                );
+                            }
                         }
                     }
                 }
@@ -599,6 +689,9 @@ impl Ball {
                     if q0 != q1 {
                         if let Some(op_cost) = cost.transpose(q0, q1) {
                             if let Some(ng) = item.g.checked_add(op_cost) {
+                                let nq = q_pos + 2;
+                                let nq_u32 =
+                                    u32::try_from(nq).expect("query length exceeded u32::MAX");
                                 for &(tok1, mid) in &self.arcs[state] {
                                     if tok1 != q1 || !analysis.live[mid as usize] {
                                         continue;
@@ -607,17 +700,31 @@ impl Ball {
                                         if tok2 != q0 || !analysis.live[to as usize] {
                                             continue;
                                         }
-                                        let p1 = arena.push(item.prefix_id, tok1);
-                                        let p2 = arena.push(p1, tok2);
-                                        push_state(
-                                            &mut heap,
-                                            &mut best_cost,
-                                            p2,
-                                            item.len + 2,
-                                            to,
-                                            q_pos + 2,
-                                            ng,
-                                        );
+                                        if let Some(nf) = candidate_f(to, nq, ng) {
+                                            if let Some(p1) = arena.get(item.prefix_id, tok1) {
+                                                if let Some(p2) = arena.get(p1, tok2) {
+                                                    if best_cost
+                                                        .get(&(p2, to, nq_u32))
+                                                        .copied()
+                                                        .is_some_and(|prev| prev <= ng)
+                                                    {
+                                                        continue;
+                                                    }
+                                                }
+                                            }
+                                            let p1 = arena.push(item.prefix_id, tok1);
+                                            let p2 = arena.push(p1, tok2);
+                                            try_push_existing(
+                                                &mut heap,
+                                                &mut best_cost,
+                                                p2,
+                                                item.len + 2,
+                                                to,
+                                                nq,
+                                                ng,
+                                                nf,
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -628,8 +735,8 @@ impl Ball {
         }
 
         if matches!(stop_reason, BestFirstStopReason::Complete) && !pending_tier.is_empty() {
-            let hit_limit = flush_tier(&mut pending_tier, &mut results, limits.max_results);
-            if hit_limit {
+            let overflowed = flush_tier(&mut pending_tier, &mut results, limits.max_results);
+            if overflowed {
                 stop_reason = BestFirstStopReason::MaxResults;
             }
         }
