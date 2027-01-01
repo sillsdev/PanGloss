@@ -621,7 +621,7 @@ pub fn phonology_free_valid(g: &Grammar, w: &Word, stats: Option<&StatsCollector
                             stem_name_required_for(g, sn, scope.fs, scope.member),
                         ) {
                             if w.collect_partials() {
-                                record_partial_gate(g, m.allomorph);
+                                record_partial_gate(g, def.id);
                             }
                             return false;
                         }

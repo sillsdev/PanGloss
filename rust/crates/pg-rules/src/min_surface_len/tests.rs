@@ -451,3 +451,44 @@ fn same_len_rule_replacing_boundary_populates_inserted_cds() {
     assert!(entry_min_len(&g, &m, 0) <= 1);
     assert!(!m.exceeds_candidate(&root_word(&g, 0), 1));
 }
+
+#[test]
+fn inserted_cds_closed_under_reach_allows_chained_deletion() {
+    let g = load_synth(
+        &[("cp", "p"), ("cq", "q"), ("cc", "c"), ("cd", "d")],
+        "",
+        "",
+        r#"<PhonologicalRule id="p1" multipleApplicationOrder="leftToRightIterative"><Name>ins_c</Name>
+<PhoneticInput><PhoneticSequence/></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></PhoneticOutput>
+<Environment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="p2" multipleApplicationOrder="leftToRightIterative"><Name>c_to_d</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cc"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><Segment segment="cd"/></PhoneticSequence></PhoneticOutput>
+<Environment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="p3" multipleApplicationOrder="leftToRightIterative"><Name>del_p_before_d</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cp"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence/></PhoneticOutput>
+<Environment><RightContext><PhoneticSequence><Segment segment="cd"/></PhoneticSequence></RightContext></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>
+<PhonologicalRule id="p4" multipleApplicationOrder="leftToRightIterative"><Name>del_d</Name>
+<PhoneticInput><PhoneticSequence><Segment segment="cd"/></PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence/></PhoneticOutput>
+<Environment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"#,
+        "",
+        "",
+        "p1 p2 p3 p4",
+        r#"<LexicalEntry id="e0" partOfSpeech="posN"><MorphemeId>R0</MorphemeId><Allomorphs><Allomorph id="a0"><PhoneticShape>pq</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#,
+    );
+    let m = MinSurfaceLen::build(&g);
+    assert!(m.enabled());
+    assert!(entry_min_len(&g, &m, 0) <= 1);
+    assert!(!m.exceeds_candidate(&root_word(&g, 0), 1));
+}

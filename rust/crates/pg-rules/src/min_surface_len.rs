@@ -351,6 +351,12 @@ impl MinSurfaceLen {
             }
         }
 
+        // Close `inserted_cds` under `reach` for chained conditional deletions.
+        let inserted_seed = inserted_cds.clone();
+        for id in bits_iter(&inserted_seed, cd_count) {
+            inserted_cds.add(&reach[id as usize]);
+        }
+
         // Propagate `del_anywhere` backward through `reach`.
         for src in 0..cd_count {
             if !del_anywhere[src]
