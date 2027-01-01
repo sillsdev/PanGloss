@@ -74,7 +74,11 @@ impl MutableSynPaths {
             .map(|i| &self.children[i].1)
     }
 
-    fn mark_fs(&mut self, fs: &FeatureStruct) {
+    pub(crate) fn mark_whole(&mut self, feat: FeatId) {
+        self.child_mut(feat).whole = true;
+    }
+
+    pub(crate) fn mark_fs(&mut self, fs: &FeatureStruct) {
         if self.whole || fs.is_empty() {
             return;
         }
@@ -94,7 +98,7 @@ impl MutableSynPaths {
     }
 
     /// Marks every path where `a` and `b` differ, including paths present on only one side.
-    fn mark_fs_diff(&mut self, a: &FeatureStruct, b: &FeatureStruct) {
+    pub(crate) fn mark_fs_diff(&mut self, a: &FeatureStruct, b: &FeatureStruct) {
         if self.whole || a == b {
             return;
         }

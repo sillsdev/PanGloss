@@ -2,7 +2,7 @@
 //!
 //! Under the conditions here, the head shape a split leaves in a word C# accepts starts with a root: the head root, which must have one of the rule's head features, or the left member of a head-last rule, which must fit that rule's restrictions on it.
 
-use pg_featstruct::{FeatureStruct, FsId};
+use pg_featstruct::{is_unifiable, FeatureStruct, FsId};
 use pg_grammar_model::model::{
     CompoundingRuleDef, CompoundingSubruleDef, Grammar, MRuleId, MorphRuleDef, MprSet,
     OutputAction, PartRef, StratumId, TableId,
@@ -12,7 +12,7 @@ use super::affixed_filter::root_fits;
 use super::affixed_non_head::rule_takes_affixed_non_head;
 use super::merge_captures::empty_capture_restores_nothing;
 use super::required_root_gate::{pos_of_fs, pos_reach_for, rule_out_pos};
-use crate::grammar_facts::GrammarFacts;
+use crate::grammar_facts::{GrammarFacts, MutableSynPaths};
 
 /// The roots that may start the head shape a gated split leaves.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -21,6 +21,8 @@ pub struct EdgeRoots {
     head: MprSet,
     /// POS bits from which rules in `0..=stratum` can reach the gated rule's head POS.
     pos_reach: u64,
+    /// Immutable projection of the gated rule's `head_required_syn_fs` (excluding POS, which `pos_reach` checks).
+    head_syn_req: FeatureStruct,
     /// What each head-last rule that can come first asks of its left member: required syntactic features and productivity restrictions.
     left: Vec<(FsId, MprSet)>,
 }
@@ -31,6 +33,7 @@ impl EdgeRoots {
         Self {
             head,
             pos_reach: u64::MAX,
+            head_syn_req: FeatureStruct::EMPTY,
             left: Vec::new(),
         }
     }
@@ -39,7 +42,8 @@ impl EdgeRoots {
     pub fn admits(&self, g: &Grammar, syn_fs: &FeatureStruct, mpr: &MprSet) -> bool {
         let head_ok = self.head.overlaps(mpr)
             && (self.pos_reach == u64::MAX
-                || pos_of_fs(g, syn_fs).unwrap_or(u64::MAX) & self.pos_reach != 0);
+                || pos_of_fs(g, syn_fs).unwrap_or(u64::MAX) & self.pos_reach != 0)
+            && (self.head_syn_req.is_empty() || is_unifiable(&self.head_syn_req, syn_fs));
         head_ok
             || self.left.iter().any(|(required, restrictions)| {
                 let asked = (g.fs_interner.get(*required), false);
@@ -186,11 +190,76 @@ pub fn head_gate_checked(
             }
         }
     }
+    let head_syn_req = immutable_head_syn_req(g, facts, stratum, rule, def, pos_reach);
     Some(Ok(EdgeRoots {
         head: head.clone(),
         pos_reach,
+        head_syn_req,
         left,
     }))
+}
+
+/// Projects `def.head_required_syn_fs` onto non-POS leaf paths no reachable rule in `0..=stratum` overwrites and no same-stratum stem family in `0..=stratum` disagrees on.
+fn immutable_head_syn_req(
+    g: &Grammar,
+    facts: &GrammarFacts,
+    stratum: StratumId,
+    rule: MRuleId,
+    def: &CompoundingRuleDef,
+    pos_reach: u64,
+) -> FeatureStruct {
+    let req_fs = g.fs_interner.get(def.head_required_syn_fs);
+    if req_fs.is_empty() {
+        return FeatureStruct::EMPTY;
+    }
+    let mut mutable = MutableSynPaths::default();
+    mutable.mark_whole(g.syn_features.pos);
+    for s in 0..=stratum.0 as usize {
+        for &id in facts.stratum_rules(StratumId(s as u8)) {
+            if id == rule && def.max_apps <= 1 {
+                continue;
+            }
+            let mrule = &g.mrules[id.0 as usize];
+            if rule_out_pos(g, mrule).unwrap_or(u64::MAX) & pos_reach == 0 {
+                continue;
+            }
+            match mrule {
+                MorphRuleDef::AffixProcess(r) => {
+                    mutable.mark_fs(g.fs_interner.get(r.out_syn_fs));
+                }
+                MorphRuleDef::Compounding(r) => {
+                    mutable.mark_fs(g.fs_interner.get(r.out_syn_fs));
+                }
+                MorphRuleDef::Realizational(r) => {
+                    mutable.mark_fs(g.fs_interner.get(r.real_fs));
+                }
+            }
+        }
+    }
+    if mutable.project_immutable(req_fs).is_empty() {
+        return FeatureStruct::EMPTY;
+    }
+    for family in &g.families {
+        let mut by_stratum: Vec<(StratumId, FsId)> = Vec::new();
+        for &rel in &family.entries {
+            let entry = &g.entries[rel.0 as usize];
+            let es = g.morphemes[entry.morpheme.0 as usize].stratum;
+            if es.0 > stratum.0 {
+                continue;
+            }
+            if let Some(&(_, first_fs_id)) = by_stratum.iter().find(|(s, _)| *s == es) {
+                if first_fs_id != entry.syn_fs {
+                    mutable.mark_fs_diff(
+                        g.fs_interner.get(first_fs_id),
+                        g.fs_interner.get(entry.syn_fs),
+                    );
+                }
+            } else {
+                by_stratum.push((es, entry.syn_fs));
+            }
+        }
+    }
+    mutable.project_immutable(req_fs)
 }
 
 /// Whether an affix rule can neither give a word a feature of `features` nor, undone, change anything inside the stem, or with `stem_at_start` put anything left of it.
@@ -465,5 +534,140 @@ mod tests {
         let rv = &g.entries[1];
         assert!(edge.admits(&g, g.fs_interner.get(rn.syn_fs), &rn.mpr));
         assert!(edge.admits(&g, g.fs_interner.get(rv.syn_fs), &rv.mpr));
+    }
+
+    fn head_fs_xml(extra_rules: &str, rule_ids: &str, cr_attrs: &str, cr_out_head: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>CHG_SYN</Name>
+<PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech><PartOfSpeech id="v"><Name>v</Name></PartOfSpeech></PartsOfSpeech>
+<HeadFeatures>
+<SymbolicFeature id="gen"><Name>gen</Name><Symbols><Symbol id="m"><Name>m</Name></Symbol><Symbol id="f"><Name>f</Name></Symbol></Symbols></SymbolicFeature>
+<SymbolicFeature id="anim"><Name>anim</Name><Symbols><Symbol id="y"><Name>y</Name></Symbol><Symbol id="no"><Name>no</Name></Symbol></Symbols></SymbolicFeature>
+</HeadFeatures>
+<MorphologicalPhonologicalRuleFeatures>
+<MorphologicalPhonologicalRuleFeature id="mh">H</MorphologicalPhonologicalRuleFeature>
+</MorphologicalPhonologicalRuleFeatures>
+<CharacterDefinitionTable id="t"><Name>t</Name><SegmentDefinitions>
+<SegmentDefinition id="c_k"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+<SegmentDefinition id="c_a"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+</SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="nul"><Representations><Representation>^0</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+<NaturalClasses><FeatureNaturalClass id="any"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+<Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="{rule_ids}"><Name>M</Name>
+<MorphologicalRuleDefinitions>
+<CompoundingRule id="cr1" headPartsOfSpeech="n" nonHeadPartsOfSpeech="n" outputPartOfSpeech="n" headProdRestrictionsMprFeatures="mh"{cr_attrs}>
+<Name>cr1</Name>
+<HeadRequiredHeadFeatures><FeatureValue feature="gen" symbolValues="m"/><FeatureValue feature="anim" symbolValues="y"/></HeadRequiredHeadFeatures>
+{cr_out_head}
+<CompoundingSubrules><CompoundingSubrule id="cr1_s">
+<HeadMorphologicalInput><PhoneticSequence id="h"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+<NonHeadMorphologicalInput><PhoneticSequence id="nh"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="h"/><CopyFromInput index="nh"/></MorphologicalOutput>
+</CompoundingSubrule></CompoundingSubrules></CompoundingRule>
+{extra_rules}
+</MorphologicalRuleDefinitions>
+<LexicalEntries>
+<LexicalEntry id="rm" partOfSpeech="n" ruleFeatures="mh"><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m"/><FeatureValue feature="anim" symbolValues="y"/></AssignedHeadFeatures><Allomorphs><Allomorph id="rm_a"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><Gloss>rm</Gloss></LexicalEntry>
+<LexicalEntry id="rf" partOfSpeech="n" ruleFeatures="mh"><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="f"/><FeatureValue feature="anim" symbolValues="y"/></AssignedHeadFeatures><Allomorphs><Allomorph id="rf_a"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><Gloss>rf</Gloss></LexicalEntry>
+<LexicalEntry id="ru" partOfSpeech="n" ruleFeatures="mh"><Allomorphs><Allomorph id="ru_a"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><Gloss>ru</Gloss></LexicalEntry>
+<LexicalEntry id="r_no" partOfSpeech="n" ruleFeatures="mh"><AssignedHeadFeatures><FeatureValue feature="gen" symbolValues="m"/><FeatureValue feature="anim" symbolValues="no"/></AssignedHeadFeatures><Allomorphs><Allomorph id="r_no_a"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><Gloss>r_no</Gloss></LexicalEntry>
+</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#
+        )
+    }
+
+    fn copy_out_head_rule(id: &str, req_pos: &str, out_pos: &str, feat: &str, sym: &str) -> String {
+        format!(
+            r#"<MorphologicalRule id="{id}" requiredPartsOfSpeech="{req_pos}" outputPartOfSpeech="{out_pos}"><Name>{id}</Name><OutputHeadFeatures><FeatureValue feature="{feat}" symbolValues="{sym}"/></OutputHeadFeatures><MorphologicalSubrules><MorphologicalSubrule id="{id}_a"><MorphologicalInput><PhoneticSequence id="{id}_s"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="any"/></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="{id}_s"/><InsertSegments><PhoneticShape>^0</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><Gloss>{id}</Gloss></MorphologicalRule>"#
+        )
+    }
+
+    fn cr_id(g: &Grammar) -> MRuleId {
+        MRuleId(
+            g.mrules
+                .iter()
+                .position(|r| matches!(r, MorphRuleDef::Compounding(_)))
+                .unwrap() as u32,
+        )
+    }
+
+    #[test]
+    fn immutable_head_required_syn_fs_prunes_conflicting_root_but_keeps_underspecified() {
+        let g = pg_grammar::load(&head_fs_xml("", "cr1", "", "")).expect("loads");
+        let cache = RuleCache::build(&g);
+        let edge = head_gate_checked(&g, cache.facts(), StratumId(0), cr_id(&g))
+            .expect("head-gated")
+            .expect("gate on");
+        let (rm, rf, ru) = (&g.entries[0], &g.entries[1], &g.entries[2]);
+        assert!(edge.admits(&g, g.fs_interner.get(rm.syn_fs), &rm.mpr));
+        assert!(!edge.admits(&g, g.fs_interner.get(rf.syn_fs), &rf.mpr));
+        assert!(edge.admits(&g, g.fs_interner.get(ru.syn_fs), &ru.mpr));
+    }
+
+    #[test]
+    fn reachable_rule_writing_head_feature_drops_only_that_feature() {
+        let writer = copy_out_head_rule("wgen", "n", "n", "gen", "m");
+        let g = pg_grammar::load(&head_fs_xml(&writer, "cr1 wgen", "", "")).expect("loads");
+        let cache = RuleCache::build(&g);
+        let edge = head_gate_checked(&g, cache.facts(), StratumId(0), cr_id(&g))
+            .expect("head-gated")
+            .expect("gate on");
+        let (rm, rf, r_no) = (&g.entries[0], &g.entries[1], &g.entries[3]);
+        assert!(edge.admits(&g, g.fs_interner.get(rm.syn_fs), &rm.mpr));
+        assert!(edge.admits(&g, g.fs_interner.get(rf.syn_fs), &rf.mpr));
+        assert!(!edge.admits(&g, g.fs_interner.get(r_no.syn_fs), &r_no.mpr));
+    }
+
+    #[test]
+    fn unreachable_pos_rule_writing_head_feature_keeps_feature_enforced() {
+        let writer = copy_out_head_rule("vgen", "v", "v", "gen", "m");
+        let g = pg_grammar::load(&head_fs_xml(&writer, "cr1 vgen", "", "")).expect("loads");
+        let cache = RuleCache::build(&g);
+        let edge = head_gate_checked(&g, cache.facts(), StratumId(0), cr_id(&g))
+            .expect("head-gated")
+            .expect("gate on");
+        let (rm, rf) = (&g.entries[0], &g.entries[1]);
+        assert!(edge.admits(&g, g.fs_interner.get(rm.syn_fs), &rm.mpr));
+        assert!(!edge.admits(&g, g.fs_interner.get(rf.syn_fs), &rf.mpr));
+    }
+
+    #[test]
+    fn multi_app_compound_writing_own_head_feature_drops_that_feature() {
+        let out_head = r#"<OutputHeadFeatures><FeatureValue feature="gen" symbolValues="m"/></OutputHeadFeatures>"#;
+        let g = pg_grammar::load(&head_fs_xml(
+            "",
+            "cr1",
+            r#" multipleApplication="2""#,
+            out_head,
+        ))
+        .expect("loads");
+        let cache = RuleCache::build(&g);
+        let edge = head_gate_checked(&g, cache.facts(), StratumId(0), cr_id(&g))
+            .expect("head-gated")
+            .expect("gate on");
+        let (rf, r_no) = (&g.entries[1], &g.entries[3]);
+        assert!(edge.admits(&g, g.fs_interner.get(rf.syn_fs), &rf.mpr));
+        assert!(!edge.admits(&g, g.fs_interner.get(r_no.syn_fs), &r_no.mpr));
+    }
+
+    #[test]
+    fn same_stratum_family_diff_drops_disagreeing_head_feature() {
+        let mut g = pg_grammar::load(&head_fs_xml("", "cr1", "", "")).expect("loads");
+        let fid = pg_grammar_model::model::FamilyId(g.families.len() as u32);
+        let rm_id = pg_grammar_model::model::LexEntryId(0);
+        let rf_id = pg_grammar_model::model::LexEntryId(1);
+        g.families.push(pg_grammar_model::model::FamilyDef {
+            name: None,
+            entries: vec![rm_id, rf_id],
+        });
+        g.entries[0].family = Some(fid);
+        g.entries[1].family = Some(fid);
+        let cache = RuleCache::build(&g);
+        let edge = head_gate_checked(&g, cache.facts(), StratumId(0), cr_id(&g))
+            .expect("head-gated")
+            .expect("gate on");
+        let (rf, r_no) = (&g.entries[1], &g.entries[3]);
+        assert!(edge.admits(&g, g.fs_interner.get(rf.syn_fs), &rf.mpr));
+        assert!(!edge.admits(&g, g.fs_interner.get(r_no.syn_fs), &r_no.mpr));
     }
 }
