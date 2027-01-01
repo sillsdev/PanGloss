@@ -209,3 +209,54 @@ fn zero_feature_table_is_unaffected_by_closure_gate() {
         "zero-feature table must stay identity-gated (no closure)"
     );
 }
+
+#[test]
+fn distinct_provisional_segments_do_not_match_each_other() {
+    use pg_grammar_model::chardef::{RawCharDef, RawFeatureValue};
+
+    let grammar = pg_grammar::load(FEATURE_XML).unwrap();
+    let mut table = CharDefTable::from_raw(
+        "two-provisional".into(),
+        None,
+        ["t", "q", "g", "v"]
+            .into_iter()
+            .map(|rep| RawCharDef {
+                xml_id: rep.into(),
+                source_guid: None,
+                kind: CharDefKind::Segment,
+                representations: vec![rep.into()],
+                feature_values: if rep == "v" {
+                    vec![RawFeatureValue {
+                        feature_xml_id: "feat_voi".into(),
+                        symbol_xml_ids: vec!["sym_vp".into()],
+                    }]
+                } else {
+                    Vec::new()
+                },
+            })
+            .collect(),
+        &grammar.phon_features,
+    )
+    .unwrap();
+    let q = find_cd(&table, "q");
+    let g = find_cd(&table, "g");
+    table.mark_provisional(q);
+    table.mark_provisional(g);
+    let shape_of = |id: CharDefId| {
+        let mut b = ShapeBuilder::with_features(pg_grammar_model::membership::width(
+            &grammar.phon_features,
+        ) as u32);
+        b.push_segment_with_lanes(id.0, &table.get(id).matching_lanes());
+        b.finish()
+    };
+    let q_shape = shape_of(q);
+    let g_shape = shape_of(g);
+    assert!(is_match(&table, &q_shape, "q"));
+    assert!(!is_match(&table, &q_shape, "g"));
+    assert!(is_match(&table, &q_shape, "t"));
+    assert!(is_match(&table, &q_shape, "v"));
+    assert_eq!(to_regex_display(&table, &q_shape), "[tqv]");
+    assert!(is_match(&table, &g_shape, "g"));
+    assert!(!is_match(&table, &g_shape, "q"));
+    assert_eq!(to_regex_display(&table, &g_shape), "[tgv]");
+}

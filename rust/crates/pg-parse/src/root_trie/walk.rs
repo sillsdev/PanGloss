@@ -99,7 +99,7 @@ impl RootAllomorphTrie {
                     if self.featureless
                         && opts
                             .ident
-                            .is_some_and(|q| !Self::edge_in_identity(e, q, opts.closure))
+                            .is_some_and(|q| !self.edge_in_identity(e, q, opts.closure))
                     {
                         if opts.count_refusals {
                             IDENTITY_REFUSALS.with(|c| c.set(c.get() + 1));

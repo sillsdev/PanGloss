@@ -1003,6 +1003,7 @@ fn edge_lanes_match(
         let def = table.get(CharDefId(cd));
         SegmentKind {
             featureless: def.is_featureless(),
+            provisional: def.is_provisional(),
             defined: def.is_defined(),
         }
     };

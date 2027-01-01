@@ -33,9 +33,9 @@ letter stand for a feature-valued one, which yields an extra root analysis. In r
 PanGloss does the same for authored featureless letters (two of them still stay apart,
 PanGloss#1260). Natural-class membership is unchanged: a feature class holds feature-valued
 segments only, so unapplying a rule in a constrained context such as `[V]_` still refuses a
-featureless `x` where C# unifies it, and that divergence remains. A provisional letter does not
-stand for a defined or authored featureless letter in root lookup (two provisional letters
-still unify, PanGloss#1175).
+featureless `x` where C# unifies it, and that divergence remains. A provisional letter does not stand for a defined, authored featureless, or distinct
+provisional letter in root or overlay lookup, or in surface matching against another provisional
+letter (PanGloss#1175).
 Unconstrained wildcard matching is preserved.
 C# does not supply PanGloss's provisional letter definitions; that separate behavior is
 covered by the linked entries above.
