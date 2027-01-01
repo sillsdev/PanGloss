@@ -807,3 +807,120 @@ fn trie_cache_alias_fault_is_caught_by_shared_bare_and_affixed_rules() {
         "TrieCacheAlias must cause a false NO on kal-mtum"
     );
 }
+
+#[test]
+fn kasopta_depth_three_has_no_depth_two_reading_and_screen_matches() {
+    // #2161 (Option A1): 3 non-head prefixes exceed MAX_AFFIXES = 2, so parse is depth-capped and screen answers `No`.
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>DepthThreeProbeInvented</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="c0"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c1"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c2"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c3"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c4"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c5"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="cr1 dp do ds">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <CompoundingRule id="cr1" deriveBeforeCompounding="true" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>NN</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="h0" /><CopyFromInput index="n0" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+          <MorphologicalRule id="dp" requiredPartsOfSpeech="posN">
+            <Name>dp</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_dp">
+                <MorphologicalInput><PhoneticSequence id="st_dp"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>p</PhoneticShape></InsertSegments><CopyFromInput index="st_dp" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>PREF_P</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="do" requiredPartsOfSpeech="posN">
+            <Name>do</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_do">
+                <MorphologicalInput><PhoneticSequence id="st_do"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>o</PhoneticShape></InsertSegments><CopyFromInput index="st_do" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>PREF_O</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="ds" requiredPartsOfSpeech="posN">
+            <Name>ds</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="s_ds">
+                <MorphologicalInput><PhoneticSequence id="st_ds"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments><CopyFromInput index="st_ds" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>PREF_S</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eka" partOfSpeech="posN"><Allomorphs><Allomorph id="aka"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KA</MorphemeId></LexicalEntry>
+          <LexicalEntry id="eta" partOfSpeech="posN"><Allomorphs><Allomorph id="ata"><PhoneticShape>ta</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TA</MorphemeId></LexicalEntry>
+          <LexicalEntry id="ekata" partOfSpeech="posN"><Allomorphs><Allomorph id="akata"><PhoneticShape>kata</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KATA</MorphemeId></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let g = Arc::new(pg_grammar::load(xml).expect("load depth-3 probe grammar"));
+    let m = Morpher::new(Arc::clone(&g), usize::MAX);
+    let (layers, mut screen) = build_screen(&g);
+
+    let kata = m.parse_word_opts("kata", &ParseOptions::default());
+    assert!(!kata.analyses.is_empty(), "kata should parse");
+    assert!(!kata.depth_capped, "kata should not hit depth cap");
+    assert!(!kata.capped, "kata should not be capped");
+    assert!(matches!(
+        screen.screen(&encode(&layers, "kata")),
+        Screened::Yes
+    ));
+
+    let kaopta = m.parse_word_opts("kaopta", &ParseOptions::default());
+    assert!(
+        !kaopta.analyses.is_empty(),
+        "kaopta (depth-2 non-head) should parse"
+    );
+    assert!(!kaopta.depth_capped, "kaopta should not hit depth cap");
+    assert!(!kaopta.capped, "kaopta should not be capped");
+    assert!(matches!(
+        screen.screen(&encode(&layers, "kaopta")),
+        Screened::Yes
+    ));
+
+    let kasopta = m.parse_word_opts("kasopta", &ParseOptions::default());
+    assert!(
+        kasopta.analyses.is_empty(),
+        "kasopta (depth-3 non-head) must have no depth-2 reading, got {:?}",
+        kasopta.analyses
+    );
+    assert!(kasopta.depth_capped, "kasopta should probe depth 3");
+    assert!(
+        kasopta.capped,
+        "kasopta currently sets capped with depth_capped"
+    );
+    assert!(
+        matches!(screen.screen(&encode(&layers, "kasopta")), Screened::No),
+        "depth-2 screen should reject kasopta with Screened::No"
+    );
+}

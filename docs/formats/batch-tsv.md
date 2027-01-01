@@ -80,7 +80,12 @@ fails to build writes one `warning: --screen-first: ...` line on stderr and ever
 - `skip`: a rejected word is not parsed. Its row has status `SCREENED`, signature `-` (the signature of
   a word with no analysis) and `elapsed_ms` 0 (and `work_steps` 0 when `--work-columns` is passed). `--analyses` writes the row of a parse that found nothing plus `"screened":true`, which no other row has, and
   `--query-fields` reports `failure` `noParse`. Every other word's row is the row a run without the flag
-  writes, elapsed time aside. stderr ends with
+  writes, elapsed time aside. For a compound rule with `inflectBeforeCompounding` or `deriveBeforeCompounding`,
+  `SCREENED` covers PanGloss's finite depth-2 (`MAX_AFFIXES = 2`) affixed non-head model
+  ([divergence 143](../divergences/143-compound-non-head-before-compounding.md),
+  [ADR 0017](../adr/0017-screen-never-loses-an-hc-reading.md)): a word that has no reading at depth 2
+  but trips the unscreened parser's depth-3 probe (`CAP` with `depthCapped: true`) can still be `SCREENED`
+  with `capped: false` and `depthCapped` absent without losing any reading. stderr ends with
   `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=S<TAB>template_stage=T`.
 - `check`: every word is parsed and the output files are those of a run without the flag. stderr reports
   `SCREENFIRST<TAB>mode=check<TAB>words=N<TAB>rejected=R<TAB>wrong=W<TAB>template_stage=T`, then one
