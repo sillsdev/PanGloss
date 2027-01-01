@@ -339,15 +339,15 @@ fn fallback_respects_work_limit_cancel_and_max_suggestions() {
 
 #[test]
 fn refused_screen_grammar_recovers_d2_root_and_keeps_max_edits_applied_one() {
-    let pattern = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
+    let pattern = include_str!("../../tests/data/screen-refused-pattern-grammar.xml");
     let session =
         Session::open_hc_xml(pattern, EngineConfig::cli().with_guess(Some(true))).unwrap();
     let refusal = session
         .screen(&pg_cascade::Interrupt::never())
         .unwrap()
         .refusal()
-        .expect("pattern root is refused");
-    assert_eq!(refusal.code, "construct.root-natural-class-node");
+        .expect("the second character table is refused");
+    assert_eq!(refusal.code, "construct.several-character-tables");
 
     let answer = ask(&session, json!({"word": "ggdd", "maxEdits": 2}));
     assert_eq!(answer["screen"], json!(ScreenState::Refused), "{answer}");

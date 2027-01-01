@@ -74,6 +74,8 @@ pub(crate) struct ScreenBuilds {
     /// Precompiled cascade layers loaded for runtime screening without `pg-foma`.
     preloaded: Mutex<Option<Precompiled>>,
     has_preloaded: AtomicBool,
+    /// The session's `guess` setting, read by each build; set before the first build.
+    guess: Mutex<Option<bool>>,
     /// Whether the build adds the template stage; set before the first build, default off.
     #[cfg(not(target_arch = "wasm32"))]
     template_stage: Mutex<StageChoice>,
@@ -156,6 +158,7 @@ impl ScreenBuilds {
             closed: AtomicBool::new(false),
             preloaded: Mutex::new(preloaded),
             has_preloaded: AtomicBool::new(has_preloaded),
+            guess: Mutex::new(None),
             #[cfg(not(target_arch = "wasm32"))]
             template_stage: Mutex::new(StageChoice::Off),
             #[cfg(not(target_arch = "wasm32"))]
@@ -176,7 +179,18 @@ impl ScreenBuilds {
         if preloaded.is_some() {
             self.has_preloaded.store(false, Ordering::Relaxed);
         }
-        Self::with_preloaded(grammar, preloaded, screen_bytes)
+        let builds = Self::with_preloaded(grammar, preloaded, screen_bytes);
+        builds.use_guess(self.guess());
+        builds
+    }
+
+    /// Tells the next build whether roots are guessed (`None`: the grammar's setting); a build already started is unchanged.
+    pub(crate) fn use_guess(&self, guess: Option<bool>) {
+        *lock(&self.guess) = guess;
+    }
+
+    pub(crate) fn guess(&self) -> Option<bool> {
+        *lock(&self.guess)
     }
 
     /// True when this slot can produce a screen (either via `pg-foma` or preloaded `CascadeLayers`).
@@ -215,6 +229,9 @@ impl ScreenBuilds {
         interrupt: &Interrupt,
     ) -> Result<(&'a ScreenSession, StageStatus), ScreenWaitError> {
         let plain = self.get(interrupt)?;
+        if plain.guess_overlay {
+            return Ok((plain, plain.template_stage().clone()));
+        }
         let (StageStatus::Off, None, false, Some(_)) = (
             plain.template_stage(),
             plain.refusal(),
@@ -263,6 +280,7 @@ impl ScreenBuilds {
                 bytes: self.screen.bytes,
                 interrupt: self.session_interrupt(),
                 template_stage: StageChoice::On,
+                guess: None,
                 cache: None,
             };
             ScreenSession::build_stage_over(
@@ -495,6 +513,7 @@ impl ScreenBuilds {
             bytes,
             interrupt,
             template_stage: *lock(&self.template_stage),
+            guess: self.guess(),
             #[cfg(not(target_arch = "wasm32"))]
             cache,
         };
@@ -527,6 +546,7 @@ impl ScreenBuilds {
                         bytes: slot.bytes,
                         interrupt,
                         template_stage: StageChoice::Off,
+                        guess: self.guess(),
                         #[cfg(not(target_arch = "wasm32"))]
                         cache: None,
                     },

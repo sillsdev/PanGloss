@@ -605,3 +605,46 @@ fn ball_under_union_and_replaced_tops_matches_candidate_screening_on_random_stac
     assert!(survived > 100 && only_extra > 0, "{survived} {only_extra}");
     assert!(faulted > 0, "skipping S in the ball never lost a word");
 }
+
+#[test]
+fn a_guess_top_survives_resets_and_refuses_supplied_and_replaced_tops() {
+    let lex = nfa(2, &[false, true], &[(0, None, Some(0), 1)]);
+    let id = nfa(
+        2,
+        &[true],
+        &[(0, Some(0), Some(0), 0), (0, Some(1), Some(1), 0)],
+    );
+    let s = nfa(2, &[false, true], &[(0, None, Some(1), 1)]);
+    let extra = ExtraTop::read(&s, super::SUPPLIED_TOP_MAX_BYTES).unwrap();
+
+    let mut plain = Screen::new(&[&lex, &id], ScreenCaps::default());
+    assert_eq!(plain.screen(&[1]), Screened::No);
+
+    let mut guessed = plain.fork();
+    guessed.set_guess_top(extra.clone()).unwrap();
+    assert_ne!(guessed.screen(&[1]), Screened::No);
+    guessed.reset_top();
+    assert_ne!(guessed.screen(&[1]), Screened::No);
+    assert_ne!(guessed.fork().screen(&[1]), Screened::No);
+    assert_eq!(
+        guessed.set_union_top(extra.clone()).err(),
+        Some(ScreenReason::SuppliedRoots)
+    );
+    assert_eq!(
+        guessed.set_replaced_top(extra.clone()).err(),
+        Some(ScreenReason::SuppliedRoots)
+    );
+    let mut unguessed = guessed.fork_without_guess_top();
+    assert_eq!(unguessed.screen(&[1]), Screened::No);
+    assert_ne!(unguessed.screen(&[0]), Screened::No);
+    unguessed.set_union_top(extra.clone()).unwrap();
+    assert_ne!(unguessed.screen(&[1]), Screened::No);
+    unguessed.reset_top();
+    assert_eq!(unguessed.screen(&[1]), Screened::No);
+    assert_eq!(
+        guessed.with_extra_top(extra).refusal(),
+        Some(ScreenReason::SuppliedRoots)
+    );
+    assert!(guessed.encode_tables().is_none());
+    assert_eq!(plain.screen(&[1]), Screened::No);
+}

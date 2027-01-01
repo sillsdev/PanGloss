@@ -272,10 +272,19 @@ impl ScreenSession {
             Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
             Answerer::Refused(_) => None,
         };
-        if let Some(screen) = screen.as_mut() {
+        let mut forked;
+        let mut target = match screen.as_deref_mut() {
+            Some(s) if self.guess_overlay => {
+                // Non-guessing callers (suggest, classify) never accept guessed roots, so prune without Σ*.
+                forked = s.fork_without_guess_top();
+                Some(&mut forked)
+            }
+            other => other,
+        };
+        if let Some(screen) = target.as_deref_mut() {
             screen.begin_run(mem_bytes);
         }
-        let (mut guard, added_stems) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        let (mut guard, added_stems) = TopGuard::attach(target, supplied);
         let mut stopped = false;
         let mut stop = |_steps: u64| interrupted();
         for word in words {
