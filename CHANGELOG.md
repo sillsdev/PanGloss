@@ -5,6 +5,29 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.67.0
+
+Released 2026-12-31.
+
+### Breaking and format changes
+
+- `.pgpack` files are much smaller: `pangloss pack` writes `RUNT` payload format 2, which stores each FieldWorks GUID once in a table that `RUNT` and `META` share (#1828). This build still reads format 1 packs; an older engine refuses a format 2 pack, so update the engine before publishing rebuilt packs.
+- The first `screen` on a `.pgpack` no longer rebuilds the screen: `pangloss pack` stores the finished screen tables in `SCRN` beside the cascade layers (#2131). Packing does that work once, so it takes a few seconds longer on a large grammar, and `SCRN` grows by about 0.3 MB; repack to get the faster load. This build still reads older packs, and an older engine refuses a rebuilt one. `--cache-dir` screen entries are rebuilt once (screen codec version 3).
+
+### Parse results may change
+
+- An infixed word is no longer rejected by an ad hoc "adjacent to right" exclusion because the split root was counted twice (#2109).
+- An ad hoc exclusion is now checked at every occurrence of its key morpheme or allomorph, so a repeated affix no longer escapes it; this differs from HermitCrab until sillsdev/machine#752 is fixed (#2091).
+
+### Changes
+
+- `suggest` takes `includeAnalyses` and then gives each suggestion the grammar judged as one word its readings, morpheme by morpheme, without parsing anything more; with word counts loaded a suggestion also carries `logProb`, and every group says `countsLoaded` and `scoringBasis` (#1833).
+- `stems` now weighs how likely each stem's affixes are under the loaded word counts, and ranks a bare whole word above a shorter stem with an affix more often; where two readings give one stem and class, it keeps the better-scoring one (#1401).
+- A compound reading that only splits a listed entry into its parts now carries `splitOfListedEntry`, the entry's id, in `parse` (`analyses` and `traceDetails`), `queryWords` and `batch --analyses`; no reading is added, removed or reordered. `ready.capabilities` gains `compoundSplitMarks` and `--describe` gains `interfaces.compoundSplitMark`. A host that refuses unknown reading members must accept the new one before taking this build: an older Motif build pointed at this binary with `MOTIF_PANGLOSS_EXE` rejects `splitOfListedEntry` on `batch --analyses` and serve rows (Motif otherwise runs its pinned release and adds the member in the pin-bump PR) (#2120).
+- `screen` now rejects far more non-words in grammars with one-segment harmony or assimilation rules (Turkish vowel harmony, for example), so `suggest` checks fewer candidates there. Each segment such a rule rewrites now keeps its other features; before, it could become any segment the replacement class allows, consonants included (#2134).
+- `batch --analyses` rows now carry `depthCapped: true`, without `--engine`, when a compound's affixed non-head search reached its fixed depth; raising `--work-cap` does not help such a word. The member is absent otherwise. A host that refuses unknown row members must accept it before taking this build (#2137).
+- `parse` and `batch --analyses` take opt-in `--rank-readings` and `--training-counts <morpheme-stats.json>`: readings are listed by word-shape probability, best first, each scored reading gains `shapeScore` (and `parse` prints a `reading:` line per reading), `.pgpack` grammars are read with their `TRNG` counts, and ranking without counts is refused; default output is unchanged (#2139)
+
 ## 0.66.0
 
 Released 2026-12-31.
