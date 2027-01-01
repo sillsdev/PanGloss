@@ -284,17 +284,13 @@ impl PreparedQuery {
         self.pass_kinds.iter().any(|k| matches!(k, Pass::Env))
     }
 
-    /// Conservative retained heap bytes across `QuerySet` tables, `WitnessIndex`, and compiled `env_gate` envs.
-    fn retained_bytes(&self) -> u64 {
-        let restricted = self
+    /// Retained heap bytes across non-shared `QuerySet` tables, `WitnessIndex`, and compiled `env_gate` envs.
+    fn retained_bytes(&self, shared: Option<&pg_cascade::screen::SharedTables>) -> u64 {
+        let sets = self
             .restricted_set
-            .as_ref()
-            .map_or(0, QuerySet::table_bytes);
-        let full: u64 = self
-            .full_sets
             .iter()
-            .map(|(_, s)| s.table_bytes())
-            .fold(0u64, u64::saturating_add);
+            .chain(self.full_sets.iter().map(|(_, s)| s));
+        let unique_tables = QuerySet::unique_table_bytes_across(shared, sets);
         let witness = self
             .witness
             .as_deref()
@@ -305,8 +301,7 @@ impl PreparedQuery {
                 .map(|env| env.estimated_bytes() as u64)
                 .fold(0u64, u64::saturating_add)
         });
-        restricted
-            .saturating_add(full)
+        unique_tables
             .saturating_add(witness)
             .saturating_add(compiled_envs)
     }
@@ -420,8 +415,15 @@ impl PreparedQuery {
         if gate_result.2.is_some() {
             pass_kinds.push(Pass::Env);
         }
+        let shared = session.shared_tables();
         let restricted_set = if let Some(layers) = restricted.as_ref() {
-            let base = QueryBase::new_with_extra(layers, extra_top, session.query_caps, interrupt)?;
+            let base = QueryBase::new_with_shared(
+                layers,
+                extra_top,
+                shared.clone(),
+                session.query_caps,
+                interrupt,
+            )?;
             let member = base.build_query(&mark_for(Pass::Restricted, &query), interrupt)?;
             Some(base.build_set(vec![member]))
         } else {
@@ -435,9 +437,10 @@ impl PreparedQuery {
             .collect();
         let mut full_sets = Vec::new();
         if !full_jobs.is_empty() {
-            let base = QueryBase::new_with_extra(
+            let base = QueryBase::new_with_shared(
                 &analyzer.layers,
                 extra_top,
+                shared,
                 session.query_caps,
                 interrupt,
             )?;
@@ -859,12 +862,13 @@ pub(super) fn run_queries_cached(
             };
             #[cfg(test)]
             PREPARED_BUILDS.with(|c| c.set(c.get() + 1));
+            let shared = screen.shared_tables();
             let mut guard = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.generation != start_gen {
                 (built, built_gate)
-            } else if built.retained_bytes() <= retain_limit {
+            } else if built.retained_bytes(shared.as_deref()) <= retain_limit {
                 let run_copy = built.fork(built.build_seconds);
                 guard.entry = Some(PreparedQueryCache {
                     grammar: Arc::downgrade(&screen.grammar),

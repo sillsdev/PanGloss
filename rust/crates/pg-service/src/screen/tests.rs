@@ -1209,9 +1209,13 @@ fn a_plain_no_word_is_no_for_the_queries_and_phon_queries_still_run_their_chain(
         phon_q["counts"],
         serde_json::json!({"maybe": 0, "no": 1, "undecided": 0})
     );
-    assert!(
-        phon_q["screen"]["preimages"].as_u64().unwrap() > 0,
-        "skip-track query must not skip M on plain-no word: {phon_q}"
+    assert_eq!(
+        phon_q
+            .get("screen")
+            .and_then(|s| s["preimages"].as_u64())
+            .unwrap_or(0),
+        0,
+        "plain-first settles plain-no words before running the phon query chain: {phon_q}"
     );
 }
 

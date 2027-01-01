@@ -1,5 +1,6 @@
 //! One run: every word of a list answered, with the per-word rows streamed out and the totals kept.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -420,6 +421,57 @@ impl ScreenSession {
         )
     }
 
+    /// The plain answers of `rows` of `words`, in order and cut short where `stop` or `interrupt` ends the run, with the screen's counters after them and whether workers answered them.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)]
+    fn plain_rows(
+        &self,
+        words: &[Word],
+        rows: &[usize],
+        supplied: &SuppliedOverlay,
+        effective_added: bool,
+        threads: usize,
+        mem_bytes: Option<u64>,
+        interrupt: &Interrupt,
+        stop: &mut impl FnMut(u64) -> bool,
+    ) -> (Vec<Timed>, Option<ScreenStats>, bool) {
+        let mut screen = match &self.answerer {
+            Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
+            Answerer::Refused(_) => None,
+        };
+        if let Some(screen) = screen.as_mut() {
+            screen.begin_run(mem_bytes);
+        }
+        let (mut guard, _) = TopGuard::attach(screen.as_deref_mut(), supplied);
+        let parallel = guard.screen_ref().is_some() && threads > 1 && rows.len() > BLOCK;
+        let answered: Vec<Timed> = if parallel {
+            let subset: Vec<Word> = rows.iter().map(|&row| words[row].clone()).collect();
+            let primary = guard.screen_mut().expect("checked is_some");
+            let Answers::Ready(iter, _) =
+                self.answer_in_parallel(primary, &subset, effective_added, threads, interrupt)
+            else {
+                unreachable!("parallel answerer returns Ready");
+            };
+            iter.collect()
+        } else {
+            let mut collected = Vec::with_capacity(rows.len());
+            let mut steps = 0u64;
+            for &row in rows {
+                if stop(steps) || interrupt.why().is_some() {
+                    break;
+                }
+                let answer = self.answer(guard.screen_mut(), &words[row].wordform, effective_added);
+                let after = guard.screen_ref().map_or(0, |s| s.stats().steps);
+                collected.push((answer, after.saturating_sub(steps)));
+                steps = after;
+            }
+            collected
+        };
+        drop(guard);
+        let stats = screen.as_ref().map(|screen| screen.stats());
+        (answered, stats, parallel)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(clippy::too_many_arguments)]
     fn run_over_inner(
@@ -475,8 +527,6 @@ impl ScreenSession {
             added_stems: effective_added,
             ..Reasons::default()
         };
-        // The marks are tried first, so no query may be narrowed by a plain answer that is not there yet.
-        let unscreened = vec![false; words.len()];
         let fallback_active = effective_added;
         let resolve = |spec: &QuerySpec| {
             let mut q = resolve_with_supplied(&self.grammar, phonology, spec, supplied_entries);
@@ -492,6 +542,37 @@ impl ScreenSession {
             }
             q
         };
+        let plain_first = plain_first_pays(specs, &resolve);
+        let mut early = plain_first.then(|| {
+            let every_row: Vec<usize> = (0..words.len()).collect();
+            self.plain_rows(
+                words,
+                &every_row,
+                supplied,
+                effective_added,
+                threads,
+                mem_bytes,
+                interrupt,
+                &mut stop,
+            )
+        });
+        let settled: Vec<bool> = early.as_ref().map_or_else(Vec::new, |(answers, _, _)| {
+            answers
+                .iter()
+                .map(|((verdict, _, _), _)| *verdict == Verdict::No)
+                .collect()
+        });
+        let is_settled = |row: usize| settled.get(row).copied().unwrap_or(false);
+        // A plain `no` settles every screened answer, so the chains run only on the other words.
+        let live: Vec<usize> = (0..words.len()).filter(|&row| !is_settled(row)).collect();
+        let subset = live.len() < words.len();
+        let live_words: Cow<[Word]> = if subset {
+            Cow::Owned(live.iter().map(|&row| words[row].clone()).collect())
+        } else {
+            Cow::Borrowed(words)
+        };
+        // Without a plain answer yet, no query may be narrowed by one.
+        let unscreened = vec![false; live_words.len()];
         let (mut query_runs, queries_stopped) = match cache {
             Some((lexicon_revision, slot_cache)) => {
                 let key = PreparedQueryKey {
@@ -506,7 +587,7 @@ impl ScreenSession {
                     slot_cache,
                     resolve,
                     supplied.extra_raw(),
-                    words,
+                    &live_words,
                     &unscreened,
                     &mut interned,
                     MAX_CELL_BYTES,
@@ -518,7 +599,7 @@ impl ScreenSession {
                 specs,
                 resolve,
                 supplied.extra_raw(),
-                words,
+                &live_words,
                 &unscreened,
                 &mut interned,
                 MAX_CELL_BYTES,
@@ -526,14 +607,32 @@ impl ScreenSession {
                 interrupt,
             ),
         };
+        if subset {
+            for run in query_runs.iter_mut().filter(|run| !run.refused()) {
+                if let Cells::Answers(answers) = &mut run.cells {
+                    let mut live_answers = std::mem::take(answers).into_iter();
+                    *answers = (0..words.len())
+                        .map(|row| {
+                            if is_settled(row) {
+                                Some(QueryAnswer::No)
+                            } else {
+                                live_answers.next().expect("a live row has its answer")
+                            }
+                        })
+                        .collect();
+                }
+            }
+        }
         // `screen.not-asked` needs every query's `no` to be proven; with added stems that may be unproven, every word is asked.
+        let early_len = early.as_ref().map(|(answers, _, _)| answers.len());
         let asked: Vec<usize> = if queries_stopped.is_some() {
             Vec::new()
         } else {
-            (0..words.len())
+            (0..early_len.unwrap_or(words.len()))
                 .filter(|&row| {
                     let tokens = self.tokenize(&words[row].wordform);
-                    effective_added
+                    is_settled(row)
+                        || effective_added
                         || !matches!(tokens, Some(Tokenized::Tokens(_)))
                         || query_runs
                             .iter()
@@ -543,43 +642,31 @@ impl ScreenSession {
         };
         let not_asked: Timed = ((Verdict::Undecided, Some(NOT_ASKED.to_string()), None), 0);
         let mut plain_answers = vec![not_asked; words.len()];
-        let mut screen = lock();
-        if let Some(screen) = screen.as_mut() {
-            screen.begin_run(mem_bytes);
-        }
-        let (mut guard, _) = TopGuard::attach(screen.as_deref_mut(), supplied);
-        let parallel_plain = guard.screen_ref().is_some()
-            && !cfg!(target_arch = "wasm32")
-            && threads > 1
-            && asked.len() > BLOCK;
-        let answered: Vec<Timed> = if parallel_plain {
-            let subset: Vec<Word> = asked.iter().map(|&row| words[row].clone()).collect();
-            let primary = guard.screen_mut().expect("checked is_some");
-            let Answers::Ready(iter, _) =
-                self.answer_in_parallel(primary, &subset, effective_added, threads, interrupt)
-            else {
-                unreachable!("parallel answerer returns Ready");
-            };
-            iter.collect()
-        } else {
-            let mut collected = Vec::with_capacity(asked.len());
-            let mut steps = 0u64;
-            for &row in &asked {
-                if stop(steps) || interrupt.why().is_some() {
-                    break;
-                }
-                let answer = self.answer(guard.screen_mut(), &words[row].wordform, effective_added);
-                let after = guard.screen_ref().map_or(0, |s| s.stats().steps);
-                collected.push((answer, after.saturating_sub(steps)));
-                steps = after;
+        let (answered, stats, parallel_plain) = match early.take() {
+            Some((answers, stats, parallel)) => {
+                let mut by_row: Vec<Option<Timed>> = answers.into_iter().map(Some).collect();
+                let kept = asked
+                    .iter()
+                    .map(|&row| by_row[row].take().expect("each row is asked once"))
+                    .collect();
+                (kept, stats, parallel)
             }
-            collected
+            None => self.plain_rows(
+                words,
+                &asked,
+                supplied,
+                effective_added,
+                threads,
+                mem_bytes,
+                interrupt,
+                &mut stop,
+            ),
         };
-        drop(guard);
-        let stats = screen.as_ref().map(|screen| screen.stats());
-        drop(screen);
         // A run cut short keeps the rows before the first word still waiting for its plain answer.
-        let cut_at = asked.get(answered.len()).copied();
+        let cut_at = match early_len {
+            Some(len) => (len < words.len()).then_some(len),
+            None => asked.get(answered.len()).copied(),
+        };
         for (&row, timed) in asked.iter().zip(answered) {
             // A plain `no` settles every screened answer; an answer given for all words at once is left as it is.
             if timed.0 .0 == Verdict::No {
@@ -651,6 +738,22 @@ impl ScreenSession {
         })
     }
 }
+
+/// Whether the plain screen goes first: with many queries, or one that keeps a skip track, most chains would run on words a plain `no` settles.
+#[cfg(not(target_arch = "wasm32"))]
+fn plain_first_pays(
+    specs: &[QuerySpec],
+    resolve: &impl Fn(&QuerySpec) -> pg_foma::cascade_intersect::query::ResolvedQuery,
+) -> bool {
+    specs.len() >= PLAIN_FIRST_QUERIES
+        || specs
+            .iter()
+            .any(|spec| !resolve(spec).mark.changed_layers.is_empty())
+}
+
+/// Queries at which the plain screen goes first.
+#[cfg(not(target_arch = "wasm32"))]
+const PLAIN_FIRST_QUERIES: usize = 4;
 
 /// Words a worker takes at a time: small enough to balance a skewed list, large enough that the counter is not contended.
 const BLOCK: usize = 32;

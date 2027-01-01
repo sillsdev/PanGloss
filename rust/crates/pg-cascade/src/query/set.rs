@@ -2,10 +2,13 @@
 
 use std::sync::Arc;
 
+use rustc_hash::FxHashSet;
+
 use super::{
     pinned_layers, screen_caps_for, MarkedQuery, QueryAnswer, QueryBase, QueryCaps, QueryReason,
 };
 use crate::layer::{NfaLayer, ScreenLayers, Token};
+use crate::screen::shared::SharedTables;
 use crate::screen::trace::UTrace;
 use crate::screen::{Scratch, Screen, ScreenStats};
 
@@ -114,13 +117,36 @@ impl QuerySet {
 
     /// Accounted bytes of every distinct `Arc<Table>` held by the queries and plain screen.
     pub fn table_bytes(&self) -> u64 {
-        let mut seen = rustc_hash::FxHashSet::default();
+        self.add_distinct_table_bytes(&mut FxHashSet::default())
+    }
+
+    /// Accounted bytes of distinct `Arc<Table>` allocations held by this set that are not in `shared`.
+    pub fn unique_table_bytes(&self, shared: Option<&SharedTables>) -> u64 {
+        Self::unique_table_bytes_across(shared, [self])
+    }
+
+    /// Accounted bytes of distinct `Arc<Table>` allocations held across `sets` that are not in `shared`.
+    pub fn unique_table_bytes_across<'a>(
+        shared: Option<&SharedTables>,
+        sets: impl IntoIterator<Item = &'a QuerySet>,
+    ) -> u64 {
+        let mut seen = FxHashSet::default();
+        if let Some(shared) = shared {
+            shared.seed_seen(&mut seen);
+        }
+        sets.into_iter()
+            .map(|s| s.add_distinct_table_bytes(&mut seen))
+            .fold(0u64, u64::saturating_add)
+    }
+
+    /// Adds bytes of distinct `Arc<Table>` allocations not yet in `seen` (keyed by `Arc::as_ptr` address).
+    pub fn add_distinct_table_bytes(&self, seen: &mut FxHashSet<usize>) -> u64 {
         let mut total = self
             .plain
             .as_ref()
-            .map_or(0, |p| p.add_distinct_table_bytes(&mut seen));
+            .map_or(0, |p| p.add_distinct_table_bytes(seen));
         for member in &self.members {
-            total += member.add_distinct_table_bytes(&mut seen);
+            total += member.add_distinct_table_bytes(seen);
         }
         total
     }

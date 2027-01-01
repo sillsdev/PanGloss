@@ -206,6 +206,8 @@ pub struct ScreenSession {
     cache_config: Option<cache::CascadeCacheConfig>,
     #[cfg(not(target_arch = "wasm32"))]
     lazy_build: Mutex<()>,
+    #[cfg(not(target_arch = "wasm32"))]
+    shared_tables: OnceLock<Arc<pg_cascade::screen::SharedTables>>,
     refusal: Option<BuildRefusal>,
     stage: StageStatus,
     answerer: Answerer,
@@ -408,6 +410,8 @@ impl ScreenSession {
                 cache_config: None,
                 #[cfg(not(target_arch = "wasm32"))]
                 lazy_build: Mutex::new(()),
+                #[cfg(not(target_arch = "wasm32"))]
+                shared_tables: OnceLock::new(),
                 answerer: Answerer::Refused(refusal.code.clone()),
                 refusal: Some(refusal),
                 stage: StageStatus::Off,
@@ -458,6 +462,8 @@ impl ScreenSession {
             cache_config: None,
             #[cfg(not(target_arch = "wasm32"))]
             lazy_build: Mutex::new(()),
+            #[cfg(not(target_arch = "wasm32"))]
+            shared_tables: OnceLock::new(),
             refusal,
             stage,
             answerer,
@@ -552,6 +558,7 @@ impl ScreenSession {
             char_ids: Some(cached.char_ids),
             cache_config,
             lazy_build: Mutex::new(()),
+            shared_tables: OnceLock::new(),
             refusal: None,
             stage,
             answerer: Answerer::Screen(Box::new(Mutex::new(*cached.screen))),
@@ -871,6 +878,7 @@ impl ScreenSession {
             char_ids,
             cache_config: limits.cache,
             lazy_build: Mutex::new(()),
+            shared_tables: OnceLock::new(),
             refusal,
             stage,
             answerer,
@@ -1149,6 +1157,7 @@ impl ScreenSession {
                 char_ids: Some(char_ids),
                 cache_config,
                 lazy_build: Mutex::new(()),
+                shared_tables: OnceLock::new(),
                 refusal: None,
                 stage: StageStatus::Built,
                 answerer: Answerer::Screen(Box::new(Mutex::new(screen))),
@@ -1272,6 +1281,19 @@ impl ScreenSession {
             }
         }
         Some(keep)
+    }
+
+    /// Content-indexed view of the session screen's `Arc<Table>` allocations for query table sharing.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn shared_tables(&self) -> Option<Arc<pg_cascade::screen::SharedTables>> {
+        let Answerer::Screen(screen) = &self.answerer else {
+            return None;
+        };
+        let shared = self.shared_tables.get_or_init(|| {
+            let guard = screen.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::new(guard.shared_tables())
+        });
+        Some(Arc::clone(shared))
     }
 
     /// The per-word query caps of the screen.

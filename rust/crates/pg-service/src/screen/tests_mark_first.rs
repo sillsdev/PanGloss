@@ -1,4 +1,4 @@
-//! A `--query` run tries the marks before the plain screen: `affected` and `uses` are those of the plain-screen-first order, and nothing unproven is `no`.
+//! A `--query` run tries the marks before the plain screen, unless many queries or a phonological one make the plain screen go first: `affected` and `uses` are those of the plain-screen-first order, and nothing unproven is `no`.
 
 use std::sync::Arc;
 
@@ -354,4 +354,63 @@ fn a_word_at_the_work_cap_is_never_no() {
         );
         assert!(at_cap.iter().all(|row| row.query_reasons.is_some()));
     }
+}
+
+fn counts_of(run: &super::run::ScreenRun, name: &str) -> (serde_json::Value, serde_json::Value) {
+    let query = &run.queries.as_ref().expect("the run has queries")[name];
+    (query["counts"].clone(), query["tokenCounts"].clone())
+}
+
+fn run_of(session: &ScreenSession, list: &[Word], specs: &[QuerySpec]) -> super::run::ScreenRun {
+    session
+        .run(list, specs, 1, None, |_| false, |_| Ok(()))
+        .expect("the run completes")
+}
+
+#[test]
+fn a_query_has_the_same_counts_when_the_plain_screen_goes_first() {
+    let stage = session(STAGE_GRAMMAR);
+    let list = all_words("atksm", 4);
+    let specs = [
+        spec("root", "root", "le1"),
+        spec("first", "affix", "mr0"),
+        spec("second", "affix", "mr1"),
+        spec("absent", "root", "missing"),
+    ];
+    let together = run_of(&stage, &list, &specs);
+    for one in &specs {
+        let alone = run_of(&stage, &list, std::slice::from_ref(one));
+        assert_eq!(
+            counts_of(&together, &one.name),
+            counts_of(&alone, &one.name),
+            "{}",
+            one.name
+        );
+    }
+}
+
+#[test]
+fn a_phonological_query_leaves_a_plain_no_word_no_and_keeps_its_answers() {
+    let phon = session(OBLIGATORY_GRAMMAR);
+    let list = all_words("kab", 3);
+    let specs = [spec("rule", "phon-rule", "prOblig")];
+    let plain = rows_of(&phon, &list, &[], 1);
+    let rows = rows_of(&phon, &list, &specs, 1);
+    let mut settled = 0;
+    for (row, plain) in rows.iter().zip(&plain) {
+        if plain.outcome == Verdict::No {
+            settled += 1;
+            assert_eq!(row.outcome, Verdict::No, "{row:?}");
+            assert_eq!(row.affected, Some("no"), "{row:?}");
+        }
+    }
+    assert!(
+        settled > 0,
+        "the premise needs a word the plain screen rejects"
+    );
+    let run = run_of(&phon, &list, &specs);
+    let (counts, _) = counts_of(&run, "rule");
+    let maybe = rows.iter().filter(|r| r.affected == Some("maybe")).count();
+    assert_eq!(counts["maybe"], maybe);
+    assert_eq!(counts["no"], list.len() - maybe);
 }

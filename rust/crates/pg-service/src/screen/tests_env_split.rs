@@ -866,3 +866,123 @@ fn prepared_query_slot_generation_blocks_stale_store_after_clear() {
     assert_eq!(cache.lock().unwrap().generation(), 1);
     assert!(!cache.lock().unwrap().is_empty());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn prepared_query_slot_excludes_shared_session_tables_from_retention_budget() {
+    use std::sync::atomic::Ordering;
+    use std::sync::Mutex;
+
+    use super::query_run::{
+        run_queries_cached, Cell, PreparedQueryKey, Reasons, MAX_CELL_BYTES, PREPARED_BUILDS,
+        PREPARED_HITS, PREPARED_SKIPPED_CAP,
+    };
+    use pg_foma::cascade_intersect::query::resolve_with_supplied;
+
+    let snap = build_snapshot(|_| {});
+    let grammar = compile(&snap);
+    let session = ScreenSession::build(Arc::clone(&grammar));
+    let shared = session.shared_tables().expect("session screen has tables");
+    let phonology = session
+        .analyzer
+        .get()
+        .map_or(&[][..], |a| a.phonology.as_slice());
+    let q = spec("root_only", &[("root", STEM_SATA, true)]);
+    let resolved = resolve_with_supplied(&session.grammar, phonology, &q, &[]);
+    let analyzer = session.analyzer.get().expect("analyzer present");
+    let base = pg_cascade::QueryBase::new_with_shared(
+        &analyzer.layers,
+        None,
+        Some(Arc::clone(&shared)),
+        session.query_caps,
+        &pg_cascade::Interrupt::never(),
+    )
+    .expect("base builds");
+    let member = base
+        .build_query(&resolved.mark, &pg_cascade::Interrupt::never())
+        .expect("query builds");
+    let set = base.build_set(vec![member]);
+    let total = set.table_bytes();
+    let unique = set.unique_table_bytes(Some(&shared));
+    assert!(
+        unique < total,
+        "premise needs session-shared tables: unique={unique}, total={total}"
+    );
+
+    // A budget between unique and total retains the entry only because shared session tables are excluded.
+    session
+        .query_table_bytes
+        .store(unique as usize, Ordering::Relaxed);
+    let key = PreparedQueryKey {
+        lexicon_revision: pg_lexicon::Revision::initial(),
+        added_stems: false,
+        universe: session.universe(),
+        specs: vec![q],
+    };
+    let cache = Mutex::new(super::PreparedQuerySlot::default());
+    PREPARED_BUILDS.with(|c| c.set(0));
+    PREPARED_HITS.with(|c| c.set(0));
+    PREPARED_SKIPPED_CAP.with(|c| c.set(0));
+
+    let list = words(&["sata"]);
+    let mut reasons = Reasons::default();
+    let (runs, stopped) = run_queries_cached(
+        &session,
+        &key,
+        &cache,
+        |s| resolve_with_supplied(&session.grammar, phonology, s, &[]),
+        None,
+        &list,
+        &[false],
+        &mut reasons,
+        MAX_CELL_BYTES,
+        &pg_cascade::Interrupt::never(),
+    );
+    assert!(stopped.is_none());
+    assert_eq!(runs[0].cell_code(0, &reasons, false).0, Cell::Maybe);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
+    assert_eq!(PREPARED_SKIPPED_CAP.with(|c| c.get()), 0);
+    assert!(!cache.lock().unwrap().is_empty());
+
+    // Second chunk hits the retained entry without rebuilding.
+    let mut reasons = Reasons::default();
+    let (runs, stopped) = run_queries_cached(
+        &session,
+        &key,
+        &cache,
+        |s| resolve_with_supplied(&session.grammar, phonology, s, &[]),
+        None,
+        &list,
+        &[false],
+        &mut reasons,
+        MAX_CELL_BYTES,
+        &pg_cascade::Interrupt::never(),
+    );
+    assert!(stopped.is_none());
+    assert_eq!(runs[0].cell_code(0, &reasons, false).0, Cell::Maybe);
+    assert_eq!(PREPARED_BUILDS.with(|c| c.get()), 1);
+    assert_eq!(PREPARED_HITS.with(|c| c.get()), 1);
+
+    // Tightening below unique bytes still skips retention via PREPARED_SKIPPED_CAP.
+    if unique > 0 {
+        session
+            .query_table_bytes
+            .store((unique - 1) as usize, Ordering::Relaxed);
+        let mut reasons = Reasons::default();
+        let (_, stopped) = run_queries_cached(
+            &session,
+            &key,
+            &cache,
+            |s| resolve_with_supplied(&session.grammar, phonology, s, &[]),
+            None,
+            &list,
+            &[false],
+            &mut reasons,
+            MAX_CELL_BYTES,
+            &pg_cascade::Interrupt::never(),
+        );
+        assert!(stopped.is_none());
+        assert_eq!(PREPARED_SKIPPED_CAP.with(|c| c.get()), 1);
+        assert!(cache.lock().unwrap().is_empty());
+    }
+}

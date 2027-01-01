@@ -117,6 +117,7 @@ mod pin_readout_tests;
 #[cfg(test)]
 mod set_arc_tests;
 pub(crate) mod shared;
+pub use shared::SharedTables;
 pub mod surface_acceptor;
 pub use surface_acceptor::{SurfaceBallStop, SurfaceBuildCaps, SurfaceNfa};
 #[cfg(test)]
