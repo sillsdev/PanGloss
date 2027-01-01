@@ -542,7 +542,7 @@ impl ScreenSession {
             }
             q
         };
-        let plain_first = plain_first_pays(specs, &resolve);
+        let plain_first = plain_first_pays(specs);
         let mut early = plain_first.then(|| {
             let every_row: Vec<usize> = (0..words.len()).collect();
             self.plain_rows(
@@ -573,6 +573,12 @@ impl ScreenSession {
         };
         // Without a plain answer yet, no query may be narrowed by one.
         let unscreened = vec![false; live_words.len()];
+        // Scale the cell budget to `live_words` so expanded `Cells::Answers` stay within `MAX_CELL_BYTES`.
+        let query_cell_budget = if subset && !words.is_empty() {
+            ((MAX_CELL_BYTES as u128 * live_words.len() as u128) / words.len() as u128) as u64
+        } else {
+            MAX_CELL_BYTES
+        };
         let (mut query_runs, queries_stopped) = match cache {
             Some((lexicon_revision, slot_cache)) => {
                 let key = PreparedQueryKey {
@@ -590,7 +596,7 @@ impl ScreenSession {
                     &live_words,
                     &unscreened,
                     &mut interned,
-                    MAX_CELL_BYTES,
+                    query_cell_budget,
                     interrupt,
                 )
             }
@@ -602,26 +608,13 @@ impl ScreenSession {
                 &live_words,
                 &unscreened,
                 &mut interned,
-                MAX_CELL_BYTES,
+                query_cell_budget,
                 threads,
                 interrupt,
             ),
         };
         if subset {
-            for run in query_runs.iter_mut().filter(|run| !run.refused()) {
-                if let Cells::Answers(answers) = &mut run.cells {
-                    let mut live_answers = std::mem::take(answers).into_iter();
-                    *answers = (0..words.len())
-                        .map(|row| {
-                            if is_settled(row) {
-                                Some(QueryAnswer::No)
-                            } else {
-                                live_answers.next().expect("a live row has its answer")
-                            }
-                        })
-                        .collect();
-                }
-            }
+            expand_settled_answers(&mut query_runs, words.len(), is_settled);
         }
         // `screen.not-asked` needs every query's `no` to be proven; with added stems that may be unproven, every word is asked.
         let early_len = early.as_ref().map(|(answers, _, _)| answers.len());
@@ -739,16 +732,37 @@ impl ScreenSession {
     }
 }
 
-/// Whether the plain screen goes first: with many queries, or one that keeps a skip track, most chains would run on words a plain `no` settles.
+/// Expands `Cells::Answers` computed on the non-settled subset back to `total_rows`, filling settled rows with `No` (or the pass refusal when refused).
 #[cfg(not(target_arch = "wasm32"))]
-fn plain_first_pays(
-    specs: &[QuerySpec],
-    resolve: &impl Fn(&QuerySpec) -> pg_foma::cascade_intersect::query::ResolvedQuery,
-) -> bool {
+pub(super) fn expand_settled_answers(
+    query_runs: &mut [QueryRun],
+    total_rows: usize,
+    is_settled: impl Fn(usize) -> bool,
+) {
+    for run in query_runs.iter_mut() {
+        if let Cells::Answers(answers) = &mut run.cells {
+            let settled_answer = match run.refusal_reason {
+                Some(reason) => QueryAnswer::Undecided(reason),
+                None => QueryAnswer::No,
+            };
+            let mut live_answers = std::mem::take(answers).into_iter();
+            *answers = (0..total_rows)
+                .map(|row| {
+                    if is_settled(row) {
+                        Some(settled_answer)
+                    } else {
+                        live_answers.next().expect("a live row has its answer")
+                    }
+                })
+                .collect();
+        }
+    }
+}
+
+/// Whether the plain screen goes first: with enough queries, settling plain-`no` words once saves more than running the plain screen on every word costs.
+#[cfg(not(target_arch = "wasm32"))]
+fn plain_first_pays(specs: &[QuerySpec]) -> bool {
     specs.len() >= PLAIN_FIRST_QUERIES
-        || specs
-            .iter()
-            .any(|spec| !resolve(spec).mark.changed_layers.is_empty())
 }
 
 /// Queries at which the plain screen goes first.

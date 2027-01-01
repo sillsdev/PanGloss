@@ -107,7 +107,7 @@ pub(crate) struct TableCache {
 }
 
 impl TableCache {
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn new(budget: u64) -> Self {
         Self::with_shared(budget, None)
     }

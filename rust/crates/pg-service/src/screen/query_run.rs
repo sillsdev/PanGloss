@@ -54,6 +54,8 @@ pub(super) struct QueryRun {
     pub(super) resolved: ResolvedQuery,
     /// The refusal code of the whole query: the resolver's, `CELLS_BUDGET`, the code the session is refused with, or the reason its marked screens were refused (`budget.query-build`).
     pub(super) refusal: Option<String>,
+    /// Pass-level refusal reason for `Cells::Answers` queries, used when expanding settled rows.
+    pub(super) refusal_reason: Option<pg_cascade::QueryReason>,
     pub(super) cells: Cells,
     pub(super) build_seconds: f64,
     pub(super) run_seconds: f64,
@@ -499,6 +501,7 @@ impl PreparedQuery {
                 name: self.spec_name,
                 resolved: (*self.resolved).clone(),
                 refusal,
+                refusal_reason: None,
                 cells: Cells::All(cell, code.as_deref().map(|c| reasons.id(c))),
                 build_seconds: 0.0,
                 run_seconds: 0.0,
@@ -515,6 +518,7 @@ impl PreparedQuery {
                 name: self.spec_name,
                 resolved: (*self.resolved).clone(),
                 refusal: Some(CELLS_BUDGET.to_string()),
+                refusal_reason: None,
                 cells: Cells::All(Cell::Undecided, Some(reasons.id(CELLS_BUDGET))),
                 build_seconds: 0.0,
                 run_seconds: 0.0,
@@ -543,6 +547,7 @@ impl PreparedQuery {
                 name: self.spec_name,
                 resolved: (*self.resolved).clone(),
                 refusal: None,
+                refusal_reason: None,
                 cells: Cells::Answers(answers),
                 build_seconds: 0.0,
                 run_seconds: 0.0,
@@ -1002,6 +1007,7 @@ pub(super) fn run_queries_with_extra(
                 name: spec.name.clone(),
                 resolved: query,
                 refusal: refusal.map(str::to_string),
+                refusal_reason: None,
                 cells: Cells::All(cell, code.map(|c| reasons.id(c))),
                 build_seconds: 0.0,
                 run_seconds: 0.0,
@@ -1119,6 +1125,7 @@ pub(super) fn run_queries_with_extra(
                 name: spec.name.clone(),
                 resolved: query,
                 refusal: None,
+                refusal_reason: None,
                 cells: Cells::Answers(answers),
                 build_seconds: 0.0,
                 run_seconds: 0.0,
@@ -1303,6 +1310,7 @@ fn refused_by_stop(
         name: spec.name.clone(),
         resolved: query,
         refusal: Some(code.clone()),
+        refusal_reason: None,
         cells: Cells::All(Cell::Undecided, Some(reasons.id(&code))),
         build_seconds: 0.0,
         run_seconds: 0.0,
@@ -1321,9 +1329,8 @@ fn finish(
     tokenized: &[Option<Tokenized>],
 ) -> QueryRun {
     let restricted = plan.was_restricted;
-    let refusal = state
-        .first_refusal()
-        .map(|reason| reason.code().to_string());
+    let refusal_reason = state.first_refusal();
+    let refusal = refusal_reason.map(|reason| reason.code().to_string());
     let mut answers = state.answers;
     for (i, t) in tokenized.iter().enumerate() {
         answers[i] = Some(match fixed_answer(t) {
@@ -1367,6 +1374,7 @@ fn finish(
         name: spec.name.clone(),
         resolved: plan.query,
         refusal,
+        refusal_reason,
         cells: Cells::Answers(answers),
         build_seconds: state.build_seconds,
         run_seconds: state.run_seconds,
@@ -1411,6 +1419,7 @@ pub(super) fn stopped_runs(
             name: spec.name.clone(),
             resolved: unresolved(),
             refusal: Some(code.clone()),
+            refusal_reason: None,
             cells: Cells::All(Cell::Undecided, Some(reasons.id(&code))),
             build_seconds: 0.0,
             run_seconds: 0.0,

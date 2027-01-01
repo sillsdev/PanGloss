@@ -1,4 +1,4 @@
-//! A `--query` run tries the marks before the plain screen, unless many queries or a phonological one make the plain screen go first: `affected` and `uses` are those of the plain-screen-first order, and nothing unproven is `no`.
+//! A `--query` run tries the marks before the plain screen, unless four or more queries make the plain screen go first: `affected` and `uses` are those of the plain-screen-first order, and nothing unproven is `no`.
 
 use std::sync::Arc;
 
@@ -393,7 +393,12 @@ fn a_query_has_the_same_counts_when_the_plain_screen_goes_first() {
 fn a_phonological_query_leaves_a_plain_no_word_no_and_keeps_its_answers() {
     let phon = session(OBLIGATORY_GRAMMAR);
     let list = all_words("kab", 3);
-    let specs = [spec("rule", "phon-rule", "prOblig")];
+    let specs = [
+        spec("rule", "phon-rule", "prOblig"),
+        spec("root", "root", "leKa"),
+        spec("absent1", "root", "missing1"),
+        spec("absent2", "root", "missing2"),
+    ];
     let plain = rows_of(&phon, &list, &[], 1);
     let rows = rows_of(&phon, &list, &specs, 1);
     let mut settled = 0;
@@ -409,8 +414,163 @@ fn a_phonological_query_leaves_a_plain_no_word_no_and_keeps_its_answers() {
         "the premise needs a word the plain screen rejects"
     );
     let run = run_of(&phon, &list, &specs);
-    let (counts, _) = counts_of(&run, "rule");
-    let maybe = rows.iter().filter(|r| r.affected == Some("maybe")).count();
-    assert_eq!(counts["maybe"], maybe);
-    assert_eq!(counts["no"], list.len() - maybe);
+    let alone = run_of(&phon, &list, &specs[..1]);
+    assert_eq!(counts_of(&run, "rule"), counts_of(&alone, "rule"));
+}
+
+#[test]
+fn plain_first_refused_query_expands_answers_for_plain_no_words() {
+    use pg_cascade::{QueryAnswer, QueryReason};
+
+    use super::query_run::{Cell, Cells, QueryRun};
+    use super::query_summary::summary_json;
+    use super::run::expand_settled_answers;
+
+    let grammar = pg_grammar::load(STAGE_GRAMMAR).expect("fixture grammar loads");
+    let resolved = resolve(&grammar, &[], &spec("refused", "root", "le1"));
+    // Row 0 is settled (plain-No), rows 1..3 are live; `Cells::Answers` has only the 2 live entries before expansion.
+    let mut query_runs = vec![QueryRun {
+        name: "refused".to_string(),
+        resolved,
+        refusal: Some(QueryReason::Build.code().to_string()),
+        refusal_reason: Some(QueryReason::Build),
+        cells: Cells::Answers(vec![
+            Some(QueryAnswer::Undecided(QueryReason::Build)),
+            Some(QueryAnswer::Undecided(QueryReason::Build)),
+        ]),
+        build_seconds: 0.0,
+        run_seconds: 0.0,
+        carriers: 0,
+        stats: None,
+        env_gate: None,
+        head: None,
+    }];
+    let settled = [true, false, false];
+    expand_settled_answers(&mut query_runs, 3, |row| settled[row]);
+
+    let reasons = Reasons::default();
+    for (row, &is_settled) in settled.iter().enumerate() {
+        assert_eq!(
+            query_runs[0].cell_code(row, &reasons, is_settled),
+            (Cell::Undecided, Some(QueryReason::Build.code())),
+            "row {row}"
+        );
+    }
+    let summary = summary_json(&query_runs, &reasons, &[1, 1, 1], &settled, 0);
+    assert_eq!(summary["refused"]["code"], QueryReason::Build.code());
+    assert_eq!(summary["refused"]["counts"]["undecided"], 3);
+    assert_eq!(summary["refused"]["counts"]["no"], 0);
+    let last_word = Word {
+        index: 2,
+        wordform: "kat".to_string(),
+        count: 1,
+    };
+    let last_row = row_of(
+        &last_word,
+        Verdict::Yes,
+        None,
+        None,
+        &query_runs,
+        &reasons,
+        2,
+        false,
+    );
+    assert_eq!(last_row.affected, Some("undecided"));
+    assert!(last_row.query_reasons.is_none());
+    assert!(last_row.uses.is_empty());
+}
+
+#[test]
+fn plain_first_interrupt_during_plain_pass_stops_cleanly() {
+    let stage = session(STAGE_GRAMMAR);
+    let list = all_words("atksm", 4);
+    let specs = [
+        spec("root", "root", "le1"),
+        spec("first", "affix", "mr0"),
+        spec("second", "affix", "mr1"),
+        spec("absent", "root", "missing"),
+    ];
+    let asks = std::sync::atomic::AtomicUsize::new(0);
+    let interrupt = Interrupt::from_poll(move || {
+        (asks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 5)
+            .then_some(pg_cascade::InterruptReason::Deadline)
+    });
+    let mut rows = Vec::new();
+    let run = stage
+        .run_until(
+            &list,
+            &specs,
+            1,
+            None,
+            &interrupt,
+            |_| false,
+            |row| {
+                rows.push(row);
+                Ok(())
+            },
+        )
+        .expect("interrupted plain-first run returns Ok");
+    assert!(run.stopped);
+    assert!(
+        rows.is_empty(),
+        "interrupted queries must not emit partial rows"
+    );
+    let queries = run.queries.as_ref().expect("summary present");
+    for one in &specs {
+        assert_eq!(queries[&one.name]["code"], "stopped.deadline");
+        assert_eq!(queries[&one.name]["counts"]["maybe"], 0);
+        assert_eq!(queries[&one.name]["counts"]["no"], 0);
+    }
+}
+
+#[test]
+fn plain_first_step_stop_keeps_prefix_rows_and_valid_summary() {
+    let stage = session(STAGE_GRAMMAR);
+    let list = all_words("atksm", 4);
+    let specs = [
+        spec("root", "root", "le1"),
+        spec("first", "affix", "mr0"),
+        spec("second", "affix", "mr1"),
+        spec("absent", "root", "missing"),
+    ];
+    let mut full_rows = Vec::new();
+    let full = stage
+        .run(
+            &list,
+            &specs,
+            1,
+            None,
+            |_| false,
+            |row| {
+                full_rows.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
+        .expect("full run completes");
+    let mut partial_rows = Vec::new();
+    let partial = stage
+        .run(
+            &list,
+            &specs,
+            1,
+            None,
+            |steps| steps > 0,
+            |row| {
+                partial_rows.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
+        .expect("step-stopped plain-first run completes");
+    assert!(partial.stopped);
+    assert!(!partial_rows.is_empty());
+    assert!(partial_rows.len() < full_rows.len());
+    assert_eq!(partial_rows, full_rows[..partial_rows.len()]);
+    assert_eq!(partial.queries_refused, full.queries_refused);
+    for one in &specs {
+        let q = &partial.queries.as_ref().unwrap()[&one.name];
+        let total = q["counts"]["maybe"].as_u64().unwrap()
+            + q["counts"]["no"].as_u64().unwrap()
+            + q["counts"]["undecided"].as_u64().unwrap();
+        assert_eq!(total, list.len() as u64, "{}", one.name);
+    }
 }

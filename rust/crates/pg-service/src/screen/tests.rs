@@ -1209,13 +1209,9 @@ fn a_plain_no_word_is_no_for_the_queries_and_phon_queries_still_run_their_chain(
         phon_q["counts"],
         serde_json::json!({"maybe": 0, "no": 1, "undecided": 0})
     );
-    assert_eq!(
-        phon_q
-            .get("screen")
-            .and_then(|s| s["preimages"].as_u64())
-            .unwrap_or(0),
-        0,
-        "plain-first settles plain-no words before running the phon query chain: {phon_q}"
+    assert!(
+        phon_q["screen"]["preimages"].as_u64().unwrap() > 0,
+        "skip-track query must not skip M on plain-no word: {phon_q}"
     );
 }
 
@@ -1834,6 +1830,7 @@ fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_
         name: "u".to_string(),
         resolved: resolve(&g, &[], &specs[2]),
         refusal: None,
+        refusal_reason: None,
         cells: super::query_run::Cells::All(Cell::Undecided, Some(undecided_id)),
         build_seconds: 0.0,
         run_seconds: 0.0,
