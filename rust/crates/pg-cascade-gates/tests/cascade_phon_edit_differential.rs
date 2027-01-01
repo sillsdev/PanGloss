@@ -926,7 +926,7 @@ fn editing_a_fuzz_grammars_rule_changes_only_words_marked_before_or_after() {
 
 /// The conformance sweep costs about a minute, so it runs in the nightly workflow (`--run-ignored only`), not in the merge queue.
 #[test]
-#[ignore = "nightly: the conformance sweep"]
+#[ignore = "nightly: the conformance sweep; runner: cargo nextest run -p pg-cascade-gates --test cascade --run-ignored only editing_a_conformance_grammars_rule_changes_only_words_marked_before_or_after"]
 fn editing_a_conformance_grammars_rule_changes_only_words_marked_before_or_after() {
     check(
         Source::Conformance,
