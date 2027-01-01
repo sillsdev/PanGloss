@@ -50,7 +50,13 @@ pub(super) fn analysis_sequence(a: &WordAnalysis) -> (Vec<(u32, u32)>, i32) {
         });
         if !same_application {
             seen.push(o);
-            out.push((o.morpheme_id, o.allomorph_id));
+            let (m, allo) = match a.guessed_pattern {
+                Some(p) if o.morpheme_id == MorphemeId::GUESSED.0 => {
+                    (p.morpheme_id, p.allomorph_id)
+                }
+                _ => (o.morpheme_id, o.allomorph_id),
+            };
+            out.push((m, allo));
         }
     }
     let root_morpheme = usize::try_from(a.root_morpheme_index)

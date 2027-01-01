@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::cli_args::usage;
 use crate::cli_error;
 use crate::formats::SCREEN;
-use crate::surface::{out, FlagSpec};
+use crate::surface::{out, FlagSpec, GUESS_SUMMARY, REFUSE_LISTED_STEM_GUESSES_SUMMARY};
 
 /// The flags `screen` declares, read by the shared parser and by `--describe`.
 pub(crate) const SCREEN_FLAGS: &[FlagSpec] = &[
@@ -58,6 +58,16 @@ pub(crate) const SCREEN_FLAGS: &[FlagSpec] = &[
         name: "--resource-profile",
         takes_value: true,
         summary: "resource preset (low-memory, balanced, throughput; default balanced): sets the table byte budget of each --query batch (128, 256 or 1024 MiB); memory only, every row and the summary verdicts are the same",
+    },
+    FlagSpec {
+        name: "--guess",
+        takes_value: true,
+        summary: GUESS_SUMMARY,
+    },
+    FlagSpec {
+        name: "--refuse-listed-stem-guesses",
+        takes_value: false,
+        summary: REFUSE_LISTED_STEM_GUESSES_SUMMARY,
     },
     FlagSpec {
         name: "--json",
@@ -295,6 +305,13 @@ fn screen_inner(
 
     // the shared parser has already refused any value but `on` or `off`
     let template_stage = cli.value("--template-stage") == Some("on");
+    let guess_arg = cli.boolean("--guess");
+    let refuse_listed_stem_guesses = cli.boolean("--refuse-listed-stem-guesses") == Some(true);
+    if refuse_listed_stem_guesses && guess_arg == Some(false) {
+        return Err(usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (remove --guess=false)",
+        ));
+    }
 
     let resource_profile = match cli.value("--resource-profile") {
         Some(text) => text.parse::<pg_service::ResourceProfile>().map_err(usage)?,
@@ -371,13 +388,21 @@ fn screen_inner(
     )
     .map_err(|error| error.into_command_error())?;
     let warnings: Vec<String> = loaded.warnings.iter().map(|w| w.to_string()).collect();
+    if refuse_listed_stem_guesses && !guess_arg.unwrap_or(loaded.grammar.guess_roots) {
+        return Err(usage(
+            "--refuse-listed-stem-guesses requires guessing to be enabled (pass --guess)",
+        ));
+    }
+    // Refusing listed-stem guesses strictly shrinks the accepted language, so the plain screen stays sound without FST changes.
     let session = Session::open(
         Arc::clone(&loaded.grammar),
         GrammarSource {
             semantic_hash: fingerprint.clone(),
             writing_system_digest: None,
         },
-        pg_parse::EngineConfig::cli(),
+        pg_parse::EngineConfig::cli()
+            .with_guess(guess_arg)
+            .with_refuse_listed_stem_guesses(refuse_listed_stem_guesses),
         LoadReport::default(),
     );
     if template_stage {

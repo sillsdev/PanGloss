@@ -1098,3 +1098,106 @@ fn fwdata_cache_key_invalidates_when_sibling_ldml_is_added_edited_or_removed() {
     assert_eq!(rows_removed, rows_none);
     assert_eq!(pgcl_entries(cache_dir.path()).len(), 3);
 }
+
+#[test]
+fn refuse_listed_stem_guesses_exits_2_when_guessing_is_off_and_0_when_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = dir.path().join("grammar.xml");
+    let words = dir.path().join("words.tsv");
+    let summary_off = dir.path().join("summary-off.json");
+    let summary_false = dir.path().join("summary-false.json");
+    let summary_on = dir.path().join("summary-on.json");
+    let out_on = dir.path().join("rows-on.jsonl");
+    std::fs::write(&grammar, GRAMMAR).unwrap();
+    std::fs::write(&words, "kat\t1\n").unwrap();
+
+    let off = Command::new(BIN)
+        .args([
+            "screen",
+            grammar.to_str().unwrap(),
+            words.to_str().unwrap(),
+            "--summary-out",
+            summary_off.to_str().unwrap(),
+            "--refuse-listed-stem-guesses",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        off.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&off.stderr)
+    );
+
+    let explicit_false = Command::new(BIN)
+        .args([
+            "screen",
+            grammar.to_str().unwrap(),
+            words.to_str().unwrap(),
+            "--summary-out",
+            summary_false.to_str().unwrap(),
+            "--guess=false",
+            "--refuse-listed-stem-guesses",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        explicit_false.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&explicit_false.stderr)
+    );
+
+    let on = Command::new(BIN)
+        .args([
+            "screen",
+            grammar.to_str().unwrap(),
+            words.to_str().unwrap(),
+            "--summary-out",
+            summary_on.to_str().unwrap(),
+            "--out",
+            out_on.to_str().unwrap(),
+            "--guess",
+            "--refuse-listed-stem-guesses",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        on.status.success(),
+        "{}",
+        String::from_utf8_lossy(&on.stderr)
+    );
+    let row_text = std::fs::read_to_string(&out_on).unwrap();
+    let row: Value = serde_json::from_str(row_text.lines().next().unwrap()).unwrap();
+    assert_eq!(row["outcome"], "yes", "{row}");
+}
+
+#[test]
+fn guess_flag_activates_the_guess_overlay_on_a_pattern_root_grammar() {
+    let pattern_grammar =
+        include_str!("../../pg-service/tests/data/screen-guess-pattern-grammar.xml");
+    let words = "dad\t1\nga\t1\n";
+
+    let off = tempfile::tempdir().unwrap();
+    let o_off = run(off.path(), pattern_grammar, words, &[]);
+    assert!(
+        o_off.status.success(),
+        "{}",
+        String::from_utf8_lossy(&o_off.stderr)
+    );
+    assert_eq!(outcomes(off.path()), ["no", "yes"]);
+
+    let on = tempfile::tempdir().unwrap();
+    let o_on = run(
+        on.path(),
+        pattern_grammar,
+        words,
+        &["--guess", "--refuse-listed-stem-guesses"],
+    );
+    assert!(
+        o_on.status.success(),
+        "{}",
+        String::from_utf8_lossy(&o_on.stderr)
+    );
+    assert_eq!(outcomes(on.path()), ["yes", "yes"]);
+}

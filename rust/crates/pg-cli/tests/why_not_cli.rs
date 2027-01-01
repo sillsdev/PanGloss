@@ -861,7 +861,8 @@ fn describe_declares_the_why_not_capability() {
             "feature_clash",
             "adhoc_prohibition",
             "other_gate",
-            "required_co_occurrence"
+            "required_co_occurrence",
+            "listed_stem_guess_refused"
         ]
     );
 }
@@ -907,6 +908,16 @@ fn every_declared_kind_is_really_answered_and_the_rest_are_unknown() {
             "why-not-require-rule.xml",
             "lostk",
             &["--expect", "eLos,mrSufT,mrSufK"],
+        ),
+        answer_on(
+            &refuse_listed_stem_fixture(),
+            "talu'in",
+            &[
+                "--guess",
+                "--refuse-listed-stem-guesses",
+                "--expect",
+                "ePattern,mrIn",
+            ],
         ),
     ];
     for r in &seen {
@@ -1294,4 +1305,163 @@ fn the_parses_beside_a_disjunctive_break_are_still_accepted() {
         );
         assert_eq!(r["result"], "accepted", "{word}: {r}");
     }
+}
+
+fn refuse_listed_stem_fixture() -> String {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let dir = DIR.get_or_init(|| tempfile::tempdir().unwrap());
+    let path = dir.path().join("refuse-listed-stem.xml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>CliWhyNotRefuseListedStem</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <MorphologicalPhonologicalRuleFeatures>
+      <MorphologicalPhonologicalRuleFeature id="mprBack"><Name>back</Name></MorphologicalPhonologicalRuleFeature>
+    </MorphologicalPhonologicalRuleFeatures>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cU"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cI"><Representations><Representation>i</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cApos"><Representations><Representation>'</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions>
+        <BoundaryDefinition id="cPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+      </BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+      <SegmentNaturalClass id="ncStem">
+        <Name>Stem</Name>
+        <Segment segment="cT" /><Segment segment="cA" /><Segment segment="cL" /><Segment segment="cU" />
+      </SegmentNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRules="mrIn">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrIn" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>in_suffix</Name>
+            <MorphemeId>IN</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subIn">
+                <MorphologicalInput excludedMPRFeatures="mprBack">
+                  <PhoneticSequence id="stem">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="stem" />
+                  <InsertSegments><PhoneticShape>+'in</PhoneticShape></InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="ePattern" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aPattern"><PhoneticShape>[Stem]*</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>pattern</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="eTalu" partOfSpeech="posN" ruleFeatures="mprBack">
+            <Allomorphs><Allomorph id="aTalu"><PhoneticShape>talu</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>TALU</MorphemeId>
+            <Gloss>listed</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#,
+    )
+    .unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn refuse_listed_stem_guesses_exits_2_when_guessing_is_off() {
+    let fixture = refuse_listed_stem_fixture();
+    for extra in [&[][..], &["--guess=false"][..]] {
+        let mut cmd = Command::new(BIN);
+        cmd.args([
+            "why-not",
+            &fixture,
+            "talu'in",
+            "--expect",
+            "ePattern,mrIn",
+            "--refuse-listed-stem-guesses",
+        ]);
+        cmd.args(extra);
+        let o = cmd.output().unwrap();
+        assert_eq!(o.status.code(), Some(2), "{extra:?}: {}", stderr(&o));
+    }
+}
+
+#[test]
+fn refuse_listed_stem_guesses_agrees_with_batch_and_names_the_matched_stem() {
+    let fixture = refuse_listed_stem_fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let words = dir.path().join("words.txt");
+    let batch_tsv = dir.path().join("batch.tsv");
+    let batch_ndjson = dir.path().join("batch.ndjson");
+    std::fs::write(&words, "talu'in\n").unwrap();
+    let batch_out = Command::new(BIN)
+        .args([
+            "batch",
+            &fixture,
+            words.to_str().unwrap(),
+            "--guess",
+            "--refuse-listed-stem-guesses",
+            "--out",
+            batch_tsv.to_str().unwrap(),
+            "--analyses",
+            batch_ndjson.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(batch_out.status.success(), "{}", stderr(&batch_out));
+    let batch_text = std::fs::read_to_string(&batch_ndjson).unwrap();
+    let batch_row: Value = serde_json::from_str(batch_text.lines().next().unwrap()).unwrap();
+    assert!(
+        batch_row["analyses"].as_array().is_some_and(Vec::is_empty),
+        "{batch_row}"
+    );
+    assert!(
+        batch_row["refusedListedStemGuesses"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "{batch_row}"
+    );
+
+    let r = answer_on(
+        &fixture,
+        "talu'in",
+        &[
+            "--guess",
+            "--refuse-listed-stem-guesses",
+            "--expect",
+            "ePattern,mrIn",
+        ],
+    );
+    assert_eq!(failure_kind(&r), "listed_stem_guess_refused", "{r}");
+    let plain = r["failure"]["plain"].as_str().unwrap();
+    assert!(
+        plain.contains("talu") && plain.contains("eTalu") && plain.contains("aTalu"),
+        "{plain}"
+    );
+    assert_eq!(r["failure"]["object"]["id"], "aTalu", "{r}");
+
+    let without_flag = answer_on(
+        &fixture,
+        "talu'in",
+        &["--guess", "--expect", "ePattern,mrIn"],
+    );
+    assert_eq!(without_flag["result"], "accepted", "{without_flag}");
 }

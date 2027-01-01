@@ -102,6 +102,7 @@ pub fn parse_word_pinned_traced(
     morpher: &Morpher,
     pins: &CandidatePins,
     word: &str,
+    opts: &ParseOptions,
     trace: &dyn TraceSink,
 ) -> ParseOutcome {
     let lex_entry_filter = |le: LexEntryId| le == pins.root_entry || pins.extra_roots.contains(&le);
@@ -109,7 +110,7 @@ pub fn parse_word_pinned_traced(
     morpher
         .parse_word_run(
             word,
-            &ParseOptions::default(),
+            opts,
             &crate::ParseRun::default()
                 .trace(trace)
                 .select(Some(&lex_entry_filter), Some(&rule_filter)),

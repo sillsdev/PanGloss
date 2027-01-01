@@ -281,7 +281,8 @@
             "inflection_class",
             "surface_mismatch",
             "other_gate",
-            "required_co_occurrence"
+            "required_co_occurrence",
+            "listed_stem_guess_refused"
           ]
         },
         "plain": {

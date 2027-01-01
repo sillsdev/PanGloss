@@ -149,6 +149,8 @@ pub enum FailureKind {
     OtherGate,
     /// A co-occurrence rule requires a partner the candidate does not provide; the rule's owner is named.
     RequiredCoOccurrence,
+    /// A guessed stem was dropped because its NFD surface form matches a listed stem (`--refuse-listed-stem-guesses`).
+    ListedStemGuessRefused,
 }
 
 impl FailureKind {
@@ -161,7 +163,8 @@ impl FailureKind {
             | FailureKind::OtherGate
             | FailureKind::RequiredSlotEmpty
             | FailureKind::FeatureClash
-            | FailureKind::RequiredCoOccurrence => true,
+            | FailureKind::RequiredCoOccurrence
+            | FailureKind::ListedStemGuessRefused => true,
             FailureKind::SlotOrder
             | FailureKind::StemName
             | FailureKind::InflectionClass
@@ -183,7 +186,7 @@ impl FailureKind {
             .collect()
     }
 
-    pub const ALL: [FailureKind; 11] = [
+    pub const ALL: [FailureKind; 12] = [
         FailureKind::NoMorphMatch,
         FailureKind::EnvironmentUnmet,
         FailureKind::SlotOrder,
@@ -195,6 +198,7 @@ impl FailureKind {
         FailureKind::SurfaceMismatch,
         FailureKind::OtherGate,
         FailureKind::RequiredCoOccurrence,
+        FailureKind::ListedStemGuessRefused,
     ];
 }
 
@@ -235,6 +239,9 @@ impl Progress {
         let reason = match f.kind {
             FailureKind::NoMorphMatch => {
                 return Progress { slot: 0, check: 0 };
+            }
+            FailureKind::ListedStemGuessRefused => {
+                return Progress { slot: 0, check: 1 };
             }
             FailureKind::EnvironmentUnmet => FailureReason::Environments,
             FailureKind::AdhocProhibition | FailureKind::RequiredCoOccurrence
@@ -1178,7 +1185,8 @@ mod tests {
                 "inflection_class",
                 "surface_mismatch",
                 "other_gate",
-                "required_co_occurrence"
+                "required_co_occurrence",
+                "listed_stem_guess_refused"
             ]
         );
     }

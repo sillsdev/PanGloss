@@ -8,7 +8,7 @@ grammar object the failure is about, so a tool can draft a fix.
 
 > **Status: slice 2 (Motif #386).** The command answers `accepted`, `rejected` or `unknown` by
 > reparsing the word with the expected morphs pinned. A rejection names the first failing
-> constraint for these kinds: `no_morph_match`, `environment_unmet`, `adhoc_prohibition`, `feature_clash` (one stem requirement), `required_slot_empty`, `required_co_occurrence` and, for two gates, `other_gate` (`disjunctive_allomorph`, `family_block`). `no_morph_match` is answered only when the trace shows no other cause, or when the word does parse with the same morphemes in another order or with other allomorphs (the `plain` sentence says which). Any
+> constraint for these kinds: `no_morph_match`, `environment_unmet`, `adhoc_prohibition`, `feature_clash` (one stem requirement), `required_slot_empty`, `required_co_occurrence`, `listed_stem_guess_refused` and, for two gates, `other_gate` (`disjunctive_allomorph`, `family_block`). `no_morph_match` is answered only when the trace shows no other cause, or when the word does parse with the same morphemes in another order or with other allomorphs (the `plain` sentence says which). Any
 > other failure, or a search that cannot finish, answers `unknown` with a `stop` reason, never a
 > guess. The examples below show the shape of each answer; ids, GUIDs and wording in them are
 > invented. Kinds beyond those above are later slices. A failure is named only when the evidence proves that object caused the rejection; a surface mismatch, a clash between rules, a stem name and every other failure stay `unknown`. Slice 2 declares the capability (see Detecting why-not) and makes every id in a report a `grammar.xml` id or a typed absence (see Ids).
@@ -24,7 +24,8 @@ named by their `grammar.xml` id (the `id` attribute).
 
 ```
 pangloss why-not <grammar> <word> (--expect <spec> | --expect-guid <spec> | --expect-json <file|->)...
-                 [--allomorphs <spec>] [--json] [--work-cap N|unbounded] [--word-timeout-ms N]
+                 [--allomorphs <spec>] [--json] [--guess[=true|false]] [--refuse-listed-stem-guesses]
+                 [--work-cap N|unbounded] [--word-timeout-ms N]
 ```
 
 * `--expect <spec>` is one candidate. Repeat the flag for several candidates; each is judged
@@ -194,7 +195,7 @@ reason (it builds the word and rejects it on the surface), so `provenance` is `d
   as in the suite. `allomorph` ids are `grammar.xml` allomorph ids. On a project or snapshot grammar they are opaque per-grammar keys: do not store them or map them to FieldWorks.
 * Conformance fixtures assert only the kinds C# itself reports: `environment_unmet`,
   `feature_clash`, `adhoc_prohibition` and `stem_name`. The other kinds are **engine-specific**:
-  `no_morph_match`, `slot_order`, `required_slot_empty`, `required_co_occurrence`, `surface_mismatch`, `inflection_class` and
+  `no_morph_match`, `slot_order`, `required_slot_empty`, `required_co_occurrence`, `listed_stem_guess_refused`, `surface_mismatch`, `inflection_class` and
   `other_gate` (and the `unknown` result) are kept, documented as such, and are not compared with C#.
 * The `grammar.xml` id is the required identity everywhere. `entry_guid` and `msa_guid` (in a choice's `guid`) and
   `object.guid` are optional and are filled in when the caller has the FieldWorks model, as Motif does.
@@ -212,6 +213,8 @@ was not applied and exactly one template could apply. `object` is the template (
 `required_co_occurrence` is answered when a `require` co-occurrence rule (a morpheme that needs another morpheme beside it, `adjacency`
 `anywhere`, `before` or `after`) finds none of its required morphemes. `object` is the rule (`id` and `guid` null, as for an `adhoc_prohibition`), `morphs` the rule's owner first and the first required morpheme it lacks second, and
 `members` every morph the rule names. `hc_reason` is `MorphemeCoOccurrenceRules`. `require` rules exist only in hand-written grammar.xml (ADR 0014).
+
+`listed_stem_guess_refused` is answered when `--refuse-listed-stem-guesses` drops a guessed stem because its NFD surface form matches a listed stem (case-sensitively per the grammar's character table). `object` is the matched listed stem allomorph (or supplied entry), `morphs` names the matched grammar entry and allomorph when from the grammar, `hc_reason` is null, and `provenance` is `derived`. Passing `--refuse-listed-stem-guesses` when guessing is off exits 2.
 
 `other_gate` also answers `gate` `family_block`: an entry of the same family
 blocks the expected derivation: HermitCrab replaces the output of the expected morph with that entry's. `object` is that entry
@@ -797,6 +800,59 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
           },
           {
             "morpheme": "ak"
+          }
+        ],
+        "context": null,
+        "environment": null,
+        "stem_name": null,
+        "features": [],
+        "alternatives": null
+      },
+      "stop": null
+    }
+  ],
+  "best": 0
+}
+```
+
+#### `listed_stem_guess_refused`
+
+```json
+{
+  "schema": "pangloss.whynot",
+  "schemaVersion": 2,
+  "word": "talu'in",
+  "results": [
+    {
+      "expect": [
+        [
+          {
+            "morpheme": "ePattern"
+          }
+        ],
+        [
+          {
+            "morpheme": "mrIn"
+          }
+        ]
+      ],
+      "result": "rejected",
+      "analysis": null,
+      "failure": {
+        "kind": "listed_stem_guess_refused",
+        "plain": "guessed stem \"talu\" was refused because it matches listed stem eTalu (\"listed\") [aTalu]",
+        "position": 0,
+        "hc_reason": null,
+        "provenance": "derived",
+        "object": {
+          "type": "allomorph",
+          "id": "aTalu",
+          "guid": null
+        },
+        "morphs": [
+          {
+            "morpheme": "eTalu",
+            "allomorph": "aTalu"
           }
         ],
         "context": null,
