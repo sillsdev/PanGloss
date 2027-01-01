@@ -29,8 +29,8 @@ enum DumpedCase {
 
 fn tier_edit_distance(tier: &str) -> Option<u8> {
     match tier {
-        "tier0" => Some(0),
-        "d1_kbd" | "d1_rand" | "rare_inflected_d1" => Some(1),
+        "tier0" | "tier0_diacritic" | "tier0_case" => Some(0),
+        "d1_kbd" | "d1_kbd_alpha" | "d1_rand" | "rare_inflected_d1" => Some(1),
         "d2" => Some(2),
         _ => None,
     }
@@ -132,15 +132,31 @@ mod tests {
     #[test]
     fn format_cases_jsonl_preserves_order_counts_and_schema() {
         let never = vec!["qqq".to_string(), "zzz".to_string()];
-        let corpus = vec![("kat".to_string(), 12), ("tak".to_string(), 9)];
+        let corpus = vec![
+            ("kat".to_string(), 12),
+            ("tak".to_string(), 9),
+            ("caf\u{00E9}".to_string(), 4),
+        ];
         let tiers = BTreeMap::from([
             (
                 "tier0".to_string(),
                 vec![("Kat".to_string(), "kat".to_string())],
             ),
             (
+                "tier0_diacritic".to_string(),
+                vec![("cafe".to_string(), "caf\u{00E9}".to_string())],
+            ),
+            (
+                "tier0_case".to_string(),
+                vec![("KAT".to_string(), "kat".to_string())],
+            ),
+            (
                 "d1_kbd".to_string(),
                 vec![("jat".to_string(), "kat".to_string())],
+            ),
+            (
+                "d1_kbd_alpha".to_string(),
+                vec![("lat".to_string(), "kat".to_string())],
             ),
             (
                 "d1_rand".to_string(),
@@ -165,7 +181,7 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).expect("valid json line"))
             .collect();
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 11);
         assert_eq!(
             rows[0],
             serde_json::json!({"bucket": "far", "word": "qqq", "expected_valid": false})
@@ -196,6 +212,18 @@ mod tests {
         );
         assert_eq!(
             rows[7],
+            serde_json::json!({"bucket": "tier0_diacritic", "typo": "cafe", "gold": "caf\u{00E9}", "edit_distance": 0, "freq": 4})
+        );
+        assert_eq!(
+            rows[8],
+            serde_json::json!({"bucket": "tier0_case", "typo": "KAT", "gold": "kat", "edit_distance": 0, "freq": 12})
+        );
+        assert_eq!(
+            rows[9],
+            serde_json::json!({"bucket": "d1_kbd_alpha", "typo": "lat", "gold": "kat", "edit_distance": 1, "freq": 12})
+        );
+        assert_eq!(
+            rows[10],
             serde_json::json!({"bucket": "extra_tier", "typo": "unk", "gold": "missing"})
         );
     }

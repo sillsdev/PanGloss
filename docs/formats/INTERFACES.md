@@ -83,7 +83,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | import-fieldworks-words | `--language`, `--dic`, `--dir`, `--out`, `--force`, `--json` | 0.43.1 | V (planned) | experimental |
 | export-spelling-marks | `--out`, `--language` | 0.40.0 | V | experimental |
 | keyboard-cost-table | `--layout`, `--language`, `--kmx`, `--kmx-id`, `--kmx-version`, `--kmx-report`, `--out`, `--json` | 0.44.0 | V | experimental |
-| speller-bench | `--grammar`, `--corpus`, `--never-forms`, `--dictionary`, `--contextual`, `--dump-cases`, `--lm-units-per-nat`, `--lang`, `--seed`, `--max-candidates`, `--sample-size`, `--suggest-budget-ms`, `--max-edits`, `--top-k`, `--corpus-id`, `--corpus-name`, `--corpus-licence`, `--corpus-url`, `--corpus-relation`, `--output`, `--json` | unreleased | M, website | experimental |
+| speller-bench | `--grammar`, `--corpus`, `--never-forms`, `--dictionary`, `--contextual`, `--dump-cases`, `--lm-units-per-nat`, `--lang`, `--seed`, `--max-candidates`, `--sample-size`, `--suggest-budget-ms`, `--max-edits`, `--top-k`, `--corpus-id`, `--corpus-name`, `--corpus-licence`, `--incumbent-licence`, `--corpus-url`, `--corpus-relation`, `--output`, `--json` | unreleased | M, website | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
 
 ### Grammar digest

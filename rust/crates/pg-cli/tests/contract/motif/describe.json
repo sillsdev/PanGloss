@@ -394,6 +394,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--incumbent-licence",
+                  "takes_value": true
+                },
+                {
                   "name": "--corpus-url",
                   "takes_value": true
                 },

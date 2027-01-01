@@ -166,7 +166,12 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("speller-bench", "--output") => with_schema(PATH, f::SPELLER_BENCH),
         (
             "speller-bench",
-            "--lang" | "--corpus-id" | "--corpus-name" | "--corpus-licence" | "--corpus-url",
+            "--lang"
+            | "--corpus-id"
+            | "--corpus-name"
+            | "--corpus-licence"
+            | "--corpus-url"
+            | "--incumbent-licence",
         ) => TEXT,
         ("speller-bench", "--corpus-relation") => {
             with_default(choice(&["independent", "built", "consulted"]), "consulted")

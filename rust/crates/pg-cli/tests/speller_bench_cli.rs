@@ -60,6 +60,8 @@ fn speller_bench_cli_is_deterministic_and_compares_hunspell_incumbent() {
             "10",
             "--corpus-licence",
             "CC0-1.0",
+            "--incumbent-licence",
+            "MPL-2.0",
             "--corpus-relation",
             "independent",
         ])
@@ -92,6 +94,8 @@ fn speller_bench_cli_is_deterministic_and_compares_hunspell_incumbent() {
             "10",
             "--corpus-licence",
             "CC0-1.0",
+            "--incumbent-licence",
+            "MPL-2.0",
             "--corpus-relation",
             "independent",
             "--output",
@@ -140,9 +144,18 @@ fn speller_bench_cli_is_deterministic_and_compares_hunspell_incumbent() {
         assert!(doc1.get(key).is_some(), "missing top-level key `{key}`");
     }
 
-    // Verify all 5 stable suggest tier keys exist for both grammar and incumbent.
+    // Verify all 8 stable suggest tier keys exist for both grammar and incumbent.
     for section in ["grammar", "incumbentResults"] {
-        for tier in ["tier0", "d1_kbd", "d1_rand", "d2", "rare_inflected_d1"] {
+        for tier in [
+            "tier0",
+            "d1_kbd",
+            "d1_rand",
+            "d2",
+            "rare_inflected_d1",
+            "tier0_diacritic",
+            "tier0_case",
+            "d1_kbd_alpha",
+        ] {
             assert!(
                 doc1[section]["suggest"].get(tier).is_some(),
                 "missing {section}.suggest.{tier}"
@@ -163,6 +176,8 @@ fn speller_bench_cli_is_deterministic_and_compares_hunspell_incumbent() {
     assert!(!doc1["corpus"]["id"].as_str().unwrap().contains('/'));
     assert!(!doc1["corpus"]["name"].as_str().unwrap().contains('/'));
     assert!(!raw_stdout.contains(&dir.path().display().to_string()));
+    assert_eq!(doc1["corpus"]["licence"], "CC0-1.0");
+    assert_eq!(doc1["incumbent"]["licence"], "MPL-2.0");
     assert_eq!(doc1["corpus"]["relation"], "independent");
 
     strip_wall_clock_fields(&mut doc1);
@@ -197,6 +212,8 @@ fn speller_bench_help_lists_flags() {
         "--seed",
         "--max-candidates",
         "--sample-size",
+        "--corpus-licence",
+        "--incumbent-licence",
         "--suggest-budget-ms",
         "--output",
     ] {
@@ -278,8 +295,8 @@ fn speller_bench_dump_cases_matches_report_counts_and_is_deterministic() {
                 "suggest row missing freq: {row}"
             );
             let expected_ed = match bucket.as_str() {
-                "tier0" => 0,
-                "d1_kbd" | "d1_rand" | "rare_inflected_d1" => 1,
+                "tier0" | "tier0_diacritic" | "tier0_case" => 0,
+                "d1_kbd" | "d1_kbd_alpha" | "d1_rand" | "rare_inflected_d1" => 1,
                 "d2" => 2,
                 other => panic!("unexpected bucket `{other}`"),
             };
@@ -295,12 +312,23 @@ fn speller_bench_dump_cases_matches_report_counts_and_is_deterministic() {
     assert!(far_expected > 0);
     assert_eq!(counts.get("far").copied().unwrap_or(0), far_expected);
 
-    for tier in ["tier0", "d1_kbd", "d1_rand", "d2", "rare_inflected_d1"] {
+    for tier in [
+        "tier0",
+        "d1_kbd",
+        "d1_rand",
+        "d2",
+        "rare_inflected_d1",
+        "tier0_diacritic",
+        "tier0_case",
+        "d1_kbd_alpha",
+    ] {
         let expected = doc1["grammar"]["suggest"][tier]["count"]
             .as_u64()
             .unwrap_or_else(|| panic!("missing suggest.{tier}.count"))
             as usize;
-        assert!(expected > 0, "expected non-empty tier {tier}");
+        if tier != "tier0_diacritic" {
+            assert!(expected > 0, "expected non-empty tier {tier}");
+        }
         assert_eq!(
             counts.get(tier).copied().unwrap_or(0),
             expected,
