@@ -1185,9 +1185,9 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "why-not",
-        summary: "Explain why a word is not parsed along given morph candidates: the first failing constraint, typed; or run a JSONL suite of such queries (`why-not <grammar> <queries.jsonl> [--out <output.jsonl>]`).",
+        summary: "Explain why a word is not parsed along given morph candidates: the first failing constraint, typed; or run a JSONL suite of such queries (`why-not <grammar> <queries.jsonl> [<output.jsonl> | --out <output.jsonl>]`).",
         hidden: false,
-        positionals: &["grammar", "word|queries.jsonl"],
+        positionals: &["grammar", "word|queries.jsonl", "output.jsonl?"],
         flags: WHY_NOT_FLAGS,
         handler: dispatch_why_not,
     },

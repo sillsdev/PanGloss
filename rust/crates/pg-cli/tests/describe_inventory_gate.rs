@@ -14,6 +14,8 @@ const VALUE_FORMS: &[&str] = &["required", "optional", "none"];
 const OUTPUT_POSITIONALS_UNTIL_540: &[(&str, &str)] = &[
     // Conformance PROTOCOL.md section 15 mandates `<engine-binary> rule-diagnostics <grammar> <output.tsv>`.
     ("rule-diagnostics", "output.tsv"),
+    // Conformance PROTOCOL.md section 11 mandates `<engine-binary> why-not <grammar> <queries.jsonl> <output.jsonl>`.
+    ("why-not", "output.jsonl?"),
 ];
 
 fn describe() -> Value {

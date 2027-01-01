@@ -11,7 +11,7 @@ use pg_parse::why_not::{
 use pg_parse::Morpher;
 use pg_stats::WorkCap;
 
-pub(crate) const USAGE: &str = "usage: why-not <grammar> <word> (--expect <spec> | --expect-guid <spec> | --expect-json <file|->)... [--allomorphs <spec>] [--json] [--guess[=true|false]] [--refuse-listed-stem-guesses] [--work-cap N|unbounded] [--word-timeout-ms N]\n       why-not <grammar> <queries.jsonl> [--out <output.jsonl>] [--guess[=true|false]] [--refuse-listed-stem-guesses] [--work-cap N|unbounded] [--word-timeout-ms N]  (no --expect flags: the suite form)";
+pub(crate) const USAGE: &str = "usage: why-not <grammar> <word> (--expect <spec> | --expect-guid <spec> | --expect-json <file|->)... [--allomorphs <spec>] [--json] [--guess[=true|false]] [--refuse-listed-stem-guesses] [--work-cap N|unbounded] [--word-timeout-ms N]\n       why-not <grammar> <queries.jsonl> [<output.jsonl> | --out <output.jsonl>] [--guess[=true|false]] [--refuse-listed-stem-guesses] [--work-cap N|unbounded] [--word-timeout-ms N]  (no --expect flags: the suite form)";
 
 /// One candidate before its ids are resolved against a grammar.
 enum Spec {
@@ -217,10 +217,18 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     for source in &json_sources {
         specs.extend(read_expect_json(source)?.into_iter().map(Spec::Json));
     }
-    let [grammar, word] = positional[..] else {
-        unreachable!("the parser enforces why-not's two positionals");
+    let (grammar, word, out_pos) = match positional[..] {
+        [grammar, word] => (grammar, word, None),
+        [grammar, word, out_pos] => (grammar, word, Some(out_pos)),
+        _ => unreachable!("the parser enforces why-not's two or three positionals"),
     };
-    let out = cli.value("--out").map(str::to_string);
+    let out_flag = cli.value("--out").map(str::to_string);
+    if out_flag.is_some() && out_pos.is_some() {
+        return Err(crate::cli_error::usage(format!(
+            "pass either <output.jsonl> or --out <output.jsonl>, not both\n{USAGE}"
+        )));
+    }
+    let out = out_flag.or_else(|| out_pos.map(str::to_string));
     let suite = specs.is_empty();
     if suite && json {
         return Err(crate::cli_error::usage(format!(
@@ -229,7 +237,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     }
     if !suite && out.is_some() {
         return Err(crate::cli_error::usage(format!(
-            "--out is for the suite form, which takes no --expect flags\n{USAGE}"
+            "--out and <output.jsonl> are for the suite form, which takes no --expect flags\n{USAGE}"
         )));
     }
     if refuse_listed_stem_guesses && guess_arg == Some(false) {

@@ -75,7 +75,34 @@ fn suite_ref(g: &Grammar, m: &MorphRef) -> Value {
     Value::Object(o)
 }
 
-/// The failure in the suite's shape: nulls dropped, morphs named as the suite names them.
+/// The suite's text for a feature-diff value: the symbol's authored name when the path identifies a symbolic syntactic feature (never `mpr/...`), else the engine value verbatim.
+fn suite_symbol(g: &Grammar, path: &str, value: &str) -> String {
+    if path.starts_with("mpr/") {
+        return value.to_string();
+    }
+    let leaf = path.rsplit('/').next().unwrap_or(path);
+    let Some(pg_grammar::model::SynFeatureKind::Symbolic { symbols, .. }) = g
+        .syn_features
+        .features
+        .iter()
+        .find(|f| f.xml_id == leaf)
+        .map(|f| &f.kind)
+    else {
+        return value.to_string();
+    };
+    value
+        .split('|')
+        .map(|tok| {
+            symbols
+                .iter()
+                .find(|(id, name)| id == tok && !name.is_empty())
+                .map_or(tok, |(_, name)| name.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// The failure in the suite's shape: nulls dropped, morphs and symbol names translated to suite spellings.
 fn suite_failure(g: &Grammar, f: &FirstFailure) -> Value {
     let mut v = serde_json::to_value(f).expect("a failure serializes");
     let o = v.as_object_mut().expect("a failure is an object");
@@ -88,6 +115,24 @@ fn suite_failure(g: &Grammar, f: &FirstFailure) -> Value {
             .is_some_and(Vec::is_empty)
     {
         o.remove("features");
+    } else if clash {
+        if let Some(items) = o.get_mut("features").and_then(Value::as_array_mut) {
+            for item in items {
+                let path = item
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                for key in ["required", "actual"] {
+                    if let Some(val) = item.get(key).and_then(Value::as_str) {
+                        let mapped = suite_symbol(g, &path, val);
+                        item.as_object_mut()
+                            .expect("feature diff is an object")
+                            .insert(key.into(), json!(mapped));
+                    }
+                }
+            }
+        }
     }
     o.insert(
         "morphs".into(),
@@ -314,6 +359,34 @@ mod tests {
         assert_eq!(v["entry_guid"], "e");
         assert_eq!(v["form_guid"], "f");
         assert!(v.get("msa_guid").is_none() && v.get("guid").is_none());
+    }
+
+    #[test]
+    fn suite_symbol_maps_syntactic_symbols_and_leaves_mpr_paths_verbatim() {
+        let mut g = grammar();
+        g.syn_features.features.push(pg_grammar::model::SynFeature {
+            xml_id: "featNum".into(),
+            name: "num".into(),
+            kind: pg_grammar::model::SynFeatureKind::Symbolic {
+                symbols: vec![("symSg".into(), "sg".into()), ("symPl".into(), "pl".into())],
+                default_symbol: None,
+            },
+        });
+        g.syn_features.features.push(pg_grammar::model::SynFeature {
+            xml_id: "mprA".into(),
+            name: "mprA".into(),
+            kind: pg_grammar::model::SynFeatureKind::Symbolic {
+                symbols: vec![("present".into(), "YES".into())],
+                default_symbol: None,
+            },
+        });
+        assert_eq!(suite_symbol(&g, "head/featNum", "symPl"), "pl");
+        assert_eq!(suite_symbol(&g, "head/featNum", "symSg|symPl"), "sg|pl");
+        assert_eq!(
+            suite_symbol(&g, "head/featNum", "(unspecified)"),
+            "(unspecified)"
+        );
+        assert_eq!(suite_symbol(&g, "mpr/mprA", "present"), "present");
     }
 
     #[test]

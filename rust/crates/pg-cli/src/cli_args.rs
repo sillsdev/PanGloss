@@ -78,13 +78,7 @@ fn retired_flag(command: &str, flag: &str) -> Option<&'static str> {
 }
 
 /// Commands whose main output used to be a trailing positional and is now `--out <path>`.
-const OUTPUT_WAS_POSITIONAL: &[&str] = &[
-    "batch",
-    "import",
-    "grammar-health",
-    "why-not",
-    "phonology-examples",
-];
+const OUTPUT_WAS_POSITIONAL: &[&str] = &["batch", "import", "grammar-health", "phonology-examples"];
 
 /// How the shared parser reads one declared flag.
 fn value_form(spec: &CommandSpec, flag: &FlagSpec) -> ValueForm {

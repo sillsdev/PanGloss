@@ -8,10 +8,10 @@ grammar object the failure is about, so a tool can draft a fix.
 
 > **Status: slice 2 (Motif #386).** The command answers `accepted`, `rejected` or `unknown` by
 > reparsing the word with the expected morphs pinned. A rejection names the first failing
-> constraint for these kinds: `no_morph_match`, `environment_unmet`, `adhoc_prohibition`, `feature_clash` (one stem requirement), `required_slot_empty`, `required_co_occurrence`, `listed_stem_guess_refused` and, for two gates, `other_gate` (`disjunctive_allomorph`, `family_block`). `no_morph_match` is answered only when the trace shows no other cause, or when the word does parse with the same morphemes in another order or with other allomorphs (the `plain` sentence says which). Any
+> constraint for these kinds: `no_morph_match`, `environment_unmet`, `adhoc_prohibition`, `stem_name` (`BoundRoot`, `RequiredStemName`, `ExcludedStemName`), `feature_clash` (`RequiredSyntacticFeatureStruct`, `RequiredMprFeatures`, `ExcludedMprFeatures`, `ObligatorySyntacticFeatures`), `required_slot_empty`, `required_co_occurrence`, `listed_stem_guess_refused` and, for two gates, `other_gate` (`disjunctive_allomorph`, `family_block`). `no_morph_match` is answered only when the trace shows no other cause, or when the word does parse with the same morphemes in another order or with other allomorphs (the `plain` sentence says which). Any
 > other failure, or a search that cannot finish, answers `unknown` with a `stop` reason, never a
 > guess. The examples below show the shape of each answer; ids, GUIDs and wording in them are
-> invented. Kinds beyond those above are later slices. A failure is named only when the evidence proves that object caused the rejection; a surface mismatch, a clash between rules, a stem name and every other failure stay `unknown`. Slice 2 declares the capability (see Detecting why-not) and makes every id in a report a `grammar.xml` id or a typed absence (see Ids).
+> invented. Kinds beyond those above are later slices. A failure is named only when the evidence proves that object caused the rejection; a surface mismatch and every other unclassified failure stay `unknown`. Slice 2 declares the capability (see Detecting why-not) and makes every id in a report a `grammar.xml` id or a typed absence (see Ids).
 
 Schemas: [`why-not-v1/report-v1.schema.json`](why-not-v1/report-v1.schema.json) (the report) and
 [`why-not-v1/expect-v1.schema.json`](why-not-v1/expect-v1.schema.json) (the `--expect-json` input).
@@ -200,11 +200,7 @@ reason (it builds the word and rejects it on the surface), so `provenance` is `d
 * The `grammar.xml` id is the required identity everywhere. `entry_guid` and `msa_guid` (in a choice's `guid`) and
   `object.guid` are optional and are filled in when the caller has the FieldWorks model, as Motif does.
 
-`feature_clash` is answered for one cause: a pinned affix whose stem requirement refuses the root entry's
-features. `object` is that affix rule and `features` lists each mismatching path. It is named only when that affix is the
-derivation's only applied rule and the lexical lookup's input features are exactly its requirement. A clash between two rules, or in
-a derivation with several rules, stays `unknown`, because the features a rule demands of its stem are the result of earlier rules
-removing and overriding features, and the trace cannot prove which object caused the mismatch.
+`feature_clash` is answered for `RequiredSyntacticFeatureStruct` (both a single-rule stem requirement during lexical lookup and rule/allomorph syntactic feature gates during synthesis and validation), `RequiredMprFeatures`, `ExcludedMprFeatures`, and `ObligatorySyntacticFeatures`. Nested feature paths use `/` with `head`/`foot` segment names (e.g. `head/featNum`), and missing required symbolic features report `actual: "(unspecified)"`. In `pangloss.whynot`, symbolic values use `grammar.xml` ids; in the conformance suite runner, they are translated to each symbol's authored name (`mpr/` paths stay verbatim). A lexical-lookup clash between two rules stays `unknown`, because the features a rule demands of its stem are the result of earlier rules removing and overriding features, and the trace cannot prove which object caused the mismatch.
 
 `required_slot_empty` is answered when HermitCrab's stratum reports a partial parse because an applicable template
 was not applied and exactly one template could apply. `object` is the template (`name`) and `slot` the empty required slot.
@@ -659,7 +655,7 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
         "kind": "feature_clash",
         "plain": "Suffix `ak` requires tense=past but the word has tense=future.",
         "position": 1,
-        "hc_reason": "LexicalLookupFeatures",
+        "hc_reason": "RequiredSyntacticFeatureStruct",
         "provenance": "hc_reported",
         "object": {
           "type": "rule",
@@ -676,7 +672,7 @@ The candidate is `kib,ak,ek` unless the example says otherwise.
         "stem_name": null,
         "features": [
           {
-            "path": "syn.tense",
+            "path": "head/tense",
             "required": "past",
             "actual": "future"
           }
@@ -1213,15 +1209,18 @@ Three candidates; the second offers two choices at position 1. Candidate 0 fails
 
 ## Suite runner
 
-`pangloss why-not <grammar> <queries.jsonl> --out <output.jsonl>` reads one query per line,
+`pangloss why-not <grammar> <queries.jsonl> [<output.jsonl> | --out <output.jsonl>]` reads one query per line,
 `{"word", "expect": [{"morpheme", "allomorph"}...]}`, and writes one output object per query, in
 order, in the shape of the shared suite's `schema/whynot-output.schema.json`: `word`, `expect`,
 `result` and, when rejected, `failure`, or, when unknown, `stop {reason, note}`. It runs the same
 engine and maps this report onto that line; the suite names a morpheme by its `<MorphemeId>` text,
-so the runner translates to and from the engine's `id` ids. The suite compares `result` and the
-asserted subset of `failure`, and never `index`. A malformed or unresolvable query answers `unknown`
-with a stop reason of its own (`malformed_query`, `unknown_id`, `ambiguous_id`, `inconsistent_expect`
-or `invalid_query`) and does not stop the run. The pinned conformance suite predates PROTOCOL section 11 and the driver does not know a `why-not` capability, so the conformance scripts do not declare one; `--describe` declares it for hosts. The scripts declare it when the pin moves to a suite that has section 11.
+so the runner translates to and from the engine's `id` ids, and feature-diff symbolic values to the
+symbol's authored name. The suite compares `result` and the asserted subset of `failure`, and never
+`index`. A malformed or unresolvable query answers `unknown` with a stop reason of its own
+(`malformed_query`, `unknown_id`, `ambiguous_id`, `inconsistent_expect` or `invalid_query`) and
+does not stop the run. `rust/tools/run-conformance.sh` grades `whynot.yaml` sidecars using the
+3-positional `PROTOCOL.md` section 11 invocation (`pangloss why-not <grammar.xml> <queries.jsonl>
+<output.jsonl>`). `--describe` declares the `whyNot` capability for hosts.
 
 ## Not yet decided (later slices)
 
