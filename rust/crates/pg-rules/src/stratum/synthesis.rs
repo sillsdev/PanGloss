@@ -1,7 +1,7 @@
 //! Stratum synthesis: the morphological rules and templates a stratum applies to a word, and the checks that decide whether a word still owes the stratum a rule.
 
-use super::synthesis_slots::{cut_synthesis, guided_template_apply};
-use super::synthesis_slots::{guided_synth, insert_synthesis_word};
+use super::synthesis_slots::{cut_synthesis, guided_template_apply, PendingRuleCell};
+use super::synthesis_slots::{guided_synth, insert_synthesis_word, templates_share_pending_rule};
 use crate::cache::RuleCache;
 use crate::cascade::Cascade;
 use crate::observations::{Decision, Recorder, TemplateClause};
@@ -264,6 +264,12 @@ pub(super) fn synth_apply_templates(
     let root_partial = root_is_partial(g, input);
     let mut applicable = false;
     let mut unique_applicable = None;
+    // An observer or a statistics run sees every application, so neither shares one.
+    let pending_cell = (!trace.is_tracing()
+        && recorder.is_none()
+        && stats.is_none()
+        && templates_share_pending_rule(g, &sd.templates, input))
+    .then(PendingRuleCell::default);
     for &tid in &sd.templates {
         if !pg_fst::work::consume() {
             cut_synthesis(trace, budget, input);
@@ -292,7 +298,17 @@ pub(super) fn synth_apply_templates(
         unique_applicable = if applicable { None } else { Some(tid) };
         applicable = true;
         for w in guided_template_apply(
-            g, stratum, tid, input, cache, stats, trace, parent, budget, policy,
+            g,
+            stratum,
+            tid,
+            input,
+            cache,
+            stats,
+            trace,
+            parent,
+            budget,
+            policy,
+            pending_cell.as_ref(),
         ) {
             let final_flag = w.flags.is_partial() || tmpl.is_final;
             let mut w = w;
