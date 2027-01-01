@@ -210,7 +210,7 @@ jobs:
           # The Linux script tests (job `linux-script-tests`) run when the scripts, this job's own definition, or a file
           # the script tests read changed, a docs-only change included.
           scripts=$code
-          script_inputs='^(rust/tools/|\.github/workflows/rust-ci\.yml$|\.github/actions/|\.claude/hooks/|AGENTS\.md$|THIRD_PARTY_NOTICES\.md$|docs/development/|docs/research/optimization/README\.md$)'
+          script_inputs='^(rust/tools/|\.github/workflows/rust-ci\.yml$|\.github/actions/|AGENTS\.md$|THIRD_PARTY_NOTICES\.md$|docs/development/|docs/research/optimization/README\.md$)'
           if [[ -n "$files" ]]; then
             if grep -Eq "$script_inputs" <<< "$files"; then scripts=true; else scripts=false; fi
           fi

@@ -131,7 +131,9 @@ $script:PgSkipped = [Collections.Generic.List[string]]::new()
 # Set on the run under `stile run --key`: the key it was recorded under and the state hash behind it.
 $script:PgPassKey = "$env:PANGLOSS_PASS_KEY"
 $passState = "$env:PANGLOSS_PASS_STATE"
-Remove-Item Env:PANGLOSS_PASS_KEY, Env:PANGLOSS_PASS_STATE -ErrorAction SilentlyContinue
+# Written only at the very end of a genuine exit-0 completion, never in finally.
+$passCompleteFile = "$env:PANGLOSS_PASS_COMPLETE_FILE"
+Remove-Item Env:PANGLOSS_PASS_KEY, Env:PANGLOSS_PASS_STATE, Env:PANGLOSS_PASS_COMPLETE_FILE -ErrorAction SilentlyContinue
 function Save-PgRunReceipt {
     param([int]$ExitCode)
     try {
@@ -686,6 +688,7 @@ if ($Affected) {
     } elseif ($affScope -and $affScope.Changed.Count -eq 0) {
         Write-Host "[pg] -Affected: no Rust crate changed since $AffectedBase; nothing to run." -ForegroundColor Green
         Set-PgRunVoid
+        Set-PgPassComplete -Path $passCompleteFile
         exit 0
     } elseif ($affScope) {
         Write-Host "[pg] -Affected: changed $($affScope.Changed -join ', '); linting and testing $($affScope.Test -join ', ')." -ForegroundColor Cyan
@@ -1187,5 +1190,6 @@ if ($code -eq 0) {
     }
 }
 Save-PgRunReceipt -ExitCode $code
+if ($code -eq 0) { Set-PgPassComplete -Path $passCompleteFile }
 exit $code
 
