@@ -571,6 +571,22 @@ function Assert-ProjectorExit {
 	return $text
 }
 
+function Assert-RefusalProbeFixtureContains {
+	param(
+		[Parameter(Mandatory)][string]$Path,
+		[Parameter(Mandatory)][string]$Pattern,
+		[Parameter(Mandatory)][string]$Construct,
+		[Parameter(Mandatory)][string]$Label
+	)
+	if (-not (Test-Path -LiteralPath $Path)) {
+		throw "$Label`: refusal probe fixture not found at '$Path'."
+	}
+	$content = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+	if ($content -notmatch $Pattern) {
+		throw "$Label`: refusal probe fixture '$Path' does not contain $Construct."
+	}
+}
+
 function Assert-HcXmlLacksSegmentDefinition {
 	param([string]$BaseHcXmlPath, [string]$CloneHcXmlPath, [string]$Representation, [string]$Label)
 	$pattern = "(?s)<SegmentDefinition[^>]*>.*?<Representation>$([regex]::Escape($Representation))</Representation>.*?</SegmentDefinition>"
@@ -682,6 +698,82 @@ function Get-MutationRequestFromManifestCase {
 	}
 }
 
+function Get-ResolvedFieldWorksPinSet {
+	param(
+		[Parameter(Mandatory)][string]$PinSetCsPath,
+		[string]$EnvValue = ''
+	)
+	if (-not [string]::IsNullOrEmpty($EnvValue)) { return $EnvValue }
+	$match = [regex]::Match([System.IO.File]::ReadAllText($PinSetCsPath, [System.Text.Encoding]::UTF8), 'DefaultName\s*=\s*"([^"]+)"')
+	if (-not $match.Success) { throw "Could not find DefaultName in '$PinSetCsPath'." }
+	return $match.Groups[1].Value
+}
+
+function Get-ResolvedFieldWorksDir {
+	param(
+		[Parameter(Mandatory)][string]$ProgramCsPath,
+		[string]$EnvValue = ''
+	)
+	if (-not [string]::IsNullOrEmpty($EnvValue)) { return $EnvValue }
+	$match = [regex]::Match([System.IO.File]::ReadAllText($ProgramCsPath, [System.Text.Encoding]::UTF8), 'DefaultFieldWorksDir\s*=\s*@"([^"]+)"')
+	if (-not $match.Success) { throw "Could not find DefaultFieldWorksDir in '$ProgramCsPath'." }
+	return $match.Groups[1].Value
+}
+
+function Get-ParserTestsTargetFramework {
+	param([Parameter(Mandatory)][string]$CsprojPath)
+	$match = [regex]::Match([System.IO.File]::ReadAllText($CsprojPath, [System.Text.Encoding]::UTF8), '<TargetFramework>([^<]+)</TargetFramework>')
+	if (-not $match.Success) { throw "Could not find TargetFramework in '$CsprojPath'." }
+	return $match.Groups[1].Value.Trim()
+}
+
+function Get-ParserTestsBuildStamp {
+	param(
+		[Parameter(Mandatory)][string]$PinSet,
+		[Parameter(Mandatory)][string]$FieldWorksDir,
+		[string]$TargetFramework = ''
+	)
+	$dir = $FieldWorksDir.Trim().TrimEnd('\', '/')
+	if ($dir -match '^[A-Za-z]:[\\/]' -or $env:OS -eq 'Windows_NT') {
+		$dir = $dir.Replace('/', '\').ToLowerInvariant()
+	}
+	return "pinSet=$($PinSet.Trim())`nfieldWorksDir=$dir`ntargetFramework=$($TargetFramework.Trim())`n"
+}
+
+function Reset-StaleParserTestsOutput {
+	param(
+		[Parameter(Mandatory)][string]$ParserTestsDir,
+		[Parameter(Mandatory)][string]$PinSet,
+		[Parameter(Mandatory)][string]$FieldWorksDir,
+		[string]$TargetFramework = ''
+	)
+	$binDir = Join-Path $ParserTestsDir 'bin'
+	$objDir = Join-Path $ParserTestsDir 'obj'
+	$stampPath = Join-Path $objDir 'build-stamp.txt'
+	$expected = Get-ParserTestsBuildStamp -PinSet $PinSet -FieldWorksDir $FieldWorksDir -TargetFramework $TargetFramework
+	$actual = $null
+	if (Test-Path -LiteralPath $stampPath) {
+		$actual = [System.IO.File]::ReadAllText($stampPath, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
+	}
+	$cleaned = $false
+	if ($actual -cne $expected) {
+		# Remove stale bin/ and obj/ before recreating the stamp inside gitignored obj/.
+		foreach ($dir in @($binDir, $objDir)) {
+			if (Test-Path -LiteralPath $dir) {
+				Remove-Item -LiteralPath $dir -Recurse -Force
+				$cleaned = $true
+			}
+		}
+		New-Item -ItemType Directory -Path $objDir -Force | Out-Null
+		[System.IO.File]::WriteAllText($stampPath, $expected, [System.Text.UTF8Encoding]::new($false))
+	}
+	return [pscustomobject]@{
+		Cleaned   = $cleaned
+		StampPath = $stampPath
+		Stamp     = $expected
+	}
+}
+
 function Find-MSBuild {
 	$vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
 	if (Test-Path $vswhere) {
@@ -760,8 +852,17 @@ Write-Host '--validate-capture (author) OK.'
 
 # --- GrammarParser shape tests (#1091): the refusal pass touches no FieldWorks type, so this net10 project
 #     compiles the parser sources alone; it needs only the dotnet SDK. ---
+$parserTestsDir = Join-Path $root 'parser-tests'
+$parserTestsCsproj = Join-Path $parserTestsDir 'ParserShapeTests.csproj'
+$selectedPinSet = Get-ResolvedFieldWorksPinSet -PinSetCsPath (Join-Path $root 'PinSet.cs') -EnvValue $env:PANGLOSS_FIELDWORKS_PINS
+$fieldWorksDir = Get-ResolvedFieldWorksDir -ProgramCsPath (Join-Path $root 'Program.cs') -EnvValue $env:PANGLOSS_FIELDWORKS_DIR
+$parserTestsTfm = Get-ParserTestsTargetFramework -CsprojPath $parserTestsCsproj
+$resetResult = Reset-StaleParserTestsOutput -ParserTestsDir $parserTestsDir -PinSet $selectedPinSet -FieldWorksDir $fieldWorksDir -TargetFramework $parserTestsTfm
+if ($resetResult.Cleaned) {
+	Write-Host "Cleaned stale parser-tests bin/obj for pinSet=$selectedPinSet, fieldWorksDir=$fieldWorksDir, targetFramework=$parserTestsTfm."
+}
 Write-Host 'Running parser-tests (GrammarParser shapes)'
-& dotnet run --project (Join-Path $root 'parser-tests\ParserShapeTests.csproj') -c Release
+& dotnet run --project $parserTestsCsproj -c Release
 if ($LASTEXITCODE -ne 0) {
 	Write-Error "parser-tests failed (exit $LASTEXITCODE)."
 	exit $LASTEXITCODE
@@ -854,8 +955,6 @@ finally {
 	Remove-Item -Path $tieBreakDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$fieldWorksDir = $env:PANGLOSS_FIELDWORKS_DIR
-if ([string]::IsNullOrEmpty($fieldWorksDir)) { $fieldWorksDir = ([regex]::Match((Get-Content -LiteralPath (Join-Path $root 'Program.cs') -Raw), 'DefaultFieldWorksDir = @"([^"]+)"')).Groups[1].Value }
 $fwProjectsDir = $env:PANGLOSS_FW_PROJECTS_DIR
 if ([string]::IsNullOrEmpty($fwProjectsDir)) { $fwProjectsDir = 'C:\Users\johnm\Documents\repos\FieldWorks\DistFiles\Projects' }
 $senaSource = Join-Path $fwProjectsDir 'Sena 3'
@@ -1271,6 +1370,128 @@ try {
 		exit 1
 	}
 	Write-Host "Duplicate slot-name refusal probe OK: exit 7, output names 'Root', no .fwdata on disk."
+
+	# Self-contained probes keep MPRFeatures and type="require" refusals active regardless of conformance fixture changes.
+	$mprRefusalGrammarXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>MprFeaturesRefusalProbe</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <MorphologicalPhonologicalRuleFeatures>
+      <MorphologicalPhonologicalRuleFeature id="mprFeatA">a</MorphologicalPhonologicalRuleFeature>
+    </MorphologicalPhonologicalRuleFeatures>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cX"><Representations><Representation>x</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrMprProbe" requiredPartsOfSpeech="posV">
+            <Name>MprProbe</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="mrMprProbeS1">
+                <MorphologicalInput>
+                  <PhoneticSequence id="mprStem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput MPRFeatures="mprFeatA">
+                  <InsertSegments><PhoneticShape>x</PhoneticShape></InsertSegments>
+                  <CopyFromInput index="mprStem" />
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>MPR</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate requiredPartsOfSpeech="posV">
+            <Name>TemplateA</Name>
+            <Slot optional="true" morphologicalRules="mrMprProbe"><Name>Prefix</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
+'@
+	$mprRefusalGrammarPath = Join-Path $parserRefusalTempRoot 'mpr-features-refusal.grammar.xml'
+	Set-Content -Path $mprRefusalGrammarPath -Value $mprRefusalGrammarXml -Encoding utf8
+	Assert-RefusalProbeFixtureContains -Path $mprRefusalGrammarPath -Pattern '\bMPRFeatures\s*=' -Construct 'MPRFeatures' -Label 'MPRFeatures refusal probe'
+	$mprOutDir = Join-Path $parserRefusalTempRoot 'mpr-refusal-out'
+	Assert-ProjectorExit -ExePath $exePath -Label 'MPRFeatures refusal probe' -ExpectedExitCode 7 -ExpectedSubstrings 'mrMprProbe', 'MPRFeatures' -Arguments @(
+		'author', '--grammar', $mprRefusalGrammarPath, '--out-dir', $mprOutDir, '--name', 'MprRefusal'
+	) | Out-Null
+	$mprFwdata = Join-Path $mprOutDir 'MprRefusal\MprRefusal.fwdata'
+	if (Test-Path $mprFwdata) {
+		Write-Error "MPRFeatures refusal probe: exit was 7 but a .fwdata was left on disk at $mprFwdata."
+		exit 1
+	}
+	Write-Host "MPRFeatures refusal probe OK: exit 7, output names mrMprProbe's MPRFeatures, no .fwdata on disk."
+
+	$requireRefusalGrammarXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>RequireCoOccurrenceRefusalProbe</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cL"><Representations><Representation>l</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="eK" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aK"><PhoneticShape>k</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>K</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="eL" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aL"><PhoneticShape>l</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>L</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+    <MorphemeCoOccurrenceRules>
+      <MorphemeCoOccurrenceRule type="require" primaryMorpheme="eK" otherMorphemes="eL" adjacency="anywhere" />
+    </MorphemeCoOccurrenceRules>
+  </Language>
+</HermitCrabInput>
+'@
+	$requireRefusalGrammarPath = Join-Path $parserRefusalTempRoot 'require-refusal.grammar.xml'
+	Set-Content -Path $requireRefusalGrammarPath -Value $requireRefusalGrammarXml -Encoding utf8
+	Assert-RefusalProbeFixtureContains -Path $requireRefusalGrammarPath -Pattern '\btype\s*=\s*"require"' -Construct 'type="require"' -Label 'type="require" refusal probe'
+	$requireOutDir = Join-Path $parserRefusalTempRoot 'require-refusal-out'
+	Assert-ProjectorExit -ExePath $exePath -Label 'type="require" refusal probe' -ExpectedExitCode 7 -ExpectedSubstrings 'type="require"' -Arguments @(
+		'author', '--grammar', $requireRefusalGrammarPath, '--out-dir', $requireOutDir, '--name', 'RequireRefusal'
+	) | Out-Null
+	$requireFwdata = Join-Path $requireOutDir 'RequireRefusal\RequireRefusal.fwdata'
+	if (Test-Path $requireFwdata) {
+		Write-Error "type=`"require`" refusal probe: exit was 7 but a .fwdata was left on disk at $requireFwdata."
+		exit 1
+	}
+	Write-Host "type=`"require`" refusal probe OK: exit 7, output names type=`"require`", no .fwdata on disk."
 }
 finally {
 	Remove-Item -Path $parserRefusalTempRoot -Recurse -Force -ErrorAction SilentlyContinue
@@ -1410,8 +1631,6 @@ finally {
 $conformanceRoot = Join-Path $root '..\..\conformance'
 if ($env:HC_CONFORMANCE_SUITE) { $conformanceRoot = $env:HC_CONFORMANCE_SUITE }
 $pilotGrammar = Join-Path $conformanceRoot 'edge-cases\deep-optional-affix-nesting\grammar.xml'
-$mprRefusalGrammar = Join-Path $conformanceRoot 'languages\prefixal-discontinuous-slot-dependency\grammar.xml'
-$requireRefusalGrammar = Join-Path $conformanceRoot 'languages\suffixing-evidential-adjacency-chain\grammar.xml'
 
 # --- AllomorphCoOccurrenceRule authoring probe: runs above the conformance-suite gate below
 #     (this fixture is this tool's own testdata, not part of the conformance suite, so it needs no
@@ -1725,31 +1944,6 @@ try {
 		exit 1
 	}
 	Write-Host "Normalized .fwdata determinism probe OK: two independent 'author' runs produce byte-identical .fwdata text after mapping guidMap guids to fixture ids and blanking every remaining guid/timestamp ($($normalizedFwdata1.Length) chars)."
-
-	# --- refusal probes: exit 7, naming the unsupported construct ---
-	if (Test-Path $mprRefusalGrammar) {
-		$mprOutDir = Join-Path $authorTempRoot 'mpr-refusal-out'
-		New-Item -ItemType Directory -Path $mprOutDir -Force | Out-Null
-		Assert-ProjectorExit -ExePath $exePath -Label 'MPRFeatures refusal probe' -ExpectedExitCode 7 -ExpectedSubstrings 'mrModeTrans', 'MPRFeatures' -Arguments @(
-			'author', '--grammar', $mprRefusalGrammar, '--out-dir', $mprOutDir, '--name', 'MprRefusal'
-		) | Out-Null
-		Write-Host "MPRFeatures refusal probe OK: exit 7, output names mrModeTrans's MPRFeatures."
-	}
-	else {
-		Write-Host "SKIPPED (MPRFeatures refusal probe): fixture not found at $mprRefusalGrammar"
-	}
-
-	if (Test-Path $requireRefusalGrammar) {
-		$requireOutDir = Join-Path $authorTempRoot 'require-refusal-out'
-		New-Item -ItemType Directory -Path $requireOutDir -Force | Out-Null
-		Assert-ProjectorExit -ExePath $exePath -Label 'type="require" refusal probe' -ExpectedExitCode 7 -ExpectedSubstrings 'type="require"' -Arguments @(
-			'author', '--grammar', $requireRefusalGrammar, '--out-dir', $requireOutDir, '--name', 'RequireRefusal'
-		) | Out-Null
-		Write-Host "type=`"require`" refusal probe OK: exit 7, output names type=`"require`"."
-	}
-	else {
-		Write-Host "SKIPPED (type=`"require`" refusal probe): fixture not found at $requireRefusalGrammar"
-	}
 }
 finally {
 	Remove-Item -Path $authorTempRoot -Recurse -Force -ErrorAction SilentlyContinue
