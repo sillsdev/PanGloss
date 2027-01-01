@@ -13,24 +13,6 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_DISPOSE_GRACE_MS = 5_000;
 
 /**
- * Spawns a `pangloss serve` subprocess communicating over stdio JSONL and
- * exposes it as a `PanGlossTransport`.
- *
- * Features:
- * - `ready`/`fatal` startup handshake and `schemaVersion` validation
- * - Serial FIFO dispatch with `interactive` lane ahead of `background`
- * - `AbortSignal` support (drops queued requests with `PanGlossError("cancelled")`
- *   or sends concurrent `op: "cancel"` with a disjoint internal id prefix for in-flight work)
- * - Strict `0x0A`-byte stdout framing (never splits on unescaped U+2028/U+2029)
- * - `onPartial` delivery (verifies `id`/`op`; exceptions caught and logged)
- * - `id: null` error recovery (fails the in-flight request and continues)
- * - `MAX_REQUEST_LINE_BYTES` pre-send guard
- * - Graceful `shutdown` with `SIGKILL` fallback after `disposeGraceMs`
- *
- * @param {import("./node.d.ts").ServeTransportOptions} opts
- * @returns {import("./types.d.ts").PanGlossTransport}
- */
-/**
  * Attaches a strict `0x0A`-byte line framer to a readable stream. Unlike
  * `node:readline`, this never splits on U+2028/U+2029 (which `serde_json`
  * emits unescaped inside JSON strings) and concatenates raw byte chunks before
@@ -95,6 +77,24 @@ function attachLineReader(stream, onLine) {
 const CANCEL_ID_PREFIX = "__pangloss_cancel_";
 const SHUTDOWN_ID_PREFIX = "__pangloss_shutdown_";
 
+/**
+ * Spawns a `pangloss serve` subprocess communicating over stdio JSONL and
+ * exposes it as a `PanGlossTransport`.
+ *
+ * Features:
+ * - `ready`/`fatal` startup handshake and `schemaVersion` validation
+ * - Serial FIFO dispatch with `interactive` lane ahead of `background`
+ * - `AbortSignal` support (drops queued requests with `PanGlossError("cancelled")`
+ *   or sends concurrent `op: "cancel"` with a disjoint internal id prefix for in-flight work)
+ * - Strict `0x0A`-byte stdout framing (never splits on unescaped U+2028/U+2029)
+ * - `onPartial` delivery (verifies `id`/`op`; exceptions caught and logged)
+ * - `id: null` error recovery (fails the in-flight request and continues)
+ * - `MAX_REQUEST_LINE_BYTES` pre-send guard
+ * - Graceful `shutdown` with `SIGKILL` fallback after `disposeGraceMs`
+ *
+ * @param {import("./node.d.ts").ServeTransportOptions} opts
+ * @returns {import("./types.d.ts").PanGlossTransport}
+ */
 export function createServeTransport(opts) {
   const readyTimeoutMs = opts.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
   const requestTimeoutMs = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -210,7 +210,10 @@ export function createServeTransport(opts) {
       return;
     }
     job.cancelSent = true;
-    const cid = `${CANCEL_ID_PREFIX}${nextCancelId++}`;
+    let cid;
+    do {
+      cid = `${CANCEL_ID_PREFIX}${nextCancelId++}`;
+    } while (cid === job.id || cancelIds.has(cid));
     cancelIds.add(cid);
     const written = writeLine(JSON.stringify({ id: cid, op: "cancel", target: job.id }));
     if (!written) {
@@ -412,10 +415,11 @@ export function createServeTransport(opts) {
       return;
     }
 
-    // Internal cancel acknowledgements (disjoint prefix + op/type guard).
+    // Internal cancel acknowledgements (disjoint prefix + non-active id + op/type guard).
     if (
       typeof msg.id === "string" &&
       cancelIds.has(msg.id) &&
+      (active === null || msg.id !== active.id) &&
       (msg.op === "cancel" || msg.type === "error")
     ) {
       cancelIds.delete(msg.id);

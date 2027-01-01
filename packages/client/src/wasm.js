@@ -98,6 +98,12 @@ export function createWasmTransport(session, opts) {
             try {
               const frame = parseObject(frameJson, "partial frame");
               if (frame.type === "partial") {
+                if (frame.id !== request.id || frame.op !== request.op) {
+                  opts?.onLog?.(
+                    `Ignored mismatched partial frame for "${request.id}" (${request.op}): ${frameJson}`,
+                  );
+                  return;
+                }
                 sendOpts.onPartial?.(
                   /** @type {Parameters<NonNullable<import("./types.d.ts").TransportSendOptions["onPartial"]>>[0]} */ (
                     frame
