@@ -6,7 +6,9 @@ use std::path::Path;
 use pg_morphlm::{FormatError, ModelConfig};
 use thiserror::Error;
 
-use super::format::{validate_tensors, PgBaseArchive, PgBaseError, PgBaseTensor};
+use super::format::{
+    validate_metadata, validate_tensors, PgBaseArchive, PgBaseError, PgBaseTensor,
+};
 use super::leipzig::LeipzigBridge;
 
 const TOK_UNK: &str = "<UNK>";
@@ -128,6 +130,11 @@ impl CollapseConfig {
                 "tie_jitter_std={} must be finite and >= 0.0",
                 self.tie_jitter_std
             )));
+        }
+        if !self.use_ufeat_counts && self.ufeat_counts_override.is_some() {
+            return Err(CollapseError::InvalidConfig(
+                "ufeat_counts_override cannot be set when use_ufeat_counts is false".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -271,6 +278,7 @@ pub fn collapse_pgbase1_to_target(
 ) -> Result<CollapsedTargetModel, CollapseError> {
     cfg.validate()?;
     archive.config.validate()?;
+    validate_metadata(&archive.metadata, &archive.schema_digest, &archive.config)?;
     validate_tensors(&archive.config, &archive.tensors)?;
 
     let bridge = LeipzigBridge::new(&archive.metadata.leipzig_uv2)?;
@@ -788,7 +796,11 @@ fn resolve_slot_table(
                         "slot[{sid}] uslot_id_override {id} >= n_uslot {n_uslot}"
                     )));
                 }
-                id
+                if id == 0 {
+                    bridge.uslot_fallback_id()
+                } else {
+                    id
+                }
             }
             None => bridge.resolve_slot_to_uslot_id(&s.key),
         };
@@ -806,19 +818,19 @@ fn resolve_ord_table(inv: &TargetInventory, n_uord: usize) -> Result<Vec<usize>,
                     custom.len()
                 )));
             }
-            for (o, &u) in custom.iter().enumerate() {
-                if u >= n_uord {
-                    return Err(CollapseError::InvalidInventory(format!(
-                        "ord_map[{o}] = {u} >= n_uord {n_uord}"
-                    )));
-                }
-            }
             custom.clone()
         }
         None => (0..TARGET_N_ORD)
             .map(LeipzigBridge::target_ord_to_uord)
             .collect(),
     };
+    for (o, &u) in out.iter().enumerate() {
+        if u >= n_uord {
+            return Err(CollapseError::InvalidInventory(format!(
+                "ord_map[{o}] = {u} >= n_uord {n_uord}"
+            )));
+        }
+    }
     Ok(out)
 }
 

@@ -3,6 +3,10 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+const MAX_TMP_STEM_BYTES: usize = 180;
 
 use pg_morphlm::format::{
     Archive, FormatError, TensorData, TensorRecord, MAX_TENSORS, MAX_WEIGHT_BYTES,
@@ -173,18 +177,19 @@ pub fn export_pgmlm1_file(
             })?;
         }
     }
-    let tmp_name = format!(
-        ".{}.{}.tmp",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("pgmlm1"),
-        std::process::id()
-    );
+    let raw_stem = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pgmlm1");
+    let stem = truncate_utf8(raw_stem, MAX_TMP_STEM_BYTES);
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(".{stem}.{}.{seq}.tmp", std::process::id());
     let tmp_path = path.with_file_name(tmp_name);
     let write_res = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp_path)?;
         f.write_all(&bytes)?;
         f.sync_all()?;
+        drop(f);
         std::fs::rename(&tmp_path, path)?;
         Ok(())
     })();
@@ -208,4 +213,15 @@ fn quantize_matrix_per_row_i8(rows: usize, cols: usize, data: &[f32]) -> (Vec<f3
         scales.push(quantize_row_i8(src, dst));
     }
     (scales, out)
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }

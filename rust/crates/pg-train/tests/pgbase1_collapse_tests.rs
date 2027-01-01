@@ -211,9 +211,27 @@ fn leipzig_bridge_rejects_corrupt_tables() {
         .insert("BOGUS".to_owned(), vec!["NO_SUCH_FEAT".to_owned()]);
     assert!(LeipzigBridge::new(&bad_feat).is_err());
 
-    let mut dup_vocab = base;
+    let mut dup_vocab = base.clone();
     dup_vocab.ufeat_vocab[1] = dup_vocab.ufeat_vocab[0].clone();
     assert!(LeipzigBridge::new(&dup_vocab).is_err());
+
+    let mut no_unk = base.clone();
+    no_unk.upos_vocab.retain(|t| t != "UNK");
+    assert!(LeipzigBridge::new(&no_unk).is_err());
+
+    let mut no_mod_deriv = base.clone();
+    no_mod_deriv.uslot_vocab.retain(|t| t != "MOD_DERIV");
+    assert!(LeipzigBridge::new(&no_mod_deriv).is_err());
+
+    let mut empty_nc = base.clone();
+    empty_nc.role_nc_prefixes.push(String::new());
+    assert!(LeipzigBridge::new(&empty_nc).is_err());
+
+    let mut empty_fusion = base;
+    empty_fusion
+        .fusion_token_map
+        .insert(String::new(), vec!["NUM_SG".to_owned()]);
+    assert!(LeipzigBridge::new(&empty_fusion).is_err());
 }
 
 #[test]
@@ -403,12 +421,61 @@ fn collapse_rejects_invalid_inventories_and_non_finite_sem_vecs() {
     ));
 
     // Bad ord_map length.
-    let mut bad_ord = base_inv;
+    let mut bad_ord = base_inv.clone();
     bad_ord.ord_map = Some(vec![0; 5]);
     assert!(matches!(
         collapse_pgbase1_to_target(&arch, &bad_ord, &base_sem, &cfg),
         Err(CollapseError::InvalidInventory(_))
     ));
+
+    // Contradictory use_ufeat_counts=false with override.
+    let contra_cfg = CollapseConfig {
+        use_ufeat_counts: false,
+        ufeat_counts_override: Some(fix.ufeat_counts.clone()),
+        ..cfg.clone()
+    };
+    assert!(matches!(
+        collapse_pgbase1_to_target(&arch, &base_inv, &base_sem, &contra_cfg),
+        Err(CollapseError::InvalidConfig(_))
+    ));
+
+    // Mismatched leipzig_uv2 vocab size caught via validate_metadata.
+    let mut bad_meta_arch = arch.clone();
+    bad_meta_arch.metadata.leipzig_uv2.upos_vocab.pop();
+    assert!(matches!(
+        collapse_pgbase1_to_target(&bad_meta_arch, &base_inv, &base_sem, &cfg),
+        Err(CollapseError::PgBase(_))
+    ));
+
+    // Default ord_map bounds check against small n_uord.
+    let mut small_ord_arch = arch.clone();
+    small_ord_arch.config.n_uord = 4;
+    small_ord_arch.metadata.leipzig_uv2.uord_vocab.truncate(4);
+    small_ord_arch.metadata.uord_counts = None;
+    let d = small_ord_arch.config.d_model;
+    small_ord_arch.tensors.get_mut("emb.uord").unwrap().rows = 4;
+    small_ord_arch
+        .tensors
+        .get_mut("emb.uord")
+        .unwrap()
+        .data
+        .truncate(4 * d);
+    assert!(matches!(
+        collapse_pgbase1_to_target(&small_ord_arch, &base_inv, &base_sem, &cfg),
+        Err(CollapseError::InvalidInventory(_))
+    ));
+
+    // Non-pad slot with uslot_id_override=Some(0) clamps to MOD_DERIV (matching Python).
+    let mut zero_slot_inv = base_inv;
+    zero_slot_inv.slots[2] = TargetSlot::with_uslot_id("override_zero", 0);
+    let clamped = collapse_pgbase1_to_target(&arch, &zero_slot_inv, &base_sem, &cfg).unwrap();
+    let bridge = LeipzigBridge::new(&arch.metadata.leipzig_uv2).unwrap();
+    let mod_deriv_id = bridge.uslot_fallback_id();
+    let expected_row = &arch.tensors["emb.uslot"].data[mod_deriv_id * d..(mod_deriv_id + 1) * d];
+    assert_eq!(
+        &clamped.tensors["emb.slot"].data[2 * d..3 * d],
+        expected_row
+    );
 }
 
 #[test]

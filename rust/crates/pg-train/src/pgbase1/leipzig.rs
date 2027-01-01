@@ -221,6 +221,11 @@ impl LeipzigBridge {
             }
         }
         for (tok, feats) in &table.fusion_token_map {
+            if tok.is_empty() {
+                return Err(PgBaseError::InvalidMetadata(
+                    "leipzig_uv2.fusion_token_map must not contain empty keys".to_owned(),
+                ));
+            }
             for f in feats {
                 if !ufeat_to_id.contains_key(f) {
                     return Err(PgBaseError::InvalidMetadata(format!(
@@ -228,6 +233,11 @@ impl LeipzigBridge {
                     )));
                 }
             }
+        }
+        if table.role_nc_prefixes.iter().any(String::is_empty) {
+            return Err(PgBaseError::InvalidMetadata(
+                "leipzig_uv2.role_nc_prefixes must not contain empty entries".to_owned(),
+            ));
         }
 
         let mut fusion_whitelist: Vec<String> = table.fusion_token_map.keys().cloned().collect();
@@ -239,12 +249,18 @@ impl LeipzigBridge {
             .map(|ax| ax.iter().cloned().collect())
             .collect();
 
-        let upos_unk_id = upos_to_id.get("UNK").copied().unwrap_or(1);
+        let upos_unk_id = upos_to_id.get("UNK").copied().ok_or_else(|| {
+            PgBaseError::InvalidMetadata("leipzig_uv2.upos_vocab must contain \"UNK\"".to_owned())
+        })?;
         let uslot_mod_deriv_id = uslot_to_id
             .get("MOD_DERIV")
             .copied()
             .filter(|&id| id != 0)
-            .unwrap_or(1);
+            .ok_or_else(|| {
+                PgBaseError::InvalidMetadata(
+                    "leipzig_uv2.uslot_vocab must contain non-zero \"MOD_DERIV\"".to_owned(),
+                )
+            })?;
 
         Ok(Self {
             upos_to_id,
