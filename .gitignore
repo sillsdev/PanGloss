@@ -70,6 +70,8 @@
 __pycache__/
 *.pyc
 /packages/service-types/node_modules/
+/packages/client/dist/
+/packages/client/node_modules/
 
 # Fetched GPL-3.0 test input (rust/tools/fetch-sme-typos.ps1); never committed.
 /rust/.fetched/
