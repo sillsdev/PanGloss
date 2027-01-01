@@ -177,6 +177,7 @@ fn unapply_subrules(
                                 if sr.rhs.nodes.is_empty() {
                                     unapply_deletion(
                                         g, table, rule, sr, ms, left, right, bound, m.tail, sets,
+                                        prune,
                                     )
                                 } else {
                                     let names = m.names.expect(

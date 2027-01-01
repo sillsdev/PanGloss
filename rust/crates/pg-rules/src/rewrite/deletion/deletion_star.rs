@@ -18,7 +18,7 @@ const UNBOUNDED: usize = usize::MAX;
 pub(crate) struct StarBound {
     /// A restored copy can be part of the rule's own environment, so undoing the rule can create a new site that a second pass finds (`aitiki` read from `atki` when `i` deletes before a consonant and `i`).
     pub(crate) feeds_itself: bool,
-    /// A run-capable deletion of two or more segments, undone as one star over the group's segments (`group_star_node`).
+    /// A deletion of two or more segments: with `run`, undone as one star over the group's segments (`group_star_node`); without `run`, a provably non-self-feeding single-copy deletion (`multi_once`) undone as one plain optional copy of the sequence per place.
     pub(crate) group: bool,
     /// One application can delete adjacent copies (`run_capable`), so the restored node repeats; otherwise a place holds at most one copy and the node is a plain optional one.
     pub(crate) run: bool,
@@ -746,7 +746,7 @@ pub(crate) fn run_capable(
     }
 }
 
-/// The star a deletion subrule re-inserts, or `None` when it is not a one-segment deletion under the pruning. `facts` is `None` only when the grammar has no such deletion.
+/// The star a deletion subrule re-inserts, or `None` when the pruning does not apply to it. `facts` is `None` only when the grammar has no one-segment deletion.
 pub(in crate::rewrite) fn star_bound(
     facts: Option<&StarFacts>,
     g: &Grammar,
@@ -756,10 +756,18 @@ pub(in crate::rewrite) fn star_bound(
     prune: bool,
 ) -> Option<StarBound> {
     if prune && sr.rhs.nodes.is_empty() && rule.lhs.nodes.len() > 1 {
-        return group_star(g, table, rule, sr).then_some(StarBound {
-            feeds_itself: true,
+        if group_star(g, table, rule, sr) {
+            return Some(StarBound {
+                feeds_itself: true,
+                group: true,
+                run: true,
+                ids: None,
+            });
+        }
+        return multi_once(g, table, rule, sr).then_some(StarBound {
+            feeds_itself: false,
             group: true,
-            run: true,
+            run: false,
             ids: None,
         });
     }
@@ -767,6 +775,102 @@ pub(in crate::rewrite) fn star_bound(
         return None;
     }
     Some(facts?.bound(g, table, rule, sr))
+}
+
+/// Whether a deletion of two or more segments is provably non-self-feeding and can delete at most one copy per place in one rule application (e.g. `AB -> ∅ / _ + C` with `C` disjoint from `A` and `B` in `Simultaneous` or `Iterative LtR`), so `DelReapps` need not repeat it.
+fn multi_once(
+    g: &Grammar,
+    table: &CharDefTable,
+    rule: &RewriteRuleDef,
+    sr: &RewriteSubruleDef,
+) -> bool {
+    let is_plain_seg = |n: &PatternNode| match n {
+        PatternNode::Context(_) => true,
+        PatternNode::CharDef(cd) => {
+            table.get(*cd).kind() == pg_grammar_model::chardef::CharDefKind::Segment
+        }
+        _ => false,
+    };
+    if !rule.lhs.nodes.iter().all(is_plain_seg)
+        || !pattern_var_occurrences(&rule.lhs).iter().all(Vec::is_empty)
+        || !rule.subrules.iter().all(|s| s.rhs.nodes.is_empty())
+    {
+        return false;
+    }
+    // On featured grammars synthesis treats absent/underspecified feature lanes as permissive, so check both direct lane overlap and whether any table segment matches `n` (`flat_unifiable`) and `t` (`synthesis_constraint_matches`).
+    let featured = !g.phon_features.is_empty();
+    let meets_target = |n: &PatternNode, t: &PatternNode| {
+        if featured {
+            let env_lanes = node_full_lanes(g, table, n);
+            let target_lanes = node_full_lanes(g, table, t);
+            env_lanes.iter().zip(&target_lanes).all(|(a, b)| a & b != 0)
+                || table.iter().any(|(_, def)| {
+                    def.kind() == pg_grammar_model::chardef::CharDefKind::Segment && {
+                        let seg = pg_fst::Segment::new(def.matching_lanes());
+                        pg_featstruct::flat_unifiable(&seg.lanes, &env_lanes)
+                            && crate::rewrite::agreement::synthesis_constraint_matches(
+                                g,
+                                &seg,
+                                &target_lanes,
+                            )
+                    }
+                })
+        } else {
+            env_meets_target(g, table, n, Some(t))
+        }
+    };
+    // Returns whether this side blocks adjacent/overlapping matches (anchor or disjoint segment).
+    let side_blocks = |env: &Option<Pattern>| -> Option<bool> {
+        let Some(p) = env.as_ref() else {
+            return Some(false);
+        };
+        if !pattern_var_occurrences(p).iter().all(Vec::is_empty) {
+            return None;
+        }
+        let mut has_blocker = false;
+        for n in &p.nodes {
+            match n {
+                // Reachable when an anchor sits on the non-application side (e.g. `# _ c` in LtR).
+                PatternNode::Anchor(_) => has_blocker = true,
+                PatternNode::CharDef(cd)
+                    if table.get(*cd).kind() != pg_grammar_model::chardef::CharDefKind::Segment => {
+                }
+                PatternNode::Context(_) | PatternNode::CharDef(_) => {
+                    if rule.lhs.nodes.iter().any(|t| meets_target(n, t)) {
+                        return None;
+                    }
+                    has_blocker = true;
+                }
+                _ => return None,
+            }
+        }
+        Some(has_blocker)
+    };
+    let simultaneous = matches!(
+        rule.mode,
+        pg_grammar_model::model::RewriteMode::Simultaneous
+    );
+    let cannot_run = |lb: bool, rb: bool| match (simultaneous, rule.dir) {
+        (true, _) => lb || rb,
+        (false, pg_grammar_model::model::Dir::LeftToRight) => rb,
+        (false, pg_grammar_model::model::Dir::RightToLeft) => lb,
+    };
+    // Every subrule must be disjoint and blocked so no sibling can feed a second copy here.
+    rule.subrules.iter().all(|s| {
+        matches!(
+            (side_blocks(&s.left_env), side_blocks(&s.right_env)),
+            (Some(lb), Some(rb)) if cannot_run(lb, rb)
+        )
+    }) && !run_capable(g, table, rule, sr)
+}
+
+/// Whether a featured grammar's table has any segment with an underspecified (`full_mask`) feature lane.
+pub(super) fn table_has_underspecified_segment(g: &Grammar, table: &CharDefTable) -> bool {
+    !g.phon_features.is_empty()
+        && table.iter().any(|(_, def)| {
+            def.kind() == pg_grammar_model::chardef::CharDefKind::Segment
+                && (0..g.phon_features.len()).any(|f| def.feature_lanes()[f] == full_mask(g, f))
+        })
 }
 
 /// Whether a deletion of two or more segments is undone as a group star: it can delete a run of copies of its target in one application, its target names plain segments or classes, and it binds no variables.
