@@ -253,6 +253,19 @@ impl Meter {
         self.units.load(Relaxed)
     }
 
+    /// Units left in the budget before a refusal; 0 once refused.
+    pub(crate) fn remaining(&self) -> u64 {
+        if self.refused.load(Relaxed) {
+            return 0;
+        }
+        self.budget.saturating_sub(self.units.load(Relaxed))
+    }
+
+    /// Maximum batch size to flush at once so multi-state chunks stay within `op_cap`.
+    pub(crate) fn flush_limit(&self, cap: u64) -> u64 {
+        cap.min(self.op_cap)
+    }
+
     /// Charges `next` units before running an operation; returns `Err` without spending if it does not fit.
     pub(crate) fn charge_before(&self, next: u64) -> Result<(), AdmissionRefusal> {
         if !self.allows(next) {
@@ -415,19 +428,14 @@ impl Meter {
         self.charge_before(weight(&net))?;
         let min = if net.is_deterministic == Tern::Yes {
             fsm_minimize(opts, net)
+        } else if opts.minimal {
+            fsm_count(&mut net);
+            subset::minimize(self, net)?
         } else {
-            let plain = |n: Fsm| -> Result<Fsm, AdmissionRefusal> {
-                let mut determinized = fsm_determinize(n);
-                fsm_count(&mut determinized);
-                self.charge_made(weight(&determinized))?;
-                Ok(fsm_minimize(opts, determinized))
-            };
-            if !opts.minimal {
-                plain(net)?
-            } else {
-                fsm_count(&mut net);
-                subset::minimize(self, net, plain)?
-            }
+            let mut determinized = fsm_determinize(net);
+            fsm_count(&mut determinized);
+            self.charge_made(weight(&determinized))?;
+            fsm_minimize(opts, determinized)
         };
         self.made(min)
     }
