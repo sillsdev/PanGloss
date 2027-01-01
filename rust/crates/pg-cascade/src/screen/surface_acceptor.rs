@@ -97,6 +97,7 @@ pub(crate) struct NfaScratch {
     p_row: Vec<u32>,
     p_tok: Vec<u32>,
     p_to: Vec<u32>,
+    b_row: Vec<u32>,
     b_sorted: Vec<(u32, u32)>,
     rev_row: Vec<u32>,
     rev_to: Vec<u32>,
@@ -121,6 +122,7 @@ impl NfaScratch {
             p_row: Vec::new(),
             p_tok: Vec::new(),
             p_to: Vec::new(),
+            b_row: Vec::new(),
             b_sorted: Vec::new(),
             rev_row: Vec::new(),
             rev_to: Vec::new(),
@@ -151,6 +153,7 @@ impl NfaScratch {
         super::trim_vec(&mut self.p_row, max_elems);
         super::trim_vec(&mut self.p_tok, max_elems);
         super::trim_vec(&mut self.p_to, max_elems);
+        super::trim_vec(&mut self.b_row, max_elems);
         super::trim_vec(&mut self.b_sorted, max_elems);
         super::trim_vec(&mut self.rev_row, max_elems);
         super::trim_vec(&mut self.rev_to, max_elems);
@@ -297,6 +300,19 @@ impl SurfaceNfa {
         if ball.finals.is_empty() {
             return Ok(Vec::new());
         }
+        // `ball.arcs` is ordered by unit ID rather than token ID; pre-sort once before BFS.
+        sc.b_row.clear();
+        sc.b_sorted.clear();
+        sc.b_row.push(0);
+        for arcs in &ball.arcs {
+            let lo = sc.b_sorted.len();
+            sc.b_sorted.extend_from_slice(arcs);
+            if arcs.len() > 1 {
+                sc.b_sorted[lo..].sort_unstable();
+            }
+            sc.b_row
+                .push(u32::try_from(sc.b_sorted.len()).map_err(|_| SurfaceBallStop::Capped)?);
+        }
         sc.p_ids.clear();
         sc.p_nodes.clear();
         sc.p_finals.clear();
@@ -327,17 +343,16 @@ impl SurfaceNfa {
             );
             let n_tok = &self.tok[lo..hi];
             let n_to = &self.to[lo..hi];
-            // `ball.arcs` is ordered by unit ID rather than token ID, so sort before merging.
-            sc.b_sorted.clear();
-            sc.b_sorted.extend_from_slice(&ball.arcs[b as usize]);
-            if sc.b_sorted.len() > 1 {
-                sc.b_sorted.sort_unstable();
-            }
+            let (blo, bhi) = (
+                sc.b_row[b as usize] as usize,
+                sc.b_row[b as usize + 1] as usize,
+            );
+            let b_arcs = &sc.b_sorted[blo..bhi];
             let mut ni = 0usize;
             let mut bi = 0usize;
-            while ni < n_tok.len() && bi < sc.b_sorted.len() {
+            while ni < n_tok.len() && bi < b_arcs.len() {
                 let nc = n_tok[ni];
-                let bc = sc.b_sorted[bi].0;
+                let bc = b_arcs[bi].0;
                 if nc < bc {
                     ni += 1;
                 } else if bc < nc {
@@ -348,11 +363,11 @@ impl SurfaceNfa {
                         n_end += 1;
                     }
                     let mut b_end = bi;
-                    while b_end < sc.b_sorted.len() && sc.b_sorted[b_end].0 == bc {
+                    while b_end < b_arcs.len() && b_arcs[b_end].0 == bc {
                         b_end += 1;
                     }
                     for &nt in &n_to[ni..n_end] {
-                        for &(_, bt) in &sc.b_sorted[bi..b_end] {
+                        for &(_, bt) in &b_arcs[bi..b_end] {
                             let key = (u64::from(nt) << 32) | u64::from(bt);
                             let id = match sc.p_ids.get(&key) {
                                 Some(&id) => id,
