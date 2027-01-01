@@ -26,6 +26,8 @@ pub(crate) struct IntermediateBundles {
     pub(super) rows: Vec<(CharDefId, Vec<u64>)>,
     interned: HashMap<Vec<u64>, CharDefId>,
     empty_pinned: HashSet<CharDefId>,
+    // Forward edges to derived rows that still contain a zero lane, for transitive empty propagation.
+    zero_edges: HashMap<CharDefId, HashSet<CharDefId>>,
     next_id: u32,
     charge: usize,
     /// How each block rule's relation is built, by rule id.
@@ -41,6 +43,7 @@ struct RhsUpdate {
     alpha_lanes: Vec<usize>,
     fresh: Vec<u64>,
     source: UpdateSource,
+    may_be_empty: bool,
 }
 
 /// Which base rows an output node rewrites: those compatible with the focus node it rewrites, or none for a created segment, whose `fresh` row is its whole output.
@@ -57,8 +60,12 @@ enum UpdateSource {
 /// A focus row's token and one token it becomes; `None` is a deletion.
 pub(super) type RowImage = (CharDefId, Option<CharDefId>);
 
-/// A `Modify`: its pin lanes and the lanes it copies from.
-type ModifyAction = (Vec<(usize, u64)>, Vec<usize>);
+/// A `Modify`: its pin lanes, copied alpha lanes, and whether it can produce an empty realization.
+struct ModifyAction {
+    pins: Vec<(usize, u64)>,
+    alpha: Vec<usize>,
+    may_be_empty: bool,
+}
 
 impl RhsUpdate {
     /// Whether a row is a base this update rewrites.
@@ -110,6 +117,7 @@ impl IntermediateBundles {
             rows: Vec::new(),
             interned: HashMap::new(),
             empty_pinned: HashSet::new(),
+            zero_edges: HashMap::new(),
             next_id,
             charge: 0,
             blocks: HashMap::new(),
@@ -132,8 +140,13 @@ impl IntermediateBundles {
         for (id, definition) in table.iter() {
             if definition.kind() == CharDefKind::Segment {
                 let lanes = definition.feature_lanes().to_vec();
-                result.interned.entry(lanes.clone()).or_insert(id);
+                let has_zero = lanes.contains(&0);
+                let entry = *result.interned.entry(lanes.clone()).or_insert(id);
                 result.push(id, lanes, first_rule)?;
+                if has_zero {
+                    result.mark_empty(id);
+                    result.mark_empty(entry);
+                }
             }
         }
         result.evidence.attested_rows = result.rows.len();
@@ -153,21 +166,17 @@ impl IntermediateBundles {
             for update in &updates {
                 result.evidence.transfer_visits += 1;
                 let row = update.apply(&update.fresh, type_lane);
-                let empty_pin = has_empty_pin(&update.pins, row.len(), type_lane);
-                result.intern_marked(row, &rule.xml_id, empty_pin)?;
+                result.intern_marked(row, &rule.xml_id, update.may_be_empty)?;
             }
             // Rows this rule appends are visited too, covering repeated site/subrule applications.
             let mut next = 0;
             while next < result.rows.len() {
                 let (base_id, base) = result.rows[next].clone();
-                let base_empty = result.empty_pinned.contains(&base_id);
                 next += 1;
                 for update in &updates {
                     result.evidence.transfer_visits += 1;
                     let row = update.apply(&base, type_lane);
-                    let empty_pin = has_empty_pin(&update.pins, row.len(), type_lane)
-                        || (base_empty && row.contains(&0));
-                    result.intern_marked(row, &rule.xml_id, empty_pin)?;
+                    result.intern_derived(base_id, row, &rule.xml_id, update.may_be_empty)?;
                 }
             }
             result.evidence.widened_alpha_outputs += updates
@@ -194,14 +203,19 @@ impl IntermediateBundles {
         for (id, definition) in table.iter() {
             if definition.kind() == CharDefKind::Segment {
                 let lanes = definition.feature_lanes().to_vec();
-                result.interned.entry(lanes.clone()).or_insert(id);
+                let has_zero = lanes.contains(&0);
+                let entry = *result.interned.entry(lanes.clone()).or_insert(id);
                 result.push(id, lanes, first_rule)?;
+                if has_zero {
+                    result.mark_empty(id);
+                    result.mark_empty(entry);
+                }
             }
         }
         result.evidence.attested_rows = result.rows.len();
         let type_lane = g.phon_features.type_flat().0 as usize;
         let width = g.phon_features.len();
-        // (rule, update) for every rewrite rule; (pins, alpha lanes) for every `Modify`.
+        // (rule, update) for every rewrite rule; `ModifyAction` for every `Modify`.
         let mut updates: Vec<(&str, RhsUpdate)> = Vec::new();
         for rule in rules {
             for update in Self::rhs_updates(g, table, rule)? {
@@ -220,8 +234,7 @@ impl IntermediateBundles {
         for (rule, update) in updates.iter().filter(|(_, update)| update.creates()) {
             result.evidence.transfer_visits += 1;
             let row = update.apply(&update.fresh, type_lane);
-            let empty_pin = has_empty_pin(&update.pins, row.len(), type_lane);
-            result.intern_marked(row, rule, empty_pin)?;
+            result.intern_marked(row, rule, update.may_be_empty)?;
         }
         for (row, empty_pin) in inserts {
             result.intern_marked(row, first_rule, empty_pin)?;
@@ -230,20 +243,15 @@ impl IntermediateBundles {
         loop {
             while next < result.rows.len() {
                 let (base_id, base) = result.rows[next].clone();
-                let base_empty = result.empty_pinned.contains(&base_id);
                 next += 1;
                 for (rule, update) in updates.iter().filter(|(_, update)| update.takes(&base)) {
                     result.evidence.transfer_visits += 1;
                     let row = update.apply(&base, type_lane);
-                    let empty_pin = has_empty_pin(&update.pins, row.len(), type_lane)
-                        || (base_empty && row.contains(&0));
-                    result.intern_marked(row, rule, empty_pin)?;
+                    result.intern_derived(base_id, row, rule, update.may_be_empty)?;
                 }
-                for (pins, alpha) in &modifies {
-                    let row = modified_row(&base, pins, alpha, type_lane);
-                    let empty_pin = has_empty_pin(pins, row.len(), type_lane)
-                        || (base_empty && row.contains(&0));
-                    result.intern_marked(row, first_rule, empty_pin)?;
+                for action in &modifies {
+                    let row = modified_row(&base, &action.pins, &action.alpha, type_lane);
+                    result.intern_derived(base_id, row, first_rule, action.may_be_empty)?;
                 }
             }
             // Plans are built over the closed rows; a row a plan adds reopens the fixpoint and every plan is rebuilt.
@@ -294,6 +302,7 @@ impl IntermediateBundles {
             })
             .flatten()
             .flat_map(|subrule| &subrule.rhs);
+        let table = &g.char_tables[table_id.0 as usize];
         for action in affix_actions.chain(compound_actions) {
             let context = match action {
                 OutputAction::Modify(_, context) | OutputAction::InsertContext(context) => context,
@@ -308,16 +317,20 @@ impl IntermediateBundles {
                 .iter()
                 .map(|var| var.feature.0 as usize)
                 .collect();
+            let may_be_empty = context_may_be_empty(g, table, context, &pins, width, type_lane);
             if matches!(action, OutputAction::Modify(..)) {
-                modifies.push((pins, alpha));
+                modifies.push(ModifyAction {
+                    pins,
+                    alpha,
+                    may_be_empty,
+                });
             } else {
-                let empty_pin = has_empty_pin(&pins, width, type_lane);
                 let mut row = vec![0; width];
                 for (lane, bits) in pins {
                     row[lane] = bits;
                 }
                 row[type_lane] = TYPE_SEGMENT_BITS;
-                inserts.push((row, empty_pin));
+                inserts.push((row, may_be_empty));
             }
         }
         (modifies, inserts)
@@ -339,13 +352,10 @@ impl IntermediateBundles {
         let mut next = 0;
         while next < self.rows.len() && !modifies.is_empty() {
             let (base_id, base) = self.rows[next].clone();
-            let base_empty = self.empty_pinned.contains(&base_id);
             next += 1;
-            for (pins, alpha) in &modifies {
-                let row = modified_row(&base, pins, alpha, type_lane);
-                let empty_pin =
-                    has_empty_pin(pins, row.len(), type_lane) || (base_empty && row.contains(&0));
-                self.intern_marked(row, rule, empty_pin)?;
+            for action in &modifies {
+                let row = modified_row(&base, &action.pins, &action.alpha, type_lane);
+                self.intern_derived(base_id, row, rule, action.may_be_empty)?;
             }
         }
         self.evidence.morphology_rows = self.rows.len() - self.evidence.attested_rows;
@@ -419,7 +429,19 @@ impl IntermediateBundles {
         Ok(id)
     }
 
-    fn intern_marked(
+    fn mark_empty(&mut self, id: CharDefId) {
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            if !self.empty_pinned.insert(cur) {
+                continue;
+            }
+            if let Some(children) = self.zero_edges.get(&cur) {
+                stack.extend(children.iter().copied());
+            }
+        }
+    }
+
+    pub(super) fn intern_marked(
         &mut self,
         row: Vec<u64>,
         rule: &str,
@@ -427,7 +449,23 @@ impl IntermediateBundles {
     ) -> Result<CharDefId, PhonologyLoweringError> {
         let id = self.intern(row, rule)?;
         if empty_pin {
-            self.empty_pinned.insert(id);
+            self.mark_empty(id);
+        }
+        Ok(id)
+    }
+
+    fn intern_derived(
+        &mut self,
+        base_id: CharDefId,
+        row: Vec<u64>,
+        rule: &str,
+        direct_empty: bool,
+    ) -> Result<CharDefId, PhonologyLoweringError> {
+        let has_zero = row.contains(&0);
+        let base_empty = self.empty_pinned.contains(&base_id);
+        let id = self.intern_marked(row, rule, direct_empty || (base_empty && has_zero))?;
+        if has_zero && id != base_id {
+            self.zero_edges.entry(base_id).or_default().insert(id);
         }
         Ok(id)
     }
@@ -475,13 +513,22 @@ impl IntermediateBundles {
                 } else {
                     UpdateSource::Unrestricted
                 };
+                let pins = pg_rules::rewrite::mut_shape::node_pins(g, table, node);
+                let width = g.phon_features.len();
+                let type_lane = g.phon_features.type_flat().0 as usize;
+                let may_be_empty = match node {
+                    PatternNode::Context(context) => {
+                        context_may_be_empty(g, table, context, &pins, width, type_lane)
+                    }
+                    _ => has_empty_pin(&pins, width, type_lane),
+                };
                 updates.push(RhsUpdate {
-                    pins: pg_rules::rewrite::mut_shape::node_pins(g, table, node),
+                    pins,
                     alpha_lanes,
-                    fresh: pg_rules::rewrite::mut_shape::node_full_lanes(g, table, node)
-                        [..g.phon_features.len()]
+                    fresh: pg_rules::rewrite::mut_shape::node_full_lanes(g, table, node)[..width]
                         .to_vec(),
                     source,
+                    may_be_empty,
                 });
             }
         }
@@ -946,6 +993,33 @@ fn has_empty_pin(pins: &[(usize, u64)], width: usize, type_lane: usize) -> bool 
         .any(|&(lane, bits)| bits == 0 && lane < width && lane != type_lane)
 }
 
+// Negated alpha on an absent/full feature negates to zero in synthesis, and non-Cartesian segment classes restrict `cd_set` beyond their lanes.
+pub(super) fn context_may_be_empty(
+    g: &Grammar,
+    table: &CharDefTable,
+    context: &pg_grammar::model::SimpleContext,
+    pins: &[(usize, u64)],
+    width: usize,
+    type_lane: usize,
+) -> bool {
+    if has_empty_pin(pins, width, type_lane) || context.vars.iter().any(|var| !var.plus) {
+        return true;
+    }
+    if let NaturalClassKind::Segments(segs) = &g.natural_classes[context.nat_class.0 as usize].kind
+    {
+        return table.iter().any(|(id, cd)| {
+            cd.kind() == CharDefKind::Segment
+                && !segs.contains(&id)
+                && pins.iter().all(|&(lane, bits)| {
+                    lane >= width
+                        || lane == type_lane
+                        || (cd.feature_lanes().get(lane).copied().unwrap_or(u64::MAX) & bits) != 0
+                })
+        });
+    }
+    false
+}
+
 // Monotonicity of lane-wise AND lets single-bit fillings certify every non-empty realization.
 pub(super) fn row_may_be_empty(g: &Grammar, table: &CharDefTable, row: &[u64]) -> bool {
     if g.phon_features.is_empty() {
@@ -1239,5 +1313,36 @@ mod tests {
         let forms =
             crate::cascade_intersect::build::private_row_forms(&g.char_tables[0], &empty_row);
         assert!(forms.contains(&Vec::new()));
+    }
+
+    #[test]
+    fn attested_zero_lane_and_late_transitive_empty_propagation_stay_may_be_empty() {
+        // Test attested zero lane via empty symbolValues (accepted by pg-grammar loader).
+        let feats = binary_features(&["fBack", "fRound"]);
+        let mut segs = vowel_2x2(true);
+        segs.push_str(
+            r#"<SegmentDefinition id="cZ"><Representations><Representation>z</Representation></Representations><FeatureValue feature="fBack" symbolValues=" "/></SegmentDefinition>"#,
+        );
+        let g = grid_grammar(&segs, &feats, "", "");
+        let closure = IntermediateBundles::build(&g, TableId(0), &[]).expect("builds");
+        let z_id = g.char_tables[0].lookup_nfd("z").expect("z segment");
+        assert!(closure.empty_pinned.contains(&z_id));
+
+        // Direct check of late transitive propagation: A derives B before E marks A empty.
+        let g2 = grid_grammar(&vowel_2x2(true), &feats, "", "");
+        let mut c = IntermediateBundles::empty(TableId(0), 10);
+        let a_id = c
+            .intern_marked(vec![0, 0, TYPE_SEGMENT_BITS], "r1", false)
+            .unwrap();
+        let b_id = c
+            .intern_derived(a_id, vec![0, 1, TYPE_SEGMENT_BITS], "r1", false)
+            .unwrap();
+        let e_id = c
+            .intern_marked(vec![0, 0, TYPE_SEGMENT_BITS], "r2", true)
+            .unwrap();
+        assert_eq!(e_id, a_id);
+        assert!(c.empty_pinned.contains(&a_id));
+        assert!(c.empty_pinned.contains(&b_id));
+        assert!(c.private_rows(&g2).iter().all(|row| row.may_be_empty));
     }
 }

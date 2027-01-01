@@ -419,12 +419,23 @@ pub(super) fn close_rule(
                         continue;
                     };
                     let mut output = Vec::with_capacity(out.len());
+                    let subrule_may_be_empty = rule.subrules[subrule].rhs.nodes.iter().any(|node| {
+                    matches!(node, PatternNode::Context(context) if super::intermediate::context_may_be_empty(
+                        g,
+                        table,
+                        context,
+                        &pg_rules::rewrite::mut_shape::node_pins(g, table, node),
+                        g.phon_features.len(),
+                        type_lane,
+                    ))
+                });
                     for node in out {
                         output.push(match node {
                             BlockNode::Boundary(id) => id,
                             BlockNode::Segment { mut lanes, .. } => {
                                 lanes[type_lane] = TYPE_SEGMENT_BITS;
-                                bundles.intern(lanes, &rule.xml_id)?
+                                let empty = subrule_may_be_empty && lanes.contains(&0);
+                                bundles.intern_marked(lanes, &rule.xml_id, empty)?
                             }
                         });
                     }
