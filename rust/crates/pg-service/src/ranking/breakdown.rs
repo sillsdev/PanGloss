@@ -354,8 +354,10 @@ impl Session {
         if group.suggestions.is_empty() {
             return Vec::new();
         }
-        let effective_weights = weights.unwrap_or_else(|| SuggestWeights::default_weights());
         let slot_idx = grammar_slot_of(self, group.language.as_deref());
+        let effective_weights = weights
+            .or_else(|| self.speller_weights_of(slot_idx).map(Arc::as_ref))
+            .unwrap_or_else(|| SuggestWeights::default_weights());
         let token = CancelToken::new();
         let bounds = Bounds::unbounded(&token);
         let slot_training = self.training_of(slot_idx);
@@ -417,14 +419,8 @@ impl Session {
                 let trng_shape_nll = if is_vouched || s.kind == SuggestionKind::Script {
                     0.0
                 } else {
-                    #[cfg(feature = "morphlm")]
-                    let shape_opt = base_scorer.word_shape_nll(readings_by_idx[idx], &signals);
-                    #[cfg(not(feature = "morphlm"))]
-                    let shape_opt = {
-                        let _ = idx;
-                        None
-                    };
-                    shape_opt
+                    base_scorer
+                        .word_shape_nll(readings_by_idx[idx], &signals)
                         .or_else(|| s.log_prob.map(|lp| (-lp).max(0.0)))
                         .map_or(0.0, sanitize_nonneg)
                 };
@@ -737,5 +733,59 @@ scale = 1.0
         assert!(no_ctx[0].lm_entropy > 0.0 && no_ctx[0].lm_entropy <= 1.0);
         assert_eq!(no_ctx[0].lm_entropy, no_ctx[1].lm_entropy);
         assert_eq!(no_ctx[0].lm_entropy, no_ctx[2].lm_entropy);
+    }
+
+    #[test]
+    fn breakdown_honors_slot_swgt_weights_when_override_is_none() {
+        let (_grammar, _src, session) =
+            load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+        let toml = r#"
+format = "pangloss-suggest-weights/v1"
+language = "swgt-test"
+[edit]
+sub = 1.0
+ins = 1.0
+del = 1.0
+trans = 1.0
+[variant]
+case = 0.0
+diacritic = 0.0
+script = 0.0
+[tier]
+edit1_offset = 0.5
+edit2_offset = 50.0
+[wordlist]
+vouched_cost_scale = 2.0
+[frequency]
+units_per_nat = 0.0
+[keyboard]
+scale = 1.0
+"#;
+        let swgt = SuggestWeights::from_text(toml).expect("parse swgt");
+        let vouched_e2 = swgt.vouched(SuggestionKind::Edit, 2);
+        session
+            .set_speller_weights_of(0, Arc::new(swgt))
+            .expect("install swgt");
+
+        let group = make_group(vec![
+            make_suggestion("kib", 2, 52 * UNIT, true, Some(Source::Grammar)),
+            make_suggestion("vouchedxyz", 2, vouched_e2, false, Some(Source::Wordlist)),
+        ]);
+        let breakdowns = session.suggest_signal_breakdowns(
+            &group,
+            None,
+            &[],
+            &[],
+            MorphLmScoringConfig::default(),
+            None,
+        );
+        assert_eq!(
+            (breakdowns[0].edit_cost, breakdowns[0].tier_offset),
+            (2.0, 50.0)
+        );
+        assert_eq!(
+            (breakdowns[1].edit_cost, breakdowns[1].tier_offset),
+            (2.0, 50.0)
+        );
     }
 }

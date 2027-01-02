@@ -457,7 +457,7 @@ fn evaluate_vouched_buckets(
     cases: &[StressCase],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
-    suggest_weights: Option<&pg_service::suggest_weights::SuggestWeights>,
+    suggest_weights: Option<&super::features::LoadedSuggestWeights>,
     mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<(HijackBucketReport, RecallBucketReport), SpellerBenchError> {
     let capture = recorder.is_some();
@@ -621,7 +621,7 @@ fn evaluate_added_stem_buckets(
     cases: &[StressCase],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
-    suggest_weights: Option<&pg_service::suggest_weights::SuggestWeights>,
+    suggest_weights: Option<&super::features::LoadedSuggestWeights>,
     mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<(HijackBucketReport, RecallBucketReport), SpellerBenchError> {
     let capture = recorder.is_some();
@@ -856,7 +856,7 @@ pub(super) fn run_added_word_stress(
     alphabet: &[char],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
-    suggest_weights: Option<&pg_service::suggest_weights::SuggestWeights>,
+    suggest_weights: Option<&super::features::LoadedSuggestWeights>,
     mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<AddedWordStressReport, SpellerBenchError> {
     if accepted_words.is_empty() {

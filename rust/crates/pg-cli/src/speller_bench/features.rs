@@ -1,9 +1,12 @@
 //! Per-candidate feature logging for `pangloss speller-bench --dump-features <path.jsonl>`.
 
+use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use pg_service::cost_table::CostTableWire;
+use pg_service::ops::keyboard::{answer as keyboard_answer, KeyboardCostTableRequest};
 use pg_service::ops::suggest::{
     SuggestGroup, SuggestReading, SuggestRequest, SuggestWeightsUsed, SuggestionKind,
 };
@@ -13,7 +16,7 @@ use pg_service::{CallCtx, CancelToken, Op, Request, Response, Session, Source};
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 
-use super::SpellerBenchConfig;
+use super::{opt_pct, percentile_ms, SpellerBenchConfig, SpellerBenchError, SuggestTierReport};
 
 /// Versioned schema discriminator emitted on every `--dump-features` JSONL line.
 pub const FEATURES_SCHEMA: &str = "pangloss.speller_bench.features/v1";
@@ -91,8 +94,16 @@ pub(crate) fn check_target_writable(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Preloaded `--suggest-weights` TOML text and parsed weights shared across every query in a run.
+pub(super) struct LoadedSuggestWeights {
+    pub(super) weights: SuggestWeights,
+    pub(super) text: String,
+}
+
 /// Loads and validates an optional `--suggest-weights` TOML file once before evaluation.
-pub(super) fn load_suggest_weights(path: Option<&str>) -> Result<Option<SuggestWeights>, String> {
+pub(super) fn load_suggest_weights(
+    path: Option<&str>,
+) -> Result<Option<LoadedSuggestWeights>, String> {
     let Some(path) = path else {
         return Ok(None);
     };
@@ -100,7 +111,106 @@ pub(super) fn load_suggest_weights(path: Option<&str>) -> Result<Option<SuggestW
         std::fs::read_to_string(path).map_err(|e| format!("read --suggest-weights {path}: {e}"))?;
     let weights = SuggestWeights::from_text(&text)
         .map_err(|e| format!("invalid --suggest-weights {path}: {}", e.message))?;
-    Ok(Some(weights))
+    Ok(Some(LoadedSuggestWeights { weights, text }))
+}
+
+pub(super) fn evaluate_suggest_tiers<F>(
+    tiers: &BTreeMap<String, Vec<(String, String)>>,
+    mut recorder: Option<&mut FeatureRecorder>,
+    mut suggest_fn: F,
+) -> Result<BTreeMap<String, SuggestTierReport>, SpellerBenchError>
+where
+    F: FnMut(&str) -> Result<SuggestWordOutcome, String>,
+{
+    let mut out = BTreeMap::new();
+    for (tier, pairs) in tiers {
+        let mut top1 = 0usize;
+        let mut top3 = 0usize;
+        let mut top5 = 0usize;
+        let mut complete_count = 0usize;
+        let mut limit_counts: BTreeMap<String, u64> = BTreeMap::new();
+        let mut stop_reason_counts: BTreeMap<String, u64> = BTreeMap::new();
+        let mut morph_lm_applied_count = 0u64;
+        let mut latencies = Vec::with_capacity(pairs.len());
+        for (typo, target) in pairs {
+            let target_nfc: String = target.nfc().collect();
+            let started = Instant::now();
+            let outcome = suggest_fn(typo).map_err(SpellerBenchError::Internal)?;
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            latencies.push(elapsed_ms);
+            if let Some(rec) = recorder.as_deref_mut() {
+                rec.record(
+                    "isolated",
+                    tier,
+                    typo,
+                    &target_nfc,
+                    None,
+                    &[],
+                    &[],
+                    elapsed_ms,
+                    &outcome,
+                )
+                .map_err(SpellerBenchError::OutputUnwritable)?;
+            }
+            if outcome.complete {
+                complete_count += 1;
+            }
+            for limit in outcome.limits {
+                *limit_counts.entry(limit).or_insert(0) += 1;
+            }
+            if let Some(reason) = outcome.stop_reason {
+                *stop_reason_counts.entry(reason).or_insert(0) += 1;
+            }
+            if outcome.morph_lm_applied {
+                morph_lm_applied_count += 1;
+            }
+            if let Some(pos) = outcome.words.iter().position(|s| s == &target_nfc) {
+                if pos < 1 {
+                    top1 += 1;
+                }
+                if pos < 3 {
+                    top3 += 1;
+                }
+                if pos < 5 {
+                    top5 += 1;
+                }
+            }
+        }
+        let count = pairs.len();
+        out.insert(
+            tier.clone(),
+            SuggestTierReport {
+                count,
+                top1,
+                top3,
+                top5,
+                top1_pct: opt_pct(top1, count),
+                top3_pct: opt_pct(top3, count),
+                top5_pct: opt_pct(top5, count),
+                complete_count,
+                complete_pct: opt_pct(complete_count, count),
+                latency_p50_ms: percentile_ms(&mut latencies, 0.50),
+                latency_p95_ms: percentile_ms(&mut latencies, 0.95),
+                limit_counts,
+                stop_reason_counts,
+                morph_lm_applied_count,
+            },
+        );
+    }
+    Ok(out)
+}
+
+pub(super) fn load_cost_table(lang: &str) -> Option<(CostTableWire, String)> {
+    if lang.eq_ignore_ascii_case("und") {
+        return None;
+    }
+    let req = KeyboardCostTableRequest {
+        language: Some(lang.to_string()),
+        ..Default::default()
+    };
+    let ans = keyboard_answer(&req).ok()?;
+    let id = ans.cost_table.id.clone();
+    Some((ans.cost_table, id))
 }
 
 /// Summary of one `suggest` call returned to benchmark evaluators.
@@ -375,7 +485,7 @@ pub(super) fn suggest_grammar_word(
     word: &str,
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
-    suggest_weights: Option<&SuggestWeights>,
+    suggest_weights: Option<&LoadedSuggestWeights>,
     context_left: &[String],
     context_right: &[String],
     capture_features: bool,
@@ -400,8 +510,8 @@ pub(super) fn suggest_grammar_word(
         max_cost: None,
         first_answer_ms: None,
         max_candidates: Some(config.max_candidates),
-        suggest_weights: None,
-        suggest_weights_path: config.suggest_weights_path.clone(),
+        suggest_weights: suggest_weights.map(|lw| lw.text.clone()),
+        suggest_weights_path: None,
         document_id: None,
         include_analyses: capture_features,
         lm_units_per_nat: config.lm_units_per_nat,
@@ -469,7 +579,7 @@ pub(super) fn suggest_grammar_word(
                         context_left,
                         context_right,
                         scoring_config,
-                        suggest_weights,
+                        suggest_weights.map(|lw| &lw.weights),
                     );
                     capture_group(&group, &breakdowns)
                 });

@@ -16,12 +16,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use pg_service::cost_table::CostTableWire;
 use pg_service::ops::check::{CheckItem, CheckRequest};
-use pg_service::ops::keyboard::{answer as keyboard_answer, KeyboardCostTableRequest};
 use pg_service::ops::suggest::{
     MAX_CANDIDATES, MAX_EDITS, MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
 };
+use pg_service::ranking::{CandidateScorer, WeightedLinearScorer};
 use pg_service::{
     AnswerBody, CallCtx, CancelToken, GrammarInput, GrammarSource, LoadReport, Op, Request,
     Response, Session, Status,
@@ -35,7 +34,10 @@ pub use dictionary::IncumbentMeta;
 pub use features::FEATURES_SCHEMA;
 pub use fuzz::FuzzReport;
 
-use features::{suggest_grammar_word, FeatureRecorder, SuggestWordOutcome};
+use features::{
+    evaluate_suggest_tiers, load_cost_table, suggest_grammar_word, FeatureRecorder,
+    SuggestWordOutcome,
+};
 
 /// Schema discriminator emitted in `schema`.
 pub const SCHEMA: &str = "pangloss.spellerBench";
@@ -686,105 +688,6 @@ fn build_tier_targets(
     tiers
 }
 
-fn evaluate_suggest_tiers<F>(
-    tiers: &BTreeMap<String, Vec<(String, String)>>,
-    mut recorder: Option<&mut FeatureRecorder>,
-    mut suggest_fn: F,
-) -> Result<BTreeMap<String, SuggestTierReport>, SpellerBenchError>
-where
-    F: FnMut(&str) -> Result<SuggestWordOutcome, String>,
-{
-    let mut out = BTreeMap::new();
-    for (tier, pairs) in tiers {
-        let mut top1 = 0usize;
-        let mut top3 = 0usize;
-        let mut top5 = 0usize;
-        let mut complete_count = 0usize;
-        let mut limit_counts: BTreeMap<String, u64> = BTreeMap::new();
-        let mut stop_reason_counts: BTreeMap<String, u64> = BTreeMap::new();
-        let mut morph_lm_applied_count = 0u64;
-        let mut latencies = Vec::with_capacity(pairs.len());
-        for (typo, target) in pairs {
-            let target_nfc: String = target.nfc().collect();
-            let started = Instant::now();
-            let outcome = suggest_fn(typo).map_err(SpellerBenchError::Internal)?;
-            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            latencies.push(elapsed_ms);
-            if let Some(rec) = recorder.as_deref_mut() {
-                rec.record(
-                    "isolated",
-                    tier,
-                    typo,
-                    &target_nfc,
-                    None,
-                    &[],
-                    &[],
-                    elapsed_ms,
-                    &outcome,
-                )
-                .map_err(SpellerBenchError::OutputUnwritable)?;
-            }
-            if outcome.complete {
-                complete_count += 1;
-            }
-            for limit in outcome.limits {
-                *limit_counts.entry(limit).or_insert(0) += 1;
-            }
-            if let Some(reason) = outcome.stop_reason {
-                *stop_reason_counts.entry(reason).or_insert(0) += 1;
-            }
-            if outcome.morph_lm_applied {
-                morph_lm_applied_count += 1;
-            }
-            if let Some(pos) = outcome.words.iter().position(|s| s == &target_nfc) {
-                if pos < 1 {
-                    top1 += 1;
-                }
-                if pos < 3 {
-                    top3 += 1;
-                }
-                if pos < 5 {
-                    top5 += 1;
-                }
-            }
-        }
-        let count = pairs.len();
-        out.insert(
-            tier.clone(),
-            SuggestTierReport {
-                count,
-                top1,
-                top3,
-                top5,
-                top1_pct: opt_pct(top1, count),
-                top3_pct: opt_pct(top3, count),
-                top5_pct: opt_pct(top5, count),
-                complete_count,
-                complete_pct: opt_pct(complete_count, count),
-                latency_p50_ms: percentile_ms(&mut latencies, 0.50),
-                latency_p95_ms: percentile_ms(&mut latencies, 0.95),
-                limit_counts,
-                stop_reason_counts,
-                morph_lm_applied_count,
-            },
-        );
-    }
-    Ok(out)
-}
-
-fn load_cost_table(lang: &str) -> Option<(CostTableWire, String)> {
-    if lang.eq_ignore_ascii_case("und") {
-        return None;
-    }
-    let req = KeyboardCostTableRequest {
-        language: Some(lang.to_string()),
-        ..Default::default()
-    };
-    let ans = keyboard_answer(&req).ok()?;
-    let id = ans.cost_table.id.clone();
-    Some((ans.cost_table, id))
-}
-
 /// Runs the full deterministic benchmark and returns the `pangloss.spellerBench/1` report.
 pub fn run_speller_bench(
     config: &SpellerBenchConfig,
@@ -895,7 +798,14 @@ pub fn run_speller_bench(
     };
 
     let mut screen_states_set = BTreeSet::new();
-    let mut weights_used = None;
+    let mut weights_used = suggest_weights
+        .as_ref()
+        .map(|lw| WeightedLinearScorer::new(Arc::new(lw.weights.clone())).weights_used())
+        .or_else(|| {
+            session
+                .speller_weights_of(0)
+                .map(|w| WeightedLinearScorer::new(Arc::clone(w)).weights_used())
+        });
     let grammar_suggest = evaluate_suggest_tiers(&tiers, feature_recorder.as_mut(), |typo| {
         let out = suggest_grammar_word(
             &session,

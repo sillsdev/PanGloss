@@ -216,7 +216,6 @@ impl WeightedLinearScorer {
     }
 
     /// Blended `TRNG` + document word-shape NLL (`-ln P(word)`) for Bayes context lift, independent of `units_per_nat`.
-    #[cfg(feature = "morphlm")]
     pub(crate) fn word_shape_nll(
         &self,
         readings: &[WordAnalysis],
