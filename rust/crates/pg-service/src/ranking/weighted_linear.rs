@@ -12,7 +12,7 @@ use super::scorer::{
 };
 use super::SignalStore;
 use crate::cost_table::UNIT;
-use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, SuggestionKind};
+use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, Suggestion, SuggestionKind};
 use crate::suggest_weights::SuggestWeights;
 
 /// Weights of a `stems` `(stem, class)` row score, in nats, tuned on held-out roots.
@@ -400,8 +400,10 @@ impl CandidateScorer for WeightedLinearScorer {
         let max_bonus = self.max_surface_word_bonus(signals);
         if matches!(features.origin, CandidateOrigin::Vouched(_)) {
             let cost = self.weights.vouched(features.kind, features.edits);
+            let bonus = self.surface_word_bonus(features.word, signals);
+            let shift = max_bonus.saturating_sub(bonus);
             return SuggestScore {
-                cost_units: cost.saturating_add(max_bonus),
+                cost_units: cost.saturating_add(shift),
                 base_cost_units: cost,
                 penalty_units: 0,
                 log_prob: None,
@@ -487,8 +489,14 @@ impl CandidateScorer for WeightedLinearScorer {
         let prior = self.word_prior(cached.readings, signals);
         let log_prob = prior.map(f64::ln);
         if !cached.from_grammar || cached.kind == SuggestionKind::Script {
+            let shift = if cached.kind == SuggestionKind::Script {
+                max_bonus
+            } else {
+                let bonus = self.surface_word_bonus(cached.word, signals);
+                max_bonus.saturating_sub(bonus)
+            };
             return SuggestScore {
-                cost_units: cached.base_cost_units.saturating_add(max_bonus),
+                cost_units: cached.base_cost_units.saturating_add(shift),
                 base_cost_units: cached.base_cost_units,
                 penalty_units: 0,
                 log_prob: log_prob.filter(|_| cached.from_grammar),
@@ -521,6 +529,10 @@ impl CandidateScorer for WeightedLinearScorer {
             penalty_units: penalty,
             log_prob,
         }
+    }
+
+    fn sort_suggest(&self, suggestions: &mut [Suggestion]) {
+        suggestions.sort_by_key(|s| (!s.from_override, s.cost_units, !s.from_grammar));
     }
 
     fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {

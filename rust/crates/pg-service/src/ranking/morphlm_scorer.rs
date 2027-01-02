@@ -69,10 +69,8 @@ pub(crate) fn rerank_morphlm_suggestions_with_config(
         .iter()
         .enumerate()
         .filter_map(|(idx, s)| {
-            if !s.from_grammar
-                || s.from_override
-                || s.kind == crate::ops::suggest::SuggestionKind::Script
-            {
+            // Include vouched-only candidates so they impute cohort median instead of free-riding at 0.
+            if s.from_override || s.kind == crate::ops::suggest::SuggestionKind::Script {
                 return None;
             }
             Some(idx)

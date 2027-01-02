@@ -916,8 +916,8 @@ fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
         },
         &signals,
     );
-    assert_eq!(vouched_edit1.base_cost_units, 0);
-    assert_eq!(vouched_edit1.cost_units, max_bonus);
+    assert_eq!(vouched_edit1.base_cost_units, UNIT);
+    assert_eq!(vouched_edit1.cost_units, UNIT + max_bonus);
     let grammar_case_unseen = scorer.score_suggest(
         &SuggestFeatures {
             word: "unseen-case",
@@ -1016,7 +1016,7 @@ fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
         },
         &signals,
     );
-    assert_eq!(vouched_edit2.cost_units, 101 * UNIT + extreme_max);
+    assert_eq!(vouched_edit2.cost_units, 103 * UNIT + extreme_max);
     assert_eq!(unseen_case_ext.cost_units, extreme_max);
     assert_eq!(unseen_script_ext.cost_units, extreme_max);
     assert_eq!(unseen_edit1_ext.cost_units, UNIT + extreme_max);
@@ -1513,4 +1513,104 @@ fn a_stem_keeps_the_reading_whose_affix_the_counts_favour() {
     ask(json!({"id": "m", "op": "morphemeStats", "document": document}));
     let with = suffixes(ask(stems));
     assert_eq!(with, ["mrAlt"]);
+}
+
+#[test]
+fn vouched_words_pay_edit_cost_lose_ties_to_grammar_and_earn_surface_bonus() {
+    let scorer = WeightedLinearScorer::default_scorer();
+    let doc_words = SurfaceWordCounts::from_entries([("barack", 10u32)]);
+    let signals = SignalStore::empty().with_doc_word_counts(Some(&doc_words));
+
+    // Unattested vouched decoy at edit-1 ties grammar edit-1 on cost and loses tie-break.
+    let mut items = vec![
+        Suggestion {
+            word: "katoz".to_string(),
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            changes: Vec::new(),
+            source: Some(Source::Wordlist),
+            cost_units: UNIT,
+            base_cost_units: UNIT,
+            penalty_units: 0,
+            search_index: 0,
+            from_grammar: false,
+            from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
+        },
+        Suggestion {
+            word: "gato".to_string(),
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            changes: Vec::new(),
+            source: None,
+            cost_units: UNIT,
+            base_cost_units: UNIT,
+            penalty_units: 0,
+            search_index: 1,
+            from_grammar: true,
+            from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: true,
+        },
+    ];
+    scorer.sort_suggest(&mut items);
+    assert_eq!(items[0].word, "gato");
+    assert_eq!(items[1].word, "katoz");
+
+    // Vouched edit-1 still beats grammar edit-2 (typo recall preserved).
+    let vouched_1 = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "katoz",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(Source::Wordlist),
+            readings: &[],
+        },
+        &signals,
+    );
+    let grammar_2 = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "other",
+            kind: SuggestionKind::Edit,
+            edits: 2,
+            raw_edit_cost_units: 2 * UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &signals,
+    );
+    assert!(vouched_1.cost_units < grammar_2.cost_units);
+
+    // Document-attested vouched word beats unattested grammar word at equal edit distance.
+    let vouched_doc = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "barack",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(Source::Wordlist),
+            readings: &[],
+        },
+        &signals,
+    );
+    let grammar_unseen = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "unseen",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &signals,
+    );
+    assert!(vouched_doc.cost_units < grammar_unseen.cost_units);
 }

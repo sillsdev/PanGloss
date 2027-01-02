@@ -548,3 +548,67 @@ fn entropy_stability_pos_weighting_temperature_and_single_candidate_lift() {
         (s_zod.cost_units, s_zod.base_cost_units, s_zod.penalty_units)
     );
 }
+
+#[test]
+fn vouched_only_candidate_imputes_cohort_median_in_morphlm_rerank() {
+    use super::morphlm_score::MorphLmScoringConfig;
+
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_roots: 8,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 283, Precision::F32);
+    model.head.root_b[4] += 6.0;
+    model.head.root_b[5] -= 6.0;
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::new(model)).expect("rt"));
+    let scorer = WeightedLinearScorer::default_scorer();
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let signals = SignalStore::empty();
+
+    let r_best = [analysis(&[4], 0, 1)];
+    let r_worst = [analysis(&[5], 0, 1)];
+    let empty_r: [WordAnalysis; 0] = [];
+    let make_sugg = |w: &str, idx: u32, from_grammar: bool| Suggestion {
+        word: w.to_string(),
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: (!from_grammar).then_some(crate::Source::Wordlist),
+        cost_units: 1_000_000,
+        base_cost_units: 1_000_000,
+        penalty_units: 0,
+        search_index: idx,
+        from_grammar,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: from_grammar,
+    };
+    let mut suggs = vec![
+        make_sugg("vouched_decoy", 0, false),
+        make_sugg("worst", 1, true),
+        make_sugg("best", 2, true),
+    ];
+    let readings: Vec<&[WordAnalysis]> = vec![&empty_r, &r_worst, &r_best];
+    assert!(rerank_morphlm_suggestions_with_config(
+        &mut suggs,
+        &readings,
+        &scorer,
+        &rt,
+        30.0,
+        MorphLmScoringConfig::default(),
+        &signals,
+        &bounds,
+    ));
+    let order: Vec<&str> = suggs.iter().map(|s| s.word.as_str()).collect();
+    assert_eq!(order, vec!["best", "vouched_decoy", "worst"]);
+    assert_eq!(suggs[0].penalty_units, 0);
+    assert!(
+        suggs[1].penalty_units > 0 && suggs[1].penalty_units < suggs[2].penalty_units,
+        "vouched-only decoy must impute cohort median instead of free-riding at 0: {suggs:?}"
+    );
+}

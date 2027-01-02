@@ -32,8 +32,8 @@ fn the_default_scores_are_the_ones_that_gave_the_old_order() {
     assert_eq!(w.score(SuggestionKind::Script, 0, 0, true), 0);
     // One edit at the dearest price is still below the cheapest two-edit score.
     assert!(w.score(edit, 1, 100 * UNIT, false) < w.score(edit, 2, 0, false));
-    assert_eq!(w.vouched(edit, 2), 101 * UNIT);
-    assert_eq!(w.vouched(edit, 1), 0);
+    assert_eq!(w.vouched(edit, 2), 103 * UNIT);
+    assert_eq!(w.vouched(edit, 1), UNIT);
     assert_eq!(w.frequency.units_per_nat, 0.033 * UNIT as f64);
     assert_eq!(w.frequency.document_weight, 0.0);
     assert_eq!(w.frequency.attested_word_weight, 0.662);

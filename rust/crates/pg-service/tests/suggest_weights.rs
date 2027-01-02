@@ -71,24 +71,25 @@ fn a_file_of_the_requests_own_reorders_the_answer_and_the_cache_tells_it_from_th
     vouch(&session);
     let base = json!({"word": "vom", "maxEdits": 1, "languages": ["xx"]});
     let default = ask(&session, "suggest", base.clone());
+    // Default `vouched_cost_scale = 1.0` charges full edit cost so grammar wins edit-1 ties.
     assert_eq!(
         words(&default),
-        ["Vom", "kom", "vim", "fom", "vem"],
+        ["Vom", "fom", "vem", "kom", "vim"],
         "{default}"
     );
-    assert_eq!(costs(&default), [0.0, 0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(costs(&default), [0.0, 1.0, 1.0, 1.0, 1.0]);
     let mut own = base.clone();
     own["suggestWeights"] = json!(tuned(
-        "vouched_cost_scale = 0.0",
-        "vouched_cost_scale = 2.0"
+        "vouched_cost_scale = 1.0",
+        "vouched_cost_scale = 0.0"
     ));
     let answer = ask(&session, "suggest", own.clone());
     assert_eq!(
         words(&answer),
-        ["Vom", "fom", "vem", "kom", "vim"],
+        ["Vom", "kom", "vim", "fom", "vem"],
         "{answer}"
     );
-    assert_eq!(costs(&answer), [0.0, 1.0, 1.0, 2.0, 2.0]);
+    assert_eq!(costs(&answer), [0.0, 0.0, 0.0, 1.0, 1.0]);
     assert_eq!(words(&ask(&session, "suggest", base)), words(&default));
     // The same file read from disk answers the same.
     let path = std::env::temp_dir().join(format!("pg-suggest-weights-{}.toml", std::process::id()));
