@@ -18,14 +18,21 @@ use crate::StopReason;
 /// Minimum unit length before testing word splits.
 pub(super) const MIN_SPLIT_UNITS: usize = 4;
 
-/// Orthography-gated compound joiners: hyphens (`-`, U+2010, U+2011) and apostrophes (`'`, U+2019, U+02BC), excluding U+200C/U+200D and en/em dashes.
-const COMPOUND_SEPARATORS: [&str; 6] = [
+/// Hyphen compound-joiner family (ASCII hyphen first as the canonical policy representative).
+const HYPHEN_FAMILY: [&str; 3] = [
     "\u{2d}",   // '-'
     "\u{2010}", // '‐'
     "\u{2011}", // '‑'
+];
+/// Apostrophe compound-joiner family (ASCII apostrophe first as the canonical policy representative).
+const APOSTROPHE_FAMILY: [&str; 3] = [
     "\u{27}",   // '\''
     "\u{2019}", // '’'
     "\u{02bc}", // 'ʼ'
+];
+/// Orthography-gated compound joiners: hyphens (`-`, U+2010, U+2011) and apostrophes (`'`, U+2019, U+02BC), excluding U+200C/U+200D and en/em dashes.
+const COMPOUND_SEPARATORS: [&str; 6] = [
+    "\u{2d}", "\u{2010}", "\u{2011}", "\u{27}", "\u{2019}", "\u{02bc}",
 ];
 
 /// Splits an NFD string into extended grapheme clusters so splits never break combining marks, viramas, or Indic spacing vowel signs.
@@ -65,16 +72,31 @@ pub(super) fn allowed_separators(
     if within_max(space_cost) {
         out.push((" ", space_cost));
     }
-    for sep in COMPOUND_SEPARATORS {
-        let ch = sep.chars().next().expect("non-empty separator");
-        let orthography_allows =
-            units.iter().any(|u| u == sep) || policy.effective.segmentation.has_joiner(ch);
-        if !orthography_allows {
+    for family in [HYPHEN_FAMILY, APOSTROPHE_FAMILY] {
+        let explicit: Vec<&'static str> = family
+            .into_iter()
+            .filter(|sep| units.iter().any(|u| u == sep))
+            .collect();
+        if !explicit.is_empty() {
+            for sep in explicit {
+                let cost = cost_of(sep);
+                if within_max(cost) {
+                    out.push((sep, cost));
+                }
+            }
             continue;
         }
-        let cost = cost_of(sep);
-        if within_max(cost) {
-            out.push((sep, cost));
+        for sep in family {
+            let ch = sep.chars().next().expect("non-empty separator");
+            if !policy.effective.segmentation.has_joiner(ch) {
+                continue;
+            }
+            let cost = cost_of(sep);
+            if within_max(cost) {
+                out.push((sep, cost));
+            }
+            // Stop at the first policy-allowed canonical representative so cost filtering never falls through to a lookalike.
+            break;
         }
     }
     out
@@ -177,6 +199,7 @@ impl Search<'_> {
 
         // Deduplicate validation across split halves, checking person marks/lists before screen and grammar.
         let mut valid = vec![false; parts.len()];
+        let mut part_readings: Vec<Option<Vec<pg_parse::WordAnalysis>>> = vec![None; parts.len()];
         let mut need_check: Vec<usize> = Vec::new();
         let mut marked = HashSet::new();
         for (idx, part) in parts.iter().enumerate() {
@@ -273,6 +296,9 @@ impl Search<'_> {
                 }
                 if verdict.status == Status::Accepted {
                     valid[idx] = true;
+                    if !verdict.structured.is_empty() {
+                        part_readings[idx] = Some(verdict.structured.clone());
+                    }
                 } else {
                     for reason in verdict.limits() {
                         if reason != pg_analyzer::LimitReason::InvalidShape {
@@ -292,14 +318,30 @@ impl Search<'_> {
             }
             for &(sep, raw_cost) in &separators {
                 // Inserting non-space joins into `seen` avoids re-emitting them in tier 1 while keeping validation O(L).
-                added |= self.emit_split_candidate(seen, &parts[u], sep, &parts[v], raw_cost);
+                added |= self.emit_split_candidate(
+                    seen,
+                    &parts[u],
+                    part_readings[u].as_deref(),
+                    sep,
+                    &parts[v],
+                    part_readings[v].as_deref(),
+                    raw_cost,
+                );
             }
         }
         for (u, v, sub_cost) in replace_pairs {
             if !valid[u] || !valid[v] {
                 continue;
             }
-            added |= self.emit_split_candidate(seen, &parts[u], " ", &parts[v], sub_cost);
+            added |= self.emit_split_candidate(
+                seen,
+                &parts[u],
+                part_readings[u].as_deref(),
+                " ",
+                &parts[v],
+                part_readings[v].as_deref(),
+                sub_cost,
+            );
         }
         if added {
             self.publish();
@@ -307,12 +349,15 @@ impl Search<'_> {
         true
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_split_candidate(
         &mut self,
         seen: &mut HashSet<String>,
         left: &str,
+        left_readings: Option<&[pg_parse::WordAnalysis]>,
         sep: &str,
         right: &str,
+        right_readings: Option<&[pg_parse::WordAnalysis]>,
         raw_cost: u64,
     ) -> bool {
         let joined_nfd = format!("{left}{sep}{right}");
@@ -325,7 +370,15 @@ impl Search<'_> {
         {
             return false;
         }
-        let score = self.scorer.score_suggest(
+        let (combined_penalty, combined_log_prob) = score_split_halves(
+            self.scorer,
+            self.signals,
+            left,
+            left_readings,
+            right,
+            right_readings,
+        );
+        let score = self.scorer.rescore_suggest_with_penalty(
             &SuggestFeatures {
                 word: &joined_nfc,
                 kind: SuggestionKind::Edit,
@@ -335,6 +388,7 @@ impl Search<'_> {
                 origin: CandidateOrigin::Grammar,
                 readings: &[],
             },
+            combined_penalty,
             self.signals,
         );
         self.found.push(Suggestion {
@@ -349,12 +403,173 @@ impl Search<'_> {
             search_index: 0,
             from_grammar: false,
             from_override: false,
-            log_prob: None,
+            log_prob: combined_log_prob,
             analyses: None,
             has_verdict: false,
         });
         true
     }
+}
+
+/// Score both accepted split halves in NFC, returning additive `penalty_units` and strict joint `log_prob`.
+fn score_split_halves(
+    scorer: &dyn crate::ranking::CandidateScorer,
+    signals: &crate::ranking::SignalStore<'_>,
+    left: &str,
+    left_readings: Option<&[pg_parse::WordAnalysis]>,
+    right: &str,
+    right_readings: Option<&[pg_parse::WordAnalysis]>,
+) -> (u64, Option<f64>) {
+    let score_half = |word: &str, readings: Option<&[pg_parse::WordAnalysis]>| {
+        let r = readings.filter(|rs| !rs.is_empty())?;
+        let nfc: String = word.nfc().collect();
+        Some(scorer.score_suggest(
+            &SuggestFeatures {
+                word: &nfc,
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: 0,
+                script_swapped: false,
+                origin: CandidateOrigin::Grammar,
+                readings: r,
+            },
+            signals,
+        ))
+    };
+    let left_score = score_half(left, left_readings);
+    let right_score = score_half(right, right_readings);
+    let combined_penalty = left_score
+        .map_or(0, |s| s.penalty_units)
+        .saturating_add(right_score.map_or(0, |s| s.penalty_units));
+    let combined_log_prob = match (
+        left_score.and_then(|s| s.log_prob),
+        right_score.and_then(|s| s.log_prob),
+    ) {
+        (Some(a), Some(b)) => Some(a + b),
+        _ => None,
+    };
+    (combined_penalty, combined_log_prob)
+}
+
+/// Re-score a cached word-split suggestion under the base TRNG/weighted scorer for exact cold-call parity.
+pub(crate) fn rerank_cached_split(
+    session: &crate::Session,
+    slot_idx: usize,
+    language: Option<&str>,
+    suggestion: &mut Suggestion,
+    bounds: &crate::Bounds,
+    scorer: &dyn crate::ranking::CandidateScorer,
+    signals: &crate::ranking::SignalStore<'_>,
+) -> bool {
+    let nfd: String = suggestion.word.nfd().collect();
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    if let Some((l, r)) = nfd.split_once(' ') {
+        if !l.is_empty() && !r.is_empty() {
+            pairs.push((l, r));
+        }
+    } else {
+        for (l, r, _) in internal_separator_pairs(&nfd) {
+            pairs.push((l, r));
+        }
+    }
+    if pairs.is_empty() {
+        return false;
+    }
+
+    let case_eval = CaseEval {
+        policy: check::CasePolicy::WrittenThenLower,
+        title_case_only: false,
+        locale: crate::verdict::casing_locale(bounds.text_policy(), language),
+    };
+    let check_half = |half: &str| -> Option<Option<Vec<pg_parse::WordAnalysis>>> {
+        if check::never_offered(bounds, language, half) {
+            return None;
+        }
+        let mut marked = HashSet::new();
+        if let Some(judged) = judge_marked_with_case_eval(
+            bounds.marks(),
+            bounds.lists(),
+            language,
+            &mut marked,
+            half,
+            case_eval,
+        ) {
+            return (judged.status == Status::Accepted).then_some(None);
+        }
+        let verdict = session.check_word_bounded_of(slot_idx, half, bounds);
+        if verdict.status != Status::Accepted {
+            return None;
+        }
+        Some((!verdict.structured.is_empty()).then(|| verdict.structured.clone()))
+    };
+
+    let mut matched = None;
+    for (left, right) in pairs {
+        if let (Some(lr), Some(rr)) = (check_half(left), check_half(right)) {
+            matched = Some((left, lr, right, rr));
+            break;
+        }
+    }
+    let Some((left, left_readings, right, right_readings)) = matched else {
+        return false;
+    };
+
+    let (combined_penalty, combined_log_prob) = score_split_halves(
+        scorer,
+        signals,
+        left,
+        left_readings.as_deref(),
+        right,
+        right_readings.as_deref(),
+    );
+    let swapped = !suggestion.changes.is_empty();
+    let unpenalized = scorer.rerank_cached_suggest(
+        &crate::ranking::CachedSuggestFeatures {
+            word: &suggestion.word,
+            kind: suggestion.kind,
+            edits: suggestion.edits,
+            base_cost_units: suggestion.base_cost_units,
+            script_swapped: swapped,
+            from_grammar: true,
+            source: None,
+            readings: &[],
+        },
+        signals,
+    );
+    let shift = unpenalized
+        .cost_units
+        .saturating_sub(suggestion.base_cost_units);
+    let lifted = if combined_penalty == 0 || suggestion.kind == SuggestionKind::Script {
+        suggestion.base_cost_units
+    } else {
+        match signals.max_cost_units() {
+            Some(max) => {
+                let ceiling = scorer
+                    .score_suggest(
+                        &SuggestFeatures {
+                            word: &suggestion.word,
+                            kind: suggestion.kind,
+                            edits: suggestion.edits,
+                            raw_edit_cost_units: max,
+                            script_swapped: swapped,
+                            origin: CandidateOrigin::Grammar,
+                            readings: &[],
+                        },
+                        signals,
+                    )
+                    .base_cost_units;
+                suggestion
+                    .base_cost_units
+                    .saturating_add(combined_penalty)
+                    .min(ceiling.max(suggestion.base_cost_units))
+            }
+            None => suggestion.base_cost_units.saturating_add(combined_penalty),
+        }
+    };
+    suggestion.penalty_units = combined_penalty;
+    suggestion.cost_units = lifted.saturating_add(shift);
+    suggestion.log_prob = combined_log_prob;
+    true
 }
 
 #[cfg(test)]
