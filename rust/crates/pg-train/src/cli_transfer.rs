@@ -361,7 +361,7 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
-fn write_bytes_atomic(path: &str, bytes: &[u8]) -> Result<(), CliFailure> {
+pub(crate) fn write_bytes_atomic(path: &str, bytes: &[u8]) -> Result<(), CliFailure> {
     let p = std::path::Path::new(path);
     if let Some(parent) = p.parent() {
         if !parent.as_os_str().is_empty() {
@@ -388,7 +388,7 @@ fn write_bytes_atomic(path: &str, bytes: &[u8]) -> Result<(), CliFailure> {
     Ok(())
 }
 
-fn check_output_paths(
+pub(crate) fn check_output_paths(
     outputs: &[(&str, Option<&str>)],
     inputs: &[(&str, Option<&str>)],
 ) -> Result<(), CliFailure> {
@@ -544,6 +544,7 @@ pub(crate) fn run_collapse(args: &[String]) -> Result<String, CliFailure> {
             "--out-pack requires explicit --vocab-hash matching inventory_digest_of(grammar)",
         ));
     }
+    let pack_opt = get_opt(&parsed.pairs, "--pack");
     check_output_paths(
         &[
             ("--out", out_path),
@@ -556,6 +557,10 @@ pub(crate) fn run_collapse(args: &[String]) -> Result<String, CliFailure> {
             ("--sem-vecs", get_opt(&parsed.pairs, "--sem-vecs")),
             ("--config", get_opt(&parsed.pairs, "--config")),
         ],
+    )?;
+    check_output_paths(
+        &[("--out", out_path), ("--emit-mlv1", emit_mlv1)],
+        &[("--pack", pack_opt)],
     )?;
     let dtype = parse_quant(get_opt(&parsed.pairs, "--quant"))?;
     let g_hash_flag = get_opt(&parsed.pairs, "--grammar-hash")
@@ -663,6 +668,7 @@ pub(crate) fn run_finetune(args: &[String]) -> Result<String, CliFailure> {
             "--out-pack requires explicit --vocab-hash matching inventory_digest_of(grammar)",
         ));
     }
+    let pack_opt = get_opt(&parsed.pairs, "--pack");
     check_output_paths(
         &[
             ("--out", out_path),
@@ -682,6 +688,14 @@ pub(crate) fn run_finetune(args: &[String]) -> Result<String, CliFailure> {
             ),
             ("--config", get_opt(&parsed.pairs, "--config")),
         ],
+    )?;
+    check_output_paths(
+        &[
+            ("--out", out_path),
+            ("--emit-mlv1", emit_mlv1),
+            ("--report", report_path),
+        ],
+        &[("--pack", pack_opt)],
     )?;
     let dtype = parse_quant(get_opt(&parsed.pairs, "--quant"))?;
     let g_hash_flag = get_opt(&parsed.pairs, "--grammar-hash")

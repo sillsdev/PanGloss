@@ -1,0 +1,1 @@
+- Added pure-Rust `pg-train calibrate-weights` (`#2209` S4) implementing L2-shrunk listwise softmax calibration over speller ranking features, `min_dev` and non-regression safety gates (`rare_inflected_d1`, `vouched_hijack`), Leave-One-Group-Out cross-validation, and `pangloss-suggest-weights/v1` TOML emission.

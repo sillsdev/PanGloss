@@ -1819,4 +1819,220 @@ fn cli_collapse_and_finetune_embed_mlm1_and_mlv1_into_pgpack_preserving_sections
         .output()
         .unwrap();
     assert_eq!(same_out.status.code(), Some(2));
+
+    // --out colliding with --pack exits 2 (only --out-pack may equal --pack).
+    let pack_collide = Command::new(bin)
+        .args([
+            "collapse",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--pack",
+            pack_path.to_str().unwrap(),
+            "--out",
+            pack_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(pack_collide.status.code(), Some(2));
+}
+
+#[test]
+fn cli_calibrate_weights_emits_toml_and_report_and_guards_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let feat_path = dir.path().join("features.jsonl");
+    let toml_path = dir.path().join("weights.toml");
+    let report_path = dir.path().join("report.json");
+
+    let mut lines = String::new();
+    for i in 0..60 {
+        let lang = if i % 2 == 0 { "swh" } else { "tur" };
+        let cat = if i % 6 == 0 {
+            "rare_inflected_d1"
+        } else {
+            "ctx_200"
+        };
+        let row = json!({
+            "lang": lang,
+            "category": cat,
+            "candidates": [
+                {
+                    "is_gold": true,
+                    "edit_cost": 1.0,
+                    "trng_shape_nll": 10.0,
+                    "trng_attested_bonus": 1.8,
+                    "lm_nll": 1.0,
+                    "lm_entropy": 0.4,
+                    "doc_word_bonus": 0.5,
+                    "doc_recency": 0.2,
+                    "is_vouched": false
+                },
+                {
+                    "is_gold": false,
+                    "edit_cost": 0.8,
+                    "trng_shape_nll": 18.0,
+                    "trng_attested_bonus": 0.2,
+                    "lm_nll": 5.5,
+                    "lm_entropy": 0.4,
+                    "doc_word_bonus": 0.0,
+                    "doc_recency": 0.0,
+                    "is_vouched": false
+                }
+            ]
+        });
+        lines.push_str(&serde_json::to_string(&row).unwrap());
+        lines.push('\n');
+    }
+    std::fs::write(&feat_path, lines).unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_pg-train");
+    let out = Command::new(bin)
+        .args([
+            "calibrate-weights",
+            "--features",
+            feat_path.to_str().unwrap(),
+            "--out-toml",
+            toml_path.to_str().unwrap(),
+            "--report",
+            report_path.to_str().unwrap(),
+            "--language",
+            "swh",
+            "--shrinkage",
+            "0.2",
+            "--min-dev",
+            "25",
+            "--lolo",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "calibrate-weights failed: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let summary: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(summary["status"], "calibrated");
+    assert_eq!(summary["gates_passed"], true);
+    assert_eq!(summary["v1_toml_partial"], true);
+    assert_eq!(
+        summary["v1_toml_omitted_fields"].as_array().unwrap().len(),
+        3
+    );
+    assert!(summary["lolo_delta_top1_pp"].is_number());
+
+    let toml_text = std::fs::read_to_string(&toml_path).unwrap();
+    assert!(toml_text.contains("format = \"pangloss-suggest-weights/v1\""));
+    assert!(toml_text.contains("language = \"swh\""));
+    assert!(toml_text.contains("[frequency]"));
+
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&report_path).unwrap()).unwrap();
+    assert_eq!(report["n_dev"], 60);
+    let folds = report["lolo"]["folds"].as_array().unwrap();
+    assert_eq!(folds.len(), 2);
+    for fold in folds {
+        assert_eq!(fold["n_train"], 30);
+        assert!(fold["fallback_reason"].is_null());
+    }
+
+    // --v1-only fits only SuggestWeights v1 fields and marks v1_toml_partial=false.
+    let v1_toml = dir.path().join("v1.toml");
+    let v1_out = Command::new(bin)
+        .args([
+            "calibrate-weights",
+            "--features",
+            feat_path.to_str().unwrap(),
+            "--out-toml",
+            v1_toml.to_str().unwrap(),
+            "--min-dev",
+            "25",
+            "--v1-only",
+            "--no-lolo",
+        ])
+        .output()
+        .unwrap();
+    assert!(v1_out.status.success());
+    let v1_summary: serde_json::Value = serde_json::from_slice(&v1_out.stdout).unwrap();
+    assert_eq!(v1_summary["v1_only"], true);
+    assert_eq!(v1_summary["v1_toml_partial"], false);
+    assert_eq!(v1_summary["v1_toml_omitted_fields"], json!([]));
+    assert_eq!(v1_summary["calibrated_weights"]["lm_units_per_nat"], 0.0);
+
+    // Gate failure writes --report, omits --out-toml, prints status=failed_gates, and exits 1.
+    let fail_feat = dir.path().join("fail_hijack.jsonl");
+    let fail_toml = dir.path().join("should_not_exist.toml");
+    let fail_report = dir.path().join("fail_report.json");
+    let fail_row = json!({
+        "lang": "swh",
+        "category": "vouched_hijack",
+        "candidates": [
+            {"is_gold": true, "edit_cost": 2.0, "is_vouched": false},
+            {"is_gold": false, "edit_cost": 0.5, "is_vouched": true}
+        ]
+    });
+    std::fs::write(
+        &fail_feat,
+        format!("{}\n", serde_json::to_string(&fail_row).unwrap()),
+    )
+    .unwrap();
+    let fail_out = Command::new(bin)
+        .args([
+            "calibrate-weights",
+            "--features",
+            fail_feat.to_str().unwrap(),
+            "--out-toml",
+            fail_toml.to_str().unwrap(),
+            "--report",
+            fail_report.to_str().unwrap(),
+            "--min-dev",
+            "1",
+            "--no-lolo",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(fail_out.status.code(), Some(1));
+    let fail_json: serde_json::Value = serde_json::from_slice(&fail_out.stdout).unwrap();
+    assert_eq!(fail_json["status"], "failed_gates");
+    assert_eq!(fail_json["gates_passed"], false);
+    assert!(fail_json["out_toml"].is_null());
+    assert!(!fail_toml.exists());
+    assert!(fail_report.exists());
+
+    // Duplicate --features path, missing outputs, and colliding paths exit 2.
+    let dup_feat = Command::new(bin)
+        .args([
+            "calibrate-weights",
+            "--features",
+            feat_path.to_str().unwrap(),
+            "--features",
+            feat_path.to_str().unwrap(),
+            "--report",
+            report_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(dup_feat.status.code(), Some(2));
+    let no_out = Command::new(bin)
+        .args([
+            "calibrate-weights",
+            "--features",
+            feat_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(no_out.status.code(), Some(2));
+    let collide = Command::new(bin)
+        .args([
+            "calibrate-weights",
+            "--features",
+            feat_path.to_str().unwrap(),
+            "--out-toml",
+            toml_path.to_str().unwrap(),
+            "--report",
+            toml_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(collide.status.code(), Some(2));
 }

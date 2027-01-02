@@ -1,0 +1,504 @@
+//! Unit tests for listwise softmax calibration, finite-difference gradients, LOLO CV, and gates.
+
+use super::*;
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0
+    }
+
+    fn unit(&mut self) -> f64 {
+        ((self.next_u64() >> 11) as f64) / ((1u64 << 53) as f64)
+    }
+
+    fn range(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.unit()
+    }
+}
+
+fn synthetic_queries(
+    true_w: &WeightVector,
+    groups: &[&str],
+    per_group: usize,
+    seed: u64,
+    noise_scale: f64,
+) -> Vec<CalibrationQuery> {
+    let mut rng = Lcg(seed);
+    let mut out = Vec::new();
+    for &g in groups {
+        for i in 0..per_group {
+            let mut cands = Vec::with_capacity(4);
+            for _ in 0..4 {
+                cands.push(CalibrationCandidate {
+                    is_gold: false,
+                    edit_cost: rng.range(0.5, 2.0),
+                    trng_shape_nll: rng.range(8.0, 22.0),
+                    trng_attested_bonus: rng.range(0.0, 3.0),
+                    lm_nll: rng.range(0.5, 8.0),
+                    lm_entropy: rng.range(0.0, 4.0),
+                    doc_word_bonus: rng.range(0.0, 2.0),
+                    doc_recency: rng.range(0.0, 1.5),
+                    is_vouched: rng.unit() < 0.25,
+                });
+            }
+            // Pick gold by lowest planted cost plus small Gumbel/uniform noise.
+            let mut best_idx = 0usize;
+            let mut best_cost = f64::INFINITY;
+            for (ci, c) in cands.iter().enumerate() {
+                let noisy = candidate_cost(c, true_w) + rng.range(-noise_scale, noise_scale);
+                if noisy < best_cost {
+                    best_cost = noisy;
+                    best_idx = ci;
+                }
+            }
+            cands[best_idx].is_gold = true;
+            let category = if i % 5 == 0 {
+                "rare_inflected_d1"
+            } else {
+                "ctx_200"
+            };
+            out.push(CalibrationQuery {
+                group: g.to_owned(),
+                category: category.to_owned(),
+                candidates: cands,
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn finite_difference_gradient_matches_analytic_across_all_weights() {
+    let w = WeightVector {
+        trng_units_per_nat: 0.42,
+        attested_word_weight: 1.35,
+        doc_word_weight: 0.78,
+        doc_recency_weight: 0.55,
+        lm_units_per_nat: 2.15,
+        entropy_gate_strength: 0.45,
+        vouched_cost_scale: 1.15,
+    };
+    let queries = synthetic_queries(&w, &["swh", "tur"], 12, 0x1234_5678, 0.25);
+    let cfg = CalibrationConfig {
+        tau_loss: 1.3,
+        shrinkage_lambda: 2.5,
+        min_dev_queries: 1,
+        ..CalibrationConfig::default()
+    };
+
+    let (_, grad) = loss_and_grad(&queries, &w, &cfg);
+    let wa = w.as_array();
+    let eps = 1e-6f64;
+    let mut max_err = 0.0f64;
+    for i in 0..N_WEIGHTS {
+        let mut plus = wa;
+        let mut minus = wa;
+        plus[i] += eps;
+        minus[i] -= eps;
+        let (lp, _) = loss_and_grad(&queries, &WeightVector::from_array_clamped(plus), &cfg);
+        let (lm, _) = loss_and_grad(&queries, &WeightVector::from_array_clamped(minus), &cfg);
+        let fd = (lp - lm) / (2.0 * eps);
+        let err = (grad[i] - fd).abs();
+        if err > max_err {
+            max_err = err;
+        }
+        assert!(
+            err < 1e-5,
+            "coord {i}: analytic={} fd={fd} err={err}",
+            grad[i]
+        );
+    }
+    assert!(max_err < 1e-5);
+    assert!(queries
+        .iter()
+        .any(|q| q.candidates.iter().any(|c| c.is_vouched)));
+    assert!(queries
+        .iter()
+        .any(|q| q.candidates.iter().any(|c| !c.is_vouched)));
+}
+
+#[test]
+fn vouched_candidate_ignores_grammar_and_lm_terms_and_subgrad_at_gate_zero() {
+    let w = WeightVector {
+        trng_units_per_nat: 0.7,
+        attested_word_weight: 1.5,
+        doc_word_weight: 0.4,
+        doc_recency_weight: 0.3,
+        lm_units_per_nat: 3.0,
+        entropy_gate_strength: 1.0,
+        vouched_cost_scale: 0.8,
+    };
+    let c = CalibrationCandidate {
+        is_gold: true,
+        edit_cost: 2.0,
+        trng_shape_nll: 15.0,
+        trng_attested_bonus: 4.0,
+        lm_nll: 7.0,
+        lm_entropy: 5.0,
+        doc_word_bonus: 1.0,
+        doc_recency: 0.5,
+        is_vouched: true,
+    };
+    let (cost, grad) = candidate_cost_and_grad(&c, &w);
+    let expected = 0.8 * 2.0 - 0.4 * 1.0 - 0.3 * 0.5;
+    assert!((cost - expected).abs() < 1e-12);
+    assert_eq!(grad[0], 0.0);
+    assert_eq!(grad[1], 0.0);
+    assert_eq!(grad[4], 0.0);
+    assert_eq!(grad[5], 0.0);
+    assert!((grad[6] - 2.0).abs() < 1e-12);
+
+    // At raw_gate == 0.0 (entropy_gate_strength=1.0, tanh=1.0), left subgradient stays non-zero.
+    let g_cand = CalibrationCandidate {
+        is_vouched: false,
+        lm_entropy: 50.0,
+        lm_nll: 2.0,
+        ..c
+    };
+    let (_, g_grad) = candidate_cost_and_grad(&g_cand, &w);
+    assert!(
+        g_grad[5] < 0.0,
+        "expected left subgradient < 0, got {}",
+        g_grad[5]
+    );
+}
+
+#[test]
+fn vouched_hijack_gate_counts_only_vouched_non_gold_winners_and_marks_skipped() {
+    let w = WeightVector::default();
+    let queries = vec![
+        // Non-vouched distractor wins -> NOT a vouched hijack.
+        CalibrationQuery {
+            group: "g1".to_owned(),
+            category: "vouched_hijack".to_owned(),
+            candidates: vec![
+                CalibrationCandidate {
+                    is_gold: true,
+                    edit_cost: 2.0,
+                    ..CalibrationCandidate::default()
+                },
+                CalibrationCandidate {
+                    is_gold: false,
+                    edit_cost: 1.0,
+                    is_vouched: false,
+                    ..CalibrationCandidate::default()
+                },
+            ],
+        },
+        // Vouched distractor wins -> vouched hijack.
+        CalibrationQuery {
+            group: "g1".to_owned(),
+            category: "vouched_hijack".to_owned(),
+            candidates: vec![
+                CalibrationCandidate {
+                    is_gold: true,
+                    edit_cost: 2.0,
+                    ..CalibrationCandidate::default()
+                },
+                CalibrationCandidate {
+                    is_gold: false,
+                    edit_cost: 1.0,
+                    is_vouched: true,
+                    ..CalibrationCandidate::default()
+                },
+            ],
+        },
+    ];
+    let m = evaluate_queries(&queries, &w, 1.0);
+    let bucket = m.by_category.get("vouched_hijack").unwrap();
+    assert!((bucket.vouched_hijack_rate - 0.5).abs() < 1e-12);
+    assert!((bucket.top1_rate - 0.0).abs() < 1e-12);
+
+    let verdicts = eval::check_gates(&m, &m, &CalibrationConfig::default());
+    assert!(verdicts[0].skipped && verdicts[0].passed);
+    assert!(!verdicts[1].skipped && !verdicts[1].passed);
+}
+
+#[test]
+fn v1_only_metadata_query_and_toml_sanitization() {
+    let parsed: CalibrationQuery = serde_json::from_str(
+        r#"{"schema":"pangloss.speller_bench.features/v1","query_id":"q1","word":"tok","lang":"swh","candidates":[{"is_gold":true,"edit_cost":1.0},{"is_gold":false,"edit_cost":2.0}]}"#,
+    )
+    .unwrap();
+    assert_eq!(parsed.group, "swh");
+
+    let planted = WeightVector::default();
+    let queries = synthetic_queries(&planted, &["swh", "tur"], 30, 99, 0.2);
+    let cfg = CalibrationConfig {
+        min_dev_queries: 20,
+        v1_only: true,
+        language: "   ".to_owned(),
+        ..CalibrationConfig::default()
+    };
+    let report = calibrate_weights(&queries, &cfg).unwrap();
+    assert_eq!(report.language, "default");
+    assert_eq!(report.calibrated_weights.lm_units_per_nat, 0.0);
+    assert_eq!(report.calibrated_weights.entropy_gate_strength, 0.0);
+    assert_eq!(report.calibrated_weights.doc_recency_weight, 0.0);
+
+    let neg_zero = WeightVector {
+        doc_recency_weight: -0.0,
+        entropy_gate_strength: -0.0,
+        ..WeightVector::default()
+    };
+    let toml = neg_zero.to_suggest_weights_toml("  ", Some("line1\nline2\rline3"));
+    assert!(toml.contains("language = \"default\""));
+    assert!(toml.contains("# calibration fallback_reason = line1 line2 line3"));
+    assert!(!toml.contains("-0.000000"));
+}
+
+#[test]
+fn recovers_planted_weights_and_lifts_lolo_top1_within_bounds() {
+    let planted = WeightVector {
+        trng_units_per_nat: 0.9,
+        attested_word_weight: 2.4,
+        doc_word_weight: 1.8,
+        doc_recency_weight: 1.2,
+        lm_units_per_nat: 4.5,
+        entropy_gate_strength: 0.55,
+        vouched_cost_scale: 0.65,
+    };
+    let queries = synthetic_queries(&planted, &["swh", "tur", "tam"], 60, 0xdead_c0de, 0.15);
+    let bad_prior = WeightVector {
+        trng_units_per_nat: 0.02,
+        attested_word_weight: 0.1,
+        doc_word_weight: 0.0,
+        doc_recency_weight: 0.0,
+        lm_units_per_nat: 0.05,
+        entropy_gate_strength: 0.0,
+        vouched_cost_scale: 1.8,
+    };
+    let cfg = CalibrationConfig {
+        shrinkage_lambda: 0.05,
+        min_dev_queries: 50,
+        max_rare_drop_pp: 1.0,
+        max_iters: 600,
+        learning_rate: 0.08,
+        run_lolo: true,
+        prior: bad_prior,
+        language: "mul".to_owned(),
+        ..CalibrationConfig::default()
+    };
+
+    let report = calibrate_weights(&queries, &cfg).unwrap();
+    assert!(report.fallback_reason.is_none());
+    assert!(report.gates_passed);
+    assert!(report.calibrated_weights.validate().is_ok());
+
+    let lolo = report.lolo.as_ref().expect("LOLO report present");
+    assert_eq!(lolo.folds.len(), 3);
+    assert!(
+        lolo.delta_top1_pp > 10.0,
+        "expected substantial LOLO Top-1 lift, got {:.2}pp",
+        lolo.delta_top1_pp
+    );
+    assert!(
+        lolo.delta_mean_nll < -0.5,
+        "expected substantial LOLO NLL drop, got {:.3}",
+        lolo.delta_mean_nll
+    );
+    assert!(
+        report.calibrated_weights.lm_units_per_nat > 1.5,
+        "lm_units_per_nat={}",
+        report.calibrated_weights.lm_units_per_nat
+    );
+    assert!(
+        report.calibrated_weights.attested_word_weight > 0.8,
+        "attested_word_weight={}",
+        report.calibrated_weights.attested_word_weight
+    );
+    assert!(
+        report.calibrated_weights.doc_word_weight > 0.5,
+        "doc_word_weight={}",
+        report.calibrated_weights.doc_word_weight
+    );
+    assert!(
+        report.calibrated_weights.vouched_cost_scale <= bad_prior.vouched_cost_scale,
+        "vouched_cost_scale={}",
+        report.calibrated_weights.vouched_cost_scale
+    );
+}
+
+#[test]
+fn insufficient_dev_samples_falls_back_to_defaults() {
+    let w = WeightVector::default();
+    let queries = synthetic_queries(&w, &["swh"], 10, 7, 0.1);
+    let cfg = CalibrationConfig {
+        min_dev_queries: 50,
+        ..CalibrationConfig::default()
+    };
+    let report = calibrate_weights(&queries, &cfg).unwrap();
+    assert_eq!(
+        report.fallback_reason.as_deref(),
+        Some("insufficient_dev_samples")
+    );
+    assert_eq!(report.calibrated_weights, cfg.prior);
+    assert_eq!(report.shrink_alpha, 0.0);
+    assert!(report.lolo.is_none());
+}
+
+#[test]
+fn rare_inflected_regression_triggers_shrinkage_toward_prior() {
+    let mut queries = Vec::new();
+    // 120 ctx_200 queries pull lm_units_per_nat past 1.2 (above the 0.50 rare flip point).
+    for i in 0..120 {
+        queries.push(CalibrationQuery {
+            group: if i % 2 == 0 { "g1" } else { "g2" }.to_owned(),
+            category: "ctx_200".to_owned(),
+            candidates: vec![
+                CalibrationCandidate {
+                    is_gold: true,
+                    edit_cost: 1.0,
+                    lm_nll: 0.0,
+                    ..CalibrationCandidate::default()
+                },
+                CalibrationCandidate {
+                    is_gold: false,
+                    edit_cost: 0.5,
+                    lm_nll: 2.0,
+                    ..CalibrationCandidate::default()
+                },
+            ],
+        });
+    }
+    // 2 rare_inflected_d1 queries win at default lm_units_per_nat=0.35 but flip above 0.50.
+    for i in 0..2 {
+        queries.push(CalibrationQuery {
+            group: if i % 2 == 0 { "g1" } else { "g2" }.to_owned(),
+            category: "rare_inflected_d1".to_owned(),
+            candidates: vec![
+                CalibrationCandidate {
+                    is_gold: true,
+                    edit_cost: 1.0,
+                    lm_nll: 4.0,
+                    ..CalibrationCandidate::default()
+                },
+                CalibrationCandidate {
+                    is_gold: false,
+                    edit_cost: 3.0,
+                    lm_nll: 0.0,
+                    ..CalibrationCandidate::default()
+                },
+            ],
+        });
+    }
+
+    let cfg = CalibrationConfig {
+        min_dev_queries: 10,
+        shrinkage_lambda: 0.0,
+        max_rare_drop_pp: 0.5,
+        max_iters: 400,
+        learning_rate: 0.1,
+        run_lolo: false,
+        ..CalibrationConfig::default()
+    };
+    let report = calibrate_weights(&queries, &cfg).unwrap();
+    assert!(report.gates_passed);
+    assert!(
+        report.raw_weights.lm_units_per_nat > 0.5,
+        "expected raw lm_units_per_nat > 0.5, got {}",
+        report.raw_weights.lm_units_per_nat
+    );
+    assert!(
+        report.shrink_alpha < 1.0,
+        "expected shrinkage alpha < 1.0, got {}",
+        report.shrink_alpha
+    );
+    assert!(report.calibrated_weights.lm_units_per_nat <= 0.5001);
+    assert!(matches!(
+        report.fallback_reason.as_deref(),
+        Some("gate_shrinkage") | Some("gate_fallback_to_default")
+    ));
+}
+
+#[test]
+fn vouched_hijack_violation_triggers_shrinkage_or_fallback() {
+    let mut queries = Vec::new();
+    // 50 ctx_200 queries encouraging lower vouched_cost_scale.
+    for i in 0..50 {
+        queries.push(CalibrationQuery {
+            group: if i % 2 == 0 { "g1" } else { "g2" }.to_owned(),
+            category: "ctx_200".to_owned(),
+            candidates: vec![
+                CalibrationCandidate {
+                    is_gold: true,
+                    edit_cost: 1.5,
+                    is_vouched: true,
+                    ..CalibrationCandidate::default()
+                },
+                CalibrationCandidate {
+                    is_gold: false,
+                    edit_cost: 1.0,
+                    is_vouched: false,
+                    ..CalibrationCandidate::default()
+                },
+            ],
+        });
+    }
+    // 10 vouched_hijack queries where lower vouched_cost_scale lets distractor hijack gold.
+    for i in 0..10 {
+        queries.push(CalibrationQuery {
+            group: if i % 2 == 0 { "g1" } else { "g2" }.to_owned(),
+            category: "vouched_hijack".to_owned(),
+            candidates: vec![
+                CalibrationCandidate {
+                    is_gold: true,
+                    edit_cost: 0.9,
+                    is_vouched: false,
+                    ..CalibrationCandidate::default()
+                },
+                CalibrationCandidate {
+                    is_gold: false,
+                    edit_cost: 1.2,
+                    is_vouched: true,
+                    ..CalibrationCandidate::default()
+                },
+            ],
+        });
+    }
+
+    let cfg = CalibrationConfig {
+        min_dev_queries: 10,
+        shrinkage_lambda: 0.0,
+        max_hijack_rate: 0.01,
+        max_iters: 300,
+        learning_rate: 0.1,
+        run_lolo: false,
+        ..CalibrationConfig::default()
+    };
+    let report = calibrate_weights(&queries, &cfg).unwrap();
+    assert!(report.gates_passed);
+    assert!(report.shrink_alpha < 1.0);
+    assert!(report.calibrated_weights.vouched_cost_scale >= 0.74);
+}
+
+#[test]
+fn suggest_weights_toml_contains_all_required_v1_sections() {
+    let w = WeightVector::default();
+    let toml = w.to_suggest_weights_toml("swh", None);
+    for section in [
+        "format = \"pangloss-suggest-weights/v1\"",
+        "language = \"swh\"",
+        "[edit]",
+        "[variant]",
+        "[tier]",
+        "[wordlist]",
+        "[frequency]",
+        "[keyboard]",
+        "vouched_cost_scale =",
+        "units_per_nat =",
+        "attested_word_weight =",
+        "doc_word_weight =",
+        "# lm_units_per_nat =",
+        "# entropy_gate_strength =",
+        "# doc_recency_weight =",
+    ] {
+        assert!(toml.contains(section), "missing {section:?} in:\n{toml}");
+    }
+}

@@ -202,6 +202,8 @@ pub fn embed_mlm1_and_mlv1_from_read(
             morphlm_vocab_payload: Some(mlv1_bytes),
         },
     )?;
+    // Validate the assembled container against runtime untrusted limits.
+    read_pack_with_limits(&out, PackLimits::untrusted_native())?;
     Ok(out)
 }
 
