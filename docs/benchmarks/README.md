@@ -62,6 +62,6 @@ PanGloss v0.57.0 against the C# HermitCrab, the parser it is a port of. Both rea
 
 ## Other benchmark reports
 
-- [**Speller vs. Hunspell & `PGMLM1`**](speller-vs-hunspell.md) — 6-grammar `2865302f3` (`0.67.0`) coverage, isolated suggest accuracy/latency vs. Hunspell, contextual `PGMLM1` reranking, and caveats.
+- [**Speller vs. Hunspell, strongman incumbents, & `PGMLM1` (interim `#2216` checkpoint)**](speller-vs-hunspell.md) — 6-grammar coverage, leak-free `TRNG` v2 + `#2216` S0 `ctx_200`, `divvunspell`/`Zemberek`/`GreynirCorrect`/`Open-Tamil` comparison, `#2206` audit buckets, and Hunspell licences.
 - [**HermitCrab 2025 comparison and multicore scaling (2026-11-30)**](2026-11-30-hc2025-multicore.md) — earlier comparison against HC 2025, FieldWorks 9's HC, and HC 2026.
 - [**Wall-clock speed (2026-11-30)**](2026-11-30.md) — earlier single-threaded comparison (partially superseded by the report above).
