@@ -221,6 +221,7 @@ fn default_scorer_matches_blended_penalty_and_rerank_parity() {
         None,
         None,
         None,
+        None,
         Some(UNIT),
         scorer.cheapest_flat_edit(),
     );
@@ -1292,6 +1293,7 @@ fn suggest_signals_enables_turkish_surface_folding_for_turkish_sessions() {
         Some(&doc),
         None,
         None,
+        None,
         UNIT,
     );
     let en_signals = suggest_signals(
@@ -1302,6 +1304,7 @@ fn suggest_signals_enables_turkish_surface_folding_for_turkish_sessions() {
         None,
         Some(&attested),
         Some(&doc),
+        None,
         None,
         None,
         UNIT,
@@ -1739,4 +1742,237 @@ fn vouched_words_pay_edit_cost_lose_ties_to_grammar_and_earn_surface_bonus() {
         &doc_and_att,
     );
     assert_eq!(vouched_zero.cost_units, zero_max);
+}
+
+#[test]
+fn doc_recency_boosts_recent_rare_words_gates_stopwords_and_preserves_zero_edit_dominance() {
+    use crate::morpheme_stats::live::DocumentStatsLimits;
+    use crate::morpheme_stats::Documents;
+
+    let session = Session::open_hc_xml(DIACRITIC_XML, EngineConfig::cli()).unwrap();
+    let mut docs = Documents::new(DocumentStatsLimits::default());
+    docs.replace_text(
+        "d1",
+        &session,
+        "oldrare filler filler filler filler filler filler filler filler filler newrare oovrecent stopword",
+    )
+    .unwrap();
+    docs.replace_text("d2", &session, "d2only").unwrap();
+
+    let attested = SurfaceWordCounts::from_entries([
+        ("stopword", 500u32),
+        ("filler", 9_498u32),
+        ("oldrare", 1u32),
+        ("newrare", 1u32),
+    ]);
+    assert_eq!(attested.total_count(), 10_000);
+    let sorted_att = SurfaceWordCounts::from_sorted_pairs(&attested.to_sorted_pairs()).unwrap();
+    assert_eq!(sorted_att.total_count(), 10_000);
+
+    let default_scorer = WeightedLinearScorer::default_scorer();
+    let no_docs = SignalStore::empty().with_attested_word_counts(Some(&attested));
+    let with_docs = no_docs
+        .clone()
+        .with_documents(Some(&docs))
+        .with_document_id(Some("d1"));
+    let all_docs = no_docs.clone().with_documents(Some(&docs));
+
+    // Default doc_recency_weight = 0.0 is bit-identical with or without Documents attached.
+    let feat_new = SuggestFeatures {
+        word: "newrare",
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        raw_edit_cost_units: UNIT,
+        script_swapped: false,
+        origin: CandidateOrigin::Grammar,
+        readings: &[],
+    };
+    assert_eq!(
+        default_scorer.score_suggest(&feat_new, &with_docs),
+        default_scorer.score_suggest(&feat_new, &no_docs)
+    );
+    assert!(!default_scorer.scoring_basis(&with_docs).document_words);
+
+    // Positive doc_recency_weight lifts recent OOV/rare words and suppresses high-frequency stop-words.
+    let rec_toml = DEFAULT_TOML
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0")
+        .replace("doc_recency_weight = 0.0", "doc_recency_weight = 0.5");
+    let rec_scorer =
+        WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&rec_toml).unwrap()));
+    assert!(rec_scorer.scoring_basis(&with_docs).document_words);
+    assert!(rec_scorer.suggest_policy(&with_docs).has_dynamic_signals);
+    assert_eq!(with_docs.doc_recency_score("stopword"), 0.0);
+    assert!(with_docs.doc_recency_score("oovrecent") > with_docs.doc_recency_score("newrare"));
+    assert!(with_docs.doc_recency_score("newrare") > with_docs.doc_recency_score("oldrare"));
+    assert_eq!(with_docs.doc_recency_score("d2only"), 0.0);
+    assert!((all_docs.doc_recency_score("d2only") - 1.0).abs() < 1e-12);
+
+    let score_for = |word: &'static str, origin: CandidateOrigin| {
+        rec_scorer.score_suggest(
+            &SuggestFeatures {
+                word,
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: UNIT,
+                script_swapped: false,
+                origin,
+                readings: &[],
+            },
+            &with_docs,
+        )
+    };
+    let s_new = score_for("newrare", CandidateOrigin::Grammar);
+    let s_oov = score_for("oovrecent", CandidateOrigin::Grammar);
+    let s_old = score_for("oldrare", CandidateOrigin::Grammar);
+    let s_stop = score_for("stopword", CandidateOrigin::Grammar);
+    let s_unseen = score_for("unseen", CandidateOrigin::Grammar);
+    assert!(s_new.cost_units < s_old.cost_units);
+    assert!(s_old.cost_units < s_unseen.cost_units);
+    assert!(s_oov.cost_units < s_unseen.cost_units);
+    // Stopword is IDF-gated to 0.0 recency, keeping only its attested bonus vs unseen.
+    let s_stop_no_docs = rec_scorer.score_suggest(
+        &SuggestFeatures {
+            word: "stopword",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &no_docs,
+    );
+    let max_rec = (0.5 * UNIT as f64).ceil() as u64;
+    assert_eq!(s_stop.cost_units, s_stop_no_docs.cost_units + max_rec);
+
+    // Exact parity between score_suggest, rerank_cached_suggest, and rerank_cached_with_penalty(..., 0).
+    let cached_new = CachedSuggestFeatures {
+        word: "newrare",
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        base_cost_units: UNIT,
+        script_swapped: false,
+        from_grammar: true,
+        source: None,
+        readings: &[],
+    };
+    assert_eq!(
+        rec_scorer
+            .rerank_cached_suggest(&cached_new, &with_docs)
+            .cost_units,
+        s_new.cost_units
+    );
+    #[cfg(feature = "morphlm")]
+    assert_eq!(
+        rec_scorer
+            .rerank_cached_with_penalty(&cached_new, 0, &with_docs)
+            .cost_units,
+        s_new.cost_units
+    );
+
+    let s_vouched = score_for("newrare", CandidateOrigin::Vouched(Source::Wordlist));
+    let cached_vouched = CachedSuggestFeatures {
+        word: "newrare",
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        base_cost_units: UNIT,
+        script_swapped: false,
+        from_grammar: false,
+        source: Some(Source::Wordlist),
+        readings: &[],
+    };
+    assert_eq!(
+        rec_scorer
+            .rerank_cached_suggest(&cached_vouched, &with_docs)
+            .cost_units,
+        s_vouched.cost_units
+    );
+    #[cfg(feature = "morphlm")]
+    assert_eq!(
+        rec_scorer
+            .rerank_cached_with_penalty(&cached_vouched, 0, &with_docs)
+            .cost_units,
+        s_vouched.cost_units
+    );
+
+    // Extreme doc_recency_weight = 100.0 preserves strict 0-edit dominance for vouched edit-1 candidates.
+    for scale in ["1.0", "0.0"] {
+        let ext_toml = DEFAULT_TOML
+            .replace("doc_recency_weight = 0.0", "doc_recency_weight = 100.0")
+            .replace(
+                "vouched_cost_scale = 1.0",
+                &format!("vouched_cost_scale = {scale}"),
+            );
+        let ext_scorer =
+            WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&ext_toml).unwrap()));
+        let ext_max = ext_scorer.max_surface_word_bonus(&with_docs);
+        let v_ext = ext_scorer.score_suggest(
+            &SuggestFeatures {
+                word: "newrare",
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: 0,
+                script_swapped: false,
+                origin: CandidateOrigin::Vouched(Source::Wordlist),
+                readings: &[],
+            },
+            &with_docs,
+        );
+        assert_eq!(v_ext.cost_units, ext_max, "scale={scale}");
+        let v_cached = CachedSuggestFeatures {
+            word: "newrare",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            base_cost_units: v_ext.base_cost_units,
+            script_swapped: false,
+            from_grammar: false,
+            source: Some(Source::Wordlist),
+            readings: &[],
+        };
+        assert_eq!(
+            ext_scorer
+                .rerank_cached_suggest(&v_cached, &with_docs)
+                .cost_units,
+            v_ext.cost_units,
+            "scale={scale}"
+        );
+        #[cfg(feature = "morphlm")]
+        assert_eq!(
+            ext_scorer
+                .rerank_cached_with_penalty(&v_cached, 0, &with_docs)
+                .cost_units,
+            v_ext.cost_units,
+            "scale={scale}"
+        );
+    }
+
+    // Empty or absent attested_word_counts fails closed at 0.0 (never boosts stopwords as OOV).
+    let no_corpus = SignalStore::empty()
+        .with_documents(Some(&docs))
+        .with_document_id(Some("d1"));
+    let empty_att = SurfaceWordCounts::empty();
+    let empty_corpus = no_corpus
+        .clone()
+        .with_attested_word_counts(Some(&empty_att));
+    assert_eq!(no_corpus.doc_recency_score("stopword"), 0.0);
+    assert_eq!(no_corpus.doc_recency_score("oovrecent"), 0.0);
+    assert_eq!(empty_corpus.doc_recency_score("stopword"), 0.0);
+    assert_eq!(empty_corpus.doc_recency_score("oovrecent"), 0.0);
+    assert!(!rec_scorer.scoring_basis(&no_corpus).document_words);
+    assert!(!rec_scorer.scoring_basis(&empty_corpus).document_words);
+
+    // has_doc_recency respects the scoped document id.
+    let missing_doc = no_docs
+        .clone()
+        .with_documents(Some(&docs))
+        .with_document_id(Some("missing"));
+    assert!(!missing_doc.has_doc_recency());
+    assert!(with_docs.has_doc_recency());
+    let snap = docs.recency_snapshot("d1").expect("d1 recency snapshot");
+    let with_snap = no_docs.clone().with_doc_recency(Some(&snap));
+    assert!(with_snap.has_doc_recency());
+    assert_eq!(
+        with_snap.doc_recency_score("newrare"),
+        with_docs.doc_recency_score("newrare")
+    );
 }

@@ -10,7 +10,10 @@ use pg_parse::WordAnalysis;
 use super::SurfaceWordCounts;
 use crate::cost_table::{CostTable, UNIT};
 use crate::held_word_lists::HeldWordLists;
-use crate::morpheme_stats::{LiveShape, ShapeMapper, ShapeReading, ShapeRoot, Training};
+use crate::morpheme_stats::{
+    idf_gate_from_counts, Documents, IdfGateConfig, LiveShape, RecentWindow, ShapeMapper,
+    ShapeReading, ShapeRoot, Training, DEFAULT_HALF_LIFE_TOKENS,
+};
 use crate::spelling_marks::SpellingMarks;
 
 /// Optional extensibility hook for caller-supplied context signals (e.g. prefix-DFA transitions or n-gram priors).
@@ -65,6 +68,9 @@ pub struct SignalStore<'a> {
     live_document: Option<&'a LiveShape>,
     attested_word_counts: Option<&'a SurfaceWordCounts>,
     doc_word_counts: Option<&'a SurfaceWordCounts>,
+    doc_recency: Option<&'a RecentWindow>,
+    documents: Option<&'a Documents>,
+    doc_id: Option<&'a str>,
     turkish_surface_folding: bool,
     added_roots: Vec<u32>,
     cost_table: Option<&'a CostTable>,
@@ -92,6 +98,9 @@ impl<'a> SignalStore<'a> {
             live_document: None,
             attested_word_counts: None,
             doc_word_counts: None,
+            doc_recency: None,
+            documents: None,
+            doc_id: None,
             turkish_surface_folding: false,
             added_roots: Vec::new(),
             cost_table: None,
@@ -134,6 +143,24 @@ impl<'a> SignalStore<'a> {
     /// Attaches optional raw open-document surface-word counts (requiring no parsing).
     pub fn with_doc_word_counts(mut self, counts: Option<&'a SurfaceWordCounts>) -> Self {
         self.doc_word_counts = counts;
+        self
+    }
+
+    /// Attaches open documents for bounded per-document recency scoring.
+    pub fn with_documents(mut self, documents: Option<&'a Documents>) -> Self {
+        self.documents = documents;
+        self
+    }
+
+    /// Attaches a cloned document recency window snapshot (lock-free during search).
+    pub fn with_doc_recency(mut self, recency: Option<&'a RecentWindow>) -> Self {
+        self.doc_recency = recency;
+        self
+    }
+
+    /// Scopes document recency scoring to one open document id (`None` uses `max_recent_word_score`).
+    pub fn with_document_id(mut self, doc_id: Option<&'a str>) -> Self {
+        self.doc_id = doc_id;
         self
     }
 
@@ -275,6 +302,50 @@ impl<'a> SignalStore<'a> {
     /// True when a non-empty raw open-document surface-word count table is attached.
     pub fn has_doc_word_counts(&self) -> bool {
         self.doc_word_counts.is_some_and(|c| !c.is_empty())
+    }
+
+    /// True when open documents or a recency snapshot have a non-empty recency window.
+    pub fn has_doc_recency(&self) -> bool {
+        if self.doc_recency.is_some_and(|w| !w.is_empty()) {
+            return true;
+        }
+        let Some(docs) = self.documents else {
+            return false;
+        };
+        match self.doc_id {
+            Some(id) => docs.has_recent_words(id),
+            None => docs.any_has_recent_words(),
+        }
+    }
+
+    /// Returns the bounded raw recency score in `[0.0, 1.0]` for `word` (`0.0` when absent or unattached).
+    pub fn raw_recent_word_score(&self, word: &str) -> f64 {
+        let from_snapshot = self
+            .doc_recency
+            .map_or(0.0, |w| w.raw_recency(word, DEFAULT_HALF_LIFE_TOKENS));
+        let from_docs = match (self.documents, self.doc_id) {
+            (Some(docs), Some(id)) => docs.recent_word_score(id, word),
+            (Some(docs), None) => docs.max_recent_word_score(word),
+            (None, _) => 0.0,
+        };
+        from_snapshot.max(from_docs)
+    }
+
+    /// Returns the IDF-gated recency score in `[0.0, 1.0]` using `idf_gate_from_counts` (fails closed at `0.0` without corpus totals).
+    pub fn doc_recency_score(&self, word: &str) -> f64 {
+        let raw = self.raw_recent_word_score(word);
+        if !raw.is_finite() || raw <= 0.0 {
+            return 0.0;
+        }
+        let (trng_count, trng_total) = match self.attested_word_counts {
+            Some(counts) => (
+                u64::from(counts.get_folded(word, self.turkish_surface_folding)),
+                counts.total_count(),
+            ),
+            None => (0, 0),
+        };
+        let gate = idf_gate_from_counts(trng_count, trng_total, false, IdfGateConfig::default());
+        raw.clamp(0.0, 1.0) * gate
     }
 
     /// Returns the static attested surface-word count for `word` (`0` when absent or unattached).

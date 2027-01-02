@@ -1917,7 +1917,7 @@ fn costed_ball_cheap_confusable_keeps_stage_floor_sound_under_prior_first() {
         (web_time::Instant::now(), web_time::Duration::from_secs(10)),
         None,
         (Some(&costing), crate::candidates::MAX_COSTED_CANDIDATES),
-        (None, None, Some(&doc)),
+        (None, None, Some(&doc), None),
         &scorer,
         None,
     );

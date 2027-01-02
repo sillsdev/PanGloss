@@ -45,6 +45,8 @@ pub struct Frequency {
     pub attested_word_weight: f64,
     /// Optional edit-unit bonus per `ln(1 + count)` for raw open-document surface-word counts (`0.0` when omitted from a custom file; shipped default `0.032`).
     pub doc_word_weight: f64,
+    /// Optional edit-unit bonus per IDF-gated document recency score in `[0.0, 1.0]` (`0.0` when omitted or in the shipped default).
+    pub doc_recency_weight: f64,
 }
 
 /// One validated weights file.
@@ -150,6 +152,11 @@ impl SuggestWeights {
                 } else {
                     0.0
                 },
+                doc_recency_weight: if d.has("frequency.doc_recency_weight") {
+                    number(d, "frequency.doc_recency_weight", MAX_SCALE)?
+                } else {
+                    0.0
+                },
             },
             scale: number(d, "keyboard.scale", MAX_SCALE)?,
             id: String::new(),
@@ -162,7 +169,7 @@ impl SuggestWeights {
     /// Fills `id`: the SHA-256 of the values, so the same weights are one identity whatever the file's comments, order or layout.
     fn identified(mut self) -> Self {
         let canonical = format!(
-            "{FORMAT}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
+            "{FORMAT}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
             self.edit,
             [self.case, self.diacritic, self.script],
             self.offset,
@@ -171,6 +178,7 @@ impl SuggestWeights {
             self.frequency.document_weight.to_bits(),
             self.frequency.attested_word_weight.to_bits(),
             self.frequency.doc_word_weight.to_bits(),
+            self.frequency.doc_recency_weight.to_bits(),
             self.scale.to_bits(),
         );
         self.id = format!("{:x}", Sha256::digest(canonical.as_bytes()));
@@ -363,9 +371,14 @@ impl SuggestWeights {
         self.frequency.doc_word_weight.is_finite() && self.frequency.doc_word_weight > 0.0
     }
 
-    /// Whether an open document's live counts (word-shape or surface-word) participate in ranking.
+    /// Whether an open document's bounded IDF-gated recency participates in ranking.
+    pub(crate) fn uses_doc_recency(&self) -> bool {
+        self.frequency.doc_recency_weight.is_finite() && self.frequency.doc_recency_weight > 0.0
+    }
+
+    /// Whether an open document's live counts (word-shape, surface-word, or recency) participate in ranking.
     pub(crate) fn uses_document(&self) -> bool {
-        self.uses_word_shape_document() || self.uses_doc_word_counts()
+        self.uses_word_shape_document() || self.uses_doc_word_counts() || self.uses_doc_recency()
     }
 }
 
@@ -437,10 +450,24 @@ impl Weights {
         }
     }
 
+    /// Whether any file this `Weights` can pick uses open-document bounded recency.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn any_uses_doc_recency(&self) -> bool {
+        match self {
+            Self::Host(own) => own.uses_doc_recency(),
+            Self::Shipped => {
+                SuggestWeights::default_weights().uses_doc_recency()
+                    || shipped().iter().any(|w| w.uses_doc_recency())
+            }
+        }
+    }
+
     /// Whether any file this `Weights` can pick uses open-document counts.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn any_uses_document(&self) -> bool {
-        self.any_uses_word_shape_document() || self.any_uses_doc_word_counts()
+        self.any_uses_word_shape_document()
+            || self.any_uses_doc_word_counts()
+            || self.any_uses_doc_recency()
     }
 
     /// What the cache key holds: a host's file by its identity, the shipped set by the identity of every file in it, so a build that ships other numbers does not answer from an older one's cache.
