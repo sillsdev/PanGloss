@@ -1,6 +1,7 @@
 //! `pg-train`: cold CLI for the held-out deploy gate, corpus split, and `.pgpack` `MLM1` section.
 #![forbid(unsafe_code)]
 
+mod cli_calibrate;
 mod cli_transfer;
 
 use std::fs::{self, File};
@@ -32,6 +33,7 @@ const fn max_mlm_bytes() -> u64 {
 struct CliFailure {
     usage: bool,
     message: String,
+    raw_json: Option<String>,
 }
 
 impl CliFailure {
@@ -39,6 +41,7 @@ impl CliFailure {
         Self {
             usage: true,
             message: message.into(),
+            raw_json: None,
         }
     }
 
@@ -46,6 +49,15 @@ impl CliFailure {
         Self {
             usage: false,
             message: message.into(),
+            raw_json: None,
+        }
+    }
+
+    fn structured_failure(raw_json: String) -> Self {
+        Self {
+            usage: false,
+            message: String::new(),
+            raw_json: Some(raw_json),
         }
     }
 }
@@ -59,8 +71,9 @@ fn help_text() -> &'static str {
      \x20 pg-train attach-mlm --pack <in.pgpack> --mlm <payload.bin> --verdict <verdict.json> --out <out.pgpack>\n\
      \x20 pg-train strip-mlm --pack <in.pgpack> --out <out.pgpack>\n\
      \x20 pg-train inspect --pack <in.pgpack>\n\
-     \x20 pg-train collapse --base <base.pgbase1> --inventory <inv.json> [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack> --vocab-hash <hex>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--config <collapse.json>] [--verify]\n\
-     \x20 pg-train finetune --base <base.pgbase1> --inventory <inv.json> --corpus <train.jsonl> [--dev <dev.jsonl>] [--report <report.json>] [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack> --vocab-hash <hex>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--collapse-config <collapse.json>] [--config <finetune.json>] [--verify]\n"
+     \x20 pg-train collapse --base <base.pgbase1> --inventory <inv.json> [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--config <collapse.json>] [--verify]\n\
+     \x20 pg-train finetune --base <base.pgbase1> --inventory <inv.json> --corpus <train.jsonl> [--dev <dev.jsonl>] [--report <report.json>] [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--collapse-config <collapse.json>] [--config <finetune.json>] [--verify]\n\
+     \x20 pg-train calibrate-weights --features <features.jsonl>... [--out-toml <weights.toml>] [--report <report.json>] [--language <tag>] [--shrinkage <f64>] [--min-dev <usize>] [--max-rare-drop-pp <f64>] [--max-hijack-rate <f64>] [--tau-loss <f64>] [--v1-only] [--lolo] [--no-lolo] [--config <cfg.json>]\n"
 }
 
 fn parse_flags(args: &[String]) -> Result<Vec<(&str, &str)>, CliFailure> {
@@ -310,7 +323,7 @@ fn run_inspect(args: &[String]) -> Result<String, CliFailure> {
 fn dispatch(args: &[String]) -> Result<String, CliFailure> {
     let Some((command, rest)) = args.split_first() else {
         return Err(CliFailure::usage(
-            "missing subcommand (expected gate, split, attach-mlm, strip-mlm, inspect, collapse, or finetune)",
+            "missing subcommand (expected gate, split, attach-mlm, strip-mlm, inspect, collapse, finetune, or calibrate-weights)",
         ));
     };
     match command.as_str() {
@@ -322,6 +335,7 @@ fn dispatch(args: &[String]) -> Result<String, CliFailure> {
         "inspect" => run_inspect(rest),
         "collapse" => cli_transfer::run_collapse(rest),
         "finetune" => cli_transfer::run_finetune(rest),
+        "calibrate-weights" => cli_calibrate::run_calibrate_weights(rest),
         other => Err(CliFailure::usage(format!("unknown subcommand: {other}"))),
     }
 }
@@ -334,6 +348,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
+            if let Some(raw) = err.raw_json {
+                println!("{raw}");
+                return ExitCode::FAILURE;
+            }
             let doc = json!({
                 "status": "error",
                 "code": if err.usage { "usage" } else { "runtime" },
