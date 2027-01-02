@@ -154,7 +154,7 @@ fn vouched_candidate_ignores_grammar_and_lm_terms_and_subgrad_at_gate_zero() {
     assert_eq!(grad[5], 0.0);
     assert!((grad[6] - 2.0).abs() < 1e-12);
 
-    // At raw_gate == 0.0 (entropy_gate_strength=1.0, tanh=1.0), left subgradient stays non-zero.
+    // At raw_gate == 0.0 (entropy_gate_strength=1.0, clamped H_norm=1.0), left subgradient stays non-zero.
     let g_cand = CalibrationCandidate {
         is_vouched: false,
         lm_entropy: 50.0,
@@ -240,7 +240,11 @@ fn v1_only_metadata_query_and_toml_sanitization() {
     assert_eq!(report.language, "default");
     assert_eq!(report.calibrated_weights.lm_units_per_nat, 0.0);
     assert_eq!(report.calibrated_weights.entropy_gate_strength, 0.0);
-    assert_eq!(report.calibrated_weights.doc_recency_weight, 0.0);
+    assert!(
+        report.calibrated_weights.doc_recency_weight > 0.0,
+        "expected --v1-only to tune active v1 doc_recency_weight, got {}",
+        report.calibrated_weights.doc_recency_weight
+    );
 
     let neg_zero = WeightVector {
         doc_recency_weight: -0.0,
@@ -495,12 +499,141 @@ fn suggest_weights_toml_contains_all_required_v1_sections() {
         "units_per_nat =",
         "attested_word_weight =",
         "doc_word_weight =",
+        "doc_recency_weight =",
         "# lm_units_per_nat =",
         "# entropy_gate_strength =",
-        "# doc_recency_weight =",
     ] {
         assert!(toml.contains(section), "missing {section:?} in:\n{toml}");
     }
+    assert!(
+        !toml.contains("# doc_recency_weight ="),
+        "doc_recency_weight must be emitted actively under [frequency]:\n{toml}"
+    );
+    let freq_idx = toml.find("[frequency]").unwrap();
+    let kbd_idx = toml.find("[keyboard]").unwrap();
+    let freq_section = &toml[freq_idx..kbd_idx];
+    assert!(
+        freq_section.contains("doc_recency_weight ="),
+        "doc_recency_weight missing from [frequency] section:\n{freq_section}"
+    );
+}
+
+#[test]
+fn entropy_gate_matches_pg_service_linear_clamp_and_finite_diff_gradient() {
+    let w = WeightVector {
+        trng_units_per_nat: 0.0,
+        attested_word_weight: 0.0,
+        doc_word_weight: 0.0,
+        doc_recency_weight: 0.0,
+        lm_units_per_nat: 2.0,
+        entropy_gate_strength: 0.6,
+        vouched_cost_scale: 1.0,
+    };
+    for (h_in, expected_h_norm) in [(-0.25, 0.0), (0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (2.5, 1.0)] {
+        let c = CalibrationCandidate {
+            is_gold: true,
+            edit_cost: 1.0,
+            lm_nll: 3.0,
+            lm_entropy: h_in,
+            ..CalibrationCandidate::default()
+        };
+        let expected_gate = (1.0 - w.entropy_gate_strength * expected_h_norm).clamp(0.0, 1.0);
+        let expected_cost = 1.0 + w.lm_units_per_nat * expected_gate * c.lm_nll;
+        let (cost, grad) = candidate_cost_and_grad(&c, &w);
+        assert!(
+            (cost - expected_cost).abs() < 1e-12,
+            "h_in={h_in}: got {cost}, expected {expected_cost}"
+        );
+        assert!((candidate_cost(&c, &w) - expected_cost).abs() < 1e-12);
+
+        let eps = 1e-6;
+        let mut wp = w;
+        wp.entropy_gate_strength += eps;
+        let mut wm = w;
+        wm.entropy_gate_strength -= eps;
+        let fd = (candidate_cost(&c, &wp) - candidate_cost(&c, &wm)) / (2.0 * eps);
+        assert!(
+            (grad[5] - fd).abs() < 1e-7,
+            "h_in={h_in}: analytic grad {} vs fd {fd}",
+            grad[5]
+        );
+    }
+}
+
+#[test]
+fn features_v1_end_to_end_ingest_summary_calibrate_and_toml() {
+    let mut jsonl = String::new();
+    for i in 0..30 {
+        let h_gold = 0.1 + 0.01 * ((i % 5) as f64);
+        let h_bad = 0.6 + 0.02 * ((i % 4) as f64);
+        let row = serde_json::json!({
+            "schema": "pangloss.speller_bench.features/v1",
+            "lang": "isl",
+            "category": if i < 24 { "ctx_200" } else { "rare_inflected_d1" },
+            "case_index": i,
+            "query": "hæfilegleik",
+            "gold": "hæfilegleika",
+            "weights": { "language": "default" },
+            "candidates": [
+                {
+                    "is_gold": true,
+                    "is_vouched": false,
+                    "edit_cost": 1.0,
+                    "trng_shape_nll": 1.2,
+                    "trng_attested_bonus": 0.9,
+                    "lm_nll": 0.5,
+                    "lm_entropy": h_gold,
+                    "doc_word_bonus": 0.4,
+                    "doc_recency": 0.85
+                },
+                {
+                    "is_gold": false,
+                    "is_vouched": true,
+                    "edit_cost": 1.0,
+                    "trng_shape_nll": 4.0,
+                    "trng_attested_bonus": 0.1,
+                    "lm_nll": 3.5,
+                    "lm_entropy": h_bad,
+                    "doc_word_bonus": 0.0,
+                    "doc_recency": 0.05
+                }
+            ]
+        });
+        jsonl.push_str(&row.to_string());
+        jsonl.push('\n');
+    }
+
+    let (queries, ingest) = parse_queries_jsonl(&jsonl, None).unwrap();
+    assert_eq!(queries.len(), 30);
+    assert!(queries.iter().all(|q| q.group == "isl"));
+    assert_eq!(ingest.features_v1_rows, 30);
+    assert_eq!(ingest.direct_rows, 0);
+    assert_eq!(ingest.skipped_no_gold_rows, 0);
+    assert_eq!(ingest.total_candidates, 60);
+    assert_eq!(ingest.nonzero_trng_shape_nll, 60);
+    assert_eq!(ingest.nonzero_trng_attested_bonus, 60);
+    assert_eq!(ingest.nonzero_lm_nll, 60);
+    assert_eq!(ingest.nonzero_lm_entropy, 60);
+    assert_eq!(ingest.nonzero_doc_word_bonus, 30);
+    assert_eq!(ingest.nonzero_doc_recency, 60);
+    assert_eq!(ingest.vouched_candidates, 30);
+
+    let cfg = CalibrationConfig {
+        min_dev_queries: 20,
+        language: "isl".to_owned(),
+        run_lolo: false,
+        ..CalibrationConfig::default()
+    };
+    let report = calibrate_weights(&queries, &cfg).unwrap();
+    assert!(report.gates_passed);
+    let w = report.calibrated_weights;
+    assert!(w.validate().is_ok());
+    assert!(w.doc_recency_weight > 0.0);
+
+    let toml = w.to_suggest_weights_toml(&report.language, report.fallback_reason.as_deref());
+    assert!(toml.contains("language = \"isl\""));
+    assert!(toml.contains(&format!("doc_recency_weight = {:.6}", w.doc_recency_weight)));
+    assert!(!toml.contains("# doc_recency_weight ="));
 }
 
 #[test]

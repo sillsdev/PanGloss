@@ -1916,8 +1916,8 @@ fn cli_calibrate_weights_emits_toml_and_report_and_guards_usage() {
     assert_eq!(summary["gates_passed"], true);
     assert_eq!(summary["v1_toml_partial"], true);
     assert_eq!(
-        summary["v1_toml_omitted_fields"].as_array().unwrap().len(),
-        3
+        summary["v1_toml_omitted_fields"],
+        serde_json::json!(["lm_units_per_nat", "entropy_gate_strength"])
     );
     assert!(summary["lolo_delta_top1_pp"].is_number());
 
@@ -1925,6 +1925,7 @@ fn cli_calibrate_weights_emits_toml_and_report_and_guards_usage() {
     assert!(toml_text.contains("format = \"pangloss-suggest-weights/v1\""));
     assert!(toml_text.contains("language = \"swh\""));
     assert!(toml_text.contains("[frequency]"));
+    assert!(toml_text.contains("doc_recency_weight ="));
 
     let report: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&report_path).unwrap()).unwrap();
