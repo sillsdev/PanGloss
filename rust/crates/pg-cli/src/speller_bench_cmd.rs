@@ -40,6 +40,11 @@ pub(crate) const FLAGS: &[FlagSpec] = &[
         summary: "optional path to write evaluated isolated-word test cases (far, tier0, d1_kbd, d1_rand, d2, rare_inflected_d1, tier0_diacritic, tier0_case, d1_kbd_alpha) as JSONL",
     },
     FlagSpec {
+        name: "--dump-features",
+        takes_value: true,
+        summary: "optional path to write per-candidate ranking features across isolated, contextual, and --added-word-stress runs as JSONL",
+    },
+    FlagSpec {
         name: "--lm-units-per-nat",
         takes_value: true,
         summary: "optional Morph-LM penalty weight in edit units per nat (>= 0.0)",
@@ -208,6 +213,7 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         incumbent_licence: parsed.value("--incumbent-licence").map(str::to_owned),
         contextual_path: parsed.value("--contextual").map(str::to_owned),
         dump_cases_path: parsed.value("--dump-cases").map(str::to_owned),
+        dump_features_path: parsed.value("--dump-features").map(str::to_owned),
         lm_units_per_nat,
         added_word_stress: parsed.has("--added-word-stress"),
         lang,

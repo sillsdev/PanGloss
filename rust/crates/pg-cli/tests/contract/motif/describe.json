@@ -350,6 +350,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--dump-features",
+                  "takes_value": true
+                },
+                {
                   "name": "--lm-units-per-nat",
                   "takes_value": true
                 },

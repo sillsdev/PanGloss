@@ -8,6 +8,7 @@ mod added_words;
 mod corrupt;
 mod dictionary;
 mod dump;
+mod features;
 mod fuzz;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +20,7 @@ use pg_service::cost_table::CostTableWire;
 use pg_service::ops::check::{CheckItem, CheckRequest};
 use pg_service::ops::keyboard::{answer as keyboard_answer, KeyboardCostTableRequest};
 use pg_service::ops::suggest::{
-    SuggestRequest, MAX_CANDIDATES, MAX_EDITS, MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
+    MAX_CANDIDATES, MAX_EDITS, MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
 };
 use pg_service::{
     AnswerBody, CallCtx, CancelToken, GrammarInput, GrammarSource, LoadReport, Op, Request,
@@ -31,7 +32,10 @@ use unicode_normalization::UnicodeNormalization;
 
 pub use added_words::{AddedWordStressReport, HijackBucketReport, RecallBucketReport};
 pub use dictionary::IncumbentMeta;
+pub use features::FEATURES_SCHEMA;
 pub use fuzz::FuzzReport;
+
+use features::{suggest_grammar_word, FeatureRecorder, SuggestWordOutcome};
 
 /// Schema discriminator emitted in `schema`.
 pub const SCHEMA: &str = "pangloss.spellerBench";
@@ -122,6 +126,7 @@ pub struct SpellerBenchConfig {
     pub incumbent_licence: Option<String>,
     pub contextual_path: Option<String>,
     pub dump_cases_path: Option<String>,
+    pub dump_features_path: Option<String>,
     pub lm_units_per_nat: Option<f64>,
     pub added_word_stress: bool,
     pub lang: String,
@@ -568,97 +573,6 @@ fn check_grammar_words(
     Ok(out)
 }
 
-struct SuggestWordOutcome {
-    words: Vec<String>,
-    complete: bool,
-    screen_state: Option<String>,
-    limits: Vec<String>,
-    stop_reason: Option<String>,
-    morph_lm_applied: bool,
-}
-
-fn suggest_grammar_word(
-    session: &Session,
-    word: &str,
-    config: &SpellerBenchConfig,
-    cost_table: Option<&CostTableWire>,
-    context_left: &[String],
-    context_right: &[String],
-) -> Result<SuggestWordOutcome, String> {
-    let token = CancelToken::new();
-    let ctx = CallCtx {
-        cancel: &token,
-        marks: None,
-    };
-    let req = Request {
-        id: "bench-suggest".to_string(),
-        schema_version: None,
-        max_work: None,
-        word_timeout_ms: None,
-        max_mem_mib: None,
-        op: Op::Suggest(SuggestRequest {
-            word: word.to_string(),
-            languages: None,
-            max_suggestions: Some(config.top_k as u64),
-            max_edits: Some(config.max_edits),
-            timeout_ms: Some(config.suggest_budget_ms),
-            cost_table: cost_table.map(|t| Box::new(t.clone())),
-            max_cost: None,
-            first_answer_ms: None,
-            max_candidates: Some(config.max_candidates),
-            suggest_weights: None,
-            suggest_weights_path: None,
-            document_id: None,
-            include_analyses: false,
-            lm_units_per_nat: config.lm_units_per_nat,
-            context_left: context_left.to_vec(),
-            context_right: context_right.to_vec(),
-        }),
-    };
-    match pg_service::handle(session, req, &ctx) {
-        Response::Result(ans) => {
-            if let AnswerBody::Suggest(body) = ans.body {
-                let screen_state = body.screen.and_then(|s| {
-                    serde_json::to_value(s)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                });
-                let Some(group) = body.results.into_iter().next() else {
-                    return Ok(SuggestWordOutcome {
-                        words: Vec::new(),
-                        complete: true,
-                        screen_state,
-                        limits: Vec::new(),
-                        stop_reason: None,
-                        morph_lm_applied: false,
-                    });
-                };
-                let stop_reason = group.stop_reason.and_then(|r| {
-                    serde_json::to_value(r)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                });
-                let morph_lm_applied = group.scoring_basis.morph_lm;
-                let words = group.suggestions.into_iter().map(|s| s.word).collect();
-                Ok(SuggestWordOutcome {
-                    words,
-                    complete: group.complete,
-                    screen_state,
-                    limits: group.limits,
-                    stop_reason,
-                    morph_lm_applied,
-                })
-            } else {
-                Err("unexpected answer body for suggest".to_string())
-            }
-        }
-        Response::Error(err) => Err(format!("suggest failed: {}", err.message)),
-        Response::Partial(_) | Response::Bye(_) => {
-            Err("unexpected non-result response for suggest".to_string())
-        }
-    }
-}
-
 fn coverage_from_statuses(corpus: &[(String, u64)], statuses: &[Status]) -> CoverageReport {
     let mut types_accepted = 0usize;
     let mut tokens_total = 0u64;
@@ -758,6 +672,7 @@ fn build_tier_targets(
 
 fn evaluate_suggest_tiers<F>(
     tiers: &BTreeMap<String, Vec<(String, String)>>,
+    mut recorder: Option<&mut FeatureRecorder>,
     mut suggest_fn: F,
 ) -> Result<BTreeMap<String, SuggestTierReport>, String>
 where
@@ -777,7 +692,20 @@ where
             let target_nfc: String = target.nfc().collect();
             let started = Instant::now();
             let outcome = suggest_fn(typo)?;
-            latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            latencies.push(elapsed_ms);
+            if let Some(rec) = recorder.as_deref_mut() {
+                rec.record(
+                    "isolated",
+                    tier,
+                    typo,
+                    &target_nfc,
+                    &[],
+                    &[],
+                    elapsed_ms,
+                    &outcome,
+                );
+            }
             if outcome.complete {
                 complete_count += 1;
             }
@@ -846,6 +774,9 @@ pub fn run_speller_bench(
     validate_config(config)?;
     if let Some(path) = config.dump_cases_path.as_deref() {
         dump::check_target_writable(path).map_err(SpellerBenchError::OutputUnwritable)?;
+    }
+    if let Some(path) = config.dump_features_path.as_deref() {
+        features::check_target_writable(path).map_err(SpellerBenchError::OutputUnwritable)?;
     }
     let corpus_text = std::fs::read_to_string(&config.corpus_path).map_err(|e| {
         SpellerBenchError::BadRequest(format!("read corpus {}: {e}", config.corpus_path))
@@ -924,9 +855,25 @@ pub fn run_speller_bench(
             .map_err(SpellerBenchError::OutputUnwritable)?;
     }
 
+    let capture_features = config.dump_features_path.is_some();
+    let trng_loaded = session.training().is_some();
+    let morphlm_loaded = session
+        .morphlm_report_of(0)
+        .is_some_and(|r| r.status == pg_service::ranking::MorphLmStatus::Loaded);
+    let mut feature_recorder = capture_features
+        .then(|| FeatureRecorder::new(config.lm_units_per_nat, trng_loaded, morphlm_loaded));
+
     let mut screen_states_set = BTreeSet::new();
-    let grammar_suggest = evaluate_suggest_tiers(&tiers, |typo| {
-        let out = suggest_grammar_word(&session, typo, config, cost_table.as_ref(), &[], &[])?;
+    let grammar_suggest = evaluate_suggest_tiers(&tiers, feature_recorder.as_mut(), |typo| {
+        let out = suggest_grammar_word(
+            &session,
+            typo,
+            config,
+            cost_table.as_ref(),
+            &[],
+            &[],
+            capture_features,
+        )?;
         if let Some(s) = out.screen_state.as_deref() {
             screen_states_set.insert(s.to_owned());
         }
@@ -964,9 +911,23 @@ pub fn run_speller_bench(
                         cost_table.as_ref(),
                         &row.left,
                         &row.right,
+                        capture_features,
                     )
                     .map_err(SpellerBenchError::Internal)?;
-                    latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+                    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    latencies.push(elapsed_ms);
+                    if let Some(rec) = feature_recorder.as_mut() {
+                        rec.record(
+                            "contextual",
+                            &bucket,
+                            &row.typo,
+                            &gold_nfc,
+                            &row.left,
+                            &row.right,
+                            elapsed_ms,
+                            &out,
+                        );
+                    }
                     if let Some(s) = out.screen_state {
                         screen_states_set.insert(s);
                     }
@@ -1059,7 +1020,7 @@ pub fn run_speller_bench(
                     .collect();
                 far_from_statuses(never_forms.len(), &statuses)
             });
-            let suggest = evaluate_suggest_tiers(&tiers, |typo| {
+            let suggest = evaluate_suggest_tiers(&tiers, None, |typo| {
                 let (words, complete, _) =
                     dictionary::suggest(&inc.pack, typo, config.max_edits, config.top_k, casing);
                 Ok(SuggestWordOutcome {
@@ -1069,6 +1030,7 @@ pub fn run_speller_bench(
                     limits: Vec::new(),
                     stop_reason: None,
                     morph_lm_applied: false,
+                    captured: None,
                 })
             })
             .map_err(SpellerBenchError::Internal)?;
@@ -1096,12 +1058,18 @@ pub fn run_speller_bench(
                 &alphabet,
                 config,
                 cost_table.as_ref(),
+                feature_recorder.as_mut(),
             )
             .map_err(SpellerBenchError::Internal)?,
         )
     } else {
         None
     };
+
+    if let (Some(path), Some(rec)) = (config.dump_features_path.as_deref(), feature_recorder) {
+        rec.write_atomic(path)
+            .map_err(SpellerBenchError::OutputUnwritable)?;
+    }
 
     Ok(SpellerBenchReport {
         schema: SCHEMA.to_string(),
@@ -1187,6 +1155,7 @@ mod tests {
             incumbent_licence: None,
             contextual_path: None,
             dump_cases_path: None,
+            dump_features_path: None,
             lm_units_per_nat: None,
             added_word_stress: false,
             lang: "und".to_string(),
@@ -1229,6 +1198,7 @@ mod tests {
             incumbent_licence: None,
             contextual_path: None,
             dump_cases_path: None,
+            dump_features_path: None,
             lm_units_per_nat: None,
             added_word_stress: false,
             lang: "und".to_string(),
@@ -1322,6 +1292,7 @@ mod tests {
             incumbent_licence: None,
             contextual_path: Some(ctx_path.display().to_string()),
             dump_cases_path: None,
+            dump_features_path: None,
             lm_units_per_nat: Some(0.0),
             added_word_stress: false,
             lang: "und".to_string(),
@@ -1357,7 +1328,7 @@ mod tests {
             ],
         )]);
         let mut idx = 0usize;
-        let report = evaluate_suggest_tiers(&tiers, |_| {
+        let report = evaluate_suggest_tiers(&tiers, None, |_| {
             idx += 1;
             if idx == 1 {
                 Ok(SuggestWordOutcome {
@@ -1367,6 +1338,7 @@ mod tests {
                     limits: vec!["ball_capped".to_string(), "ball_capped_strings".to_string()],
                     stop_reason: Some("deadline".to_string()),
                     morph_lm_applied: true,
+                    captured: None,
                 })
             } else {
                 Ok(SuggestWordOutcome {
@@ -1376,6 +1348,7 @@ mod tests {
                     limits: vec!["ball_capped".to_string()],
                     stop_reason: Some("max_suggestions".to_string()),
                     morph_lm_applied: false,
+                    captured: None,
                 })
             }
         })
