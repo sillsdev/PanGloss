@@ -59,8 +59,8 @@ fn help_text() -> &'static str {
      \x20 pg-train attach-mlm --pack <in.pgpack> --mlm <payload.bin> --verdict <verdict.json> --out <out.pgpack>\n\
      \x20 pg-train strip-mlm --pack <in.pgpack> --out <out.pgpack>\n\
      \x20 pg-train inspect --pack <in.pgpack>\n\
-     \x20 pg-train collapse --base <base.pgbase1> --inventory <inv.json> --out <out.pgmlm1> [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--config <collapse.json>] [--verify]\n\
-     \x20 pg-train finetune --base <base.pgbase1> --inventory <inv.json> --corpus <train.jsonl> --out <out.pgmlm1> [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--collapse-config <collapse.json>] [--config <finetune.json>] [--verify]\n"
+     \x20 pg-train collapse --base <base.pgbase1> --inventory <inv.json> [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack> --vocab-hash <hex>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--config <collapse.json>] [--verify]\n\
+     \x20 pg-train finetune --base <base.pgbase1> --inventory <inv.json> --corpus <train.jsonl> [--dev <dev.jsonl>] [--report <report.json>] [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack> --vocab-hash <hex>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--collapse-config <collapse.json>] [--config <finetune.json>] [--verify]\n"
 }
 
 fn parse_flags(args: &[String]) -> Result<Vec<(&str, &str)>, CliFailure> {
@@ -187,7 +187,7 @@ fn normalize_path(path: &str) -> PathBuf {
     out
 }
 
-fn same_output_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_output_path(a: &str, b: &str) -> bool {
     if normalize_path(a) == normalize_path(b) {
         return true;
     }
