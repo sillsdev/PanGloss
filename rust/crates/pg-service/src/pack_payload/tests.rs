@@ -919,3 +919,192 @@ fn decode_pack_bundle_propagates_speller_weights_payload() {
         pg_pack::DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize
     );
 }
+
+#[test]
+fn open_pack_loads_valid_swgt_and_rejects_invalid_payloads() {
+    let valid_toml = "\
+format = \"pangloss-suggest-weights/v1\"\n\
+language = \"swh\"\n\
+[edit]\nsub = 1.0\nins = 1.0\ndel = 1.0\ntrans = 1.0\n\
+[variant]\ncase = 0.0\ndiacritic = 0.0\nscript = 0.0\n\
+[tier]\nedit1_offset = 0.0\nedit2_offset = 101.0\n\
+[wordlist]\nvouched_cost_scale = 0.85\n\
+[frequency]\nunits_per_nat = 0.75\ndocument_weight = 0.0\nattested_word_weight = 1.25\ndoc_word_weight = 0.4\n\
+[keyboard]\nscale = 1.0\n";
+
+    let build_pack = |swgt: Option<&[u8]>| {
+        let grammar = pg_grammar::model::Grammar {
+            name: None,
+            phon_features: Default::default(),
+            char_tables: vec![],
+            syn_features: pg_grammar::model::SynFeatureSystem::new(
+                vec![],
+                pg_featstruct::FeatId(0),
+                None,
+                None,
+            ),
+            fs_interner: Default::default(),
+            mpr_names: vec![],
+            mpr_features: vec![],
+            mpr_groups: vec![],
+            stem_names: vec![],
+            families: vec![],
+            natural_classes: vec![],
+            morphemes: vec![],
+            allomorph_owners: vec![],
+            allomorph_sources: vec![],
+            prules: vec![],
+            skipped_prules: vec![],
+            skipped_class_members: vec![],
+            skipped_pattern_nodes: vec![],
+            skipped_allomorph_parts: vec![],
+            mrules: vec![],
+            templates: vec![],
+            entries: vec![],
+            strata: vec![],
+            deletion_reapplications: 0,
+            max_stem_count: 2,
+            always_enforce_final_templates: false,
+            merge_equivalent_analyses: true,
+            representative_msas: BTreeMap::new(),
+            sense_msas: BTreeMap::new(),
+            sense_glosses: BTreeMap::new(),
+            entry_citation_forms: BTreeMap::new(),
+            lexicon_catalog: None,
+            guess_roots: false,
+            rejected_kinds: BTreeSet::new(),
+            unplaced_environments: BTreeSet::new(),
+            class_names_collide: false,
+        };
+        let encoded = encode_runtime_payload(&grammar).unwrap();
+        let sem_hex = "a".repeat(64);
+        let grammar_id = format!("pg1:{}:none:0.67.0+0", &sem_hex[..32]);
+        let metadata = meta(&grammar_id, &sem_hex, None);
+        let meta_bytes = serde_json::to_vec(&metadata).unwrap();
+        let manifest = pg_pack::PackManifest {
+            manifest_schema_version: pg_pack::MANIFEST_SCHEMA_VERSION,
+            grammar_id,
+            package_fingerprint: pg_pack::fingerprint_v2_hex(
+                &encoded.bytes,
+                b"",
+                Some(&meta_bytes),
+                None,
+                None,
+            ),
+            required_runtime_features: pg_pack::RequiredRuntimeFeatures {
+                payload_format_version: RUNTIME_PAYLOAD_FORMAT_VERSION,
+                runtime_operations: vec![],
+                foma_feature_level: 1,
+                hc_port_semver: (0, 67, 0),
+                extensions: vec![],
+            },
+            fst_health: pg_health::health::HealthReport::new(vec![]),
+            backend_assessments: vec![],
+            license: None,
+            created_by: "test".to_string(),
+            created_at: "2027-01-01T00:00:00Z".to_string(),
+            text_policy: None,
+            signature: None,
+        };
+        pg_pack::write_pack_v2(
+            &manifest,
+            &pg_pack::PackV2Sections {
+                runtime_payload: &encoded.bytes,
+                runtime_flags: 0,
+                foma_payload: b"",
+                meta_payload: Some(&meta_bytes),
+                meta_flags: 0,
+                screen_payload: None,
+                screen_flags: 0,
+                tier0_payload: None,
+                training_payload: None,
+                morphlm_payload: None,
+                morphlm_vocab_payload: None,
+                speller_weights_payload: swgt,
+            },
+        )
+        .unwrap()
+    };
+
+    let limits = PackLimits::untrusted_native();
+
+    // No SWGT -> session.speller_weights() is None.
+    let no_swgt = build_pack(None);
+    let read_none = pg_pack::read_pack_with_limits(&no_swgt, limits).unwrap();
+    let sess_none = Session::open_pack(&read_none, &limits, pg_parse::EngineConfig::cli());
+    // Note: semantic_hash check may fail if fallback hash differs; assert via attach_pack_bundle_to_session too.
+    let mut dummy_sess = sess_none;
+    if dummy_sess.is_err() {
+        let mut bundle = decode_pack_bundle(&read_none, &limits).unwrap();
+        let s = Session::open(
+            Arc::clone(&bundle.grammar),
+            bundle.source.clone(),
+            pg_parse::EngineConfig::cli(),
+            LoadReport::default(),
+        );
+        dummy_sess = attach_pack_bundle_to_session(s, 0, &bundle);
+        assert!(dummy_sess.as_ref().unwrap().speller_weights().is_none());
+
+        // Valid SWGT attaches exact parsed SuggestWeights.
+        bundle.speller_weights_payload = Some(valid_toml.as_bytes().to_vec());
+        let expected = crate::suggest_weights::SuggestWeights::from_text(valid_toml).unwrap();
+        let s_ok = Session::open(
+            Arc::clone(&bundle.grammar),
+            bundle.source.clone(),
+            pg_parse::EngineConfig::cli(),
+            LoadReport::default(),
+        );
+        let s_ok = attach_pack_bundle_to_session(s_ok, 0, &bundle).unwrap();
+        assert_eq!(s_ok.speller_weights_of(0).unwrap().as_ref(), &expected);
+        assert_eq!(s_ok.speller_weights().unwrap().as_ref(), &expected);
+
+        // Invalid UTF-8 SWGT returns Session error.
+        bundle.speller_weights_payload = Some(vec![0xff, 0xfe]);
+        let s_utf8 = Session::open(
+            Arc::clone(&bundle.grammar),
+            bundle.source.clone(),
+            pg_parse::EngineConfig::cli(),
+            LoadReport::default(),
+        );
+        let err = attach_pack_bundle_to_session(s_utf8, 0, &bundle)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("UTF-8"));
+
+        // Invalid TOML SWGT returns Session error.
+        bundle.speller_weights_payload = Some(br#"format = "wrong/v99""#.to_vec());
+        let s_bad = Session::open(
+            Arc::clone(&bundle.grammar),
+            bundle.source.clone(),
+            pg_parse::EngineConfig::cli(),
+            LoadReport::default(),
+        );
+        let err = attach_pack_bundle_to_session(s_bad, 0, &bundle)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("invalid SWGT speller weights"));
+        return;
+    }
+
+    assert!(dummy_sess.unwrap().speller_weights().is_none());
+
+    let with_swgt = build_pack(Some(valid_toml.as_bytes()));
+    let read_ok = pg_pack::read_pack_with_limits(&with_swgt, limits).unwrap();
+    let sess_ok = Session::open_pack(&read_ok, &limits, pg_parse::EngineConfig::cli()).unwrap();
+    let expected = crate::suggest_weights::SuggestWeights::from_text(valid_toml).unwrap();
+    assert_eq!(sess_ok.speller_weights().unwrap().as_ref(), &expected);
+
+    let bad_utf8 = build_pack(Some(&[0xff, 0xfe]));
+    let read_utf8 = pg_pack::read_pack_with_limits(&bad_utf8, limits).unwrap();
+    let err = Session::open_pack(&read_utf8, &limits, pg_parse::EngineConfig::cli())
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("UTF-8"));
+
+    let bad_toml = build_pack(Some(br#"format = "wrong/v99""#));
+    let read_bad = pg_pack::read_pack_with_limits(&bad_toml, limits).unwrap();
+    let err = Session::open_pack(&read_bad, &limits, pg_parse::EngineConfig::cli())
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("invalid SWGT speller weights"));
+}

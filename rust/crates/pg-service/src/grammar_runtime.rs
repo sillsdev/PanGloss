@@ -49,6 +49,7 @@ pub(crate) struct GrammarRuntime {
     pub(crate) morpher: OnceLock<Arc<Morpher>>,
     cost_tables: Mutex<CostTables>,
     pub(crate) tier0: OnceLock<Arc<pg_pack::Tier0AcceptedList>>,
+    pub(crate) speller_weights: OnceLock<Arc<crate::suggest_weights::SuggestWeights>>,
     pub(crate) morphlm_report: OnceLock<crate::ranking::MorphLmReport>,
     #[cfg(feature = "morphlm")]
     pub(crate) morphlm: OnceLock<Arc<crate::ranking::MorphLmRuntime>>,
@@ -137,6 +138,7 @@ impl GrammarRuntime {
             morpher: OnceLock::new(),
             cost_tables: Mutex::new(CostTables::new()),
             tier0: OnceLock::new(),
+            speller_weights: OnceLock::new(),
             morphlm_report: OnceLock::new(),
             #[cfg(feature = "morphlm")]
             morphlm: OnceLock::new(),

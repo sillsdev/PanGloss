@@ -1087,6 +1087,28 @@ impl Session {
         self.grammars[slot_idx].tier0.get()
     }
 
+    /// Stores validated `.pgpack` `SWGT` speller weights on slot `slot_idx`.
+    pub(crate) fn set_speller_weights_of(
+        &self,
+        slot_idx: usize,
+        weights: Arc<crate::suggest_weights::SuggestWeights>,
+    ) {
+        let _ = self.grammars[slot_idx].speller_weights.set(weights);
+    }
+
+    /// Returns the `.pgpack` `SWGT` speller weights loaded on slot `slot_idx`, if any.
+    pub fn speller_weights_of(
+        &self,
+        slot_idx: usize,
+    ) -> Option<&Arc<crate::suggest_weights::SuggestWeights>> {
+        self.grammars[slot_idx].speller_weights.get()
+    }
+
+    /// Returns the `.pgpack` `SWGT` speller weights loaded on slot `0`, if any.
+    pub fn speller_weights(&self) -> Option<&Arc<crate::suggest_weights::SuggestWeights>> {
+        self.speller_weights_of(0)
+    }
+
     pub(crate) fn parse_options_of(&self, slot_idx: usize) -> &ParseOptions {
         &self.grammars[slot_idx].opts
     }

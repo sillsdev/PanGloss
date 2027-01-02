@@ -9,10 +9,10 @@ use std::sync::Arc;
 use pg_health::health::HealthReport;
 use pg_pack::{
     fingerprint_v2_hex, read_pack_with_limits, replace_morphlm_section_v2,
-    replace_morphlm_vocab_section_v2, replace_training_section_v2, sign, signature, write_pack_v2,
-    LicenseClass, LicenseDeclaration, PackLimits, PackManifest, PackV2Sections,
-    RequiredRuntimeFeatures, Tier0AcceptedList, DEFAULT_MAX_TEXT_POLICY_BYTES,
-    MANIFEST_SCHEMA_VERSION, MAX_TIER0_WORDS, SECTION_FLAG_GZIP,
+    replace_morphlm_vocab_section_v2, replace_speller_weights_section_v2,
+    replace_training_section_v2, sign, signature, write_pack_v2, LicenseClass, LicenseDeclaration,
+    PackLimits, PackManifest, PackV2Sections, RequiredRuntimeFeatures, Tier0AcceptedList,
+    DEFAULT_MAX_TEXT_POLICY_BYTES, MANIFEST_SCHEMA_VERSION, MAX_TIER0_WORDS, SECTION_FLAG_GZIP,
 };
 use pg_parse::ParseOptions;
 use pg_service::morpheme_stats::{MorphemeStats, MAX_TYPES_PER_TEXT};
@@ -69,6 +69,16 @@ pub(crate) const PACK_FLAGS: &[FlagSpec] = &[
         name: "--attach-mlv",
         takes_value: true,
         summary: "optional MLV1 vocabulary index JSON embedded in unsigned MLV1 (attaches/replaces when input is a .pgpack)",
+    },
+    FlagSpec {
+        name: "--attach-weights",
+        takes_value: true,
+        summary: "optional pangloss-suggest-weights/v1 TOML (<= 256 KiB) embedded in unsigned SWGT (attaches/replaces when input is a .pgpack)",
+    },
+    FlagSpec {
+        name: "--strip-weights",
+        takes_value: false,
+        summary: "remove unsigned SWGT speller weights from an existing .pgpack v2 container",
     },
     FlagSpec {
         name: "--no-screen",
@@ -129,6 +139,8 @@ struct PackArgs {
     corpus_rights: Option<String>,
     attach_mlm: Option<String>,
     attach_mlv: Option<String>,
+    attach_weights: Option<String>,
+    strip_weights: bool,
     no_screen: bool,
     template_stage: bool,
     compress: bool,
@@ -156,6 +168,8 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
     let mut corpus_rights = None;
     let mut attach_mlm = None;
     let mut attach_mlv = None;
+    let mut attach_weights = None;
+    let mut strip_weights = false;
     let mut no_screen = false;
     let mut template_stage = false;
     let mut compress = false;
@@ -177,6 +191,8 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
             "--corpus-rights" => corpus_rights = Some(value.to_string()),
             "--attach-mlm" => attach_mlm = Some(value.to_string()),
             "--attach-mlv" => attach_mlv = Some(value.to_string()),
+            "--attach-weights" => attach_weights = Some(value.to_string()),
+            "--strip-weights" => strip_weights = true,
             "--no-screen" => no_screen = true,
             "--template-stage" => {
                 template_stage = match value {
@@ -223,6 +239,11 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
             "--corpus-name and --corpus-rights require --training-counts",
         ));
     }
+    if attach_weights.is_some() && strip_weights {
+        return Err(crate::cli_args::usage(
+            "--attach-weights and --strip-weights cannot be combined",
+        ));
+    }
     Ok(PackArgs {
         grammar: grammar.to_string(),
         out_path,
@@ -234,6 +255,8 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
         corpus_rights,
         attach_mlm,
         attach_mlv,
+        attach_weights,
+        strip_weights,
         no_screen,
         template_stage,
         compress,
@@ -731,13 +754,26 @@ fn read_mlv_bytes(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn read_speller_weights(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let bytes = read_bounded_file("--attach-weights", path, max_bytes)?;
+    let text = std::str::from_utf8(&bytes).map_err(|e| {
+        cli_error::bad_request(format!("invalid UTF-8 in --attach-weights {path}: {e}"))
+    })?;
+    pg_service::suggest_weights::SuggestWeights::from_text(text).map_err(|e| {
+        cli_error::bad_request(format!("invalid --attach-weights {path}: {}", e.message))
+    })?;
+    Ok(bytes)
+}
+
 fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
     if parsed.training_counts.is_none()
         && parsed.attach_mlm.is_none()
         && parsed.attach_mlv.is_none()
+        && parsed.attach_weights.is_none()
+        && !parsed.strip_weights
     {
         return Err(crate::cli_args::usage(
-            "when <grammar> is an existing .pgpack, pass --training-counts, --attach-mlm, and/or --attach-mlv",
+            "when <grammar> is an existing .pgpack, pass --training-counts, --attach-mlm, --attach-mlv, --attach-weights, and/or --strip-weights",
         ));
     }
     if parsed.text_policy.is_some()
@@ -841,6 +877,26 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
         updated = replace_morphlm_vocab_section_v2(&updated, Some(&mlv_bytes), limits)
             .map_err(|e| cli_error::bad_request(format!("cannot update MLV1 section: {e}")))?;
     }
+    if let Some(weights_path) = parsed.attach_weights.as_deref() {
+        if read.container_version != 2 {
+            return Err(cli_error::bad_request(
+                "--attach-weights requires a container v2 .pgpack",
+            ));
+        }
+        let weights_bytes =
+            read_speller_weights(weights_path, limits.version.max_speller_weights_bytes)?;
+        updated = replace_speller_weights_section_v2(&updated, Some(&weights_bytes), limits)
+            .map_err(|e| cli_error::bad_request(format!("cannot update SWGT section: {e}")))?;
+    }
+    if parsed.strip_weights {
+        if read.container_version != 2 {
+            return Err(cli_error::bad_request(
+                "--strip-weights requires a container v2 .pgpack",
+            ));
+        }
+        updated = replace_speller_weights_section_v2(&updated, None, limits)
+            .map_err(|e| cli_error::bad_request(format!("cannot strip SWGT section: {e}")))?;
+    }
 
     let updated_read = read_pack_with_limits(&updated, limits)
         .map_err(|e| cli_error::typed("internal", format!("updated .pgpack failed check: {e}")))?;
@@ -910,6 +966,11 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
     if is_pgpack_input(&parsed.grammar) {
         return attach_training_to_pgpack(parsed);
     }
+    if parsed.strip_weights {
+        return Err(crate::cli_args::usage(
+            "--strip-weights requires an existing .pgpack input",
+        ));
+    }
     let limits = PackLimits::untrusted_native();
     let training_stats = parsed
         .training_counts
@@ -930,6 +991,11 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         .attach_mlv
         .as_deref()
         .map(|p| read_mlv_bytes(p, limits.version.max_morphlm_vocab_bytes))
+        .transpose()?;
+    let speller_weights_payload = parsed
+        .attach_weights
+        .as_deref()
+        .map(|p| read_speller_weights(p, limits.version.max_speller_weights_bytes))
         .transpose()?;
     let text_policy_pair = parsed
         .text_policy
@@ -1131,7 +1197,7 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
             training_payload: training_payload.as_deref(),
             morphlm_payload: morphlm_payload.as_deref(),
             morphlm_vocab_payload: morphlm_vocab_payload.as_deref(),
-            speller_weights_payload: None,
+            speller_weights_payload: speller_weights_payload.as_deref(),
         },
     )
     .map_err(|e| cli_error::bad_request(format!("cannot write .pgpack: {e}")))?;
@@ -1177,6 +1243,9 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         if let Some(mlv) = &morphlm_vocab_payload {
             sections["morphlmVocabBytes"] = json!(mlv.len());
         }
+        if let Some(swgt) = &speller_weights_payload {
+            sections["spellerWeightsBytes"] = json!(swgt.len());
+        }
         let mut summary = json!({
             "schema": "pangloss.pack",
             "schemaVersion": 1,
@@ -1199,6 +1268,9 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         }
         if morphlm_vocab_payload.is_some() {
             summary["hasMorphLmVocab"] = json!(true);
+        }
+        if speller_weights_payload.is_some() {
+            summary["hasSpellerWeights"] = json!(true);
         }
         println!(
             "{}",

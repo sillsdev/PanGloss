@@ -632,7 +632,7 @@ pub fn decode_pack_bundle(
     })
 }
 
-/// Applies decoded pack extras (`text_policy`, `T0AC`, `TRNG`, `MLM1`, `MLV1`, and pre-built `SCRN`) onto `slot_idx`.
+/// Applies decoded pack extras (`text_policy`, `T0AC`, `TRNG`, `MLM1`, `MLV1`, `SWGT`, and pre-built `SCRN`) onto `slot_idx`.
 pub fn attach_pack_bundle_to_session(
     session: Session,
     slot_idx: usize,
@@ -640,6 +640,23 @@ pub fn attach_pack_bundle_to_session(
 ) -> Result<Session, PackPayloadError> {
     if let Some(tier0) = &bundle.tier0 {
         session.set_tier0_of(slot_idx, Arc::new(tier0.clone()));
+    }
+    if let Some(swgt_bytes) = bundle.speller_weights_payload.as_deref() {
+        if swgt_bytes.len() > bundle.max_speller_weights_bytes {
+            return Err(PackPayloadError::Session(format!(
+                "SWGT speller weights ({} bytes) exceed limit of {} bytes",
+                swgt_bytes.len(),
+                bundle.max_speller_weights_bytes
+            )));
+        }
+        let toml_text = std::str::from_utf8(swgt_bytes).map_err(|e| {
+            PackPayloadError::Session(format!("SWGT speller weights are not valid UTF-8: {e}"))
+        })?;
+        let weights =
+            crate::suggest_weights::SuggestWeights::from_text(toml_text).map_err(|e| {
+                PackPayloadError::Session(format!("invalid SWGT speller weights: {}", e.message))
+            })?;
+        session.set_speller_weights_of(slot_idx, Arc::new(weights));
     }
     if let Some(training_bytes) = bundle.training_payload.as_deref() {
         let report = crate::morpheme_stats::pack::load_pack_training_into_session(

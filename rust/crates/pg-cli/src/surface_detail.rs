@@ -140,9 +140,9 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         (
             "pack",
             "--tier0" | "--training-counts" | "--word-counts" | "--attach-mlm" | "--attach-mlv"
-            | "--sign-key",
+            | "--attach-weights" | "--sign-key",
         ) => at(PATH, Level::Experimental),
-        ("pack", "--no-screen" | "--compress") => at(NONE, Level::Experimental),
+        ("pack", "--no-screen" | "--compress" | "--strip-weights") => at(NONE, Level::Experimental),
         ("pack", "--license-class") => at(choice(&["open", "commercial"]), Level::Experimental),
         ("pack", "--license-spdx" | "--key-id" | "--corpus-name" | "--corpus-rights") => {
             at(TEXT, Level::Experimental)
