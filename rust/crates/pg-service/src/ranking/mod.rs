@@ -183,7 +183,6 @@ pub(crate) fn with_slot_scorer_with_lm<R>(
 
 /// Runs `f` with `MorphLmScorer` configured with `scoring` when slot `slot_idx` holds a verified `MLM1` model.
 #[cfg(feature = "morphlm")]
-#[allow(dead_code)]
 pub(crate) fn with_slot_scorer_with_lm_config<R>(
     session: &Session,
     slot_idx: usize,

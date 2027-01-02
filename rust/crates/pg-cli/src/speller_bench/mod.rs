@@ -113,6 +113,7 @@ pub fn validate_config(config: &SpellerBenchConfig) -> Result<(), SpellerBenchEr
             )));
         }
     }
+    features::validate_lm_knobs(config).map_err(SpellerBenchError::BadRequest)?;
     Ok(())
 }
 
@@ -128,6 +129,10 @@ pub struct SpellerBenchConfig {
     pub dump_cases_path: Option<String>,
     pub dump_features_path: Option<String>,
     pub lm_units_per_nat: Option<f64>,
+    pub lm_affix_weight: Option<f64>,
+    pub lm_bayes_lift_alpha: Option<f64>,
+    pub lm_entropy_gate_strength: Option<f64>,
+    pub lm_temperature: Option<f64>,
     pub added_word_stress: bool,
     pub lang: String,
     pub seed: u64,
@@ -240,6 +245,14 @@ pub struct SpellerBenchReport {
     pub incumbent_results: Option<EngineReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lm_units_per_nat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lm_affix_weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lm_bayes_lift_alpha: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lm_entropy_gate_strength: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lm_temperature: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contextual: Option<BTreeMap<String, SuggestTierReport>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -674,7 +687,7 @@ fn evaluate_suggest_tiers<F>(
     tiers: &BTreeMap<String, Vec<(String, String)>>,
     mut recorder: Option<&mut FeatureRecorder>,
     mut suggest_fn: F,
-) -> Result<BTreeMap<String, SuggestTierReport>, String>
+) -> Result<BTreeMap<String, SuggestTierReport>, SpellerBenchError>
 where
     F: FnMut(&str) -> Result<SuggestWordOutcome, String>,
 {
@@ -691,7 +704,7 @@ where
         for (typo, target) in pairs {
             let target_nfc: String = target.nfc().collect();
             let started = Instant::now();
-            let outcome = suggest_fn(typo)?;
+            let outcome = suggest_fn(typo).map_err(SpellerBenchError::Internal)?;
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
             latencies.push(elapsed_ms);
             if let Some(rec) = recorder.as_deref_mut() {
@@ -700,11 +713,13 @@ where
                     tier,
                     typo,
                     &target_nfc,
+                    None,
                     &[],
                     &[],
                     elapsed_ms,
                     &outcome,
-                );
+                )
+                .map_err(SpellerBenchError::OutputUnwritable)?;
             }
             if outcome.complete {
                 complete_count += 1;
@@ -860,8 +875,19 @@ pub fn run_speller_bench(
     let morphlm_loaded = session
         .morphlm_report_of(0)
         .is_some_and(|r| r.status == pg_service::ranking::MorphLmStatus::Loaded);
-    let mut feature_recorder = capture_features
-        .then(|| FeatureRecorder::new(config.lm_units_per_nat, trng_loaded, morphlm_loaded));
+    let mut feature_recorder = match config.dump_features_path.as_deref() {
+        Some(path) => Some(
+            FeatureRecorder::new_streaming(
+                path,
+                config.lm_units_per_nat,
+                features::LmKnobs::from_config(config),
+                trng_loaded,
+                morphlm_loaded,
+            )
+            .map_err(SpellerBenchError::OutputUnwritable)?,
+        ),
+        None => None,
+    };
 
     let mut screen_states_set = BTreeSet::new();
     let grammar_suggest = evaluate_suggest_tiers(&tiers, feature_recorder.as_mut(), |typo| {
@@ -878,8 +904,7 @@ pub fn run_speller_bench(
             screen_states_set.insert(s.to_owned());
         }
         Ok(out)
-    })
-    .map_err(SpellerBenchError::Internal)?;
+    })?;
 
     let contextual = match config.contextual_path.as_deref() {
         Some(path) => {
@@ -922,11 +947,13 @@ pub fn run_speller_bench(
                             &bucket,
                             &row.typo,
                             &gold_nfc,
+                            None,
                             &row.left,
                             &row.right,
                             elapsed_ms,
                             &out,
-                        );
+                        )
+                        .map_err(SpellerBenchError::OutputUnwritable)?;
                     }
                     if let Some(s) = out.screen_state {
                         screen_states_set.insert(s);
@@ -1032,8 +1059,7 @@ pub fn run_speller_bench(
                     morph_lm_applied: false,
                     captured: None,
                 })
-            })
-            .map_err(SpellerBenchError::Internal)?;
+            })?;
             let fuzz_report = fuzz::run_fuzz(|word| {
                 let accepted = dictionary::accepts(&inc.pack, word);
                 Ok((accepted, false))
@@ -1050,25 +1076,21 @@ pub fn run_speller_bench(
 
     let added_word_stress = if config.added_word_stress {
         let alphabet = corrupt::corpus_alphabet(&corpus);
-        Some(
-            added_words::run_added_word_stress(
-                &session,
-                &grammar_sha,
-                &accepted_words,
-                &alphabet,
-                config,
-                cost_table.as_ref(),
-                feature_recorder.as_mut(),
-            )
-            .map_err(SpellerBenchError::Internal)?,
-        )
+        Some(added_words::run_added_word_stress(
+            &session,
+            &grammar_sha,
+            &accepted_words,
+            &alphabet,
+            config,
+            cost_table.as_ref(),
+            feature_recorder.as_mut(),
+        )?)
     } else {
         None
     };
 
-    if let (Some(path), Some(rec)) = (config.dump_features_path.as_deref(), feature_recorder) {
-        rec.write_atomic(path)
-            .map_err(SpellerBenchError::OutputUnwritable)?;
+    if let Some(rec) = feature_recorder {
+        rec.finish().map_err(SpellerBenchError::OutputUnwritable)?;
     }
 
     Ok(SpellerBenchReport {
@@ -1100,6 +1122,10 @@ pub fn run_speller_bench(
         },
         incumbent_results,
         lm_units_per_nat: config.lm_units_per_nat,
+        lm_affix_weight: config.lm_affix_weight,
+        lm_bayes_lift_alpha: config.lm_bayes_lift_alpha,
+        lm_entropy_gate_strength: config.lm_entropy_gate_strength,
+        lm_temperature: config.lm_temperature,
         contextual,
         morphlm: session.morphlm_report_of(0).cloned(),
         added_word_stress,
@@ -1109,6 +1135,39 @@ pub fn run_speller_bench(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_config(grammar_path: String, corpus_path: String) -> SpellerBenchConfig {
+        SpellerBenchConfig {
+            grammar_path,
+            corpus_path,
+            never_forms_path: None,
+            dictionary_path: None,
+            incumbent_licence: None,
+            contextual_path: None,
+            dump_cases_path: None,
+            dump_features_path: None,
+            lm_units_per_nat: None,
+            lm_affix_weight: None,
+            lm_bayes_lift_alpha: None,
+            lm_entropy_gate_strength: None,
+            lm_temperature: None,
+            added_word_stress: false,
+            lang: "und".to_string(),
+            seed: 42,
+            max_candidates: 20_000,
+            sample_size: 10,
+            suggest_budget_ms: 0,
+            max_edits: 2,
+            top_k: 5,
+            corpus: CorpusMeta {
+                id: "fixture".to_string(),
+                name: "fixture".to_string(),
+                licence: "CC0-1.0".to_string(),
+                url: None,
+                relation: "consulted".to_string(),
+            },
+        }
+    }
 
     #[test]
     fn corpus_loader_normalizes_nfc_and_sorts_canonically() {
@@ -1148,30 +1207,11 @@ mod tests {
         let never_path = dir.path().join("never.txt");
         std::fs::write(&never_path, "zzz\nqqq\nkat\n").expect("write never forms");
         let cfg = SpellerBenchConfig {
-            grammar_path: grammar_path.display().to_string(),
-            corpus_path: corpus_path.display().to_string(),
             never_forms_path: Some(never_path.display().to_string()),
-            dictionary_path: None,
-            incumbent_licence: None,
-            contextual_path: None,
-            dump_cases_path: None,
-            dump_features_path: None,
-            lm_units_per_nat: None,
-            added_word_stress: false,
-            lang: "und".to_string(),
-            seed: 42,
-            max_candidates: 20_000,
-            sample_size: 10,
-            suggest_budget_ms: 0,
-            max_edits: 2,
-            top_k: 5,
-            corpus: CorpusMeta {
-                id: "fixture".to_string(),
-                name: "fixture".to_string(),
-                licence: "CC0-1.0".to_string(),
-                url: None,
-                relation: "consulted".to_string(),
-            },
+            ..test_config(
+                grammar_path.display().to_string(),
+                corpus_path.display().to_string(),
+            )
         };
         let mut r1 = serde_json::to_value(run_speller_bench(&cfg).expect("run 1")).unwrap();
         let mut r2 = serde_json::to_value(run_speller_bench(&cfg).expect("run 2")).unwrap();
@@ -1190,32 +1230,12 @@ mod tests {
 
     #[test]
     fn validate_config_rejects_out_of_range_library_inputs() {
-        let mut cfg = SpellerBenchConfig {
-            grammar_path: "g.xml".to_string(),
-            corpus_path: "c.txt".to_string(),
-            never_forms_path: None,
-            dictionary_path: None,
-            incumbent_licence: None,
-            contextual_path: None,
-            dump_cases_path: None,
-            dump_features_path: None,
-            lm_units_per_nat: None,
-            added_word_stress: false,
-            lang: "und".to_string(),
-            seed: 42,
-            max_candidates: 1,
-            sample_size: 1,
-            suggest_budget_ms: 0,
-            max_edits: 2,
-            top_k: 5,
-            corpus: CorpusMeta {
-                id: "c".to_string(),
-                name: "c".to_string(),
-                licence: "unknown".to_string(),
-                url: None,
-                relation: "consulted".to_string(),
-            },
-        };
+        let mut cfg = test_config("g.xml".to_string(), "c.txt".to_string());
+        cfg.max_candidates = 1;
+        cfg.sample_size = 1;
+        cfg.corpus.id = "c".to_string();
+        cfg.corpus.name = "c".to_string();
+        cfg.corpus.licence = "unknown".to_string();
         assert!(validate_config(&cfg).is_ok());
         cfg.max_edits = 3;
         assert!(matches!(
@@ -1246,6 +1266,21 @@ mod tests {
             Err(SpellerBenchError::BadRequest(_))
         ));
         cfg.lm_units_per_nat = Some(10.0);
+        assert!(validate_config(&cfg).is_ok());
+        cfg.lm_affix_weight = Some(-0.1);
+        assert!(validate_config(&cfg).is_err());
+        cfg.lm_affix_weight = Some(0.0);
+        cfg.lm_bayes_lift_alpha = Some(1.1);
+        assert!(validate_config(&cfg).is_err());
+        cfg.lm_bayes_lift_alpha = Some(0.5);
+        cfg.lm_entropy_gate_strength = Some(-0.1);
+        assert!(validate_config(&cfg).is_err());
+        cfg.lm_entropy_gate_strength = Some(0.5);
+        cfg.lm_temperature = Some(0.0);
+        assert!(validate_config(&cfg).is_err());
+        cfg.lm_temperature = Some(1e-320);
+        assert!(validate_config(&cfg).is_err());
+        cfg.lm_temperature = Some(1.5);
         assert!(validate_config(&cfg).is_ok());
     }
 
@@ -1285,30 +1320,13 @@ mod tests {
         std::fs::write(&ctx_path, jsonl).expect("write ctx jsonl");
 
         let cfg = SpellerBenchConfig {
-            grammar_path: grammar_path.display().to_string(),
-            corpus_path: corpus_path.display().to_string(),
-            never_forms_path: None,
-            dictionary_path: None,
-            incumbent_licence: None,
             contextual_path: Some(ctx_path.display().to_string()),
-            dump_cases_path: None,
-            dump_features_path: None,
             lm_units_per_nat: Some(0.0),
-            added_word_stress: false,
-            lang: "und".to_string(),
-            seed: 42,
-            max_candidates: 20_000,
             sample_size: 2,
-            suggest_budget_ms: 0,
-            max_edits: 2,
-            top_k: 5,
-            corpus: CorpusMeta {
-                id: "fixture".to_string(),
-                name: "fixture".to_string(),
-                licence: "CC0-1.0".to_string(),
-                url: None,
-                relation: "consulted".to_string(),
-            },
+            ..test_config(
+                grammar_path.display().to_string(),
+                corpus_path.display().to_string(),
+            )
         };
         let report = run_speller_bench(&cfg).expect("contextual bench run");
         assert_eq!(report.lm_units_per_nat, Some(0.0));

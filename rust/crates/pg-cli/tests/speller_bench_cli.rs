@@ -510,8 +510,26 @@ fn speller_bench_dump_features_covers_isolated_contextual_and_added_word_stress(
             assert_eq!(row["right_ctx"], serde_json::json!(["kat"]));
         }
         if mode == "added_word_stress" {
-            stress_categories.insert(row["category"].as_str().unwrap().to_string());
+            let cat = row["category"].as_str().unwrap().to_string();
+            if cat == "vouched_hijack" || cat == "added_stem_hijack" {
+                assert!(
+                    row["decoy"].as_str().is_some_and(|d| !d.is_empty()),
+                    "{cat} row missing decoy: {row}"
+                );
+            } else {
+                assert!(row.get("decoy").is_none(), "{cat} should omit decoy: {row}");
+            }
+            stress_categories.insert(cat);
+        } else {
+            assert!(
+                row.get("decoy").is_none(),
+                "{mode} should omit decoy: {row}"
+            );
         }
+        assert!(row.get("lm_affix_weight").is_none());
+        assert!(row.get("lm_bayes_lift_alpha").is_none());
+        assert!(row.get("lm_entropy_gate_strength").is_none());
+        assert!(row.get("lm_temperature").is_none());
         let candidates = row["candidates"].as_array().expect("candidates array");
         assert_eq!(
             row["candidate_count"].as_u64(),
@@ -577,5 +595,73 @@ fn speller_bench_dump_features_fails_on_unwritable_path() {
         let err: Value = serde_json::from_slice(&out.stdout).expect("pangloss.error JSON");
         assert_eq!(err["schema"], "pangloss.error");
         assert_eq!(err["code"], "output_unwritable");
+    }
+}
+
+#[test]
+fn speller_bench_lm_scoring_flags_serialize_and_validate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (grammar, corpus) = fixture_paths();
+    let features_path = dir.path().join("features.jsonl");
+
+    let out = Command::new(BIN)
+        .args([
+            "speller-bench",
+            "--grammar",
+            &grammar.display().to_string(),
+            "--corpus",
+            &corpus.display().to_string(),
+            "--dump-features",
+            &features_path.display().to_string(),
+            "--lm-units-per-nat",
+            "0.0",
+            "--lm-affix-weight",
+            "1.5",
+            "--lm-bayes-lift-alpha",
+            "0.4",
+            "--lm-entropy-gate",
+            "0.8",
+            "--lm-temperature",
+            "2.5",
+            "--sample-size",
+            "2",
+        ])
+        .output()
+        .expect("run speller-bench with lm scoring flags");
+    assert!(
+        out.status.success(),
+        "speller-bench failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).expect("report JSON");
+    assert_eq!(report["lmAffixWeight"], 1.5);
+    assert_eq!(report["lmBayesLiftAlpha"], 0.4);
+    assert_eq!(report["lmEntropyGateStrength"], 0.8);
+    assert_eq!(report["lmTemperature"], 2.5);
+
+    let text = std::fs::read_to_string(&features_path).expect("read features jsonl");
+    let first: Value = serde_json::from_str(text.lines().next().expect("row")).expect("json");
+    assert_eq!(first["lm_affix_weight"], 1.5);
+    assert_eq!(first["lm_bayes_lift_alpha"], 0.4);
+    assert_eq!(first["lm_entropy_gate_strength"], 0.8);
+    assert_eq!(first["lm_temperature"], 2.5);
+
+    for bad_args in [
+        vec!["--lm-affix-weight", "-0.1"],
+        vec!["--lm-bayes-lift-alpha", "1.1"],
+        vec!["--lm-entropy-gate", "-0.01"],
+        vec!["--lm-temperature", "0.0"],
+        vec!["--lm-temperature", "1e-320"],
+    ] {
+        let mut args = vec![
+            "speller-bench".to_string(),
+            "--grammar".to_string(),
+            grammar.display().to_string(),
+            "--corpus".to_string(),
+            corpus.display().to_string(),
+        ];
+        args.extend(bad_args.into_iter().map(str::to_owned));
+        let bad = Command::new(BIN).args(&args).output().expect("bad flag");
+        assert_eq!(bad.status.code(), Some(2), "expected exit 2 for {args:?}");
     }
 }

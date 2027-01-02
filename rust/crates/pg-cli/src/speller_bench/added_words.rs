@@ -17,7 +17,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::corrupt::Rng;
 use super::features::{suggest_grammar_word, FeatureRecorder};
-use super::{check_grammar_words, percentile_ms, SpellerBenchConfig};
+use super::{check_grammar_words, percentile_ms, SpellerBenchConfig, SpellerBenchError};
 
 /// Domain separator mixed into `config.seed` so stress generation never perturbs legacy RNG streams.
 const STRESS_SEED_MIX: u64 = 0xAADD_ED17_57EE_5501;
@@ -458,7 +458,7 @@ fn evaluate_vouched_buckets(
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
     mut recorder: Option<&mut FeatureRecorder>,
-) -> Result<(HijackBucketReport, RecallBucketReport), String> {
+) -> Result<(HijackBucketReport, RecallBucketReport), SpellerBenchError> {
     let capture = recorder.is_some();
     if cases.is_empty() {
         return Ok((
@@ -488,14 +488,16 @@ fn evaluate_vouched_buckets(
 
     for (idx, case) in cases.iter().enumerate() {
         if idx > 0 {
-            replace_vouched_word(session, &config.lang, Some(&case.decoy))?;
+            replace_vouched_word(session, &config.lang, Some(&case.decoy))
+                .map_err(SpellerBenchError::Internal)?;
         }
         // Re-check after vouching so a newly accepted typo never counts as a false miss.
         let mut to_check = vec![case.shared_typo.clone()];
         if let Some(dt) = &case.decoy_typo {
             to_check.push(dt.clone());
         }
-        let recheck = check_grammar_words(session, &to_check)?;
+        let recheck =
+            check_grammar_words(session, &to_check).map_err(SpellerBenchError::Internal)?;
         if recheck
             .first()
             .is_some_and(|(s, _)| *s == Status::Misspelled)
@@ -510,7 +512,8 @@ fn evaluate_vouched_buckets(
                 &[],
                 &[],
                 capture,
-            )?;
+            )
+            .map_err(SpellerBenchError::Internal)?;
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
             h_latencies.push(elapsed_ms);
             if let Some(rec) = recorder.as_deref_mut() {
@@ -519,11 +522,13 @@ fn evaluate_vouched_buckets(
                     "vouched_hijack",
                     &case.shared_typo,
                     &case.gold,
+                    Some(&case.decoy),
                     &[],
                     &[],
                     elapsed_ms,
                     &outcome,
-                );
+                )
+                .map_err(SpellerBenchError::OutputUnwritable)?;
             }
             if let Some(pos) = outcome.words.iter().position(|w| w == &case.gold) {
                 if pos == 0 {
@@ -553,7 +558,8 @@ fn evaluate_vouched_buckets(
                     &[],
                     &[],
                     capture,
-                )?;
+                )
+                .map_err(SpellerBenchError::Internal)?;
                 let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
                 r_latencies.push(elapsed_ms);
                 if let Some(rec) = recorder.as_deref_mut() {
@@ -562,11 +568,13 @@ fn evaluate_vouched_buckets(
                         "vouched_typo_recall",
                         decoy_typo,
                         &case.decoy,
+                        None,
                         &[],
                         &[],
                         elapsed_ms,
                         &recall_out,
-                    );
+                    )
+                    .map_err(SpellerBenchError::OutputUnwritable)?;
                 }
                 if let Some(pos) = recall_out.words.iter().position(|w| w == &case.decoy) {
                     if pos == 0 {
@@ -611,7 +619,7 @@ fn evaluate_added_stem_buckets(
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
     mut recorder: Option<&mut FeatureRecorder>,
-) -> Result<(HijackBucketReport, RecallBucketReport), String> {
+) -> Result<(HijackBucketReport, RecallBucketReport), SpellerBenchError> {
     let capture = recorder.is_some();
     if cases.is_empty() {
         return Ok((
@@ -687,7 +695,8 @@ fn evaluate_added_stem_buckets(
                 continue;
             }
             saw_accepted_attempt = true;
-            let statuses = check_grammar_words(session, std::slice::from_ref(&case.decoy))?;
+            let statuses = check_grammar_words(session, std::slice::from_ref(&case.decoy))
+                .map_err(SpellerBenchError::Internal)?;
             if statuses
                 .first()
                 .is_some_and(|(s, _)| *s == Status::Accepted)
@@ -706,7 +715,8 @@ fn evaluate_added_stem_buckets(
         if let Some(dt) = &case.decoy_typo {
             to_check.push(dt.clone());
         }
-        let recheck = check_grammar_words(session, &to_check)?;
+        let recheck =
+            check_grammar_words(session, &to_check).map_err(SpellerBenchError::Internal)?;
         if recheck
             .first()
             .is_some_and(|(s, _)| *s == Status::Misspelled)
@@ -721,7 +731,8 @@ fn evaluate_added_stem_buckets(
                 &[],
                 &[],
                 capture,
-            )?;
+            )
+            .map_err(SpellerBenchError::Internal)?;
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
             h_latencies.push(elapsed_ms);
             if let Some(rec) = recorder.as_deref_mut() {
@@ -730,11 +741,13 @@ fn evaluate_added_stem_buckets(
                     "added_stem_hijack",
                     &case.shared_typo,
                     &case.gold,
+                    Some(&case.decoy),
                     &[],
                     &[],
                     elapsed_ms,
                     &outcome,
-                );
+                )
+                .map_err(SpellerBenchError::OutputUnwritable)?;
             }
             if let Some(pos) = outcome.words.iter().position(|w| w == &case.gold) {
                 if pos == 0 {
@@ -764,7 +777,8 @@ fn evaluate_added_stem_buckets(
                     &[],
                     &[],
                     capture,
-                )?;
+                )
+                .map_err(SpellerBenchError::Internal)?;
                 let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
                 r_latencies.push(elapsed_ms);
                 if let Some(rec) = recorder.as_deref_mut() {
@@ -773,11 +787,13 @@ fn evaluate_added_stem_buckets(
                         "added_stem_typo_recall",
                         decoy_typo,
                         &case.decoy,
+                        None,
                         &[],
                         &[],
                         elapsed_ms,
                         &recall_out,
-                    );
+                    )
+                    .map_err(SpellerBenchError::OutputUnwritable)?;
                 }
                 if let Some(pos) = recall_out.words.iter().position(|w| w == &case.decoy) {
                     if pos == 0 {
@@ -834,7 +850,7 @@ pub(super) fn run_added_word_stress(
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
     mut recorder: Option<&mut FeatureRecorder>,
-) -> Result<AddedWordStressReport, String> {
+) -> Result<AddedWordStressReport, SpellerBenchError> {
     if accepted_words.is_empty() {
         return Ok(AddedWordStressReport {
             vouched_hijack: HijackBucketReport::skipped("no_accepted_words"),
@@ -849,7 +865,8 @@ pub(super) fn run_added_word_stress(
         alphabet,
         config.sample_size,
         config.seed,
-    )?;
+    )
+    .map_err(SpellerBenchError::Internal)?;
 
     if cases.is_empty() {
         return Ok(AddedWordStressReport {
@@ -860,7 +877,8 @@ pub(super) fn run_added_word_stress(
         });
     }
 
-    let vouched_session = super::open_grammar_session(&config.grammar_path, grammar_sha)?;
+    let vouched_session = super::open_grammar_session(&config.grammar_path, grammar_sha)
+        .map_err(SpellerBenchError::Internal)?;
     vouched_session.build_screens();
     let (vouched_hijack, vouched_typo_recall) = evaluate_vouched_buckets(
         &vouched_session,
@@ -871,7 +889,8 @@ pub(super) fn run_added_word_stress(
     )?;
     drop(vouched_session);
 
-    let lex_session = super::open_grammar_session(&config.grammar_path, grammar_sha)?;
+    let lex_session = super::open_grammar_session(&config.grammar_path, grammar_sha)
+        .map_err(SpellerBenchError::Internal)?;
     lex_session.build_screens();
     let (added_stem_hijack, added_stem_typo_recall) =
         evaluate_added_stem_buckets(&lex_session, &cases, config, cost_table, recorder)?;
@@ -909,6 +928,10 @@ mod tests {
             dump_cases_path: None,
             dump_features_path: None,
             lm_units_per_nat: None,
+            lm_affix_weight: None,
+            lm_bayes_lift_alpha: None,
+            lm_entropy_gate_strength: None,
+            lm_temperature: None,
             added_word_stress: true,
             lang: "und".to_string(),
             seed: 42,

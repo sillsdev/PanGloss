@@ -245,12 +245,43 @@ fn suggest_request_validates_morphlm_scoring_config_bounds() {
             ..base.clone()
         },
         SuggestRequest {
+            lm_temperature: Some(-0.0),
+            ..base.clone()
+        },
+        SuggestRequest {
             lm_temperature: Some(1e-320),
-            ..base
+            ..base.clone()
         },
     ];
     for req in bad_requests {
         assert!(req.validate().is_err(), "expected invalid request: {req:?}");
+    }
+
+    let boundary_ok = [
+        SuggestRequest {
+            lm_affix_weight: Some(0.0),
+            lm_bayes_lift_alpha: Some(0.0),
+            lm_entropy_gate_strength: Some(0.0),
+            lm_temperature: Some(1.0),
+            ..base.clone()
+        },
+        SuggestRequest {
+            lm_affix_weight: Some(-0.0),
+            lm_bayes_lift_alpha: Some(-0.0),
+            lm_entropy_gate_strength: Some(-0.0),
+            lm_temperature: Some(f64::MIN_POSITIVE),
+            ..base.clone()
+        },
+        SuggestRequest {
+            lm_affix_weight: Some(10.0),
+            lm_bayes_lift_alpha: Some(1.0),
+            lm_entropy_gate_strength: Some(1.0),
+            lm_temperature: Some(10.0),
+            ..base
+        },
+    ];
+    for req in boundary_ok {
+        assert!(req.validate().is_ok(), "expected valid boundary: {req:?}");
     }
 }
 
@@ -317,6 +348,28 @@ fn suggest_cache_key_isolates_scoring_config_only_when_lm_weight_positive() {
     assert_ne!(base_key, key(&diff_lift));
     assert_ne!(base_key, key(&diff_ent));
     assert_ne!(base_key, key(&diff_temp));
+
+    // -0.0 and +0.0 canonicalize identically in SuggestCache keys (both default and non-default paths).
+    let neg_zero = SuggestRequest {
+        lm_affix_weight: Some(-0.0),
+        lm_bayes_lift_alpha: Some(-0.0),
+        lm_entropy_gate_strength: Some(-0.0),
+        lm_temperature: Some(1.0),
+        ..s0_none
+    };
+    assert_eq!(base_key, key(&neg_zero));
+    let non_default_pos = SuggestRequest {
+        lm_affix_weight: Some(1.5),
+        lm_bayes_lift_alpha: Some(0.0),
+        lm_entropy_gate_strength: Some(0.0),
+        ..diff_affix.clone()
+    };
+    let non_default_neg = SuggestRequest {
+        lm_bayes_lift_alpha: Some(-0.0),
+        lm_entropy_gate_strength: Some(-0.0),
+        ..non_default_pos.clone()
+    };
+    assert_eq!(key(&non_default_pos), key(&non_default_neg));
 }
 
 #[test]
@@ -359,10 +412,20 @@ fn suggest_applies_morphlm_scoring_config_without_stale_cache_hits() {
     assert_eq!(costs_s0, costs_s0_exp);
 
     // Pair entropy/temperature with nonzero affix weight so the cohort delta is nonzero.
-    let (costs_affix, applied_affix) = run_suggest_costs(&session, with_affix);
+    let (costs_affix, applied_affix) = run_suggest_costs(&session, with_affix.clone());
+    // Repeat the same non-default request to exercise SuggestPool cached reranking.
+    let hits_before = session.overlay.suggestions.lock().unwrap().stats().hits;
+    let (costs_affix_cached, applied_affix_cached) = run_suggest_costs(&session, with_affix);
+    let hits_after = session.overlay.suggestions.lock().unwrap().stats().hits;
+    assert_eq!(
+        hits_after,
+        hits_before + 1,
+        "repeat request must hit SuggestCache and run cached reranking"
+    );
     let (costs_ent, applied_ent) = run_suggest_costs(&session, with_ent);
     let (costs_temp, applied_temp) = run_suggest_costs(&session, with_temp);
-    assert!(applied_affix && applied_ent && applied_temp);
+    assert!(applied_affix && applied_affix_cached && applied_ent && applied_temp);
+    assert_eq!(costs_affix, costs_affix_cached);
     assert_ne!(costs_s0, costs_affix, "affix weight must change LM costs");
     assert_ne!(
         costs_affix, costs_ent,
@@ -373,4 +436,39 @@ fn suggest_applies_morphlm_scoring_config_without_stale_cache_hits() {
         "temperature must change nonzero LM delta"
     );
     assert_ne!(costs_ent, costs_temp);
+}
+
+#[test]
+fn suggest_applies_bayes_lift_alpha_with_training_counts() {
+    let session = fixture_session();
+    let stats = crate::morpheme_stats::count_texts(
+        &session,
+        [b"fom fom fom fom fom fom fom fom fom fom fomes".as_slice()],
+        1,
+    )
+    .expect("count texts");
+    let training = crate::morpheme_stats::Training::load(&session, &stats).expect("training");
+    session.replace_training_of(0, Some(training));
+
+    let base: SuggestRequest = serde_json::from_value(json!({
+        "word": "fome",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "timeoutMs": 10000,
+        "lmUnitsPerNat": 30.0,
+        "lmAffixWeight": 1.5
+    }))
+    .unwrap();
+    let with_lift = SuggestRequest {
+        lm_bayes_lift_alpha: Some(1.0),
+        ..base.clone()
+    };
+    let (costs_no_lift, applied_no_lift) = run_suggest_costs(&session, base);
+    let (costs_with_lift, applied_with_lift) = run_suggest_costs(&session, with_lift);
+    assert!(applied_no_lift && applied_with_lift);
+    assert!(costs_no_lift.len() >= 2, "{costs_no_lift:?}");
+    assert_ne!(
+        costs_no_lift, costs_with_lift,
+        "bayesLiftAlpha must change LM costs when TRNG word-shape counts are loaded"
+    );
 }
