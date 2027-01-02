@@ -692,7 +692,7 @@ impl Search<'_> {
                 .saturating_add(16),
             max_pops: crate::ops::suggest_ball_cost::MAX_BEST_FIRST_POPS,
             exact_d2,
-            prefer_best_first: exact_d2 && costing.max_cost.is_some(),
+            prefer_best_first: exact_d2,
         };
         let (outcome, detail) = crate::ops::suggest_screen::ball_costed_with_detail_for_words(
             self.session,

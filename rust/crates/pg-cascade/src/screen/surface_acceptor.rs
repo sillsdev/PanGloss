@@ -83,6 +83,7 @@ pub struct SurfaceNfa {
     tok: Vec<u32>,
     to: Vec<u32>,
     alpha: u32,
+    min_len_to_final: Vec<u32>,
 }
 
 /// Reusable per-word scratch buffers for zero-allocation `SurfaceNfa` queries.
@@ -210,6 +211,16 @@ impl SurfaceNfa {
     }
 
     #[inline]
+    pub(super) fn min_len_to_final(&self, state: u32) -> u32 {
+        self.min_len_to_final[state as usize]
+    }
+
+    #[inline]
+    pub(super) fn is_live(&self, state: u32) -> bool {
+        self.min_len_to_final[state as usize] != u32::MAX
+    }
+
+    #[inline]
     pub(super) fn row_arcs(&self, state: u32) -> (&[Token], &[u32]) {
         let lo = self.row[state as usize] as usize;
         let hi = self.row[state as usize + 1] as usize;
@@ -257,6 +268,7 @@ impl SurfaceNfa {
             }
             row.push(tok_vec.len() as u32);
         }
+        let min_len_to_final = compute_min_len_to_final(&finals, &row, &to_vec);
         Self {
             universe,
             start,
@@ -265,6 +277,7 @@ impl SurfaceNfa {
             tok: tok_vec,
             to: to_vec,
             alpha: max_tok.min(universe),
+            min_len_to_final,
         }
     }
 
@@ -723,6 +736,7 @@ impl SurfaceNfa {
             }
         }
         let alpha = tok.iter().copied().max().map_or(0, |m| m + 1);
+        let min_len_to_final = compute_min_len_to_final(&finals, &row, &to);
         Ok((
             Self {
                 universe,
@@ -732,10 +746,56 @@ impl SurfaceNfa {
                 tok,
                 to,
                 alpha,
+                min_len_to_final,
             },
             pos,
         ))
     }
+}
+
+/// Computes exact shortest path length from every state to any final state (`u32::MAX` if dead).
+fn compute_min_len_to_final(finals: &[bool], row: &[u32], to: &[u32]) -> Vec<u32> {
+    let n = finals.len();
+    let mut min_len = vec![u32::MAX; n];
+    if n == 0 {
+        return min_len;
+    }
+    let mut rev_row = vec![0u32; n + 1];
+    for &dst in to {
+        rev_row[dst as usize + 1] += 1;
+    }
+    for i in 0..n {
+        rev_row[i + 1] += rev_row[i];
+    }
+    let mut rev_cur = rev_row[..n].to_vec();
+    let mut rev_to = vec![0u32; to.len()];
+    for (u, win) in row.windows(2).enumerate() {
+        let u_u32 = u as u32;
+        for &dst in &to[win[0] as usize..win[1] as usize] {
+            let p = rev_cur[dst as usize] as usize;
+            rev_to[p] = u_u32;
+            rev_cur[dst as usize] += 1;
+        }
+    }
+    let mut queue = std::collections::VecDeque::new();
+    for (s, &is_fin) in finals.iter().enumerate() {
+        if is_fin {
+            min_len[s] = 0;
+            queue.push_back(s as u32);
+        }
+    }
+    while let Some(v) = queue.pop_front() {
+        let next_d = min_len[v as usize].saturating_add(1);
+        let lo = rev_row[v as usize] as usize;
+        let hi = rev_row[v as usize + 1] as usize;
+        for &u in &rev_to[lo..hi] {
+            if min_len[u as usize] == u32::MAX {
+                min_len[u as usize] = next_d;
+                queue.push_back(u);
+            }
+        }
+    }
+    min_len
 }
 
 #[allow(clippy::too_many_arguments)]
