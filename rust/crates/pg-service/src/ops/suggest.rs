@@ -98,6 +98,8 @@ pub(super) struct MorphLmRerank<'a> {
     pub(super) runtime: &'a Arc<crate::ranking::MorphLmRuntime>,
     #[cfg(feature = "morphlm")]
     pub(super) lm_units_per_nat: f64,
+    #[cfg(feature = "morphlm")]
+    pub(super) scoring: crate::ranking::MorphLmScoringConfig,
     #[cfg(not(feature = "morphlm"))]
     _marker: std::marker::PhantomData<&'a ()>,
 }
@@ -872,7 +874,13 @@ fn search_language(
                     let ctx_bounds = search.bounds.within_from_now(remaining);
                     let prepared_ctx = has_ctx
                         .then(|| {
-                            pool::prepare_morphlm_context(session, slot_idx, request, &ctx_bounds)
+                            pool::prepare_morphlm_context(
+                                session,
+                                slot_idx,
+                                request,
+                                lm.lm_units_per_nat,
+                                &ctx_bounds,
+                            )
                         })
                         .flatten();
                     let ctx_tokens = prepared_ctx.as_ref().map(pool::PreparedContext::tokens);
@@ -899,7 +907,7 @@ fn search_language(
                                 .map_or(empty_readings, |v| v.structured.as_slice())
                         })
                         .collect();
-                    let scoring = request.morphlm_scoring_config();
+                    let scoring = lm.scoring;
                     if scoring.is_s0_default() {
                         ranking::rerank_morphlm_suggestions(
                             &mut search.found,
@@ -1206,6 +1214,19 @@ pub(super) fn any_effective_uses_doc_recency(request_weights: &Weights, session:
     )
 }
 
+/// Whether any effective weight file across `session`'s grammar slots enables MorphLM Bayes lift.
+pub(super) fn any_effective_uses_morphlm_bayes_lift(
+    request_weights: &Weights,
+    session: &Session,
+) -> bool {
+    any_effective_weight_matches(
+        request_weights,
+        session,
+        Weights::any_uses_morphlm_bayes_lift,
+        SuggestWeights::uses_morphlm_bayes_lift,
+    )
+}
+
 /// Runs one grammar slot through an arbitrary [`CandidateScorer`] implementation.
 #[allow(clippy::too_many_arguments)]
 fn search_grammar_slot(
@@ -1248,12 +1269,17 @@ fn search_grammar_slot(
     );
     let max_cost_units = request.max_cost.map(CostTable::units_of);
     let counts_active = scorer.uses_word_shape_signals();
+    #[cfg(feature = "morphlm")]
+    let need_bayes_lift = morphlm_rerank.is_some_and(|lm| lm.scoring.bayes_lift_alpha > 0.0);
+    #[cfg(not(feature = "morphlm"))]
+    let need_bayes_lift = false;
+    let need_shape = counts_active || need_bayes_lift;
     let signals = ranking::suggest_signals(
         session,
         slot_idx,
         bounds,
-        slot_training.filter(|_| counts_active),
-        active_doc.filter(|_| counts_active),
+        slot_training.filter(|_| need_shape),
+        active_doc.filter(|_| need_shape),
         slot_training.and_then(Training::word_counts),
         active_doc_word_counts,
         active_doc_recency,

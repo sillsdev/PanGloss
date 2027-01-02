@@ -445,3 +445,97 @@ fn document_signal_predicates_distinguish_word_shape_and_surface_word_counts() {
     assert!(rec_w.any_uses_document());
     assert!(!Weights::Shipped.any_uses_doc_recency());
 }
+
+#[test]
+fn optional_morphlm_section_parses_validates_normalizes_and_hashes() {
+    let default = SuggestWeights::default_weights();
+    assert_eq!(default.lm_units_per_nat(), 0.0);
+    #[cfg(feature = "morphlm")]
+    assert_eq!(
+        default.morphlm_scoring_config(),
+        crate::ranking::MorphLmScoringConfig::default()
+    );
+
+    // Empty [morphlm] table preserves defaults and identity.
+    let empty_sec = SuggestWeights::from_text(&format!("{DEFAULT}\n[morphlm]\n")).unwrap();
+    assert_eq!(empty_sec.id(), default.id());
+
+    // Partial [morphlm] fills omitted fields with defaults.
+    let partial = SuggestWeights::from_text(&format!(
+        "{DEFAULT}\n[morphlm]\nlm_units_per_nat = 30.0\ntemperature = 2.0\n"
+    ))
+    .unwrap();
+    assert_eq!(partial.lm_units_per_nat(), 30.0);
+    assert_eq!(partial.morphlm.affix_weight, 0.0);
+    assert_eq!(partial.morphlm.bayes_lift_alpha, 0.0);
+    assert_eq!(partial.morphlm.entropy_gate_strength, 0.0);
+    assert_eq!(partial.morphlm.temperature, 2.0);
+    assert_ne!(partial.id(), default.id());
+
+    // Full [morphlm] maps identically to morphlm_scoring_config().
+    let full_text = format!(
+        "{DEFAULT}\n[morphlm]\nlm_units_per_nat = 25.0\naffix_weight = 1.5\nbayes_lift_alpha = 0.4\nentropy_gate_strength = 0.8\ntemperature = 1.25\n"
+    );
+    let full = SuggestWeights::from_text(&full_text).unwrap();
+    assert_eq!(full.lm_units_per_nat(), 25.0);
+    #[cfg(feature = "morphlm")]
+    assert_eq!(
+        full.morphlm_scoring_config(),
+        crate::ranking::MorphLmScoringConfig {
+            affix_weight: 1.5,
+            bayes_lift_alpha: 0.4,
+            entropy_gate_strength: 0.8,
+            temperature: 1.25,
+        }
+    );
+
+    // Each field individually changes id() and -0.0 normalizes to 0.0.
+    let neg_zero = SuggestWeights::from_text(&format!(
+        "{DEFAULT}\n[morphlm]\nlm_units_per_nat = -0.0\naffix_weight = -0.0\nbayes_lift_alpha = -0.0\nentropy_gate_strength = -0.0\ntemperature = 1.0\n"
+    ))
+    .unwrap();
+    assert_eq!(neg_zero.id(), default.id());
+    for (k, v) in [
+        ("lm_units_per_nat", "1.0"),
+        ("affix_weight", "0.1"),
+        ("bayes_lift_alpha", "0.1"),
+        ("entropy_gate_strength", "0.1"),
+        ("temperature", "1.5"),
+    ] {
+        let varied =
+            SuggestWeights::from_text(&format!("{DEFAULT}\n[morphlm]\n{k} = {v}\n")).unwrap();
+        assert_ne!(varied.id(), default.id(), "{k} must affect id()");
+    }
+
+    // Unknown key in [morphlm] is refused.
+    let unk = refused(&format!("{DEFAULT}\n[morphlm]\nbogus = 1.0\n"));
+    assert!(unk.contains("bogus"), "{unk}");
+
+    // Out-of-range, NaN, Inf, and degenerate temperature values are refused.
+    for (k, bad) in [
+        ("lm_units_per_nat", "-0.1"),
+        ("lm_units_per_nat", "1000.1"),
+        ("lm_units_per_nat", "nan"),
+        ("lm_units_per_nat", "inf"),
+        ("affix_weight", "-0.1"),
+        ("affix_weight", "nan"),
+        ("affix_weight", "inf"),
+        ("bayes_lift_alpha", "-0.01"),
+        ("bayes_lift_alpha", "1.01"),
+        ("bayes_lift_alpha", "nan"),
+        ("entropy_gate_strength", "-0.01"),
+        ("entropy_gate_strength", "1.01"),
+        ("entropy_gate_strength", "inf"),
+        ("temperature", "0.0"),
+        ("temperature", "-1.0"),
+        ("temperature", "nan"),
+        ("temperature", "inf"),
+        ("temperature", "1e-320"),
+    ] {
+        let msg = refused(&format!("{DEFAULT}\n[morphlm]\n{k} = {bad}\n"));
+        assert!(
+            msg.contains(k) || msg.contains("decimal"),
+            "{k}={bad}: {msg}"
+        );
+    }
+}

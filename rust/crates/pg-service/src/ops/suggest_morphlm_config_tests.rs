@@ -472,3 +472,257 @@ fn suggest_applies_bayes_lift_alpha_with_training_counts() {
         "bayesLiftAlpha must change LM costs when TRNG word-shape counts are loaded"
     );
 }
+
+#[test]
+fn suggest_weights_morphlm_section_activates_overrides_and_caches_accurately() {
+    let session = fixture_session();
+    let default_toml = include_str!("../../weights/default.toml");
+    let lm_toml =
+        format!("{default_toml}\n[morphlm]\nlm_units_per_nat = 30.0\naffix_weight = 1.5\n");
+    let lm_temp_toml = format!(
+        "{default_toml}\n[morphlm]\nlm_units_per_nat = 30.0\naffix_weight = 1.5\ntemperature = 3.0\n"
+    );
+    let base: SuggestRequest = serde_json::from_value(json!({
+        "word": "fome",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "timeoutMs": 10000
+    }))
+    .unwrap();
+
+    // Baseline without [morphlm] or lmUnitsPerNat leaves MorphLM off.
+    let (costs_off, applied_off) = run_suggest_costs(&session, base.clone());
+    assert!(!applied_off);
+
+    // [morphlm] in suggestWeights activates MorphLM when request.lm_units_per_nat is None.
+    let req_from_weights = SuggestRequest {
+        suggest_weights: Some(lm_toml.clone()),
+        ..base.clone()
+    };
+    let (costs_w_miss, applied_w_miss) = run_suggest_costs(&session, req_from_weights.clone());
+    assert!(applied_w_miss);
+    assert_ne!(costs_w_miss, costs_off);
+
+    // Cache hit with identical [morphlm] weights matches cache miss exactly.
+    let hits_before = session.overlay.suggestions.lock().unwrap().stats().hits;
+    let (costs_w_hit, applied_w_hit) = run_suggest_costs(&session, req_from_weights.clone());
+    let hits_after = session.overlay.suggestions.lock().unwrap().stats().hits;
+    assert_eq!(hits_after, hits_before + 1, "expected SuggestCache hit");
+    assert!(applied_w_hit);
+    assert_eq!(costs_w_hit, costs_w_miss);
+
+    // Explicit request.lm_units_per_nat = Some(0.0) overrides [morphlm] to disable MorphLM (no cache collision).
+    let req_disable = SuggestRequest {
+        lm_units_per_nat: Some(0.0),
+        ..req_from_weights.clone()
+    };
+    let (costs_disabled, applied_disabled) = run_suggest_costs(&session, req_disable);
+    assert!(!applied_disabled);
+    assert_eq!(costs_disabled, costs_off);
+
+    // Per-field request override (temperature=3.0) inherits affix_weight=1.5 from [morphlm].
+    let req_temp_override = SuggestRequest {
+        lm_temperature: Some(3.0),
+        ..req_from_weights
+    };
+    let (costs_req_temp, applied_req_temp) = run_suggest_costs(&session, req_temp_override);
+    assert!(applied_req_temp);
+    assert_ne!(costs_req_temp, costs_w_miss);
+
+    // Switching [morphlm] in suggestWeights on a warm cache produces the same costs as the override.
+    let req_temp_weights = SuggestRequest {
+        suggest_weights: Some(lm_temp_toml),
+        ..base
+    };
+    let (costs_w_temp, applied_w_temp) = run_suggest_costs(&session, req_temp_weights);
+    assert!(applied_w_temp);
+    assert_eq!(costs_w_temp, costs_req_temp);
+
+    // Cache keys distinguish None (uses weights=30.0) from Some(0.0) (explicitly disabled).
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let weights = crate::suggest_weights::Weights::Host(Arc::new(
+        crate::suggest_weights::SuggestWeights::from_text(&lm_toml).unwrap(),
+    ));
+    let k_none = key_of(
+        &session,
+        &SuggestRequest {
+            suggest_weights: Some(lm_toml.clone()),
+            ..serde_json::from_value(json!({"word": "fome", "maxEdits": 2})).unwrap()
+        },
+        &bounds,
+        0,
+        vec![(0, session.lexicon_revision_of(0))],
+        &weights,
+    );
+    let k_zero = key_of(
+        &session,
+        &SuggestRequest {
+            suggest_weights: Some(lm_toml),
+            lm_units_per_nat: Some(0.0),
+            ..serde_json::from_value(json!({"word": "fome", "maxEdits": 2})).unwrap()
+        },
+        &bounds,
+        0,
+        vec![(0, session.lexicon_revision_of(0))],
+        &weights,
+    );
+    assert_ne!(k_none, k_zero);
+}
+
+#[test]
+fn bayes_lift_acts_when_frequency_units_per_nat_is_zero_on_miss_and_hit() {
+    use crate::morpheme_stats::{count_texts, Training};
+
+    let session = fixture_session();
+    let stats = count_texts(
+        &session,
+        [std::io::Cursor::new(
+            "fom fom fom fom fom fom fom fom fom fom zodes",
+        )],
+        1,
+    )
+    .unwrap();
+    let training = Training::load(&session, &stats).unwrap();
+    session.replace_training_of(0, Some(training));
+
+    let zero_freq_toml = include_str!("../../weights/default.toml")
+        .replace("units_per_nat = 0.033", "units_per_nat = 0.0")
+        .replace("attested_word_weight = 0.662", "attested_word_weight = 0.0")
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0");
+
+    let run_full = |req: SuggestRequest| {
+        let cancel = CancelToken::new();
+        let ctx = CallCtx {
+            cancel: &cancel,
+            marks: None,
+        };
+        let Response::Result(ans) = crate::handle(
+            &session,
+            Request {
+                id: "bayes".to_string(),
+                schema_version: None,
+                max_work: None,
+                word_timeout_ms: None,
+                max_mem_mib: None,
+                op: Op::Suggest(req),
+            },
+            &ctx,
+        ) else {
+            panic!("expected suggest result");
+        };
+        let AnswerBody::Suggest(body) = ans.body else {
+            panic!("expected suggest body");
+        };
+        let g = body.results.into_iter().next().unwrap();
+        assert!(!g.scoring_basis.training_shape);
+        assert!(g.scoring_basis.morph_lm);
+        for s in &g.suggestions {
+            assert_eq!(
+                s.cost(),
+                s.cost_units as f64 / crate::cost_table::UNIT as f64
+            );
+        }
+        g.suggestions
+            .into_iter()
+            .map(|s| (s.word, s.cost_units))
+            .collect::<Vec<_>>()
+    };
+
+    let base: SuggestRequest = serde_json::from_value(json!({
+        "word": "fome",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "timeoutMs": 10000,
+        "lmUnitsPerNat": 30.0
+    }))
+    .unwrap();
+    let no_lift = SuggestRequest {
+        suggest_weights: Some(zero_freq_toml.clone()),
+        lm_bayes_lift_alpha: Some(0.0),
+        ..base.clone()
+    };
+    let with_lift = SuggestRequest {
+        suggest_weights: Some(zero_freq_toml),
+        lm_bayes_lift_alpha: Some(0.5),
+        ..base
+    };
+
+    let costs_no_lift = run_full(no_lift);
+    let costs_lift_miss = run_full(with_lift.clone());
+    assert_ne!(
+        costs_lift_miss, costs_no_lift,
+        "bayes_lift_alpha must act even when frequency.units_per_nat == 0.0"
+    );
+
+    let hits_before = session.overlay.suggestions.lock().unwrap().stats().hits;
+    let costs_lift_hit = run_full(with_lift);
+    let hits_after = session.overlay.suggestions.lock().unwrap().stats().hits;
+    assert_eq!(hits_after, hits_before + 1, "expected cache hit");
+    assert_eq!(costs_lift_hit, costs_lift_miss);
+
+    // Request lm_units_per_nat shares SuggestWeights::MAX_LM_UNITS (1000.0).
+    let ok_max: SuggestRequest = serde_json::from_value(json!({
+        "word": "fome",
+        "maxEdits": 1,
+        "lmUnitsPerNat": 1000.0
+    }))
+    .unwrap();
+    assert!(ok_max.validate().is_ok());
+    let bad_max: SuggestRequest = serde_json::from_value(json!({
+        "word": "fome",
+        "maxEdits": 1,
+        "lmUnitsPerNat": 1000.1
+    }))
+    .unwrap();
+    assert!(bad_max.validate().is_err());
+}
+
+#[test]
+fn pack_swgt_morphlm_activates_and_isolates_request_override_cache_keys() {
+    let session = fixture_session();
+    let default_toml = include_str!("../../weights/default.toml");
+    let swgt_toml =
+        format!("{default_toml}\n[morphlm]\nlm_units_per_nat = 30.0\naffix_weight = 1.5\n");
+    let swgt = Arc::new(crate::suggest_weights::SuggestWeights::from_text(&swgt_toml).unwrap());
+    session.set_speller_weights_of(0, swgt).unwrap();
+
+    let req_a: SuggestRequest = serde_json::from_value(json!({
+        "word": "fome",
+        "maxEdits": 2,
+        "maxSuggestions": 10,
+        "timeoutMs": 10000
+    }))
+    .unwrap();
+    let req_b = SuggestRequest {
+        lm_affix_weight: Some(0.0),
+        ..req_a.clone()
+    };
+    let req_disable = SuggestRequest {
+        lm_units_per_nat: Some(0.0),
+        ..req_a.clone()
+    };
+
+    // Pack SWGT [morphlm] activates MorphLM when request omits lmUnitsPerNat/lmAffixWeight.
+    let (costs_a, applied_a) = run_suggest_costs(&session, req_a.clone());
+    let (costs_b, applied_b) = run_suggest_costs(&session, req_b.clone());
+    let (costs_off, applied_off) = run_suggest_costs(&session, req_disable.clone());
+    assert!(applied_a && applied_b);
+    assert!(!applied_off);
+    assert_ne!(
+        costs_a, costs_b,
+        "request lmAffixWeight=0.0 must override pack SWGT affix_weight=1.5 without cache poisoning"
+    );
+    assert_ne!(costs_a, costs_off);
+
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let shipped = crate::suggest_weights::Weights::Shipped;
+    let rev = vec![(0, session.lexicon_revision_of(0))];
+    let ka = key_of(&session, &req_a, &bounds, 0, rev.clone(), &shipped);
+    let kb = key_of(&session, &req_b, &bounds, 0, rev.clone(), &shipped);
+    let koff = key_of(&session, &req_disable, &bounds, 0, rev, &shipped);
+    assert_ne!(ka, kb);
+    assert_ne!(ka, koff);
+    assert_ne!(kb, koff);
+}

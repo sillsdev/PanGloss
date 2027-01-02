@@ -9,10 +9,10 @@ use web_time::Instant;
 
 use super::{
     any_effective_uses_doc_recency, any_effective_uses_doc_word_counts,
-    any_effective_uses_word_shape_document, capitals, effective_weights_for_slot, readings,
-    screen_state_for_request, search_grammar_slot, stage, suggest_dictionary, timeout_duration,
-    weights_of, Costing, ScoringBasis, ScreenState, SuggestAnswer, SuggestGroup, SuggestRequest,
-    SuggestStatus,
+    any_effective_uses_morphlm_bayes_lift, any_effective_uses_word_shape_document, capitals,
+    effective_weights_for_slot, readings, screen_state_for_request, search_grammar_slot, stage,
+    suggest_dictionary, timeout_duration, weights_of, Costing, ScoringBasis, ScreenState,
+    SuggestAnswer, SuggestGroup, SuggestRequest, SuggestStatus,
 };
 use crate::bounds::Bounds;
 use crate::candidates;
@@ -106,13 +106,14 @@ pub(super) fn prepare_morphlm_context(
     session: &Session,
     slot_idx: usize,
     request: &SuggestRequest,
+    lm_units_per_nat: f64,
     bounds: &Bounds,
 ) -> Option<PreparedContext> {
     if request.context_left.is_empty() && request.context_right.is_empty() {
         return None;
     }
     let runtime = session.morphlm_of(slot_idx)?;
-    if ranking::effective_lm_units_per_nat(request.lm_units_per_nat) <= 0.0 {
+    if lm_units_per_nat <= 0.0 {
         return None;
     }
     let max_seq_len = runtime.model().config.max_seq_len;
@@ -182,17 +183,12 @@ pub(super) fn prepare_morphlm_context(
     Some(PreparedContext { slots, target_idx })
 }
 
-/// Re-applies frequency ranking (training + optional live document) to a cached unranked answer.
-#[allow(clippy::too_many_arguments)]
+/// Re-applies static training and optional MorphLM ranking to a cache-hit answer (live documents bypass the cache).
 fn rerank_cached_answer(
     session: &Session,
     answer: &mut SuggestAnswer,
     #[cfg_attr(not(feature = "morphlm"), allow(unused_variables))] request: &SuggestRequest,
     bounds: &Bounds,
-    doc_owner: Option<usize>,
-    doc: Option<&LiveShape>,
-    doc_word_counts: Option<&SurfaceWordCounts>,
-    doc_recency: Option<&crate::morpheme_stats::RecentWindow>,
     weights: &Weights,
     max_cost: Option<u64>,
 ) {
@@ -211,46 +207,68 @@ fn rerank_cached_answer(
         }
         let counts_active = scorer.uses_word_shape_signals();
         let attested_active = scorer.uses_attested_word_counts();
-        let doc_wc_active = scorer.uses_doc_word_counts();
         let doc_rec_active = scorer.uses_doc_recency();
-        let slot_training = (counts_active || attested_active || doc_rec_active)
+        #[cfg(feature = "morphlm")]
+        let lm_plan = session.morphlm_of(slot_idx).and_then(|runtime| {
+            let weight = ranking::effective_lm_units_per_nat(Some(
+                request
+                    .lm_units_per_nat
+                    .unwrap_or_else(|| own.lm_units_per_nat()),
+            ));
+            let scoring =
+                request.morphlm_scoring_config_with_defaults(own.morphlm_scoring_config());
+            (weight > 0.0).then_some((runtime, weight, scoring))
+        });
+        #[cfg(feature = "morphlm")]
+        let need_bayes_lift = lm_plan
+            .as_ref()
+            .is_some_and(|(_, _, scoring)| scoring.bayes_lift_alpha > 0.0);
+        #[cfg(not(feature = "morphlm"))]
+        let need_bayes_lift = false;
+        let need_shape = counts_active || need_bayes_lift;
+        let slot_training = (need_shape || attested_active || doc_rec_active)
             .then(|| session.training_of(slot_idx))
             .flatten();
-        let active_doc = doc.filter(|_| {
-            counts_active && scorer.uses_word_shape_document() && doc_owner == Some(slot_idx)
-        });
-        let active_doc_wc =
-            doc_word_counts.filter(|_| doc_wc_active && doc_owner == Some(slot_idx));
-        let active_doc_rec = doc_recency.filter(|_| doc_rec_active && doc_owner == Some(slot_idx));
         #[cfg_attr(not(feature = "morphlm"), allow(unused_mut))]
         let mut signals = ranking::suggest_signals(
             session,
             slot_idx,
             bounds,
-            slot_training.as_deref().filter(|_| counts_active),
-            active_doc,
+            slot_training.as_deref().filter(|_| need_shape),
+            None,
             slot_training
                 .as_deref()
                 .filter(|_| attested_active || doc_rec_active)
                 .and_then(Training::word_counts),
-            active_doc_wc,
-            active_doc_rec,
+            None,
+            None,
             None,
             max_cost,
             scorer.cheapest_flat_edit(),
         );
-        ranking::rerank_suggest_group(session, slot_idx, group, bounds, &scorer, &signals);
+        #[cfg(feature = "morphlm")]
+        let mut verdict_cache = std::collections::HashMap::new();
+        #[cfg(feature = "morphlm")]
+        let cache_opt = lm_plan.is_some().then_some(&mut verdict_cache);
+        #[cfg(not(feature = "morphlm"))]
+        let cache_opt: Option<
+            &mut std::collections::HashMap<String, Arc<crate::verdict::WordVerdict>>,
+        > = None;
+        ranking::rerank_suggest_group_with_verdicts(
+            session, slot_idx, group, bounds, &scorer, &signals, cache_opt,
+        );
         group.scoring_basis.morph_lm = false;
         #[cfg(feature = "morphlm")]
-        if let Some(runtime) = session.morphlm_of(slot_idx) {
-            let weight = ranking::effective_lm_units_per_nat(request.lm_units_per_nat);
-            if weight > 0.0 && !group.suggestions.is_empty() && !bounds.is_cancelled() {
+        if let Some((runtime, weight, scoring)) = lm_plan {
+            if !group.suggestions.is_empty() && !bounds.is_cancelled() {
                 let has_ctx = !request.context_left.is_empty() || !request.context_right.is_empty();
                 let ctx_bounds = bounds.within(timeout_duration(request.timeout_ms));
                 let skip_for_budget = ctx_bounds.remaining_time().is_some_and(|r| r.is_zero());
                 if !skip_for_budget {
                     let prepared_ctx = has_ctx
-                        .then(|| prepare_morphlm_context(session, slot_idx, request, &ctx_bounds))
+                        .then(|| {
+                            prepare_morphlm_context(session, slot_idx, request, weight, &ctx_bounds)
+                        })
                         .flatten();
                     let ctx_tokens = prepared_ctx.as_ref().map(PreparedContext::tokens);
                     if let (Some(prepared), Some(tokens)) =
@@ -270,8 +288,16 @@ fn rerank_cached_answer(
                                 && !s.from_override
                                 && s.kind != super::SuggestionKind::Script)
                                 .then(|| {
-                                    let nfd: String = s.word.nfd().collect();
-                                    session.check_word_bounded_of(slot_idx, &nfd, &ctx_bounds)
+                                    verdict_cache.get(&s.word).map(Arc::clone).unwrap_or_else(
+                                        || {
+                                            let nfd: String = s.word.nfd().collect();
+                                            session.check_word_bounded_of(
+                                                slot_idx,
+                                                &nfd,
+                                                &ctx_bounds,
+                                            )
+                                        },
+                                    )
                                 })
                         })
                         .collect();
@@ -285,7 +311,6 @@ fn rerank_cached_answer(
                             _ => empty_readings,
                         })
                         .collect();
-                    let scoring = request.morphlm_scoring_config();
                     group.scoring_basis.morph_lm = if scoring.is_s0_default() {
                         ranking::rerank_morphlm_suggestions(
                             &mut group.suggestions,
@@ -363,11 +388,18 @@ pub(super) fn run_with_training(
                     .documents()
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let any_bayes_lift = any_effective_uses_morphlm_bayes_lift(&weights, session)
+                    || (request
+                        .lm_bayes_lift_alpha
+                        .is_some_and(|a| a.is_finite() && a > 0.0)
+                        && request
+                            .lm_units_per_nat
+                            .is_none_or(|w| w.is_finite() && w > 0.0));
                 let snap = docs
                     .rank_snapshot(
                         doc_id,
                         session,
-                        any_effective_uses_word_shape_document(&weights, session),
+                        any_effective_uses_word_shape_document(&weights, session) || any_bayes_lift,
                         any_effective_uses_doc_word_counts(&weights, session),
                     )
                     .map_err(|e| super::super::document_stats::rank_document_error("suggest", e))?;
@@ -421,10 +453,6 @@ pub(super) fn run_with_training(
                 &mut answer,
                 request,
                 bounds,
-                doc_owner,
-                doc_shape.as_ref(),
-                doc_word_counts.as_deref(),
-                doc_recency.as_ref(),
                 &weights,
                 request.max_cost.map(CostTable::units_of),
             );
@@ -615,23 +643,36 @@ fn run_pooled_with_doc(
                 } else {
                     held_training.as_deref()
                 };
-                let active_doc = doc_shape
-                    .filter(|_| scorer.uses_word_shape_document() && doc_owner == Some(slot_idx));
-                let active_doc_wc = doc_word_counts
-                    .filter(|_| scorer.uses_doc_word_counts() && doc_owner == Some(slot_idx));
-                let active_doc_rec = doc_recency
-                    .filter(|_| scorer.uses_doc_recency() && doc_owner == Some(slot_idx));
                 #[cfg(feature = "morphlm")]
                 let morphlm_rerank = session.morphlm_of(slot_idx).and_then(|runtime| {
-                    let weight = ranking::effective_lm_units_per_nat(request.lm_units_per_nat);
-                    (weight > 0.0).then_some(super::MorphLmRerank {
+                    let weight = ranking::effective_lm_units_per_nat(Some(
+                        request
+                            .lm_units_per_nat
+                            .unwrap_or_else(|| own.lm_units_per_nat()),
+                    ));
+                    (weight > 0.0).then(|| super::MorphLmRerank {
                         base: &scorer,
                         runtime,
                         lm_units_per_nat: weight,
+                        scoring: request
+                            .morphlm_scoring_config_with_defaults(own.morphlm_scoring_config()),
                     })
                 });
                 #[cfg(not(feature = "morphlm"))]
                 let morphlm_rerank: Option<super::MorphLmRerank<'_>> = None;
+                #[cfg(feature = "morphlm")]
+                let need_bayes_lift =
+                    morphlm_rerank.is_some_and(|lm| lm.scoring.bayes_lift_alpha > 0.0);
+                #[cfg(not(feature = "morphlm"))]
+                let need_bayes_lift = false;
+                let active_doc = doc_shape.filter(|_| {
+                    (scorer.uses_word_shape_document() || need_bayes_lift)
+                        && doc_owner == Some(slot_idx)
+                });
+                let active_doc_wc = doc_word_counts
+                    .filter(|_| scorer.uses_doc_word_counts() && doc_owner == Some(slot_idx));
+                let active_doc_rec = doc_recency
+                    .filter(|_| scorer.uses_doc_recency() && doc_owner == Some(slot_idx));
                 search_grammar_slot(
                     (session, slot_idx),
                     request,

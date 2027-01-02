@@ -290,25 +290,52 @@ fn context_cache_key(left: &[String], right: &[String]) -> u64 {
     h.finish()
 }
 
-fn morphlm_request_cache_key(session: &Session, request: &SuggestRequest) -> u64 {
+fn morphlm_request_cache_key(
+    session: &Session,
+    request: &SuggestRequest,
+    weights: &crate::suggest_weights::Weights,
+) -> u64 {
     let base = crate::ranking::morphlm_cache_key(session, request.lm_units_per_nat);
     #[cfg(feature = "morphlm")]
-    {
-        let weight = crate::ranking::effective_lm_units_per_nat(request.lm_units_per_nat);
-        if base != 0 && weight > 0.0 {
-            let cfg = request.morphlm_scoring_config();
-            if !cfg.is_s0_default() {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::hash::DefaultHasher::new();
-                base.hash(&mut h);
-                (cfg.affix_weight + 0.0).to_bits().hash(&mut h);
-                (cfg.bayes_lift_alpha + 0.0).to_bits().hash(&mut h);
-                (cfg.entropy_gate_strength + 0.0).to_bits().hash(&mut h);
-                (cfg.temperature + 0.0).to_bits().hash(&mut h);
-                return h.finish();
+    if base != 0 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        base.hash(&mut h);
+        let mut mixed = false;
+        for slot_idx in 0..session.grammar_count() {
+            if session.morphlm_of(slot_idx).is_none() {
+                continue;
+            }
+            let slot_w = super::effective_weights_for_slot(
+                weights,
+                session,
+                slot_idx,
+                session.check_language_of(slot_idx),
+            );
+            let weight = crate::ranking::effective_lm_units_per_nat(Some(
+                request
+                    .lm_units_per_nat
+                    .unwrap_or_else(|| slot_w.lm_units_per_nat()),
+            ));
+            let cfg = request.morphlm_scoring_config_with_defaults(slot_w.morphlm_scoring_config());
+            if weight > 0.0 || slot_w.lm_units_per_nat() > 0.0 || !cfg.is_s0_default() {
+                mixed = true;
+                slot_idx.hash(&mut h);
+                (weight + 0.0).to_bits().hash(&mut h);
+                if weight > 0.0 && !cfg.is_s0_default() {
+                    (cfg.affix_weight + 0.0).to_bits().hash(&mut h);
+                    (cfg.bayes_lift_alpha + 0.0).to_bits().hash(&mut h);
+                    (cfg.entropy_gate_strength + 0.0).to_bits().hash(&mut h);
+                    (cfg.temperature + 0.0).to_bits().hash(&mut h);
+                }
             }
         }
+        if mixed {
+            return h.finish();
+        }
     }
+    #[cfg(not(feature = "morphlm"))]
+    let _ = weights;
     base
 }
 
@@ -370,7 +397,7 @@ pub(crate) fn key_of(
         max_candidates: request.max_candidates,
         training: training_key,
         weights: effective_weights_identity(session, weights),
-        morphlm: morphlm_request_cache_key(session, request),
+        morphlm: morphlm_request_cache_key(session, request, weights),
         context_hash: context_cache_key(&request.context_left, &request.context_right),
         marks: bounds
             .marks()
