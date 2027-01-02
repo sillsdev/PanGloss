@@ -140,6 +140,13 @@ impl RecentWindow {
         }
     }
 
+    /// True when any buffered token matches an already-folded key.
+    pub(super) fn contains_folded(&self, folded: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.word.as_ref() == folded)
+    }
+
     /// Evicts oldest buffered tokens until at least `needed_bytes` have been freed (or empty); returns bytes freed.
     pub(super) fn evict_to_free(&mut self, needed_bytes: usize) -> usize {
         let mut freed = 0usize;
@@ -151,9 +158,7 @@ impl RecentWindow {
             self.tracked_bytes = self.tracked_bytes.saturating_sub(b);
             freed = freed.saturating_add(b);
         }
-        if self.entries.is_empty() || freed > 0 {
-            self.entries.shrink_to_fit();
-        }
+        self.maybe_shrink();
         freed
     }
 
@@ -185,7 +190,7 @@ impl RecentWindow {
         });
         self.tracked_bytes = self.tracked_bytes.saturating_sub(freed);
         if kept == 0 || freed > 0 {
-            self.entries.shrink_to_fit();
+            self.maybe_shrink();
         }
     }
 
@@ -240,14 +245,19 @@ impl RecentWindow {
         }
     }
 
+    fn maybe_shrink(&mut self) {
+        if self.entries.is_empty() || self.entries.capacity() > self.entries.len().saturating_mul(2)
+        {
+            self.entries.shrink_to_fit();
+        }
+    }
+
     fn pop_oldest(&mut self) -> bool {
         let Some(old) = self.entries.pop_front() else {
             return false;
         };
         self.tracked_bytes = self.tracked_bytes.saturating_sub(entry_bytes(&old.word));
-        if self.entries.is_empty() {
-            self.entries.shrink_to_fit();
-        }
+        self.maybe_shrink();
         true
     }
 }
@@ -353,8 +363,8 @@ impl Documents {
             .fold(0.0, f64::max)
     }
 
-    /// Frees up to `needed_bytes` of best-effort recency buffers across open documents so primary data fits.
-    pub(super) fn reclaim_recency_bytes(&mut self, needed_bytes: usize) {
+    /// Frees up to `needed_bytes` of best-effort recency buffers across open documents; returns bytes freed.
+    pub(super) fn reclaim_recency_bytes(&mut self, needed_bytes: usize) -> usize {
         let mut freed = 0usize;
         for doc in self.docs.values_mut() {
             if freed >= needed_bytes {
@@ -363,6 +373,33 @@ impl Documents {
             freed = freed.saturating_add(doc.recency.evict_to_free(needed_bytes - freed));
         }
         self.bytes = self.bytes.saturating_sub(freed);
+        freed
+    }
+
+    /// Reclaims recency bytes (`doc` first, then other open docs) only if `extra_bytes` can fit afterward.
+    pub(super) fn reclaim_primary_headroom(
+        &mut self,
+        doc: &mut DocumentCounts,
+        other_docs_bytes: &mut usize,
+        extra_bytes: usize,
+    ) -> bool {
+        let current = other_docs_bytes
+            .saturating_add(doc.bytes())
+            .saturating_add(extra_bytes);
+        if current <= self.limits.max_bytes {
+            return true;
+        }
+        let excess = current - self.limits.max_bytes;
+        let other_recency: usize = self.docs.values().map(|d| d.recency.bytes()).sum();
+        if excess > doc.recency.bytes().saturating_add(other_recency) {
+            return false;
+        }
+        let freed_own = doc.recency.evict_to_free(excess);
+        if freed_own < excess {
+            let freed_other = self.reclaim_recency_bytes(excess - freed_own);
+            *other_docs_bytes = other_docs_bytes.saturating_sub(freed_other);
+        }
+        true
     }
 
     /// Appends ordered surface tokens into `doc.recency` within remaining byte budget, skipping words absent from `doc`.
@@ -684,5 +721,69 @@ mod tests {
         assert_eq!(step_docs.get("d1").unwrap().word_count(), 2);
         assert!(step_docs.get("d1").unwrap().recency.bytes() < rec_pre_step);
         assert!(step_docs.bytes() <= step_cap);
+    }
+
+    #[test]
+    fn cross_doc_reclaim_saves_d2_and_infeasible_ops_keep_existing_recency() {
+        use super::super::live::DocumentStatsLimits;
+        use crate::{Bounds, CancelToken};
+
+        let session = test_session();
+        let cancel = CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+
+        // Build d1 with substantial recency and measure primary-only footprint of d1 + d2("mara").
+        let mut probe = Documents::default();
+        probe
+            .replace_text(
+                "d1",
+                &session,
+                "keli bolu keli bolu keli bolu keli bolu keli bolu",
+            )
+            .expect("probe d1");
+        let d1_rec_full = probe.get("d1").unwrap().recency.bytes();
+        let d1_primary = probe.bytes() - d1_rec_full;
+        assert!(d1_rec_full > 160);
+        probe
+            .replace_text("d2", &session, "mara")
+            .expect("probe d2");
+        let total_with_rec = probe.bytes();
+
+        // Strictly below total_with_rec, so d2 must reclaim d1's recency rather than hitting Cap.
+        let cap = total_with_rec - 60;
+        let mut docs = Documents::new(DocumentStatsLimits::new(cap, 4));
+        docs.replace_text(
+            "d1",
+            &session,
+            "keli bolu keli bolu keli bolu keli bolu keli bolu",
+        )
+        .expect("d1");
+        let d1_rec_before = docs.get("d1").unwrap().recency.bytes();
+        assert!(d1_rec_before > 0);
+        let cov_d2 = docs
+            .replace_text_bounded("d2", &session, "mara", usize::MAX, &bounds)
+            .expect("d2 fits by reclaiming d1 recency");
+        assert_eq!(cov_d2.uncounted_types, 0);
+        assert_eq!(docs.get("d2").unwrap().occurrences("mara"), 1);
+        assert!(docs.get("d1").unwrap().recency.bytes() < d1_rec_before);
+        assert!(docs.bytes() <= cap);
+
+        // An infeasible open or oversized word must NOT wipe existing recency.
+        let mut guarded = Documents::new(DocumentStatsLimits::new(d1_primary + 200, 4));
+        guarded
+            .replace_text("d1", &session, "keli bolu")
+            .expect("d1 guarded");
+        let rec_intact = guarded.get("d1").unwrap().recency.bytes();
+        assert!(rec_intact > 0);
+        let err = guarded.open("d2_too_big_for_cap", &session);
+        assert!(err.is_err());
+        assert_eq!(guarded.get("d1").unwrap().recency.bytes(), rec_intact);
+
+        let huge_word = "k".repeat(512);
+        let cov_huge = guarded
+            .apply_word_deltas("d1", &session, &[], &[&huge_word])
+            .expect("oversized word goes uncounted");
+        assert_eq!(cov_huge.uncounted_types, 1);
+        assert_eq!(guarded.get("d1").unwrap().recency.bytes(), rec_intact);
     }
 }

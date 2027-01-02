@@ -483,20 +483,14 @@ impl DocumentCounts {
         Ok(true)
     }
 
-    fn ensure_primary_headroom(
-        &mut self,
-        other_docs_bytes: usize,
-        extra_bytes: usize,
-        max_bytes: usize,
-    ) {
-        let primary =
-            other_docs_bytes.saturating_add(self.bytes().saturating_sub(self.recency.bytes()));
-        let recency_cap = max_bytes.saturating_sub(primary.saturating_add(extra_bytes));
-        self.recency.shrink_to_max_bytes(recency_cap);
-    }
-
     fn remove_recency_if_unrepresented(&mut self, word: &str) {
+        if self.recency.is_empty() {
+            return;
+        }
         let folded = self.recency.fold(word);
+        if !self.recency.contains_folded(&folded) {
+            return;
+        }
         if !self.words.keys().any(|k| self.recency.fold(k) == folded) {
             self.recency.remove_word(&folded);
         }
@@ -542,120 +536,110 @@ impl DocumentCounts {
         }
         Ok(())
     }
+}
 
+impl Documents {
     fn insert_new_within_cap(
         &mut self,
+        doc: &mut DocumentCounts,
         word: String,
         count: u32,
         record: Record,
-        other_docs_bytes: usize,
-        max_bytes: usize,
+        other_docs_bytes: &mut usize,
     ) {
         let entry_cost = entry_bytes(&word, &record);
         let shape_cost = match &record {
-            Record::Parsed(data) => self
+            Record::Parsed(data) => doc
                 .shape
                 .additional_bytes(data.single_shapes().map(|(c, r, s, _)| (c, r, s))),
             _ => 0,
         };
-        self.ensure_primary_headroom(
+        if !self.reclaim_primary_headroom(
+            doc,
             other_docs_bytes,
             entry_cost.saturating_add(shape_cost),
-            max_bytes,
-        );
-        if other_docs_bytes
-            .saturating_add(self.bytes())
-            .saturating_add(entry_cost)
-            .saturating_add(shape_cost)
-            > max_bytes
-        {
-            self.uncounted_types += 1;
-            self.uncounted_tokens += u64::from(count);
+        ) {
+            doc.uncounted_types += 1;
+            doc.uncounted_tokens += u64::from(count);
             return;
         }
         match &record {
-            Record::Pending => self.pending_types += 1,
-            Record::Unparsed => self.totals.unparsed_types += 1,
-            Record::Incomplete => self.totals.incomplete_types += 1,
+            Record::Pending => doc.pending_types += 1,
+            Record::Unparsed => doc.totals.unparsed_types += 1,
+            Record::Incomplete => doc.totals.incomplete_types += 1,
             Record::Parsed(data) => {
-                self.totals.parsed_types += 1;
-                data.credit_to(&mut self.shape);
-                self.bump_shape_version();
+                doc.totals.parsed_types += 1;
+                data.credit_to(&mut doc.shape);
+                doc.bump_shape_version();
             }
         }
-        self.totals.types += 1;
-        self.totals.tokens += u64::from(count);
-        self.words_bytes += entry_cost;
-        self.words.insert(
+        doc.totals.types += 1;
+        doc.totals.tokens += u64::from(count);
+        doc.words_bytes += entry_cost;
+        doc.words.insert(
             word.into_boxed_str(),
             Entry {
                 occurrences: count,
                 record,
             },
         );
-        self.bump_word_version();
+        doc.bump_word_version();
     }
 
     fn resolve_pending_within_cap(
         &mut self,
+        doc: &mut DocumentCounts,
         word: &str,
         record: Record,
-        other_docs_bytes: usize,
-        max_bytes: usize,
+        other_docs_bytes: &mut usize,
     ) {
         let extra_entry = record_bytes(&record);
         let shape_cost = match &record {
-            Record::Parsed(data) => self
+            Record::Parsed(data) => doc
                 .shape
                 .additional_bytes(data.single_shapes().map(|(c, r, s, _)| (c, r, s))),
             _ => 0,
         };
-        self.ensure_primary_headroom(
+        if !self.reclaim_primary_headroom(
+            doc,
             other_docs_bytes,
             extra_entry.saturating_add(shape_cost),
-            max_bytes,
-        );
-        if other_docs_bytes
-            .saturating_add(self.bytes())
-            .saturating_add(extra_entry)
-            .saturating_add(shape_cost)
-            > max_bytes
-        {
-            let removed = self.words.remove(word).expect("pending word existed");
-            self.remove_recency_if_unrepresented(word);
-            self.words_bytes -= entry_bytes(word, &removed.record);
-            self.totals.types -= 1;
-            self.totals.tokens -= u64::from(removed.occurrences);
-            self.pending_types -= 1;
-            self.uncounted_types += 1;
-            self.uncounted_tokens += u64::from(removed.occurrences);
-            self.bump_word_version();
-            if self.pending_types == 0 {
-                self.recount = false;
+        ) {
+            let removed = doc.words.remove(word).expect("pending word existed");
+            doc.remove_recency_if_unrepresented(word);
+            doc.words_bytes -= entry_bytes(word, &removed.record);
+            doc.totals.types -= 1;
+            doc.totals.tokens -= u64::from(removed.occurrences);
+            doc.pending_types -= 1;
+            doc.uncounted_types += 1;
+            doc.uncounted_tokens += u64::from(removed.occurrences);
+            doc.bump_word_version();
+            if doc.pending_types == 0 {
+                doc.recount = false;
             }
-            if self.words.is_empty() {
-                self.words.shrink_to_fit();
+            if doc.words.is_empty() {
+                doc.words.shrink_to_fit();
             }
             return;
         }
-        self.pending_types -= 1;
-        if self.pending_types == 0 {
-            self.recount = false;
+        doc.pending_types -= 1;
+        if doc.pending_types == 0 {
+            doc.recount = false;
         }
         match &record {
             Record::Pending => {
-                self.pending_types += 1;
+                doc.pending_types += 1;
             }
-            Record::Unparsed => self.totals.unparsed_types += 1,
-            Record::Incomplete => self.totals.incomplete_types += 1,
+            Record::Unparsed => doc.totals.unparsed_types += 1,
+            Record::Incomplete => doc.totals.incomplete_types += 1,
             Record::Parsed(data) => {
-                self.totals.parsed_types += 1;
-                data.credit_to(&mut self.shape);
-                self.bump_shape_version();
+                doc.totals.parsed_types += 1;
+                data.credit_to(&mut doc.shape);
+                doc.bump_shape_version();
             }
         }
-        self.words_bytes += extra_entry;
-        let entry = self.words.get_mut(word).expect("pending word existed");
+        doc.words_bytes += extra_entry;
+        let entry = doc.words.get_mut(word).expect("pending word existed");
         entry.record = record;
     }
 }
@@ -785,7 +769,10 @@ impl Documents {
                 .bytes
                 .saturating_add(needed)
                 .saturating_sub(self.limits.max_bytes);
-            self.reclaim_recency_bytes(excess);
+            let reclaimable: usize = self.docs.values().map(|d| d.recency.bytes()).sum();
+            if excess <= reclaimable {
+                self.reclaim_recency_bytes(excess);
+            }
         }
         if self.docs.len() >= self.limits.max_docs
             || self.bytes.saturating_add(needed) > self.limits.max_bytes
@@ -1102,14 +1089,14 @@ impl Documents {
         };
         doc.recency
             .set_turkish(is_turkish_locale(None, session.check_language_of(slot_idx)));
-        let other_docs_bytes = self.bytes;
+        let mut other_docs_bytes = self.bytes;
         let stop_reason = self.apply_additions(
             &mut doc,
             session,
             slot_idx,
             &inventory,
             added,
-            other_docs_bytes,
+            &mut other_docs_bytes,
             max_checks,
             bounds,
         );
@@ -1150,7 +1137,7 @@ impl Documents {
         let current_rev = session.lexicon_revision_of(slot_idx);
         let mut doc = self.docs.remove(doc_id).expect("doc existed");
         self.bytes -= doc.bytes();
-        let other_docs_bytes = self.bytes;
+        let mut other_docs_bytes = self.bytes;
 
         if doc.revision != current_rev {
             doc.invalidate_for_revision(current_rev);
@@ -1185,11 +1172,11 @@ impl Documents {
                     }
                     CheckOutcome::Resolved(record) => {
                         checks_done += 1;
-                        doc.resolve_pending_within_cap(
+                        self.resolve_pending_within_cap(
+                            &mut doc,
                             &word,
                             record,
-                            other_docs_bytes,
-                            self.limits.max_bytes,
+                            &mut other_docs_bytes,
                         );
                     }
                 }
@@ -1242,7 +1229,7 @@ impl Documents {
         };
         doc.recency
             .set_turkish(is_turkish_locale(None, session.check_language_of(slot_idx)));
-        let other_docs_bytes = self.bytes;
+        let mut other_docs_bytes = self.bytes;
 
         let remove_res: Result<BTreeMap<String, u32>, LiveError> = (|| {
             let mut added = BTreeMap::new();
@@ -1273,7 +1260,7 @@ impl Documents {
             slot_idx,
             &inventory,
             added,
-            other_docs_bytes,
+            &mut other_docs_bytes,
             max_checks,
             bounds,
         );
@@ -1287,13 +1274,13 @@ impl Documents {
 
     #[allow(clippy::too_many_arguments)]
     fn apply_additions(
-        &self,
+        &mut self,
         doc: &mut DocumentCounts,
         session: &Session,
         slot_idx: usize,
         inventory: &Inventory,
         added: BTreeMap<String, u32>,
-        other_docs_bytes: usize,
+        other_docs_bytes: &mut usize,
         max_checks: usize,
         bounds: &Bounds,
     ) -> Option<StopReason> {
@@ -1307,12 +1294,7 @@ impl Documents {
                 continue;
             }
             let min_entry_bytes = WORD_ENTRY_OVERHEAD + word.len();
-            doc.ensure_primary_headroom(other_docs_bytes, min_entry_bytes, self.limits.max_bytes);
-            if other_docs_bytes
-                .saturating_add(doc.bytes())
-                .saturating_add(min_entry_bytes)
-                > self.limits.max_bytes
-            {
+            if !self.reclaim_primary_headroom(doc, other_docs_bytes, min_entry_bytes) {
                 doc.uncounted_types += 1;
                 doc.uncounted_tokens += u64::from(count);
                 continue;
@@ -1365,7 +1347,7 @@ impl Documents {
             } else {
                 Record::Pending
             };
-            doc.insert_new_within_cap(word, count, record, other_docs_bytes, self.limits.max_bytes);
+            self.insert_new_within_cap(doc, word, count, record, other_docs_bytes);
         }
         stop_reason
     }
