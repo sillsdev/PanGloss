@@ -153,6 +153,7 @@ impl SurfaceNfa {
         }
 
         let q_len = query.len();
+        let _ = u32::try_from(q_len).expect("query length exceeded u32::MAX");
         let start = self.start_state();
         let track_edits = max_edits.is_some();
         let mut arena = PrefixArena::new();
@@ -236,6 +237,7 @@ impl SurfaceNfa {
         let mut pops = 0usize;
         let mut raw_pops = 0usize;
         let mut stop_reason = BestFirstStopReason::Complete;
+        let mut dead_zero_states: FxHashSet<u32> = FxHashSet::default();
         while let Some(item) = heap.pop() {
             if (raw_pops & INTERRUPT_POLL_MASK) == 0 && stop_check() {
                 stop_reason = BestFirstStopReason::Interrupted;
@@ -315,9 +317,30 @@ impl SurfaceNfa {
                 // 2. Insert any NFA arc without advancing `q_pos`.
                 for (&tok, &to) in toks.iter().zip(tos.iter()) {
                     if let Some(op_cost) = cost.insert(tok) {
-                        if op_cost == 0 && to == state && max_edits.is_none() {
-                            stop_reason = BestFirstStopReason::ZeroCostCycle;
-                            break;
+                        if op_cost == 0 && max_edits.is_none() && !dead_zero_states.contains(&to) {
+                            match has_live_zero_insert_cycle(self, to, cost, &mut stop_check) {
+                                Some(Ok(true)) => {
+                                    stop_reason = BestFirstStopReason::ZeroCostCycle;
+                                    break;
+                                }
+                                Some(Ok(false)) => {
+                                    // Record `to` if it cannot reach any final state, avoiding repeated checks.
+                                    if matches!(
+                                        can_reach_final(self, to, &mut stop_check),
+                                        Some(false)
+                                    ) {
+                                        dead_zero_states.insert(to);
+                                        continue;
+                                    }
+                                }
+                                Some(Err(())) | None => {
+                                    stop_reason = BestFirstStopReason::Interrupted;
+                                    break;
+                                }
+                            }
+                        }
+                        if op_cost == 0 && max_edits.is_none() && dead_zero_states.contains(&to) {
+                            continue;
                         }
                         if let Some(ng) = item.g.checked_add(op_cost) {
                             if ng <= limits.max_cost
@@ -347,21 +370,21 @@ impl SurfaceNfa {
                         }
                     }
                 }
-                if matches!(stop_reason, BestFirstStopReason::ZeroCostCycle) {
+                if !matches!(stop_reason, BestFirstStopReason::Complete) {
                     break;
                 }
 
-                // 3. Match (`tok == q`, 0 edits) or substitute (`tok != q`, 1 edit).
+                // 3. Match (`tok == q`, 0 edits, 0 cost) or substitute (`tok != q`, 1 edit).
                 if q_pos < q_len {
                     let q = query[q_pos];
                     let nq = item.q_pos + 1;
                     for (&tok, &to) in toks.iter().zip(tos.iter()) {
-                        let e = if tok == q {
-                            item.edits_used
+                        let (e, op_cost) = if tok == q {
+                            (item.edits_used, Some(0))
                         } else {
-                            next_edits
+                            (next_edits, cost.substitute(q, tok))
                         };
-                        if let Some(op_cost) = cost.substitute(q, tok) {
+                        if let Some(op_cost) = op_cost {
                             if let Some(ng) = item.g.checked_add(op_cost) {
                                 if ng <= limits.max_cost
                                     && !is_dominated(
@@ -392,36 +415,33 @@ impl SurfaceNfa {
                     }
                 }
             } else if q_pos < q_len {
-                // Edit budget exhausted: binary-search only exact token matches.
+                // Edit budget exhausted: binary-search exact token matches at zero extra cost.
                 let q = query[q_pos];
                 let nq = item.q_pos + 1;
-                if let Some(op_cost) = cost.substitute(q, q) {
-                    if let Some(ng) = item.g.checked_add(op_cost) {
-                        if ng <= limits.max_cost {
-                            for &to in self.targets_for(state, q) {
-                                if !is_dominated(
-                                    &best_cost,
-                                    &arena,
-                                    item.prefix_id,
-                                    q,
-                                    to,
-                                    nq,
-                                    item.edits_used,
-                                    ng,
-                                ) {
-                                    let pid = arena.push(item.prefix_id, q);
-                                    try_push(
-                                        &mut heap,
-                                        &mut best_cost,
-                                        pid,
-                                        item.len + 1,
-                                        to,
-                                        nq,
-                                        item.edits_used,
-                                        ng,
-                                    );
-                                }
-                            }
+                let ng = item.g;
+                if ng <= limits.max_cost {
+                    for &to in self.targets_for(state, q) {
+                        if !is_dominated(
+                            &best_cost,
+                            &arena,
+                            item.prefix_id,
+                            q,
+                            to,
+                            nq,
+                            item.edits_used,
+                            ng,
+                        ) {
+                            let pid = arena.push(item.prefix_id, q);
+                            try_push(
+                                &mut heap,
+                                &mut best_cost,
+                                pid,
+                                item.len + 1,
+                                to,
+                                nq,
+                                item.edits_used,
+                                ng,
+                            );
                         }
                     }
                 }
@@ -477,11 +497,164 @@ impl SurfaceNfa {
             }
         }
         BestFirstOutcome {
-            results,
+            results: if matches!(stop_reason, BestFirstStopReason::ZeroCostCycle) {
+                Vec::new()
+            } else {
+                results
+            },
             stop: stop_reason,
             pops,
         }
     }
+}
+
+/// Checks whether any state reachable from `start` via zero-cost-insert arcs lies on a live zero-cost cycle.
+fn has_live_zero_insert_cycle<C: WeightedEditCost>(
+    nfa: &SurfaceNfa,
+    start: u32,
+    cost: &C,
+    stop_check: &mut dyn FnMut() -> bool,
+) -> Option<Result<bool, ()>> {
+    let mut adj: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    let mut ins_cache: FxHashMap<Token, Option<u64>> = FxHashMap::default();
+    let mut stack = vec![start];
+    let mut self_loops: Vec<u32> = Vec::new();
+    let mut ticks = 0usize;
+    while let Some(u) = stack.pop() {
+        if (ticks & INTERRUPT_POLL_MASK) == 0 && stop_check() {
+            return Some(Err(()));
+        }
+        ticks += 1;
+        if adj.contains_key(&u) {
+            continue;
+        }
+        let mut out = Vec::new();
+        let (toks, tos) = nfa.row_arcs(u);
+        for (&tok, &to) in toks.iter().zip(tos.iter()) {
+            let ins = *ins_cache.entry(tok).or_insert_with(|| cost.insert(tok));
+            if ins == Some(0) {
+                if to == u {
+                    self_loops.push(u);
+                } else {
+                    out.push(to);
+                    if !adj.contains_key(&to) {
+                        stack.push(to);
+                    }
+                }
+            }
+        }
+        adj.insert(u, out);
+    }
+    for u in self_loops {
+        if can_reach_final(nfa, u, stop_check)? {
+            return Some(Ok(true));
+        }
+    }
+    // Iterative Tarjan SCC over the reachable zero-cost-insert subgraph.
+    let mut index: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut lowlink: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut on_stack: FxHashSet<u32> = FxHashSet::default();
+    let mut tarjan_stack: Vec<u32> = Vec::new();
+    let mut next_index = 0u32;
+    let mut call_stack: Vec<(u32, usize)> = Vec::new();
+    let mut keys: Vec<u32> = adj.keys().copied().collect();
+    keys.sort_unstable();
+    for root in keys {
+        if index.contains_key(&root) {
+            continue;
+        }
+        index.insert(root, next_index);
+        lowlink.insert(root, next_index);
+        next_index += 1;
+        tarjan_stack.push(root);
+        on_stack.insert(root);
+        call_stack.push((root, 0));
+        while let Some((v, ei)) = call_stack.last_mut() {
+            let v = *v;
+            if (ticks & INTERRUPT_POLL_MASK) == 0 && stop_check() {
+                return Some(Err(()));
+            }
+            ticks += 1;
+            let nbrs = adj.get(&v).map_or(&[][..], Vec::as_slice);
+            if *ei < nbrs.len() {
+                let w = nbrs[*ei];
+                *ei += 1;
+                match index.entry(w) {
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(next_index);
+                        lowlink.insert(w, next_index);
+                        next_index += 1;
+                        tarjan_stack.push(w);
+                        on_stack.insert(w);
+                        call_stack.push((w, 0));
+                    }
+                    std::collections::hash_map::Entry::Occupied(e) => {
+                        if on_stack.contains(&w) {
+                            let wi = *e.get();
+                            let lv = lowlink.get_mut(&v).unwrap();
+                            *lv = (*lv).min(wi);
+                        }
+                    }
+                }
+            } else {
+                call_stack.pop();
+                if let Some(&(parent, _)) = call_stack.last() {
+                    let lv = lowlink[&v];
+                    let lp = lowlink.get_mut(&parent).unwrap();
+                    *lp = (*lp).min(lv);
+                }
+                if lowlink[&v] == index[&v] {
+                    let mut comp = Vec::new();
+                    while let Some(w) = tarjan_stack.pop() {
+                        on_stack.remove(&w);
+                        comp.push(w);
+                        if w == v {
+                            break;
+                        }
+                    }
+                    if comp.len() > 1 {
+                        for u in comp {
+                            if can_reach_final(nfa, u, stop_check)? {
+                                return Some(Ok(true));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(Ok(false))
+}
+
+/// Returns `Some(true)` if any final state is reachable from `start` via any arc, or `None` if stopped.
+fn can_reach_final(
+    nfa: &SurfaceNfa,
+    start: u32,
+    stop_check: &mut dyn FnMut() -> bool,
+) -> Option<bool> {
+    if nfa.is_final(start) {
+        return Some(true);
+    }
+    let mut visited: FxHashSet<u32> = FxHashSet::default();
+    let mut stack = vec![start];
+    visited.insert(start);
+    let mut ticks = 0usize;
+    while let Some(u) = stack.pop() {
+        if (ticks & INTERRUPT_POLL_MASK) == 0 && stop_check() {
+            return None;
+        }
+        ticks += 1;
+        let (_, tos) = nfa.row_arcs(u);
+        for &to in tos {
+            if nfa.is_final(to) {
+                return Some(true);
+            }
+            if visited.insert(to) {
+                stack.push(to);
+            }
+        }
+    }
+    Some(false)
 }
 
 #[cfg(test)]
@@ -605,7 +778,12 @@ mod tests {
                     if i < m && j < n {
                         let ne = if q[i] == s[j] { e } else { e + 1 };
                         if ne <= k {
-                            if let Some(c) = cost.substitute(q[i], s[j]) {
+                            let op_cost = if q[i] == s[j] {
+                                Some(0)
+                            } else {
+                                cost.substitute(q[i], s[j])
+                            };
+                            if let Some(c) = op_cost {
                                 dp[i + 1][j + 1][ne] = dp[i + 1][j + 1][ne].min(cur + c);
                             }
                         }
@@ -822,5 +1000,141 @@ mod tests {
             },
         );
         assert_eq!(stopped_cb.stop, BestFirstStopReason::Interrupted);
+    }
+
+    #[test]
+    fn detects_multistate_zero_cost_insert_cycle_and_skips_identity_substitute() {
+        // Two-state zero-cost insert cycle (0 -> 1 -> 0) reaching final state 2 via token 1.
+        let cycle = SurfaceNfa::from_raw_for_test(
+            3,
+            0,
+            vec![false, false, true],
+            &[(0, 0, 1), (1, 0, 0), (1, 1, 2)],
+        );
+        struct ZeroInsertZero;
+        impl WeightedEditCost for ZeroInsertZero {
+            fn insert(&self, tok: Token) -> Option<u64> {
+                Some(if tok == 0 { 0 } else { 10 })
+            }
+            fn delete(&self, _q: Token) -> Option<u64> {
+                Some(10)
+            }
+            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+                assert_ne!(q, tok, "exact match must never call substitute(q, q)");
+                Some(10)
+            }
+            fn transpose(&self, _q0: Token, _q1: Token) -> Option<u64> {
+                Some(10)
+            }
+        }
+        let z = cycle.best_first_edit_strings(&[1], &ZeroInsertZero, None, base_limits(20, 10));
+        assert_eq!(z.stop, BestFirstStopReason::ZeroCostCycle);
+        assert!(z.results.is_empty());
+
+        // Identity match with max_edits=0 and max_edits=1 never invokes substitute(q, q).
+        let exact =
+            SurfaceNfa::from_raw_for_test(3, 0, vec![false, false, true], &[(0, 1, 1), (1, 2, 2)]);
+        for k in [Some(0), Some(1), None] {
+            let r = exact.best_first_edit_strings(&[1, 2], &ZeroInsertZero, k, base_limits(20, 10));
+            assert_eq!(r.stop, BestFirstStopReason::Complete);
+            assert_eq!(r.results, vec![(vec![1, 2], 0)]);
+        }
+
+        // Dead zero-cost cycle unreachable from any final does not report ZeroCostCycle.
+        let dead = SurfaceNfa::from_raw_for_test(
+            4,
+            0,
+            vec![false, true, false, false],
+            &[(0, 1, 1), (0, 0, 2), (2, 0, 3), (3, 0, 2)],
+        );
+        let d = dead.best_first_edit_strings(&[1], &ZeroInsertZero, None, base_limits(20, 10));
+        assert_eq!(d.stop, BestFirstStopReason::Complete);
+        assert_eq!(d.results, vec![(vec![1], 0)]);
+    }
+
+    #[test]
+    fn handles_unbounded_positive_cycle_zero_pops_overflow_mid_tier_and_nondomination() {
+        // Positive-cost cyclic NFA with max_edits=None terminates cleanly via max_cost.
+        let cyclic =
+            SurfaceNfa::from_raw_for_test(2, 0, vec![false, true], &[(0, 0, 0), (0, 1, 1)]);
+        let flat = FlatEditCost {
+            insert: 100,
+            delete: 100,
+            substitute: 100,
+            transpose: 80,
+        };
+        let pos = cyclic.best_first_edit_strings(&[1], &flat, None, base_limits(200, 20));
+        assert_eq!(pos.stop, BestFirstStopReason::Complete);
+        assert_eq!(
+            pos.results,
+            vec![(vec![1], 0), (vec![0, 1], 100), (vec![0, 0, 1], 200),]
+        );
+
+        // max_pops == 0 returns StepCap with empty results.
+        let zp = cyclic.best_first_edit_strings(
+            &[1],
+            &flat,
+            Some(1),
+            BestFirstLimits {
+                max_cost: 200,
+                max_results: 10,
+                max_pops: 0,
+                interrupt: None,
+            },
+        );
+        assert_eq!(zp.stop, BestFirstStopReason::StepCap);
+        assert!(zp.results.is_empty());
+
+        // u64::MAX cost overflow does not panic or wrap.
+        let huge = FlatEditCost {
+            insert: u64::MAX,
+            delete: u64::MAX,
+            substitute: u64::MAX,
+            transpose: u64::MAX,
+        };
+        let ov = cyclic.best_first_edit_strings(&[0, 1], &huge, Some(2), base_limits(u64::MAX, 10));
+        assert_eq!(ov.stop, BestFirstStopReason::Complete);
+        assert_eq!(
+            ov.results,
+            vec![
+                (vec![0, 1], 0),
+                (vec![0, 0, 1], u64::MAX),
+                (vec![1], u64::MAX),
+            ]
+        );
+
+        // Mid-tier MaxResults selects lexicographically smallest string in the equal-cost tier.
+        let tie = SurfaceNfa::from_raw_for_test(3, 0, vec![false, true], &[(0, 2, 1), (0, 0, 1)]);
+        let t1 = tie.best_first_edit_strings(&[1], &flat, Some(1), base_limits(100, 1));
+        assert_eq!(t1.stop, BestFirstStopReason::MaxResults);
+        assert_eq!(t1.results, vec![(vec![0], 100)]);
+
+        // (lower cost, higher edits) must NOT dominate (higher cost, lower edits).
+        struct SplitCost;
+        impl WeightedEditCost for SplitCost {
+            fn insert(&self, tok: Token) -> Option<u64> {
+                Some(if tok == 1 { 5 } else { 10 })
+            }
+            fn delete(&self, _q: Token) -> Option<u64> {
+                Some(50)
+            }
+            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+                assert_ne!(q, tok);
+                Some(if q == 0 && tok == 2 { 30 } else { 10 })
+            }
+            fn transpose(&self, _q0: Token, _q1: Token) -> Option<u64> {
+                None
+            }
+        }
+        // State 1 via (g=15, edits=2) must not dominate (g=30, edits=1) needing one more edit on 3->4.
+        let nondom = SurfaceNfa::from_raw_for_test(
+            5,
+            0,
+            vec![false, false, false, true],
+            &[(0, 1, 2), (2, 1, 1), (0, 2, 1), (1, 4, 3)],
+        );
+        let nd = nondom.best_first_edit_strings(&[0, 3], &SplitCost, Some(2), base_limits(100, 10));
+        assert_eq!(nd.stop, BestFirstStopReason::Complete);
+        assert_eq!(nd.results, vec![(vec![2, 4], 40)]);
     }
 }

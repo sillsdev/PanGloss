@@ -242,7 +242,7 @@ impl SurfaceNfa {
         let mut max_tok = 0u32;
         for &(from, tok, to) in arcs {
             by_state[from as usize].push((tok, to));
-            max_tok = max_tok.max(tok + 1);
+            max_tok = max_tok.max(tok.checked_add(1).expect("test token overflow"));
         }
         let mut row = Vec::with_capacity(n + 1);
         let mut tok_vec = Vec::with_capacity(arcs.len());
