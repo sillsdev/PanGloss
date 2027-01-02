@@ -199,6 +199,75 @@ impl SurfaceNfa {
         16 + s.div_ceil(8) + 4 * (s + 1) + 8 * a
     }
 
+    #[inline]
+    pub(super) fn start_state(&self) -> u32 {
+        self.start
+    }
+
+    #[inline]
+    pub(super) fn is_final(&self, state: u32) -> bool {
+        self.finals[state as usize]
+    }
+
+    #[inline]
+    pub(super) fn row_arcs(&self, state: u32) -> (&[Token], &[u32]) {
+        let lo = self.row[state as usize] as usize;
+        let hi = self.row[state as usize + 1] as usize;
+        (&self.tok[lo..hi], &self.to[lo..hi])
+    }
+
+    #[inline]
+    pub(super) fn targets_for(&self, state: u32, token: Token) -> &[u32] {
+        if token >= self.alpha {
+            return &[];
+        }
+        let (toks, tos) = self.row_arcs(state);
+        let start = toks.partition_point(|&x| x < token);
+        let mut end = start;
+        while end < toks.len() && toks[end] == token {
+            end += 1;
+        }
+        &tos[start..end]
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_raw_for_test(
+        universe: u32,
+        start: u32,
+        finals: Vec<bool>,
+        arcs: &[(u32, Token, u32)],
+    ) -> Self {
+        let n = finals.len();
+        let mut by_state: Vec<Vec<(Token, u32)>> = vec![Vec::new(); n];
+        let mut max_tok = 0u32;
+        for &(from, tok, to) in arcs {
+            by_state[from as usize].push((tok, to));
+            max_tok = max_tok.max(tok + 1);
+        }
+        let mut row = Vec::with_capacity(n + 1);
+        let mut tok_vec = Vec::with_capacity(arcs.len());
+        let mut to_vec = Vec::with_capacity(arcs.len());
+        row.push(0);
+        for mut list in by_state {
+            list.sort_unstable();
+            list.dedup();
+            for (t, dst) in list {
+                tok_vec.push(t);
+                to_vec.push(dst);
+            }
+            row.push(tok_vec.len() as u32);
+        }
+        Self {
+            universe,
+            start,
+            finals,
+            row,
+            tok: tok_vec,
+            to: to_vec,
+            alpha: max_tok.min(universe),
+        }
+    }
+
     /// Returns whether `word` is accepted while enforcing `max_steps` and cooperative `stop`.
     pub(super) fn accepts_bounded(
         &self,

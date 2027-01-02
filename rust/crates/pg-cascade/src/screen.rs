@@ -127,6 +127,7 @@ pub use surface_acceptor::{SurfaceBallPhase, SurfaceBallStop, SurfaceBuildCaps, 
 mod product;
 #[cfg(test)]
 mod surface_acceptor_tests;
+mod surface_best_first;
 use product::{preimage, preimage_split, preimage_with_stop};
 pub(crate) mod table;
 #[cfg(test)]
