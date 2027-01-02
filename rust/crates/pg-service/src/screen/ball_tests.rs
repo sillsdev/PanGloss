@@ -574,3 +574,95 @@ fn off_alphabet_query_chars_within_budget_match_one_by_one_without_off_alphabet_
         Ball::Undecided(Undecided::OffAlphabet)
     ));
 }
+
+#[test]
+fn tier1_costed_ball_uses_surface_best_first_with_exact_costs_and_stops() {
+    use super::ball::CostedBallOutcome;
+    use crate::cost_table::{CostTableWire, UNIT};
+    use crate::ops::suggest_ball_cost::{
+        is_exact_d2_table, BestFirstBallRequest, MAX_BEST_FIRST_POPS,
+    };
+
+    // Multi-word grammar over {a, t, k} that compiles to a Tier-1 SurfaceNfa.
+    let xml = ROOTS_GRAMMAR.replacen(
+        "</LexicalEntries>",
+        "<LexicalEntry id=\"le2\" partOfSpeech=\"n\"><Allomorphs><Allomorph id=\"al2\"><PhoneticShape>tak</PhoneticShape></Allomorph></Allomorphs><Gloss>g2</Gloss></LexicalEntry>\n          <LexicalEntry id=\"le3\" partOfSpeech=\"n\"><Allomorphs><Allomorph id=\"al3\"><PhoneticShape>tat</PhoneticShape></Allomorph></Allomorphs><Gloss>g3</Gloss></LexicalEntry>\n          <LexicalEntry id=\"le4\" partOfSpeech=\"n\"><Allomorphs><Allomorph id=\"al4\"><PhoneticShape>aka</PhoneticShape></Allomorph></Allomorphs><Gloss>g4</Gloss></LexicalEntry>\n        </LexicalEntries>",
+        1,
+    );
+    let g = pg_grammar::load(&xml).expect("grammar loads");
+    let alphabet = alphabet_of(&g);
+    let session = ScreenSession::build(Arc::new(g));
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let wait = Duration::from_secs(10);
+    let base = super::SuppliedOverlay::None;
+
+    let wire: CostTableWire = serde_json::from_value(serde_json::json!({
+        "schema": "pangloss.costTable",
+        "schemaVersion": 1,
+        "id": "tier1-bf",
+        "version": "1",
+        "source": "user",
+        "defaultCosts": { "sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 0.8 },
+        "sub": { "t": { "k": 0.7 } }
+    }))
+    .unwrap();
+    let table = wire.compiled().unwrap();
+    assert!(is_exact_d2_table(&table, &alphabet, "kat"));
+
+    let req = BestFirstBallRequest {
+        table: &table,
+        max_cost: 2 * UNIT,
+        max_results: 32,
+        max_pops: MAX_BEST_FIRST_POPS,
+        exact_d2: true,
+        prefer_best_first: true,
+    };
+    let (outcome, detail) =
+        session.ball_costed_with_detail("kat", 2, &alphabet, &bounds, wait, &base, &req);
+    assert_eq!(detail, None);
+    let CostedBallOutcome::BestFirst(bf) = outcome else {
+        panic!("expected BestFirst on Tier-1 SurfaceNfa, got {outcome:?}");
+    };
+    assert!(!bf.capped_results);
+    // "kat" (0), "tat" (sub k->t = 0.7), "tak" (sub k->t = 0.7 + sub t->k = 1.0 = 1.7), "aka" (trans k,a = 0.8 + sub t->a = 1.0 = 1.8).
+    assert_eq!(
+        bf.words,
+        vec![
+            ("kat".to_string(), 0),
+            ("tat".to_string(), (UNIT * 7) / 10),
+            ("tak".to_string(), (UNIT * 17) / 10),
+            ("aka".to_string(), (UNIT * 18) / 10),
+        ]
+    );
+
+    // Top-2 truncation returns BestFirst with capped_results=true and exact prefix.
+    let top2_req = BestFirstBallRequest {
+        max_results: 2,
+        ..req
+    };
+    let (top2_out, _) =
+        session.ball_costed_with_detail("kat", 2, &alphabet, &bounds, wait, &base, &top2_req);
+    let CostedBallOutcome::BestFirst(top2) = top2_out else {
+        panic!("expected BestFirst top2, got {top2_out:?}");
+    };
+    assert!(top2.capped_results);
+    assert_eq!(
+        top2.words,
+        vec![("kat".to_string(), 0), ("tat".to_string(), (UNIT * 7) / 10)]
+    );
+
+    // Zero pops falls through cleanly to the eager ball filter path.
+    let fallback_req = BestFirstBallRequest { max_pops: 0, ..req };
+    let (fb_out, _) =
+        session.ball_costed_with_detail("kat", 2, &alphabet, &bounds, wait, &base, &fallback_req);
+    assert!(matches!(fb_out, CostedBallOutcome::Filter(_)));
+
+    // Cancelled token returns Stopped cleanly.
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    let cancel_bounds = Bounds::unbounded(&cancelled);
+    let (stop_out, _) =
+        session.ball_costed_with_detail("kat", 2, &alphabet, &cancel_bounds, wait, &base, &req);
+    assert!(matches!(stop_out, CostedBallOutcome::Stopped));
+}

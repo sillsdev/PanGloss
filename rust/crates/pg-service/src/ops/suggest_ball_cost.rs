@@ -228,6 +228,7 @@ pub(crate) fn extract_costed_survivors_with_stop<F: FnMut() -> bool>(
             max_results: request.max_results,
             max_pops: request.max_pops,
             interrupt: None,
+            composed_damerau2: true,
         },
         should_stop,
     )
@@ -250,6 +251,7 @@ pub(crate) fn extract_costed_survivors(
             max_results: request.max_results,
             max_pops: request.max_pops,
             interrupt: cancel_flag,
+            composed_damerau2: true,
         },
     )
 }
