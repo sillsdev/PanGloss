@@ -796,15 +796,11 @@ const FUZZ_FLOORS: &[Floor] = &[
     },
 ];
 const CONFORMANCE_FLOORS: &[Floor] = &[
+    // PR #2212 (#694) kept environments on single-token iterative deletions via `//`, moving them from `iterative/deletion/sites` (now 0/0) into `iterative/deletion/no-sites` (measured 57 rules, 716 words).
     Floor {
         shape: "iterative/deletion/no-sites",
-        rules: 6,
-        words: 10,
-    },
-    Floor {
-        shape: "iterative/deletion/sites",
-        rules: 8,
-        words: 60,
+        rules: 30,
+        words: 300,
     },
     Floor {
         shape: "iterative/epenthesis/sites",
