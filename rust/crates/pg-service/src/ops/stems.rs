@@ -1014,9 +1014,7 @@ pub(crate) fn run_slot(
         .for_language(session.check_language_of(slot_idx))
         .clone();
     let scorer = WeightedLinearScorer::new(weights);
-    ranking::with_slot_scorer(session, slot_idx, scorer, |active| {
-        run_slot_with_scorer(session, slot_idx, request, bounds, active)
-    })
+    run_slot_with_scorer(session, slot_idx, request, bounds, &scorer)
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
