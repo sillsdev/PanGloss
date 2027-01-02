@@ -162,7 +162,14 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
             "--grammar" | "--corpus" | "--never-forms" | "--dictionary" | "--contextual"
             | "--dump-cases" | "--dump-features",
         ) => PATH,
-        ("speller-bench", "--lm-units-per-nat") => typed("number"),
+        (
+            "speller-bench",
+            "--lm-units-per-nat"
+            | "--lm-affix-weight"
+            | "--lm-bayes-lift-alpha"
+            | "--lm-entropy-gate"
+            | "--lm-temperature",
+        ) => typed("number"),
         ("speller-bench", "--added-word-stress") => NONE,
         ("speller-bench", "--output") => with_schema(PATH, f::SPELLER_BENCH),
         (

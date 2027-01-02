@@ -1,7 +1,7 @@
 //! Per-candidate feature logging for `pangloss speller-bench --dump-features <path.jsonl>`.
 
-use std::io::Write;
-use std::path::Path;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
 
 use pg_service::cost_table::CostTableWire;
 use pg_service::ops::suggest::{SuggestGroup, SuggestReading, SuggestRequest, SuggestionKind};
@@ -13,6 +13,59 @@ use super::SpellerBenchConfig;
 
 /// Versioned schema discriminator emitted on every `--dump-features` JSONL line.
 pub const FEATURES_SCHEMA: &str = "pangloss.speller_bench.features/v1";
+
+/// Optional Morph-LM scoring overrides forwarded to `SuggestRequest`.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct LmKnobs {
+    pub(super) affix_weight: Option<f64>,
+    pub(super) bayes_lift_alpha: Option<f64>,
+    pub(super) entropy_gate_strength: Option<f64>,
+    pub(super) temperature: Option<f64>,
+}
+
+impl LmKnobs {
+    pub(super) fn from_config(config: &SpellerBenchConfig) -> Self {
+        Self {
+            affix_weight: config.lm_affix_weight,
+            bayes_lift_alpha: config.lm_bayes_lift_alpha,
+            entropy_gate_strength: config.lm_entropy_gate_strength,
+            temperature: config.lm_temperature,
+        }
+    }
+}
+
+/// Validates optional Morph-LM scoring overrides identically to `SuggestRequest::validate`.
+pub(super) fn validate_lm_knobs(config: &SpellerBenchConfig) -> Result<(), String> {
+    if let Some(v) = config.lm_affix_weight {
+        if !v.is_finite() || v < 0.0 {
+            return Err(format!(
+                "lmAffixWeight must be a finite number >= 0, got {v}"
+            ));
+        }
+    }
+    if let Some(v) = config.lm_bayes_lift_alpha {
+        if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+            return Err(format!(
+                "lmBayesLiftAlpha must be a finite number from 0 to 1, got {v}"
+            ));
+        }
+    }
+    if let Some(v) = config.lm_entropy_gate_strength {
+        if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+            return Err(format!(
+                "lmEntropyGateStrength must be a finite number from 0 to 1, got {v}"
+            ));
+        }
+    }
+    if let Some(v) = config.lm_temperature {
+        if !v.is_finite() || v <= 0.0 || !(1.0 / v).is_finite() {
+            return Err(format!(
+                "lmTemperature must be a finite positive number with a finite reciprocal, got {v}"
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Checks obvious writability failures before a potentially long benchmark run.
 pub(crate) fn check_target_writable(path: &str) -> Result<(), String> {
@@ -131,10 +184,20 @@ struct FeatureRow {
     category: String,
     query: String,
     gold: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decoy: Option<String>,
     left_ctx: Vec<String>,
     right_ctx: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lm_units_per_nat: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lm_affix_weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lm_bayes_lift_alpha: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lm_entropy_gate_strength: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lm_temperature: Option<f64>,
     trng_loaded: bool,
     morphlm_loaded: bool,
     elapsed_ms: f64,
@@ -283,10 +346,10 @@ pub(super) fn suggest_grammar_word(
             document_id: None,
             include_analyses: capture_features,
             lm_units_per_nat: config.lm_units_per_nat,
-            lm_affix_weight: None,
-            lm_bayes_lift_alpha: None,
-            lm_entropy_gate_strength: None,
-            lm_temperature: None,
+            lm_affix_weight: config.lm_affix_weight,
+            lm_bayes_lift_alpha: config.lm_bayes_lift_alpha,
+            lm_entropy_gate_strength: config.lm_entropy_gate_strength,
+            lm_temperature: config.lm_temperature,
             context_left: context_left.to_vec(),
             context_right: context_right.to_vec(),
         }),
@@ -358,23 +421,66 @@ pub(super) fn suggest_grammar_word(
     }
 }
 
-/// Deterministic accumulator writing `--dump-features` JSONL atomically at the end of a run.
+enum FeatureSink {
+    Streaming {
+        writer: BufWriter<tempfile::NamedTempFile>,
+        target: PathBuf,
+    },
+    #[cfg(test)]
+    Memory(Vec<u8>),
+}
+
+/// Deterministic streaming writer emitting `--dump-features` JSONL via a same-directory temp file.
 pub(super) struct FeatureRecorder {
-    rows: Vec<FeatureRow>,
+    sink: FeatureSink,
+    next_case_index: usize,
     lm_units_per_nat: Option<f64>,
+    lm_knobs: LmKnobs,
     trng_loaded: bool,
     morphlm_loaded: bool,
 }
 
 impl FeatureRecorder {
-    pub(super) fn new(
+    pub(super) fn new_streaming(
+        path: &str,
         lm_units_per_nat: Option<f64>,
+        lm_knobs: LmKnobs,
+        trng_loaded: bool,
+        morphlm_loaded: bool,
+    ) -> Result<Self, String> {
+        check_target_writable(path)?;
+        let target = PathBuf::from(path);
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let temp = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|e| format!("create temp file for {path}: {e}"))?;
+        Ok(Self {
+            sink: FeatureSink::Streaming {
+                writer: BufWriter::new(temp),
+                target,
+            },
+            next_case_index: 0,
+            lm_units_per_nat,
+            lm_knobs,
+            trng_loaded,
+            morphlm_loaded,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn new_memory(
+        lm_units_per_nat: Option<f64>,
+        lm_knobs: LmKnobs,
         trng_loaded: bool,
         morphlm_loaded: bool,
     ) -> Self {
         Self {
-            rows: Vec::new(),
+            sink: FeatureSink::Memory(Vec::new()),
+            next_case_index: 0,
             lm_units_per_nat,
+            lm_knobs,
             trng_loaded,
             morphlm_loaded,
         }
@@ -387,15 +493,17 @@ impl FeatureRecorder {
         category: &str,
         query: &str,
         gold: &str,
+        decoy: Option<&str>,
         left_ctx: &[String],
         right_ctx: &[String],
         elapsed_ms: f64,
         outcome: &SuggestWordOutcome,
-    ) {
+    ) -> Result<(), String> {
         let Some(captured) = outcome.captured.clone() else {
-            return;
+            return Ok(());
         };
         let gold_nfc: String = gold.nfc().collect();
+        let decoy_nfc = decoy.map(|d| d.nfc().collect());
         let mut gold_rank = None;
         let candidates: Vec<FeatureCandidate> = captured
             .candidates
@@ -423,17 +531,23 @@ impl FeatureRecorder {
             })
             .collect();
         let candidate_count = candidates.len();
-        let case_index = self.rows.len();
-        self.rows.push(FeatureRow {
+        let case_index = self.next_case_index;
+        self.next_case_index += 1;
+        let row = FeatureRow {
             schema: FEATURES_SCHEMA,
             mode,
             case_index,
             category: category.to_string(),
             query: query.nfc().collect(),
             gold: gold_nfc,
+            decoy: decoy_nfc,
             left_ctx: left_ctx.to_vec(),
             right_ctx: right_ctx.to_vec(),
             lm_units_per_nat: self.lm_units_per_nat,
+            lm_affix_weight: self.lm_knobs.affix_weight,
+            lm_bayes_lift_alpha: self.lm_knobs.bayes_lift_alpha,
+            lm_entropy_gate_strength: self.lm_knobs.entropy_gate_strength,
+            lm_temperature: self.lm_knobs.temperature,
             trng_loaded: self.trng_loaded,
             morphlm_loaded: self.morphlm_loaded,
             elapsed_ms: (elapsed_ms * 1000.0).round() / 1000.0,
@@ -453,37 +567,38 @@ impl FeatureRecorder {
             gold_rank,
             candidate_count,
             candidates,
-        });
-    }
-
-    pub(super) fn to_jsonl(&self) -> Result<String, String> {
-        let mut out = String::new();
-        for row in &self.rows {
-            let line =
-                serde_json::to_string(row).map_err(|e| format!("serialize feature row: {e}"))?;
-            out.push_str(&line);
-            out.push('\n');
-        }
-        Ok(out)
-    }
-
-    /// Writes all recorded JSONL rows atomically via a same-directory temp file and rename.
-    pub(super) fn write_atomic(&self, path: &str) -> Result<(), String> {
-        check_target_writable(path)?;
-        let target = Path::new(path);
-        let parent = target
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let payload = self.to_jsonl()?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent)
-            .map_err(|e| format!("create temp file for {path}: {e}"))?;
-        temp.write_all(payload.as_bytes())
-            .and_then(|()| temp.flush())
-            .map_err(|e| format!("write temp file for {path}: {e}"))?;
-        temp.persist(target)
-            .map_err(|e| format!("persist {path}: {}", e.error))?;
+        };
+        let writer: &mut dyn Write = match &mut self.sink {
+            FeatureSink::Streaming { writer, .. } => writer,
+            #[cfg(test)]
+            FeatureSink::Memory(buf) => buf,
+        };
+        serde_json::to_writer(&mut *writer, &row)
+            .map_err(|e| format!("serialize feature row: {e}"))?;
+        writer
+            .write_all(b"\n")
+            .map_err(|e| format!("write feature row: {e}"))?;
         Ok(())
+    }
+
+    /// Flushes and atomically persists the streamed JSONL file to its target path.
+    pub(super) fn finish(self) -> Result<(), String> {
+        match self.sink {
+            FeatureSink::Streaming { mut writer, target } => {
+                let path = target.display().to_string();
+                writer
+                    .flush()
+                    .map_err(|e| format!("flush temp file for {path}: {e}"))?;
+                let temp = writer
+                    .into_inner()
+                    .map_err(|e| format!("finish buffered write for {path}: {}", e.error()))?;
+                temp.persist(&target)
+                    .map_err(|e| format!("persist {path}: {}", e.error))?;
+                Ok(())
+            }
+            #[cfg(test)]
+            FeatureSink::Memory(_) => Ok(()),
+        }
     }
 }
 
@@ -504,10 +619,18 @@ mod tests {
     }
 
     #[test]
-    fn feature_recorder_writes_versioned_jsonl_atomically() {
+    fn feature_recorder_streams_versioned_jsonl_atomically() {
         let dir = tempfile::tempdir().expect("tempdir");
         let out_path = dir.path().join("features.jsonl");
-        let mut rec = FeatureRecorder::new(Some(30.0), true, false);
+        let out_str = out_path.display().to_string();
+        let knobs = LmKnobs {
+            affix_weight: Some(1.25),
+            bayes_lift_alpha: Some(0.5),
+            entropy_gate_strength: Some(0.75),
+            temperature: Some(1.5),
+        };
+        let mut rec = FeatureRecorder::new_streaming(&out_str, Some(30.0), knobs, true, false)
+            .expect("open stream");
         let outcome = SuggestWordOutcome {
             words: vec!["tak".to_string(), "kat".to_string()],
             complete: true,
@@ -568,17 +691,18 @@ mod tests {
             }),
         };
         rec.record(
-            "isolated",
-            "d1_rand",
+            "added_word_stress",
+            "vouched_hijack",
             "kot",
             "kat",
+            Some("kit"),
             &[],
             &[],
             1.23456,
             &outcome,
-        );
-        rec.write_atomic(&out_path.display().to_string())
-            .expect("atomic write");
+        )
+        .expect("record row");
+        rec.finish().expect("flush atomic stream");
         let text = std::fs::read_to_string(&out_path).expect("read jsonl");
         let rows: Vec<serde_json::Value> = text
             .lines()
@@ -587,9 +711,14 @@ mod tests {
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row["schema"], FEATURES_SCHEMA);
-        assert_eq!(row["mode"], "isolated");
+        assert_eq!(row["mode"], "added_word_stress");
         assert_eq!(row["case_index"], 0);
-        assert_eq!(row["category"], "d1_rand");
+        assert_eq!(row["category"], "vouched_hijack");
+        assert_eq!(row["decoy"], "kit");
+        assert_eq!(row["lm_affix_weight"], 1.25);
+        assert_eq!(row["lm_bayes_lift_alpha"], 0.5);
+        assert_eq!(row["lm_entropy_gate_strength"], 0.75);
+        assert_eq!(row["lm_temperature"], 1.5);
         assert_eq!(row["gold_rank"], 2);
         assert_eq!(row["candidate_count"], 2);
         assert_eq!(row["elapsed_ms"], 1.235);
@@ -598,5 +727,28 @@ mod tests {
         assert_eq!(row["candidates"][1]["rank"], 2);
         assert_eq!(row["candidates"][1]["is_gold"], true);
         assert_eq!(row["candidates"][1]["origin"], "wordlist");
+
+        let mut mem = FeatureRecorder::new_memory(None, LmKnobs::default(), false, false);
+        mem.record(
+            "isolated",
+            "d1_rand",
+            "kot",
+            "kat",
+            None,
+            &[],
+            &[],
+            0.5,
+            &outcome,
+        )
+        .expect("record memory row");
+        let FeatureSink::Memory(buf) = mem.sink else {
+            unreachable!();
+        };
+        let v: serde_json::Value = serde_json::from_slice(&buf).expect("valid json");
+        assert!(v.get("decoy").is_none());
+        assert!(v.get("lm_affix_weight").is_none());
+        assert!(v.get("lm_bayes_lift_alpha").is_none());
+        assert!(v.get("lm_entropy_gate_strength").is_none());
+        assert!(v.get("lm_temperature").is_none());
     }
 }

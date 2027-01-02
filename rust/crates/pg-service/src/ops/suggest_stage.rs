@@ -301,10 +301,10 @@ fn morphlm_request_cache_key(session: &Session, request: &SuggestRequest) -> u64
                 use std::hash::{Hash, Hasher};
                 let mut h = std::hash::DefaultHasher::new();
                 base.hash(&mut h);
-                cfg.affix_weight.to_bits().hash(&mut h);
-                cfg.bayes_lift_alpha.to_bits().hash(&mut h);
-                cfg.entropy_gate_strength.to_bits().hash(&mut h);
-                cfg.temperature.to_bits().hash(&mut h);
+                (cfg.affix_weight + 0.0).to_bits().hash(&mut h);
+                (cfg.bayes_lift_alpha + 0.0).to_bits().hash(&mut h);
+                (cfg.entropy_gate_strength + 0.0).to_bits().hash(&mut h);
+                (cfg.temperature + 0.0).to_bits().hash(&mut h);
                 return h.finish();
             }
         }

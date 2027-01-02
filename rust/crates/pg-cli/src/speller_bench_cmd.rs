@@ -50,6 +50,26 @@ pub(crate) const FLAGS: &[FlagSpec] = &[
         summary: "optional Morph-LM penalty weight in edit units per nat (>= 0.0)",
     },
     FlagSpec {
+        name: "--lm-affix-weight",
+        takes_value: true,
+        summary: "optional Morph-LM affix-factor NLL weight (>= 0.0)",
+    },
+    FlagSpec {
+        name: "--lm-bayes-lift-alpha",
+        takes_value: true,
+        summary: "optional Morph-LM Bayesian lift blend weight in [0.0, 1.0]",
+    },
+    FlagSpec {
+        name: "--lm-entropy-gate",
+        takes_value: true,
+        summary: "optional Morph-LM context entropy gate strength in [0.0, 1.0]",
+    },
+    FlagSpec {
+        name: "--lm-temperature",
+        takes_value: true,
+        summary: "optional Morph-LM softmax temperature (> 0.0, finite reciprocal)",
+    },
+    FlagSpec {
         name: "--added-word-stress",
         takes_value: false,
         summary: "also evaluate aggregate-only vouched-word and added-stem hijack/recall stress buckets",
@@ -165,6 +185,36 @@ fn parse_f64_flag(flag: &str, value: Option<&str>) -> Result<Option<f64>, String
     Ok(Some(parsed))
 }
 
+fn parse_f64_unit_flag(flag: &str, value: Option<&str>) -> Result<Option<f64>, String> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let parsed = raw
+        .parse::<f64>()
+        .map_err(|_| crate::cli_error::usage(format!("{flag} expects a number, got `{raw}`")))?;
+    if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+        return Err(crate::cli_error::usage(format!(
+            "{flag} must be a finite number from 0 to 1, got `{raw}`"
+        )));
+    }
+    Ok(Some(parsed))
+}
+
+fn parse_f64_pos_flag(flag: &str, value: Option<&str>) -> Result<Option<f64>, String> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let parsed = raw
+        .parse::<f64>()
+        .map_err(|_| crate::cli_error::usage(format!("{flag} expects a number, got `{raw}`")))?;
+    if !parsed.is_finite() || parsed <= 0.0 || !(1.0 / parsed).is_finite() {
+        return Err(crate::cli_error::usage(format!(
+            "{flag} must be a finite positive number with a finite reciprocal, got `{raw}`"
+        )));
+    }
+    Ok(Some(parsed))
+}
+
 fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), String> {
     let parsed = crate::cli_args::parse("speller-bench", args)?;
     let grammar_path = parsed
@@ -200,6 +250,14 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
     let top_k = parse_u64_flag("--top-k", parsed.value("--top-k"), DEFAULT_TOP_K as u64)? as usize;
     let lm_units_per_nat =
         parse_f64_flag("--lm-units-per-nat", parsed.value("--lm-units-per-nat"))?;
+    let lm_affix_weight = parse_f64_flag("--lm-affix-weight", parsed.value("--lm-affix-weight"))?;
+    let lm_bayes_lift_alpha = parse_f64_unit_flag(
+        "--lm-bayes-lift-alpha",
+        parsed.value("--lm-bayes-lift-alpha"),
+    )?;
+    let lm_entropy_gate_strength =
+        parse_f64_unit_flag("--lm-entropy-gate", parsed.value("--lm-entropy-gate"))?;
+    let lm_temperature = parse_f64_pos_flag("--lm-temperature", parsed.value("--lm-temperature"))?;
     let relation = parsed
         .value("--corpus-relation")
         .unwrap_or("consulted")
@@ -215,6 +273,10 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         dump_cases_path: parsed.value("--dump-cases").map(str::to_owned),
         dump_features_path: parsed.value("--dump-features").map(str::to_owned),
         lm_units_per_nat,
+        lm_affix_weight,
+        lm_bayes_lift_alpha,
+        lm_entropy_gate_strength,
+        lm_temperature,
         added_word_stress: parsed.has("--added-word-stress"),
         lang,
         seed,
