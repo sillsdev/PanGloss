@@ -1,9 +1,12 @@
 //! CLI handler for `pg-train calibrate-weights`.
 
+use std::path::Path;
+
 use pg_train::calibrate::{
     calibrate_weights, parse_queries_jsonl, CalibrationConfig, CalibrationError, CalibrationQuery,
     IngestSummary,
 };
+use pg_train::pgpack_embed::{embed_speller_weights_into_pgpack, SwgtEmbedSummary};
 use serde_json::json;
 
 use crate::cli_transfer::{check_output_paths, write_bytes_atomic};
@@ -20,6 +23,8 @@ struct CalibrateArgs<'a> {
     features: Vec<FeatureInput<'a>>,
     out_toml: Option<&'a str>,
     report: Option<&'a str>,
+    embed_swgt: Option<&'a str>,
+    embed_out: Option<&'a str>,
     config_path: Option<&'a str>,
     language: Option<&'a str>,
     shrinkage: Option<f64>,
@@ -46,6 +51,8 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
         features: Vec::new(),
         out_toml: None,
         report: None,
+        embed_swgt: None,
+        embed_out: None,
         config_path: None,
         language: None,
         shrinkage: None,
@@ -143,14 +150,32 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
                 });
                 i += 3;
             }
-            "--out-toml" | "--report" | "--config" | "--language" | "--shrinkage" | "--min-dev"
-            | "--max-rare-drop-pp" | "--max-hijack-rate" | "--tau-loss" => {
+            "--out-toml" | "--report" | "--embed-swgt" | "--embed-out" | "--config"
+            | "--language" | "--shrinkage" | "--min-dev" | "--max-rare-drop-pp"
+            | "--max-hijack-rate" | "--tau-loss" => {
                 let val = args
                     .get(i + 1)
                     .ok_or_else(|| CliFailure::usage(format!("flag {key} requires a value")))?;
+                if matches!(
+                    key,
+                    "--out-toml" | "--report" | "--embed-swgt" | "--embed-out" | "--config"
+                ) {
+                    if val.trim().is_empty() {
+                        return Err(CliFailure::usage(format!(
+                            "flag {key} requires a non-empty path"
+                        )));
+                    }
+                    if val.starts_with("--") {
+                        return Err(CliFailure::usage(format!(
+                            "flag {key} expected a path, got flag-like token: {val}"
+                        )));
+                    }
+                }
                 match key {
                     "--out-toml" => set_once(&mut out.out_toml, key, val.as_str())?,
                     "--report" => set_once(&mut out.report, key, val.as_str())?,
+                    "--embed-swgt" => set_once(&mut out.embed_swgt, key, val.as_str())?,
+                    "--embed-out" => set_once(&mut out.embed_out, key, val.as_str())?,
                     "--config" => set_once(&mut out.config_path, key, val.as_str())?,
                     "--language" => set_once(&mut out.language, key, val.as_str())?,
                     "--shrinkage" => set_once(&mut out.shrinkage, key, parse_f64_flag(key, val)?)?,
@@ -180,9 +205,14 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
             "missing required flag: --features <path.jsonl> (or --group-features <group> <path.jsonl>)",
         ));
     }
-    if out.out_toml.is_none() && out.report.is_none() {
+    if out.embed_out.is_some() && out.embed_swgt.is_none() {
         return Err(CliFailure::usage(
-            "expected at least one of --out-toml <weights.toml> or --report <report.json>",
+            "flag --embed-out requires --embed-swgt <pack.pgpack>",
+        ));
+    }
+    if out.out_toml.is_none() && out.report.is_none() && out.embed_swgt.is_none() {
+        return Err(CliFailure::usage(
+            "expected at least one of --out-toml <weights.toml>, --report <report.json>, or --embed-swgt <pack.pgpack>",
         ));
     }
     Ok(out)
@@ -226,8 +256,23 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         })
         .collect();
     inputs.push(("--config", parsed.config_path));
+    if parsed.embed_out.is_some() {
+        inputs.push(("--embed-swgt", parsed.embed_swgt));
+    }
+    let embed_target = parsed
+        .embed_swgt
+        .map(|in_p| parsed.embed_out.unwrap_or(in_p));
+    let embed_target_flag = if parsed.embed_out.is_some() {
+        "--embed-out"
+    } else {
+        "--embed-swgt"
+    };
     check_output_paths(
-        &[("--out-toml", parsed.out_toml), ("--report", parsed.report)],
+        &[
+            ("--out-toml", parsed.out_toml),
+            ("--report", parsed.report),
+            (embed_target_flag, embed_target),
+        ],
         &inputs,
     )?;
 
@@ -271,16 +316,6 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         other => CliFailure::runtime(format!("calibrate-weights: {other}")),
     })?;
 
-    let report_json = match parsed.report {
-        Some(_) => {
-            let mut val = serde_json::to_value(&report)
-                .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
-            val["ingest"] = serde_json::to_value(&ingest)
-                .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
-            Some(to_json(&val)?)
-        }
-        None => None,
-    };
     let omitted_fields: &[&str] = if cfg.v1_only {
         &[]
     } else {
@@ -290,7 +325,49 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
             "doc_recency_weight",
         ]
     };
-    let summary = to_json(&json!({
+
+    let swgt_embed = if !report.gates_passed {
+        embed_target.map(|t| SwgtEmbedSummary {
+            pack_out: t.to_owned(),
+            swgt_bytes: 0,
+            embedded: false,
+        })
+    } else {
+        let text = (parsed.out_toml.is_some() || parsed.embed_swgt.is_some()).then(|| {
+            report
+                .calibrated_weights
+                .to_suggest_weights_toml(&report.language, report.fallback_reason.as_deref())
+        });
+        // Write --out-toml before embedding so an --out-toml write error never mutates --embed-swgt.
+        if let (Some(p), Some(toml)) = (parsed.out_toml, text.as_deref()) {
+            write_bytes_atomic(p, toml.as_bytes())?;
+        }
+        match (parsed.embed_swgt, embed_target, text.as_deref()) {
+            (Some(in_p), Some(out_p), Some(toml)) => Some(
+                embed_speller_weights_into_pgpack(Path::new(in_p), Path::new(out_p), toml)
+                    .map_err(|e| CliFailure::runtime(format!("embed-swgt: {e}")))?,
+            ),
+            _ => None,
+        }
+    };
+
+    let report_json = match parsed.report {
+        Some(_) => {
+            let mut val = serde_json::to_value(&report)
+                .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
+            val["ingest"] = serde_json::to_value(&ingest)
+                .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
+            if let Some(ref em) = swgt_embed {
+                val["swgt_embed"] = serde_json::to_value(em)
+                    .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
+                val["embedded_swgt"] = json!(em.embedded);
+            }
+            Some(to_json(&val)?)
+        }
+        None => None,
+    };
+
+    let mut summary_val = json!({
         "status": if report.gates_passed { "calibrated" } else { "failed_gates" },
         "language": report.language,
         "n_dev": report.n_dev,
@@ -307,7 +384,13 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         "calibrated_top1_rate": report.calibrated_metrics.top1_rate,
         "lolo_delta_top1_pp": report.lolo.as_ref().map(|l| l.delta_top1_pp),
         "ingest": ingest,
-    }))?;
+    });
+    if let Some(ref em) = swgt_embed {
+        summary_val["swgt_embed"] = serde_json::to_value(em)
+            .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
+        summary_val["embedded_swgt"] = json!(em.embedded);
+    }
+    let summary = to_json(&summary_val)?;
 
     if !report.gates_passed {
         if let (Some(p), Some(text)) = (parsed.report, report_json.as_deref()) {
@@ -316,15 +399,7 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         return Err(CliFailure::structured_failure(summary));
     }
 
-    let toml_text = parsed.out_toml.map(|_| {
-        report
-            .calibrated_weights
-            .to_suggest_weights_toml(&report.language, report.fallback_reason.as_deref())
-    });
     if let (Some(p), Some(text)) = (parsed.report, report_json.as_deref()) {
-        write_bytes_atomic(p, text.as_bytes())?;
-    }
-    if let (Some(p), Some(text)) = (parsed.out_toml, toml_text.as_deref()) {
         write_bytes_atomic(p, text.as_bytes())?;
     }
     Ok(summary)
@@ -488,5 +563,266 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&report_path).unwrap()).unwrap();
         assert_eq!(report["ingest"]["features_v1_rows"], 60);
         assert_eq!(report["lolo"]["folds"].as_array().unwrap().len(), 2);
+    }
+
+    fn make_signed_v2_pack() -> Vec<u8> {
+        let rt = b"rt";
+        let foma = b"";
+        let mut manifest = pg_pack::PackManifest {
+            manifest_schema_version: pg_pack::MANIFEST_SCHEMA_VERSION,
+            grammar_id: "pg1:cli-swgt:0.67.0".to_owned(),
+            package_fingerprint: pg_pack::fingerprint_v2_hex(rt, foma, None, None, None),
+            required_runtime_features: pg_pack::RequiredRuntimeFeatures {
+                payload_format_version: pg_pack::CONTAINER_VERSION,
+                runtime_operations: vec![],
+                foma_feature_level: 1,
+                hc_port_semver: (0, 67, 0),
+                extensions: vec![],
+            },
+            fst_health: pg_health::health::HealthReport::new(vec![]),
+            backend_assessments: vec![],
+            license: None,
+            created_by: "pg-train-cli-test".to_owned(),
+            created_at: "2027-01-01T00:00:00Z".to_owned(),
+            text_policy: None,
+            signature: None,
+        };
+        let seed = [0x22u8; 32];
+        let msg = pg_pack::signature::domain_separated_signed_bytes_v2(
+            pg_pack::CONTAINER_VERSION,
+            manifest.to_canonical_json().as_bytes(),
+            rt,
+            0,
+            foma,
+            None,
+            0,
+            None,
+            0,
+            None,
+        );
+        manifest.signature = Some(pg_pack::sign(&seed, &msg, Some("k1".to_owned())));
+        pg_pack::write_pack_v2(
+            &manifest,
+            &pg_pack::PackV2Sections {
+                runtime_payload: rt,
+                runtime_flags: 0,
+                foma_payload: foma,
+                meta_payload: None,
+                meta_flags: 0,
+                screen_payload: None,
+                screen_flags: 0,
+                tier0_payload: None,
+                training_payload: Some(b"trng"),
+                morphlm_payload: Some(b"mlm1"),
+                morphlm_vocab_payload: Some(b"mlv1"),
+                speller_weights_payload: None,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn parse_args_validates_embed_swgt_and_embed_out() {
+        assert!(
+            parse_args(&args(&[
+                "--features",
+                "a.jsonl",
+                "--embed-out",
+                "out.pgpack"
+            ]))
+            .err()
+            .unwrap()
+            .usage
+        );
+        assert!(
+            parse_args(&args(&[
+                "--features",
+                "a.jsonl",
+                "--embed-swgt",
+                "--report"
+            ]))
+            .err()
+            .unwrap()
+            .usage
+        );
+        assert!(
+            parse_args(&args(&[
+                "--features",
+                "a.jsonl",
+                "--embed-swgt",
+                "in.pgpack",
+                "--embed-out",
+                "--out-toml"
+            ]))
+            .err()
+            .unwrap()
+            .usage
+        );
+        let ok_args = args(&["--features", "a.jsonl", "--embed-swgt", "in.pgpack"]);
+        let ok = parse_args(&ok_args).unwrap();
+        assert_eq!(ok.embed_swgt, Some("in.pgpack"));
+        assert_eq!(ok.embed_out, None);
+
+        let col_err = run_calibrate_weights(&args(&[
+            "--features",
+            "a.jsonl",
+            "--embed-swgt",
+            "same.pgpack",
+            "--out-toml",
+            "./same.pgpack",
+        ]))
+        .unwrap_err();
+        assert!(col_err.usage);
+
+        // When --embed-out is set, --embed-swgt is still protected against --report / --out-toml collisions.
+        for flag in ["--report", "--out-toml"] {
+            let err = run_calibrate_weights(&args(&[
+                "--features",
+                "a.jsonl",
+                "--embed-swgt",
+                "in.pgpack",
+                "--embed-out",
+                "out.pgpack",
+                flag,
+                "./in.pgpack",
+            ]))
+            .unwrap_err();
+            assert!(err.usage, "expected collision rejection for {flag}");
+        }
+
+        // Empty or whitespace-only --embed-swgt / --embed-out paths rejected.
+        for bad in [
+            vec!["--features", "a.jsonl", "--embed-swgt", "   "],
+            vec![
+                "--features",
+                "a.jsonl",
+                "--embed-swgt",
+                "in.pgpack",
+                "--embed-out",
+                "",
+            ],
+        ] {
+            assert!(parse_args(&args(&bad)).err().unwrap().usage);
+        }
+    }
+
+    #[test]
+    fn run_calibrate_weights_embeds_swgt_on_pass_and_skips_on_gate_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack_in = dir.path().join("in.pgpack");
+        let pack_out = dir.path().join("out.pgpack");
+        let feat_pass = dir.path().join("pass.jsonl");
+        let report_pass = dir.path().join("report_pass.json");
+        let orig = make_signed_v2_pack();
+        fs::write(&pack_in, &orig).unwrap();
+
+        let pass_line = r#"{"schema":"pangloss.speller_bench.features/v1","group":"swh","category":"ctx_200","candidates":[{"is_gold":true,"edits":1,"lm_nll":0.2},{"is_gold":false,"edits":1,"lm_nll":2.5}]}"#;
+        fs::write(&feat_pass, format!("{pass_line}\n").repeat(25)).unwrap();
+
+        // Gate-passing run embeds into --embed-out and preserves signature + sibling sections.
+        let out = run_calibrate_weights(&args(&[
+            "--features",
+            feat_pass.to_str().unwrap(),
+            "--min-dev",
+            "10",
+            "--embed-swgt",
+            pack_in.to_str().unwrap(),
+            "--embed-out",
+            pack_out.to_str().unwrap(),
+            "--report",
+            report_pass.to_str().unwrap(),
+        ]))
+        .unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(summary["embedded_swgt"], true);
+        assert_eq!(summary["swgt_embed"]["embedded"], true);
+        assert!(summary["swgt_embed"]["swgt_bytes"].as_u64().unwrap() > 0);
+        let read_out = pg_pack::read_pack_with_limits(
+            &fs::read(&pack_out).unwrap(),
+            pg_pack::PackLimits::untrusted_native(),
+        )
+        .unwrap();
+        assert_eq!(read_out.signature_state, pg_pack::SignatureState::Valid);
+        assert_eq!(read_out.training_payload.as_deref(), Some(&b"trng"[..]));
+        assert_eq!(read_out.morphlm_payload.as_deref(), Some(&b"mlm1"[..]));
+        assert_eq!(
+            read_out.morphlm_vocab_payload.as_deref(),
+            Some(&b"mlv1"[..])
+        );
+        let embedded_text =
+            std::str::from_utf8(read_out.speller_weights_payload.as_deref().unwrap()).unwrap();
+        assert!(embedded_text.contains("format = \"pangloss-suggest-weights/v1\""));
+
+        // In-place run (--embed-swgt alone without --out-toml or --report).
+        let inplace_pack = dir.path().join("inplace.pgpack");
+        fs::write(&inplace_pack, &orig).unwrap();
+        let inplace_out = run_calibrate_weights(&args(&[
+            "--features",
+            feat_pass.to_str().unwrap(),
+            "--min-dev",
+            "10",
+            "--embed-swgt",
+            inplace_pack.to_str().unwrap(),
+        ]))
+        .unwrap();
+        let inplace_sum: serde_json::Value = serde_json::from_str(&inplace_out).unwrap();
+        assert_eq!(inplace_sum["embedded_swgt"], true);
+        let read_inplace = pg_pack::read_pack_with_limits(
+            &fs::read(&inplace_pack).unwrap(),
+            pg_pack::PackLimits::untrusted_native(),
+        )
+        .unwrap();
+        assert_eq!(read_inplace.signature_state, pg_pack::SignatureState::Valid);
+        assert!(read_inplace.speller_weights_payload.is_some());
+
+        // Gate-failing run (insufficient_dev_samples + vouched hijack failure) leaves packs untouched.
+        let feat_fail = dir.path().join("fail.jsonl");
+        let report_fail = dir.path().join("report_fail.json");
+        let fail_out_pack = dir.path().join("must_not_exist.pgpack");
+        let hijack_line = r#"{"group":"swh","category":"vouched_hijack","candidates":[{"is_gold":true,"edit_cost":2.0,"is_vouched":false},{"is_gold":false,"edit_cost":1.0,"is_vouched":true}]}"#;
+        fs::write(&feat_fail, format!("{hijack_line}\n").repeat(20)).unwrap();
+
+        let err = run_calibrate_weights(&args(&[
+            "--features",
+            feat_fail.to_str().unwrap(),
+            "--min-dev",
+            "50",
+            "--max-hijack-rate",
+            "0.01",
+            "--embed-swgt",
+            pack_in.to_str().unwrap(),
+            "--embed-out",
+            fail_out_pack.to_str().unwrap(),
+            "--report",
+            report_fail.to_str().unwrap(),
+        ]))
+        .unwrap_err();
+        assert!(!err.usage);
+        assert!(err.raw_json.is_some());
+        let fail_sum: serde_json::Value =
+            serde_json::from_str(err.raw_json.as_deref().unwrap()).unwrap();
+        assert_eq!(fail_sum["gates_passed"], false);
+        assert_eq!(fail_sum["embedded_swgt"], false);
+        assert_eq!(fail_sum["swgt_embed"]["embedded"], false);
+        assert_eq!(fs::read(&pack_in).unwrap(), orig);
+        assert!(!fail_out_pack.exists());
+        let fail_rep: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&report_fail).unwrap()).unwrap();
+        assert_eq!(fail_rep["embedded_swgt"], false);
+
+        // In-place --embed-swgt is also untouched on gate failure.
+        let inplace_fail_err = run_calibrate_weights(&args(&[
+            "--features",
+            feat_fail.to_str().unwrap(),
+            "--min-dev",
+            "50",
+            "--max-hijack-rate",
+            "0.01",
+            "--embed-swgt",
+            pack_in.to_str().unwrap(),
+        ]))
+        .unwrap_err();
+        assert!(!inplace_fail_err.usage);
+        assert_eq!(fs::read(&pack_in).unwrap(), orig);
     }
 }

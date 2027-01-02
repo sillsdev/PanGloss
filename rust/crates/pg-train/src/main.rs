@@ -73,7 +73,7 @@ fn help_text() -> &'static str {
      \x20 pg-train inspect --pack <in.pgpack>\n\
      \x20 pg-train collapse --base <base.pgbase1> --inventory <inv.json> [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--config <collapse.json>] [--verify]\n\
      \x20 pg-train finetune --base <base.pgbase1> --inventory <inv.json> --corpus <train.jsonl> [--dev <dev.jsonl>] [--report <report.json>] [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--collapse-config <collapse.json>] [--config <finetune.json>] [--verify]\n\
-     \x20 pg-train calibrate-weights [--features <features.jsonl>]... [--group-features <group> <features.jsonl>]... [--out-toml <weights.toml>] [--report <report.json>] [--language <tag>] [--shrinkage <f64>] [--min-dev <usize>] [--max-rare-drop-pp <f64>] [--max-hijack-rate <f64>] [--tau-loss <f64>] [--v1-only] [--lolo] [--no-lolo] [--config <cfg.json>]\n"
+     \x20 pg-train calibrate-weights [--features <features.jsonl>]... [--group-features <group> <features.jsonl>]... [--out-toml <weights.toml>] [--report <report.json>] [--embed-swgt <pack.pgpack> [--embed-out <out.pgpack>]] [--language <tag>] [--shrinkage <f64>] [--min-dev <usize>] [--max-rare-drop-pp <f64>] [--max-hijack-rate <f64>] [--tau-loss <f64>] [--v1-only] [--lolo] [--no-lolo] [--config <cfg.json>]\n"
 }
 
 fn parse_flags(args: &[String]) -> Result<Vec<(&str, &str)>, CliFailure> {
