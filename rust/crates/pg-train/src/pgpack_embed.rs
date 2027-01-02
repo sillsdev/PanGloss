@@ -200,24 +200,122 @@ pub struct SwgtEmbedSummary {
     pub skipped_reason: Option<String>,
 }
 
+const REQUIRED_SWGT_FORMAT_LINE: &str = "format = \"pangloss-suggest-weights/v1\"";
+const REQUIRED_SWGT_SECTIONS: &[&str] = &[
+    "[edit]",
+    "[variant]",
+    "[tier]",
+    "[wordlist]",
+    "[frequency]",
+    "[keyboard]",
+];
+
+fn is_non_empty_quoted_value(raw: &str) -> bool {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));
+    inner.is_some_and(|s| !s.trim().is_empty())
+}
+
+// Lightweight structural precheck; full numeric and key validation runs in pg-service SuggestWeights::from_text on load.
+fn validate_swgt_toml(swgt_toml: &str) -> Result<(), PgPackEmbedError> {
+    let text = swgt_toml.strip_prefix('\u{feff}').unwrap_or(swgt_toml);
+    if text.trim().is_empty() {
+        return Err(PgPackEmbedError::InvalidSpellerWeights(
+            "TOML payload must be non-empty".to_owned(),
+        ));
+    }
+    if swgt_toml.len() as u64 > DEFAULT_MAX_SPELLER_WEIGHTS_BYTES {
+        return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+            "payload size {} bytes exceeds limit of {} bytes",
+            swgt_toml.len(),
+            DEFAULT_MAX_SPELLER_WEIGHTS_BYTES
+        )));
+    }
+    let mut seen_format = false;
+    let mut seen_language = false;
+    let mut in_section = false;
+    let mut seen_sections = std::collections::BTreeSet::new();
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let name = line[1..line.len() - 1].trim();
+            if name.is_empty() || name.contains('[') || name.contains(']') {
+                return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+                    "line {}: malformed section header `{line}`",
+                    idx + 1
+                )));
+            }
+            in_section = true;
+            seen_sections.insert(line);
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+                "line {}: expected `[section]` or `key = value`, got `{line}`",
+                idx + 1
+            )));
+        };
+        let key = key.trim();
+        let val = val.trim();
+        if key.is_empty() || val.is_empty() {
+            return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+                "line {}: empty key or value in `{line}`",
+                idx + 1
+            )));
+        }
+        if val.contains("\"\"\"") || val.contains("'''") {
+            return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+                "line {}: multiline strings are not permitted in SWGT TOML",
+                idx + 1
+            )));
+        }
+        if !in_section {
+            if line == REQUIRED_SWGT_FORMAT_LINE {
+                seen_format = true;
+            } else if key == "language" {
+                let val_no_comment = val.split('#').next().unwrap_or(val).trim();
+                if !is_non_empty_quoted_value(val_no_comment) {
+                    return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+                        "line {}: `language` must be a non-empty quoted string",
+                        idx + 1
+                    )));
+                }
+                seen_language = true;
+            }
+        }
+    }
+    if !seen_format {
+        return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+            "missing required header `{REQUIRED_SWGT_FORMAT_LINE}`"
+        )));
+    }
+    if !seen_language {
+        return Err(PgPackEmbedError::InvalidSpellerWeights(
+            "missing required header `language = \"...\"`".to_owned(),
+        ));
+    }
+    for section in REQUIRED_SWGT_SECTIONS {
+        if !seen_sections.contains(section) {
+            return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+                "missing required section `{section}`"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Insert or replace the unsigned `SWGT` speller-weights section in a container v2 `.pgpack` byte buffer.
 pub fn embed_speller_weights_v2(
     pack_bytes: &[u8],
     swgt_toml: &str,
 ) -> Result<Vec<u8>, PgPackEmbedError> {
-    if swgt_toml.trim().is_empty() {
-        return Err(PgPackEmbedError::InvalidSpellerWeights(
-            "TOML payload must be non-empty".to_owned(),
-        ));
-    }
+    validate_swgt_toml(swgt_toml)?;
     let swgt_bytes = swgt_toml.as_bytes();
-    if swgt_bytes.len() as u64 > DEFAULT_MAX_SPELLER_WEIGHTS_BYTES {
-        return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
-            "payload size {} bytes exceeds limit of {} bytes",
-            swgt_bytes.len(),
-            DEFAULT_MAX_SPELLER_WEIGHTS_BYTES
-        )));
-    }
     let limits = PackLimits::untrusted_native();
     // replace_speller_weights_section_v2 validates container v2 and size limits; re-read output once.
     let out =
@@ -604,17 +702,25 @@ mod tests {
         (bytes, manifest)
     }
 
+    fn minimal_swgt_toml(lang: &str) -> String {
+        format!(
+            "format = \"pangloss-suggest-weights/v1\"\n\
+             language = \"{lang}\"\n\
+             [edit]\n[variant]\n[tier]\n[wordlist]\n[frequency]\n[keyboard]\n"
+        )
+    }
+
     #[test]
     fn embed_speller_weights_preserves_signature_and_unsigned_siblings() {
         let (pack, orig_manifest) = signed_v2_pack_with_siblings();
         let meta = br#"{"semanticHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
-        let swgt = "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n";
+        let swgt = minimal_swgt_toml("swh");
         let dir = tempfile::tempdir().unwrap();
         let in_path = dir.path().join("in.pgpack");
         let out_path = dir.path().join("out.pgpack");
         fs::write(&in_path, &pack).unwrap();
 
-        let summary = embed_speller_weights_into_pgpack(&in_path, &out_path, swgt).unwrap();
+        let summary = embed_speller_weights_into_pgpack(&in_path, &out_path, &swgt).unwrap();
         assert!(summary.embedded);
         assert_eq!(summary.skipped_reason, None);
         assert_eq!(summary.swgt_bytes, swgt.len());
@@ -641,9 +747,12 @@ mod tests {
             Some(swgt.as_bytes())
         );
 
-        // In-place update also preserves signature and siblings.
-        let swgt2 = "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"tur\"\n";
-        let inplace = embed_speller_weights_into_pgpack(&out_path, &out_path, swgt2).unwrap();
+        // In-place update with [morphlm] section also preserves signature and siblings.
+        let swgt2 = format!(
+            "{}[morphlm]\nlm_units_per_nat = 0.5\n",
+            minimal_swgt_toml("tur")
+        );
+        let inplace = embed_speller_weights_into_pgpack(&out_path, &out_path, &swgt2).unwrap();
         assert_eq!(inplace.swgt_bytes, swgt2.len());
         let read2 = read_pack_with_limits(
             &fs::read(&out_path).unwrap(),
@@ -659,20 +768,78 @@ mod tests {
     }
 
     #[test]
-    fn embed_speller_weights_rejects_empty_oversized_and_v1_pack() {
+    fn embed_speller_weights_rejects_empty_garbage_oversized_and_v1_pack() {
         let (pack, _) = signed_v2_pack_with_siblings();
         assert!(matches!(
             embed_speller_weights_v2(&pack, "   "),
             Err(PgPackEmbedError::InvalidSpellerWeights(_))
         ));
-        let exact = "a".repeat(DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize);
+        let garbage = "a".repeat(DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize);
+        assert!(matches!(
+            embed_speller_weights_v2(&pack, &garbage),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+        assert!(matches!(
+            embed_speller_weights_v2(
+                &pack,
+                "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n[edit]\n[variant]\n[tier]\n[wordlist]\n[keyboard]\n"
+            ),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+        assert!(matches!(
+            embed_speller_weights_v2(
+                &pack,
+                "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n[edit]\n[variant]\n[tier]\n[wordlist]\n[frequency]\n"
+            ),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+        assert!(matches!(
+            embed_speller_weights_v2(
+                &pack,
+                "format = \"pangloss-suggest-weights/v1\"\n[edit]\n[variant]\n[tier]\n[wordlist]\n[frequency]\n[keyboard]\n"
+            ),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+        assert!(matches!(
+            embed_speller_weights_v2(
+                &pack,
+                "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"   \"\n[edit]\n[variant]\n[tier]\n[wordlist]\n[frequency]\n[keyboard]\n"
+            ),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+        assert!(matches!(
+            embed_speller_weights_v2(
+                &pack,
+                &format!("{}bare_garbage\n", minimal_swgt_toml("swh"))
+            ),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+        assert!(matches!(
+            embed_speller_weights_v2(
+                &pack,
+                &format!("{}note = \"\"\"multi\"\"\"\n", minimal_swgt_toml("swh"))
+            ),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+        let bom_valid = format!("\u{feff}{}", minimal_swgt_toml("swh"));
+        let bom_out = embed_speller_weights_v2(&pack, &bom_valid).unwrap();
+        let bom_read = read_pack_with_limits(&bom_out, PackLimits::untrusted_native()).unwrap();
+        assert_eq!(
+            bom_read.speller_weights_payload.as_deref(),
+            Some(bom_valid.as_bytes())
+        );
+
+        let base = minimal_swgt_toml("swh");
+        let pad_len = DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize - base.len() - 2;
+        let exact = format!("{base}# {}\n", "a".repeat(pad_len - 1));
+        assert_eq!(exact.len(), DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize);
         let exact_out = embed_speller_weights_v2(&pack, &exact).unwrap();
         let exact_read = read_pack_with_limits(&exact_out, PackLimits::untrusted_native()).unwrap();
         assert_eq!(
             exact_read.speller_weights_payload.as_deref(),
             Some(exact.as_bytes())
         );
-        let huge = "a".repeat(DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize + 1);
+        let huge = format!("{exact}\n");
         assert!(matches!(
             embed_speller_weights_v2(&pack, &huge),
             Err(PgPackEmbedError::InvalidSpellerWeights(_))
@@ -701,7 +868,7 @@ mod tests {
         };
         let v1_pack = write_pack_v1(&v1_manifest, rt, foma).unwrap();
         assert!(matches!(
-            embed_speller_weights_v2(&v1_pack, "format = \"pangloss-suggest-weights/v1\"\n"),
+            embed_speller_weights_v2(&v1_pack, &base),
             Err(PgPackEmbedError::UnsupportedContainerVersion(1))
         ));
     }
@@ -712,26 +879,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let in_path = dir.path().join("in.pgpack");
         fs::write(&in_path, &pack).unwrap();
+        let swgt = minimal_swgt_toml("swh");
 
         let nested_out = dir.path().join("nested_missing").join("out.pgpack");
-        let summary = embed_speller_weights_into_pgpack(
-            &in_path,
-            &nested_out,
-            "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n",
-        )
-        .unwrap();
+        let summary = embed_speller_weights_into_pgpack(&in_path, &nested_out, &swgt).unwrap();
         assert!(summary.embedded);
         assert!(nested_out.exists());
 
         let file_parent = dir.path().join("not_a_dir");
         fs::write(&file_parent, b"blocker").unwrap();
         let bad_out = file_parent.join("out.pgpack");
-        let err = embed_speller_weights_into_pgpack(
-            &in_path,
-            &bad_out,
-            "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n",
-        )
-        .unwrap_err();
+        let err = embed_speller_weights_into_pgpack(&in_path, &bad_out, &swgt).unwrap_err();
         assert!(
             matches!(err, PgPackEmbedError::Io { ref detail, .. } if detail.starts_with("mkdir:")),
             "got {err:?}"

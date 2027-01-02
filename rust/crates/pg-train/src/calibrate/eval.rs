@@ -12,18 +12,20 @@ const HIJACK_CATEGORY: &str = "vouched_hijack";
 
 /// Compute total ranking cost for a candidate under `weights` (lower cost ranks first).
 pub fn candidate_cost(c: &CalibrationCandidate, w: &WeightVector) -> f64 {
-    if c.is_vouched {
-        return w.vouched_cost_scale * c.edit_cost
-            - w.doc_word_weight * c.doc_word_bonus
-            - w.doc_recency_weight * c.doc_recency;
-    }
     let gate_term = c.lm_entropy.clamp(0.0, 1.0);
     let lm_gate = (1.0 - w.entropy_gate_strength * gate_term).max(0.0);
-    c.edit_cost + w.trng_units_per_nat * c.trng_shape_nll
+    let lm_term = w.lm_units_per_nat * lm_gate * c.lm_nll;
+    if c.is_vouched {
+        let scaled_edit = w.vouched_cost_scale * c.edit_cost;
+        let raw_doc_bonus =
+            w.doc_word_weight * c.doc_word_bonus + w.doc_recency_weight * c.doc_recency;
+        return c.tier_offset + (scaled_edit - raw_doc_bonus).max(0.0) + lm_term;
+    }
+    c.tier_offset + c.edit_cost + w.trng_units_per_nat * c.trng_shape_nll
         - w.attested_word_weight * c.trng_attested_bonus
         - w.doc_word_weight * c.doc_word_bonus
         - w.doc_recency_weight * c.doc_recency
-        + w.lm_units_per_nat * lm_gate * c.lm_nll
+        + lm_term
 }
 
 /// Compute ranking cost and partial derivatives `dcost/dw_k` for one candidate.
@@ -31,43 +33,49 @@ pub fn candidate_cost_and_grad(
     c: &CalibrationCandidate,
     w: &WeightVector,
 ) -> (f64, [f64; N_WEIGHTS]) {
-    if c.is_vouched {
-        let cost = w.vouched_cost_scale * c.edit_cost
-            - w.doc_word_weight * c.doc_word_bonus
-            - w.doc_recency_weight * c.doc_recency;
-        let grad = [
-            0.0,
-            0.0,
-            -c.doc_word_bonus,
-            -c.doc_recency,
-            0.0,
-            0.0,
-            c.edit_cost,
-        ];
-        return (cost, grad);
-    }
     let gate_term = c.lm_entropy.clamp(0.0, 1.0);
     let raw_gate = 1.0 - w.entropy_gate_strength * gate_term;
     let gate_active = raw_gate >= 0.0;
     let lm_gate = raw_gate.max(0.0);
+    let lm_term = w.lm_units_per_nat * lm_gate * c.lm_nll;
+    let lm_unit_grad = lm_gate * c.lm_nll;
+    let lm_ent_grad = if gate_active {
+        -w.lm_units_per_nat * gate_term * c.lm_nll
+    } else {
+        0.0
+    };
 
-    let cost = c.edit_cost + w.trng_units_per_nat * c.trng_shape_nll
+    if c.is_vouched {
+        let scaled_edit = w.vouched_cost_scale * c.edit_cost;
+        let raw_doc_bonus =
+            w.doc_word_weight * c.doc_word_bonus + w.doc_recency_weight * c.doc_recency;
+        let doc_active = raw_doc_bonus < scaled_edit;
+        let cost = c.tier_offset + (scaled_edit - raw_doc_bonus).max(0.0) + lm_term;
+        let grad = [
+            0.0,
+            0.0,
+            if doc_active { -c.doc_word_bonus } else { 0.0 },
+            if doc_active { -c.doc_recency } else { 0.0 },
+            lm_unit_grad,
+            lm_ent_grad,
+            if doc_active { c.edit_cost } else { 0.0 },
+        ];
+        return (cost, grad);
+    }
+
+    let cost = c.tier_offset + c.edit_cost + w.trng_units_per_nat * c.trng_shape_nll
         - w.attested_word_weight * c.trng_attested_bonus
         - w.doc_word_weight * c.doc_word_bonus
         - w.doc_recency_weight * c.doc_recency
-        + w.lm_units_per_nat * lm_gate * c.lm_nll;
+        + lm_term;
 
     let grad = [
         c.trng_shape_nll,
         -c.trng_attested_bonus,
         -c.doc_word_bonus,
         -c.doc_recency,
-        lm_gate * c.lm_nll,
-        if gate_active {
-            -w.lm_units_per_nat * gate_term * c.lm_nll
-        } else {
-            0.0
-        },
+        lm_unit_grad,
+        lm_ent_grad,
         0.0,
     ];
     (cost, grad)
