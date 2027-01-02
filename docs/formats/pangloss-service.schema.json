@@ -10627,6 +10627,42 @@
                 "null"
               ]
             },
+            "lmAffixWeight": {
+              "default": null,
+              "description": "Optional Morph-LM affix-head NLL multiplier (finite and >= 0). Absent uses the S0 default (0.0).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "lmBayesLiftAlpha": {
+              "default": null,
+              "description": "Optional Morph-LM Bayes context-lift coefficient in [0.0, 1.0]. Absent uses the S0 default (0.0).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "lmEntropyGateStrength": {
+              "default": null,
+              "description": "Optional Morph-LM predictive entropy gate strength in [0.0, 1.0]. Absent uses the S0 default (0.0).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "lmTemperature": {
+              "default": null,
+              "description": "Optional Morph-LM logit temperature (finite and > 0.0 with finite reciprocal). Absent uses the S0 default (1.0).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "lmUnitsPerNat": {
               "default": null,
               "description": "Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).",

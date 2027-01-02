@@ -35,6 +35,10 @@ impl ServiceOp for SuggestRequest {
         "documentId",
         "includeAnalyses",
         "lmUnitsPerNat",
+        "lmAffixWeight",
+        "lmBayesLiftAlpha",
+        "lmEntropyGateStrength",
+        "lmTemperature",
         "contextLeft",
         "contextRight",
     ];
@@ -118,6 +122,18 @@ pub struct SuggestRequest {
     /// Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).
     #[serde(default)]
     pub lm_units_per_nat: Option<f64>,
+    /// Optional Morph-LM affix-head NLL multiplier (finite and >= 0). Absent uses the S0 default (0.0).
+    #[serde(default)]
+    pub lm_affix_weight: Option<f64>,
+    /// Optional Morph-LM Bayes context-lift coefficient in [0.0, 1.0]. Absent uses the S0 default (0.0).
+    #[serde(default)]
+    pub lm_bayes_lift_alpha: Option<f64>,
+    /// Optional Morph-LM predictive entropy gate strength in [0.0, 1.0]. Absent uses the S0 default (0.0).
+    #[serde(default)]
+    pub lm_entropy_gate_strength: Option<f64>,
+    /// Optional Morph-LM logit temperature (finite and > 0.0 with finite reciprocal). Absent uses the S0 default (1.0).
+    #[serde(default)]
+    pub lm_temperature: Option<f64>,
     /// Optional tokens immediately preceding the target word for contextual Morph-LM scoring (bounded to +/-16 tokens / `max_seq_len`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_left: Vec<String>,
@@ -128,6 +144,27 @@ pub struct SuggestRequest {
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
     format!("\"{field}\" must be an integer from {least} to {most}")
+}
+
+impl SuggestRequest {
+    /// Returns the sanitized `MorphLmScoringConfig`, filling S0 defaults for any omitted fields.
+    #[cfg(feature = "morphlm")]
+    pub fn morphlm_scoring_config(&self) -> crate::ranking::MorphLmScoringConfig {
+        let mut cfg = crate::ranking::MorphLmScoringConfig::default();
+        if let Some(v) = self.lm_affix_weight {
+            cfg.affix_weight = v;
+        }
+        if let Some(v) = self.lm_bayes_lift_alpha {
+            cfg.bayes_lift_alpha = v;
+        }
+        if let Some(v) = self.lm_entropy_gate_strength {
+            cfg.entropy_gate_strength = v;
+        }
+        if let Some(v) = self.lm_temperature {
+            cfg.temperature = v;
+        }
+        cfg.sanitized()
+    }
 }
 
 impl OpRequest for SuggestRequest {
@@ -171,6 +208,31 @@ impl OpRequest for SuggestRequest {
         if let Some(weight) = self.lm_units_per_nat {
             if !weight.is_finite() || weight < 0.0 {
                 return Err("\"lmUnitsPerNat\" must be a finite number >= 0".to_string());
+            }
+        }
+        if let Some(v) = self.lm_affix_weight {
+            if !v.is_finite() || v < 0.0 {
+                return Err("\"lmAffixWeight\" must be a finite number >= 0".to_string());
+            }
+        }
+        if let Some(v) = self.lm_bayes_lift_alpha {
+            if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                return Err("\"lmBayesLiftAlpha\" must be a finite number from 0 to 1".to_string());
+            }
+        }
+        if let Some(v) = self.lm_entropy_gate_strength {
+            if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                return Err(
+                    "\"lmEntropyGateStrength\" must be a finite number from 0 to 1".to_string(),
+                );
+            }
+        }
+        if let Some(v) = self.lm_temperature {
+            if !v.is_finite() || v <= 0.0 || !(1.0 / v).is_finite() {
+                return Err(
+                    "\"lmTemperature\" must be a finite positive number with a finite reciprocal"
+                        .to_string(),
+                );
             }
         }
         if let Some(first) = self.first_answer_ms {

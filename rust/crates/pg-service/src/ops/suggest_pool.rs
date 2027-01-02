@@ -274,15 +274,29 @@ fn rerank_cached_answer(
                             _ => empty_readings,
                         })
                         .collect();
-                    group.scoring_basis.morph_lm = ranking::rerank_morphlm_suggestions(
-                        &mut group.suggestions,
-                        &readings_by_idx,
-                        &scorer,
-                        runtime,
-                        weight,
-                        &signals,
-                        &ctx_bounds,
-                    );
+                    let scoring = request.morphlm_scoring_config();
+                    group.scoring_basis.morph_lm = if scoring.is_s0_default() {
+                        ranking::rerank_morphlm_suggestions(
+                            &mut group.suggestions,
+                            &readings_by_idx,
+                            &scorer,
+                            runtime,
+                            weight,
+                            &signals,
+                            &ctx_bounds,
+                        )
+                    } else {
+                        ranking::rerank_morphlm_suggestions_with_config(
+                            &mut group.suggestions,
+                            &readings_by_idx,
+                            &scorer,
+                            runtime,
+                            weight,
+                            scoring,
+                            &signals,
+                            &ctx_bounds,
+                        )
+                    };
                 }
             }
         }

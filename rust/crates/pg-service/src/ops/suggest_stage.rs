@@ -290,6 +290,28 @@ fn context_cache_key(left: &[String], right: &[String]) -> u64 {
     h.finish()
 }
 
+fn morphlm_request_cache_key(session: &Session, request: &SuggestRequest) -> u64 {
+    let base = crate::ranking::morphlm_cache_key(session, request.lm_units_per_nat);
+    #[cfg(feature = "morphlm")]
+    {
+        let weight = crate::ranking::effective_lm_units_per_nat(request.lm_units_per_nat);
+        if base != 0 && weight > 0.0 {
+            let cfg = request.morphlm_scoring_config();
+            if !cfg.is_s0_default() {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::hash::DefaultHasher::new();
+                base.hash(&mut h);
+                cfg.affix_weight.to_bits().hash(&mut h);
+                cfg.bayes_lift_alpha.to_bits().hash(&mut h);
+                cfg.entropy_gate_strength.to_bits().hash(&mut h);
+                cfg.temperature.to_bits().hash(&mut h);
+                return h.finish();
+            }
+        }
+    }
+    base
+}
+
 /// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its content hash, the weights by their identity.
 pub(crate) fn key_of(
     session: &Session,
@@ -326,7 +348,7 @@ pub(crate) fn key_of(
         max_candidates: request.max_candidates,
         training: training_key,
         weights: weights.identity(),
-        morphlm: crate::ranking::morphlm_cache_key(session, request.lm_units_per_nat),
+        morphlm: morphlm_request_cache_key(session, request),
         context_hash: context_cache_key(&request.context_left, &request.context_right),
         marks: bounds
             .marks()
