@@ -31,7 +31,7 @@ At the default `edit2_offset` of 101 (more than the dearest single edit, 100) no
 
 ## Keys
 
-Every key is required except `frequency.document_weight`, `frequency.attested_word_weight`, `frequency.doc_word_weight`, and `frequency.doc_recency_weight` (all optional; they parse as `0.0` when omitted from a custom file); an unknown key, another missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100, and `frequency.document_weight` is in `0.0..=1.0`.
+Every key is required except `frequency.document_weight`, `frequency.attested_word_weight`, `frequency.doc_word_weight`, `frequency.doc_recency_weight`, and the optional `[morphlm]` table (all optional; omitted `[morphlm]` keys default to `0.0`, except `morphlm.temperature` which defaults to `1.0`); an unknown key, another missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100, `frequency.document_weight`, `morphlm.bayes_lift_alpha`, and `morphlm.entropy_gate_strength` are in `0.0..=1.0`, `morphlm.lm_units_per_nat` is in `0.0..=1000.0`, `morphlm.affix_weight` is any finite number `>= 0.0`, and `morphlm.temperature` is any finite positive number with a finite reciprocal.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -47,6 +47,11 @@ Every key is required except `frequency.document_weight`, `frequency.attested_wo
 | `frequency.doc_word_weight` | 0.032 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per `ln(1 + c_doc)` from open-document surface-word counts |
 | `frequency.doc_recency_weight` | 0.0 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per IDF-gated document recency score in `[0.0, 1.0]` (requires `documentId` and non-empty `TRNG` v2 `wordCounts`; fails closed at `0.0` otherwise) |
 | `keyboard.scale` | 1.0 | multiplies every `costTable` price when scoring |
+| `morphlm.lm_units_per_nat` | 0.0 | optional `PGMLM1` penalty weight in edit units per nat (`0.0..=1000.0`) |
+| `morphlm.affix_weight` | 0.0 | optional `PGMLM1` affix-head NLL multiplier (finite `>= 0.0`) |
+| `morphlm.bayes_lift_alpha` | 0.0 | optional `PGMLM1` Bayes context-lift coefficient (`0.0..=1.0`) |
+| `morphlm.entropy_gate_strength` | 0.0 | optional `PGMLM1` predictive entropy gate strength (`0.0..=1.0`) |
+| `morphlm.temperature` | 1.0 | optional `PGMLM1` logit temperature (finite `> 0.0` with finite reciprocal) |
 
 `weights/default.toml` ships the shared Layer-1 `A4_4wt` counts-only ratio (`#1757`, ADR 0032, `document_weight = 0.0`):
 

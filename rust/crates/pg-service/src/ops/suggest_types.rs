@@ -113,7 +113,7 @@ pub struct SuggestRequest {
     /// A file holding the same weights as UTF-8 TOML, a regular file of at most 16 MiB, read when the request runs. Not with `suggestWeights`.
     #[serde(default)]
     pub suggest_weights_path: Option<String>,
-    /// Optional open `documentStats` document id whose live counts participate when `frequency.units_per_nat > 0 && frequency.document_weight > 0` (word-shape blending) or `frequency.doc_word_weight > 0` (surface-word bonus), and whose coverage state is reported in `documentCoverage`.
+    /// Optional open `documentStats` document id whose live counts participate when `frequency.units_per_nat > 0 && frequency.document_weight > 0` (word-shape blending), `frequency.doc_word_weight > 0` (surface-word bonus), or `frequency.doc_recency_weight > 0` (IDF-gated recency with non-empty `TRNG` v2 `wordCounts`), and whose coverage state is reported in `documentCoverage`.
     #[serde(default)]
     pub document_id: Option<String>,
     /// Ask for each suggestion's readings (`suggestions[].analyses`); absent or false leaves them out.

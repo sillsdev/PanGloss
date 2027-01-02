@@ -659,7 +659,7 @@ export type Request =
        */
       costTable?: CostTableWire | null;
       /**
-       * Optional open `documentStats` document id whose live counts participate when `frequency.units_per_nat > 0 && frequency.document_weight > 0` (word-shape blending) or `frequency.doc_word_weight > 0` (surface-word bonus), and whose coverage state is reported in `documentCoverage`.
+       * Optional open `documentStats` document id whose live counts participate when `frequency.units_per_nat > 0 && frequency.document_weight > 0` (word-shape blending), `frequency.doc_word_weight > 0` (surface-word bonus), or `frequency.doc_recency_weight > 0` (IDF-gated recency with non-empty `TRNG` v2 `wordCounts`), and whose coverage state is reported in `documentCoverage`.
        */
       documentId?: string | null;
       /**

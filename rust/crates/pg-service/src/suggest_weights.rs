@@ -27,12 +27,23 @@ const TABLES: [&str; 6] = [
     "frequency",
     "keyboard",
 ];
+const ALL_TABLES: [&str; 7] = [
+    "edit",
+    "variant",
+    "tier",
+    "wordlist",
+    "frequency",
+    "keyboard",
+    "morphlm",
+];
 
 /// Largest offset or scale a file may name.
 const MAX_OFFSET: f64 = 10_000.0;
 const MAX_SCALE: f64 = 100.0;
 /// Largest `frequency.units_per_nat`: 10 edits a nat is already two edits of swing for a word of a few nats.
 const MAX_NATS: f64 = 10.0;
+/// Largest `morphlm.lm_units_per_nat`.
+const MAX_LM_UNITS: f64 = 1000.0;
 
 /// The `[frequency]` section: what the word-shape counts add to a score.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,6 +60,33 @@ pub struct Frequency {
     pub doc_recency_weight: f64,
 }
 
+/// Optional `[morphlm]` section: `PGMLM1` reranking weight and scoring knobs carried in a weights file (`SWGT`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphLmWeights {
+    /// Penalty weight in edit units per nat (`0.0..=1000.0`, default `0.0`).
+    pub lm_units_per_nat: f64,
+    /// Affix-head NLL multiplier (finite `>= 0.0`, default `0.0`).
+    pub affix_weight: f64,
+    /// Bayes context-lift coefficient (`0.0..=1.0`, default `0.0`).
+    pub bayes_lift_alpha: f64,
+    /// Predictive entropy gate strength (`0.0..=1.0`, default `0.0`).
+    pub entropy_gate_strength: f64,
+    /// Logit temperature (finite `> 0.0` with finite reciprocal, default `1.0`).
+    pub temperature: f64,
+}
+
+impl Default for MorphLmWeights {
+    fn default() -> Self {
+        Self {
+            lm_units_per_nat: 0.0,
+            affix_weight: 0.0,
+            bayes_lift_alpha: 0.0,
+            entropy_gate_strength: 0.0,
+            temperature: 1.0,
+        }
+    }
+}
+
 /// One validated weights file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SuggestWeights {
@@ -61,6 +99,7 @@ pub struct SuggestWeights {
     offset: [u64; 3],
     vouched_scale: f64,
     pub(crate) frequency: Frequency,
+    pub(crate) morphlm: MorphLmWeights,
     scale: f64,
     id: String,
     /// Lowercase hex SHA-256 of the raw TOML bytes used to load this file.
@@ -96,6 +135,36 @@ fn number(doc: &mut Doc, name: &str, at_most: f64) -> Result<f64, ErrorBody> {
     Ok(value + 0.0)
 }
 
+/// A finite non-negative number named `name`; `-0.0` is `0.0`.
+fn non_negative_finite(doc: &mut Doc, name: &str) -> Result<f64, ErrorBody> {
+    let (value, at) = doc.number(name)?;
+    if !value.is_finite() || value < 0.0 {
+        return Err(doc.fail(
+            at,
+            format!(
+                "\"{name}\" must be a finite number >= 0, not {}",
+                shown(value)
+            ),
+        ));
+    }
+    Ok(value + 0.0)
+}
+
+/// A finite positive temperature with a finite reciprocal, named `name`.
+fn positive_temperature(doc: &mut Doc, name: &str) -> Result<f64, ErrorBody> {
+    let (value, at) = doc.number(name)?;
+    if !value.is_finite() || value <= 0.0 || !(1.0 / value).is_finite() {
+        return Err(doc.fail(
+            at,
+            format!(
+                "\"{name}\" must be a finite positive number with a finite reciprocal, not {}",
+                shown(value)
+            ),
+        ));
+    }
+    Ok(value)
+}
+
 impl SuggestWeights {
     /// The one reader of weights text: TOML, comments allowed, strict. An unknown key or `format`, a missing key or table, a wrong type or a value out of range is a `bad_request` naming it.
     pub fn from_text(text: &str) -> Result<Self, ErrorBody> {
@@ -115,7 +184,7 @@ impl SuggestWeights {
         for name in TABLES {
             doc.need_table(name)?;
         }
-        doc.only_tables(&TABLES)?;
+        doc.only_tables(&ALL_TABLES)?;
         let d = &mut doc;
         let cost = |doc: &mut Doc, name| number(doc, name, MAX_COST).map(units);
         let weights = Self {
@@ -158,6 +227,33 @@ impl SuggestWeights {
                     0.0
                 },
             },
+            morphlm: MorphLmWeights {
+                lm_units_per_nat: if d.has("morphlm.lm_units_per_nat") {
+                    number(d, "morphlm.lm_units_per_nat", MAX_LM_UNITS)?
+                } else {
+                    0.0
+                },
+                affix_weight: if d.has("morphlm.affix_weight") {
+                    non_negative_finite(d, "morphlm.affix_weight")?
+                } else {
+                    0.0
+                },
+                bayes_lift_alpha: if d.has("morphlm.bayes_lift_alpha") {
+                    number(d, "morphlm.bayes_lift_alpha", 1.0)?
+                } else {
+                    0.0
+                },
+                entropy_gate_strength: if d.has("morphlm.entropy_gate_strength") {
+                    number(d, "morphlm.entropy_gate_strength", 1.0)?
+                } else {
+                    0.0
+                },
+                temperature: if d.has("morphlm.temperature") {
+                    positive_temperature(d, "morphlm.temperature")?
+                } else {
+                    1.0
+                },
+            },
             scale: number(d, "keyboard.scale", MAX_SCALE)?,
             id: String::new(),
             sha,
@@ -169,7 +265,7 @@ impl SuggestWeights {
     /// Fills `id`: the SHA-256 of the values, so the same weights are one identity whatever the file's comments, order or layout.
     fn identified(mut self) -> Self {
         let canonical = format!(
-            "{FORMAT}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
+            "{FORMAT}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
             self.edit,
             [self.case, self.diacritic, self.script],
             self.offset,
@@ -179,6 +275,11 @@ impl SuggestWeights {
             self.frequency.attested_word_weight.to_bits(),
             self.frequency.doc_word_weight.to_bits(),
             self.frequency.doc_recency_weight.to_bits(),
+            self.morphlm.lm_units_per_nat.to_bits(),
+            self.morphlm.affix_weight.to_bits(),
+            self.morphlm.bayes_lift_alpha.to_bits(),
+            self.morphlm.entropy_gate_strength.to_bits(),
+            self.morphlm.temperature.to_bits(),
             self.scale.to_bits(),
         );
         self.id = format!("{:x}", Sha256::digest(canonical.as_bytes()));
@@ -214,6 +315,25 @@ impl SuggestWeights {
             language: self.language.clone(),
             sha: self.sha.clone(),
         }
+    }
+
+    /// Configured `PGMLM1` penalty weight in edit units per nat (`0.0` when omitted).
+    #[allow(dead_code)]
+    pub fn lm_units_per_nat(&self) -> f64 {
+        self.morphlm.lm_units_per_nat
+    }
+
+    /// Configured `PGMLM1` scoring knobs (sanitized; S0 defaults when `[morphlm]` is omitted).
+    #[cfg(feature = "morphlm")]
+    #[allow(dead_code)]
+    pub fn morphlm_scoring_config(&self) -> crate::ranking::MorphLmScoringConfig {
+        crate::ranking::MorphLmScoringConfig {
+            affix_weight: self.morphlm.affix_weight,
+            bayes_lift_alpha: self.morphlm.bayes_lift_alpha,
+            entropy_gate_strength: self.morphlm.entropy_gate_strength,
+            temperature: self.morphlm.temperature,
+        }
+        .sanitized()
     }
 
     /// Returns a copy with validated Layer-1 `[frequency]` overrides applied (`units_per_nat` in edit-unit nats, before `* UNIT`).

@@ -361,3 +361,49 @@ fn doc_recency_weight_is_accepted_on_the_wire_and_refused_when_negative() {
         "{bad}"
     );
 }
+
+#[test]
+fn morphlm_section_is_accepted_on_the_wire_and_refused_for_unknown_or_invalid_keys() {
+    let session = session();
+    let ok_toml = format!(
+        "{DEFAULT}\n[morphlm]\nlm_units_per_nat = 12.5\naffix_weight = 0.5\nbayes_lift_alpha = 0.25\nentropy_gate_strength = 0.5\ntemperature = 1.5\n"
+    );
+    let ok = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": ok_toml}),
+    );
+    assert_eq!(ok["type"], "result", "{ok}");
+
+    let bad_key = format!("{DEFAULT}\n[morphlm]\nunknown_knob = 1.0\n");
+    let refused_key = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": bad_key}),
+    );
+    assert_eq!(refused_key["type"], "error", "{refused_key}");
+    assert_eq!(refused_key["code"], "bad_request", "{refused_key}");
+    assert!(
+        refused_key["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown_knob"),
+        "{refused_key}"
+    );
+
+    let bad_temp = format!("{DEFAULT}\n[morphlm]\ntemperature = 0.0\n");
+    let refused_temp = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": bad_temp}),
+    );
+    assert_eq!(refused_temp["type"], "error", "{refused_temp}");
+    assert_eq!(refused_temp["code"], "bad_request", "{refused_temp}");
+    assert!(
+        refused_temp["message"]
+            .as_str()
+            .unwrap()
+            .contains("temperature"),
+        "{refused_temp}"
+    );
+}
