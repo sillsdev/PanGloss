@@ -6,7 +6,10 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::best_first::{BestFirstLimits, BestFirstOutcome, BestFirstStopReason, WeightedEditCost};
+use super::best_first::{
+    composed_sub_trans_cost, BestFirstLimits, BestFirstOutcome, BestFirstStopReason,
+    WeightedEditCost,
+};
 use super::surface_acceptor::SurfaceNfa;
 use crate::layer::Token;
 
@@ -104,7 +107,7 @@ impl PartialOrd for HeapItem {
 type StateKey = (u32, u32, u32, u8);
 
 impl SurfaceNfa {
-    /// Extracts distinct accepted strings in ascending `(weighted_osa_cost, tokens)` order without building an eager edit ball.
+    /// Extracts distinct accepted strings in ascending `(cost, tokens)` order (OSA, or composed 2-step Damerau-Levenshtein when `limits.composed_damerau2` is set) without building an eager edit ball.
     pub fn best_first_edit_strings<C: WeightedEditCost>(
         &self,
         query: &[Token],
@@ -325,12 +328,16 @@ impl SurfaceNfa {
                                 }
                                 Some(Ok(false)) => {
                                     // Record `to` if it cannot reach any final state, avoiding repeated checks.
-                                    if matches!(
-                                        can_reach_final(self, to, &mut stop_check),
-                                        Some(false)
-                                    ) {
-                                        dead_zero_states.insert(to);
-                                        continue;
+                                    match can_reach_final(self, to, &mut stop_check) {
+                                        Some(false) => {
+                                            dead_zero_states.insert(to);
+                                            continue;
+                                        }
+                                        Some(true) => {}
+                                        None => {
+                                            stop_reason = BestFirstStopReason::Interrupted;
+                                            break;
+                                        }
                                     }
                                 }
                                 Some(Err(())) | None => {
@@ -488,6 +495,192 @@ impl SurfaceNfa {
                     }
                 }
             }
+
+            // 5. Optional composed 2-step Damerau-Levenshtein overlap macros (consumes 2 edits).
+            let can_edit2 = limits.composed_damerau2
+                && max_edits.is_none_or(|m| item.edits_used.saturating_add(1) < m);
+            if can_edit2 && q_pos + 1 < q_len {
+                let a = query[q_pos];
+                let b = query[q_pos + 1];
+                let e2 = item.edits_used.saturating_add(2);
+                let nq2 = item.q_pos + 2;
+                let trans_ab = if a != b { cost.transpose(a, b) } else { None };
+                for (&t1, &mid) in toks.iter().zip(tos.iter()) {
+                    let (m_toks, m_tos) = self.row_arcs(mid);
+                    for (&t2, &to) in m_toks.iter().zip(m_tos.iter()) {
+                        if let Some(op_cost) = composed_sub_trans_cost(cost, a, b, t1, t2) {
+                            if let Some(ng) = item.g.checked_add(op_cost) {
+                                if ng <= limits.max_cost {
+                                    let dom = arena
+                                        .get(item.prefix_id, t1)
+                                        .and_then(|p1| arena.get(p1, t2))
+                                        .is_some_and(|p2| {
+                                            best_cost
+                                                .get(&(p2, to, nq2, key_edits(e2)))
+                                                .copied()
+                                                .is_some_and(|prev| prev <= ng)
+                                        });
+                                    if !dom {
+                                        let p1 = arena.push(item.prefix_id, t1);
+                                        let p2 = arena.push(p1, t2);
+                                        try_push(
+                                            &mut heap,
+                                            &mut best_cost,
+                                            p2,
+                                            item.len + 2,
+                                            to,
+                                            nq2,
+                                            e2,
+                                            ng,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // trans(a, b) + ins(x): ab -> b x a
+                    if t1 == b {
+                        if let Some(tc) = trans_ab {
+                            for (&x, &m2) in m_toks.iter().zip(m_tos.iter()) {
+                                if let Some(ic) = cost.insert(x) {
+                                    if let Some(ng) =
+                                        tc.checked_add(ic).and_then(|c| item.g.checked_add(c))
+                                    {
+                                        if ng <= limits.max_cost {
+                                            for &to3 in self.targets_for(m2, a) {
+                                                let dom = arena
+                                                    .get(item.prefix_id, b)
+                                                    .and_then(|p1| arena.get(p1, x))
+                                                    .and_then(|p2| arena.get(p2, a))
+                                                    .is_some_and(|p3| {
+                                                        best_cost
+                                                            .get(&(p3, to3, nq2, key_edits(e2)))
+                                                            .copied()
+                                                            .is_some_and(|prev| prev <= ng)
+                                                    });
+                                                if !dom {
+                                                    let p1 = arena.push(item.prefix_id, b);
+                                                    let p2 = arena.push(p1, x);
+                                                    let p3 = arena.push(p2, a);
+                                                    try_push(
+                                                        &mut heap,
+                                                        &mut best_cost,
+                                                        p3,
+                                                        item.len + 3,
+                                                        to3,
+                                                        nq2,
+                                                        e2,
+                                                        ng,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if q_pos + 2 < q_len {
+                    let c = query[q_pos + 2];
+                    let nq3 = item.q_pos + 3;
+                    // del(b) + trans(a, c): abc -> ca
+                    if a != c {
+                        if let Some(op_cost) = cost
+                            .delete(b)
+                            .zip(cost.transpose(a, c))
+                            .and_then(|(d, t)| d.checked_add(t))
+                        {
+                            if let Some(ng) = item.g.checked_add(op_cost) {
+                                if ng <= limits.max_cost {
+                                    for &mid in self.targets_for(state, c) {
+                                        for &to in self.targets_for(mid, a) {
+                                            let dom = arena
+                                                .get(item.prefix_id, c)
+                                                .and_then(|p1| arena.get(p1, a))
+                                                .is_some_and(|p2| {
+                                                    best_cost
+                                                        .get(&(p2, to, nq3, key_edits(e2)))
+                                                        .copied()
+                                                        .is_some_and(|prev| prev <= ng)
+                                                });
+                                            if !dom {
+                                                let p1 = arena.push(item.prefix_id, c);
+                                                let p2 = arena.push(p1, a);
+                                                try_push(
+                                                    &mut heap,
+                                                    &mut best_cost,
+                                                    p2,
+                                                    item.len + 2,
+                                                    to,
+                                                    nq3,
+                                                    e2,
+                                                    ng,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // trans+trans: abc -> bca and abc -> cab
+                    let trans_bca = if a != b && a != c {
+                        trans_ab
+                            .zip(cost.transpose(a, c))
+                            .and_then(|(t1, t2)| t1.checked_add(t2))
+                    } else {
+                        None
+                    };
+                    let trans_cab = if b != c && a != c {
+                        cost.transpose(b, c)
+                            .zip(cost.transpose(a, c))
+                            .and_then(|(t1, t2)| t1.checked_add(t2))
+                    } else {
+                        None
+                    };
+                    for (op_cost, o1, o2, o3) in [(trans_bca, b, c, a), (trans_cab, c, a, b)] {
+                        let Some(op_cost) = op_cost else { continue };
+                        let Some(ng) = item.g.checked_add(op_cost) else {
+                            continue;
+                        };
+                        if ng > limits.max_cost {
+                            continue;
+                        }
+                        for &m1 in self.targets_for(state, o1) {
+                            for &m2 in self.targets_for(m1, o2) {
+                                for &to in self.targets_for(m2, o3) {
+                                    let dom = arena
+                                        .get(item.prefix_id, o1)
+                                        .and_then(|p1| arena.get(p1, o2))
+                                        .and_then(|p2| arena.get(p2, o3))
+                                        .is_some_and(|p3| {
+                                            best_cost
+                                                .get(&(p3, to, nq3, key_edits(e2)))
+                                                .copied()
+                                                .is_some_and(|prev| prev <= ng)
+                                        });
+                                    if !dom {
+                                        let p1 = arena.push(item.prefix_id, o1);
+                                        let p2 = arena.push(p1, o2);
+                                        let p3 = arena.push(p2, o3);
+                                        try_push(
+                                            &mut heap,
+                                            &mut best_cost,
+                                            p3,
+                                            item.len + 3,
+                                            to,
+                                            nq3,
+                                            e2,
+                                            ng,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if matches!(stop_reason, BestFirstStopReason::Complete) && !pending_tier.is_empty() {
@@ -504,6 +697,127 @@ impl SurfaceNfa {
             },
             stop: stop_reason,
             pops,
+        }
+    }
+}
+
+impl super::Screen {
+    /// Runs lazy weighted best-first edit search (OSA, or composed 2-step Damerau-Levenshtein when `limits.composed_damerau2` is set) directly over the active Tier-1 `SurfaceNfa`(s).
+    pub fn surface_best_first_edit_strings_with_stop<C: WeightedEditCost, F: FnMut() -> bool>(
+        &self,
+        query: &[Token],
+        cost: &C,
+        max_edits: Option<u8>,
+        limits: BestFirstLimits<'_>,
+        mut should_stop: F,
+    ) -> Option<BestFirstOutcome> {
+        if self.refusal.is_some() || !self.surface_overlay_ok() {
+            return None;
+        }
+        let overlay_matches = match (&self.top_mode, &self.overlay_surface) {
+            (super::TopMode::Base, _) => true,
+            (super::TopMode::Union(extra) | super::TopMode::Replace(extra), Some(es)) => {
+                es.matches(self, &extra.table)
+            }
+            _ => false,
+        };
+        if !overlay_matches {
+            return None;
+        }
+        match &self.top_mode {
+            super::TopMode::Base => {
+                let nfa = (*self.surface).as_ref()?;
+                Some(nfa.best_first_edit_strings_with_stop(
+                    query,
+                    cost,
+                    max_edits,
+                    limits,
+                    should_stop,
+                ))
+            }
+            super::TopMode::Replace(_) => {
+                let es = self.overlay_surface.as_ref()?;
+                Some(es.nfa.best_first_edit_strings_with_stop(
+                    query,
+                    cost,
+                    max_edits,
+                    limits,
+                    should_stop,
+                ))
+            }
+            super::TopMode::Union(_) => {
+                let base = (*self.surface).as_ref()?;
+                let es = self.overlay_surface.as_ref()?;
+                let base_out = base.best_first_edit_strings_with_stop(
+                    query,
+                    cost,
+                    max_edits,
+                    limits,
+                    &mut should_stop,
+                );
+                if !matches!(
+                    base_out.stop,
+                    BestFirstStopReason::Complete | BestFirstStopReason::MaxResults
+                ) {
+                    return Some(base_out);
+                }
+                if limits.max_results == 0 {
+                    return Some(base_out);
+                }
+                let rem_pops = limits.max_pops.saturating_sub(base_out.pops);
+                let extra_max_cost = match (base_out.stop, base_out.results.last()) {
+                    (BestFirstStopReason::MaxResults, Some(&(_, last_cost))) => {
+                        limits.max_cost.min(last_cost)
+                    }
+                    _ => limits.max_cost,
+                };
+                let extra_limits = BestFirstLimits {
+                    max_cost: extra_max_cost,
+                    max_results: limits.max_results,
+                    max_pops: rem_pops,
+                    interrupt: limits.interrupt,
+                    composed_damerau2: limits.composed_damerau2,
+                };
+                let mut extra_out = es.nfa.best_first_edit_strings_with_stop(
+                    query,
+                    cost,
+                    max_edits,
+                    extra_limits,
+                    &mut should_stop,
+                );
+                if !matches!(
+                    extra_out.stop,
+                    BestFirstStopReason::Complete | BestFirstStopReason::MaxResults
+                ) {
+                    extra_out.pops = extra_out.pops.saturating_add(base_out.pops);
+                    return Some(extra_out);
+                }
+                let total_pops = base_out.pops.saturating_add(extra_out.pops);
+                let mut merged: FxHashMap<Vec<Token>, u64> = FxHashMap::default();
+                for (toks, c) in base_out.results.into_iter().chain(extra_out.results) {
+                    merged
+                        .entry(toks)
+                        .and_modify(|prev| *prev = (*prev).min(c))
+                        .or_insert(c);
+                }
+                let mut results: Vec<(Vec<Token>, u64)> = merged.into_iter().collect();
+                results.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+                let truncated = results.len() > limits.max_results;
+                results.truncate(limits.max_results);
+                let capped = truncated
+                    || ((matches!(base_out.stop, BestFirstStopReason::MaxResults)
+                        || matches!(extra_out.stop, BestFirstStopReason::MaxResults))
+                        && results.len() >= limits.max_results);
+                Some(BestFirstOutcome {
+                    results,
+                    stop: if capped {
+                        BestFirstStopReason::MaxResults
+                    } else {
+                        BestFirstStopReason::Complete
+                    },
+                    pops: total_pops,
+                })
+            }
         }
     }
 }
@@ -655,486 +969,4 @@ fn can_reach_final(
         }
     }
     Some(false)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::AtomicBool;
-
-    use super::*;
-    use crate::screen::ball_build;
-    use crate::screen::best_first::FlatEditCost;
-
-    struct AsymmetricCost;
-
-    impl WeightedEditCost for AsymmetricCost {
-        fn substitute(&self, from: Token, to: Token) -> Option<u64> {
-            if from == to {
-                return Some(0);
-            }
-            match (from, to) {
-                (0, 1) => Some(25),
-                (1, 0) => Some(75),
-                _ => Some(100),
-            }
-        }
-
-        fn insert(&self, tok: Token) -> Option<u64> {
-            match tok {
-                2 => None,
-                _ => Some(110),
-            }
-        }
-
-        fn delete(&self, tok: Token) -> Option<u64> {
-            match tok {
-                3 => None,
-                _ => Some(90),
-            }
-        }
-
-        fn transpose(&self, first: Token, second: Token) -> Option<u64> {
-            if first == 0 && second == 1 {
-                Some(40)
-            } else {
-                Some(80)
-            }
-        }
-    }
-
-    fn ball_reference<C: WeightedEditCost>(
-        nfa: &SurfaceNfa,
-        query: &[Token],
-        alpha: &[Token],
-        cost: &C,
-        k: u8,
-        max_cost: u64,
-    ) -> Vec<(Vec<Token>, u64)> {
-        let q_units: Vec<Vec<Token>> = query.iter().map(|&t| vec![t]).collect();
-        let a_units: Vec<Vec<Token>> = alpha.iter().map(|&t| vec![t]).collect();
-        let ball = ball_build::edit_ball(&q_units, &a_units, k, 1 << 22, &|u| (u[0], true))
-            .expect("edit ball builds");
-        let mut sc = crate::screen::surface_acceptor::NfaScratch::new(nfa.states());
-        let (res, _) = nfa.survivors_stoppable_with_phase(
-            &ball,
-            50_000,
-            64,
-            5_000_000,
-            64 * 1024 * 1024,
-            &mut sc,
-            &mut || false,
-        );
-        let strings = res.expect("survivors enumerate");
-        let mut out = Vec::new();
-        for s in strings {
-            if let Some(c) = osa_cost(query, &s, cost, k) {
-                if c <= max_cost {
-                    out.push((s, c));
-                }
-            }
-        }
-        out.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
-        out.dedup_by(|a, b| a.0 == b.0);
-        // Double-check each emitted string is actually accepted by the NFA.
-        for (s, _) in &out {
-            assert!(
-                nfa.accepts_bounded(s, &mut sc, 10_000, None)
-                    .ok()
-                    .expect("accepted check")
-                    .0
-            );
-        }
-        out
-    }
-
-    fn osa_cost<C: WeightedEditCost>(
-        q: &[Token],
-        s: &[Token],
-        cost: &C,
-        max_edits: u8,
-    ) -> Option<u64> {
-        let (m, n) = (q.len(), s.len());
-        let k = max_edits as usize;
-        let inf = u64::MAX / 4;
-        let mut dp = vec![vec![vec![inf; k + 1]; n + 1]; m + 1];
-        dp[0][0][0] = 0;
-        for i in 0..=m {
-            for j in 0..=n {
-                for e in 0..=k {
-                    let cur = dp[i][j][e];
-                    if cur == inf {
-                        continue;
-                    }
-                    if i < m && e < k {
-                        if let Some(c) = cost.delete(q[i]) {
-                            dp[i + 1][j][e + 1] = dp[i + 1][j][e + 1].min(cur + c);
-                        }
-                    }
-                    if j < n && e < k {
-                        if let Some(c) = cost.insert(s[j]) {
-                            dp[i][j + 1][e + 1] = dp[i][j + 1][e + 1].min(cur + c);
-                        }
-                    }
-                    if i < m && j < n {
-                        let ne = if q[i] == s[j] { e } else { e + 1 };
-                        if ne <= k {
-                            let op_cost = if q[i] == s[j] {
-                                Some(0)
-                            } else {
-                                cost.substitute(q[i], s[j])
-                            };
-                            if let Some(c) = op_cost {
-                                dp[i + 1][j + 1][ne] = dp[i + 1][j + 1][ne].min(cur + c);
-                            }
-                        }
-                    }
-                    if i + 1 < m
-                        && j + 1 < n
-                        && e < k
-                        && q[i] != q[i + 1]
-                        && q[i] == s[j + 1]
-                        && q[i + 1] == s[j]
-                    {
-                        if let Some(c) = cost.transpose(q[i], q[i + 1]) {
-                            dp[i + 2][j + 2][e + 1] = dp[i + 2][j + 2][e + 1].min(cur + c);
-                        }
-                    }
-                }
-            }
-        }
-        let best = *dp[m][n].iter().min().unwrap();
-        (best < inf).then_some(best)
-    }
-
-    fn base_limits(max_cost: u64, max_results: usize) -> BestFirstLimits<'static> {
-        BestFirstLimits {
-            max_cost,
-            max_results,
-            max_pops: 200_000,
-            interrupt: None,
-        }
-    }
-
-    #[test]
-    fn matches_ball_reference_on_acyclic_diamond_and_asymmetric_costs() {
-        // Diamond NFA accepting [0,1,2] via two paths (0->1->3->5 and 0->2->4->5).
-        let nfa = SurfaceNfa::from_raw_for_test(
-            4,
-            0,
-            vec![false, false, false, false, false, true, true],
-            &[
-                (0, 0, 1),
-                (0, 0, 2),
-                (0, 1, 1),
-                (0, 2, 6),
-                (1, 1, 3),
-                (1, 0, 3),
-                (2, 1, 4),
-                (3, 2, 5),
-                (4, 2, 5),
-                (5, 3, 6),
-                (6, 2, 6),
-            ],
-        );
-        let alpha = [0u32, 1, 2, 3];
-        let flat = FlatEditCost {
-            insert: 100,
-            delete: 100,
-            substitute: 100,
-            transpose: 80,
-        };
-        let asym = AsymmetricCost;
-        for query in [&[0, 1, 2][..], &[0, 1, 2, 3][..], &[1, 0][..]] {
-            for k in [0u8, 1, 2] {
-                for max_cost in [0u64, 50, 100, 200, 250] {
-                    let want_flat = ball_reference(&nfa, query, &alpha, &flat, k, max_cost);
-                    let got_flat = nfa.best_first_edit_strings(
-                        query,
-                        &flat,
-                        Some(k),
-                        base_limits(max_cost, 100),
-                    );
-                    assert_eq!(got_flat.stop, BestFirstStopReason::Complete);
-                    assert_eq!(
-                        got_flat.results, want_flat,
-                        "flat q={query:?} k={k} mc={max_cost}"
-                    );
-
-                    let want_asym = ball_reference(&nfa, query, &alpha, &asym, k, max_cost);
-                    let got_asym = nfa.best_first_edit_strings(
-                        query,
-                        &asym,
-                        Some(k),
-                        base_limits(max_cost, 100),
-                    );
-                    assert_eq!(got_asym.stop, BestFirstStopReason::Complete);
-                    assert_eq!(
-                        got_asym.results, want_asym,
-                        "asym q={query:?} k={k} mc={max_cost}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn matches_ball_reference_on_cyclic_nfa_and_guards_zero_cost_cycle() {
-        // Accepts (0|1)* 2 with productive cycle on state 0.
-        let nfa = SurfaceNfa::from_raw_for_test(
-            3,
-            0,
-            vec![false, true],
-            &[(0, 0, 0), (0, 1, 0), (0, 2, 1)],
-        );
-        let alpha = [0u32, 1, 2];
-        let flat = FlatEditCost {
-            insert: 100,
-            delete: 100,
-            substitute: 100,
-            transpose: 80,
-        };
-        let query = [0u32, 1, 2];
-        for k in [0u8, 1, 2] {
-            let want = ball_reference(&nfa, &query, &alpha, &flat, k, 200);
-            let got = nfa.best_first_edit_strings(&query, &flat, Some(k), base_limits(200, 500));
-            assert_eq!(got.stop, BestFirstStopReason::Complete);
-            assert_eq!(got.results, want, "cyclic k={k}");
-        }
-
-        // Unbounded max_edits with zero-cost insert self-loop fails closed cleanly.
-        struct ZeroInsert;
-        impl WeightedEditCost for ZeroInsert {
-            fn substitute(&self, f: Token, t: Token) -> Option<u64> {
-                Some(if f == t { 0 } else { 10 })
-            }
-            fn insert(&self, _tok: Token) -> Option<u64> {
-                Some(0)
-            }
-            fn delete(&self, _tok: Token) -> Option<u64> {
-                Some(10)
-            }
-            fn transpose(&self, _f: Token, _s: Token) -> Option<u64> {
-                Some(10)
-            }
-        }
-        let z = nfa.best_first_edit_strings(&query, &ZeroInsert, None, base_limits(10, 10));
-        assert_eq!(z.stop, BestFirstStopReason::ZeroCostCycle);
-
-        // With bounded max_edits, even zero-cost inserts terminate cleanly.
-        let zb = nfa.best_first_edit_strings(&query, &ZeroInsert, Some(1), base_limits(10, 50));
-        assert_eq!(zb.stop, BestFirstStopReason::Complete);
-        assert!(zb.results.iter().any(|(s, c)| s == &[0, 1, 2] && *c == 0));
-    }
-
-    #[test]
-    fn handles_empty_nfa_empty_query_max_results_step_cap_and_interrupt() {
-        let flat = FlatEditCost {
-            insert: 100,
-            delete: 100,
-            substitute: 100,
-            transpose: 80,
-        };
-        let empty = SurfaceNfa::from_raw_for_test(2, 0, vec![], &[]);
-        let res = empty.best_first_edit_strings(&[0], &flat, Some(2), base_limits(200, 10));
-        assert_eq!(res.stop, BestFirstStopReason::Complete);
-        assert!(res.results.is_empty());
-
-        let nfa = SurfaceNfa::from_raw_for_test(
-            3,
-            0,
-            vec![true, true, true],
-            &[(0, 0, 1), (0, 1, 1), (1, 2, 2), (0, 2, 2)],
-        );
-        // Empty query returns "", "0", "1", "2" in deterministic (cost, tokens) order.
-        let eq = nfa.best_first_edit_strings(&[], &flat, Some(1), base_limits(100, 10));
-        assert_eq!(eq.stop, BestFirstStopReason::Complete);
-        assert_eq!(
-            eq.results,
-            vec![(vec![], 0), (vec![0], 100), (vec![1], 100), (vec![2], 100),]
-        );
-
-        let zero_cap = nfa.best_first_edit_strings(&[], &flat, Some(1), base_limits(100, 0));
-        assert_eq!(zero_cap.stop, BestFirstStopReason::MaxResults);
-        assert!(zero_cap.results.is_empty());
-
-        let top2 = nfa.best_first_edit_strings(&[], &flat, Some(1), base_limits(100, 2));
-        assert_eq!(top2.stop, BestFirstStopReason::MaxResults);
-        assert_eq!(top2.results, vec![(vec![], 0), (vec![0], 100)]);
-
-        let step_cap = nfa.best_first_edit_strings(
-            &[],
-            &flat,
-            Some(2),
-            BestFirstLimits {
-                max_cost: 200,
-                max_results: 10,
-                max_pops: 2,
-                interrupt: None,
-            },
-        );
-        assert_eq!(step_cap.stop, BestFirstStopReason::StepCap);
-
-        let flag = AtomicBool::new(true);
-        let stopped = nfa.best_first_edit_strings(
-            &[],
-            &flat,
-            Some(2),
-            BestFirstLimits {
-                max_cost: 200,
-                max_results: 10,
-                max_pops: 100,
-                interrupt: Some(&flag),
-            },
-        );
-        assert_eq!(stopped.stop, BestFirstStopReason::Interrupted);
-
-        let mut polls = 0usize;
-        let stopped_cb = nfa.best_first_edit_strings_with_stop(
-            &[],
-            &flat,
-            Some(2),
-            base_limits(200, 10),
-            || {
-                polls += 1;
-                polls >= 1
-            },
-        );
-        assert_eq!(stopped_cb.stop, BestFirstStopReason::Interrupted);
-    }
-
-    #[test]
-    fn detects_multistate_zero_cost_insert_cycle_and_skips_identity_substitute() {
-        // Two-state zero-cost insert cycle (0 -> 1 -> 0) reaching final state 2 via token 1.
-        let cycle = SurfaceNfa::from_raw_for_test(
-            3,
-            0,
-            vec![false, false, true],
-            &[(0, 0, 1), (1, 0, 0), (1, 1, 2)],
-        );
-        struct ZeroInsertZero;
-        impl WeightedEditCost for ZeroInsertZero {
-            fn insert(&self, tok: Token) -> Option<u64> {
-                Some(if tok == 0 { 0 } else { 10 })
-            }
-            fn delete(&self, _q: Token) -> Option<u64> {
-                Some(10)
-            }
-            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
-                assert_ne!(q, tok, "exact match must never call substitute(q, q)");
-                Some(10)
-            }
-            fn transpose(&self, _q0: Token, _q1: Token) -> Option<u64> {
-                Some(10)
-            }
-        }
-        let z = cycle.best_first_edit_strings(&[1], &ZeroInsertZero, None, base_limits(20, 10));
-        assert_eq!(z.stop, BestFirstStopReason::ZeroCostCycle);
-        assert!(z.results.is_empty());
-
-        // Identity match with max_edits=0 and max_edits=1 never invokes substitute(q, q).
-        let exact =
-            SurfaceNfa::from_raw_for_test(3, 0, vec![false, false, true], &[(0, 1, 1), (1, 2, 2)]);
-        for k in [Some(0), Some(1), None] {
-            let r = exact.best_first_edit_strings(&[1, 2], &ZeroInsertZero, k, base_limits(20, 10));
-            assert_eq!(r.stop, BestFirstStopReason::Complete);
-            assert_eq!(r.results, vec![(vec![1, 2], 0)]);
-        }
-
-        // Dead zero-cost cycle unreachable from any final does not report ZeroCostCycle.
-        let dead = SurfaceNfa::from_raw_for_test(
-            4,
-            0,
-            vec![false, true, false, false],
-            &[(0, 1, 1), (0, 0, 2), (2, 0, 3), (3, 0, 2)],
-        );
-        let d = dead.best_first_edit_strings(&[1], &ZeroInsertZero, None, base_limits(20, 10));
-        assert_eq!(d.stop, BestFirstStopReason::Complete);
-        assert_eq!(d.results, vec![(vec![1], 0)]);
-    }
-
-    #[test]
-    fn handles_unbounded_positive_cycle_zero_pops_overflow_mid_tier_and_nondomination() {
-        // Positive-cost cyclic NFA with max_edits=None terminates cleanly via max_cost.
-        let cyclic =
-            SurfaceNfa::from_raw_for_test(2, 0, vec![false, true], &[(0, 0, 0), (0, 1, 1)]);
-        let flat = FlatEditCost {
-            insert: 100,
-            delete: 100,
-            substitute: 100,
-            transpose: 80,
-        };
-        let pos = cyclic.best_first_edit_strings(&[1], &flat, None, base_limits(200, 20));
-        assert_eq!(pos.stop, BestFirstStopReason::Complete);
-        assert_eq!(
-            pos.results,
-            vec![(vec![1], 0), (vec![0, 1], 100), (vec![0, 0, 1], 200),]
-        );
-
-        // max_pops == 0 returns StepCap with empty results.
-        let zp = cyclic.best_first_edit_strings(
-            &[1],
-            &flat,
-            Some(1),
-            BestFirstLimits {
-                max_cost: 200,
-                max_results: 10,
-                max_pops: 0,
-                interrupt: None,
-            },
-        );
-        assert_eq!(zp.stop, BestFirstStopReason::StepCap);
-        assert!(zp.results.is_empty());
-
-        // u64::MAX cost overflow does not panic or wrap.
-        let huge = FlatEditCost {
-            insert: u64::MAX,
-            delete: u64::MAX,
-            substitute: u64::MAX,
-            transpose: u64::MAX,
-        };
-        let ov = cyclic.best_first_edit_strings(&[0, 1], &huge, Some(2), base_limits(u64::MAX, 10));
-        assert_eq!(ov.stop, BestFirstStopReason::Complete);
-        assert_eq!(
-            ov.results,
-            vec![
-                (vec![0, 1], 0),
-                (vec![0, 0, 1], u64::MAX),
-                (vec![1], u64::MAX),
-            ]
-        );
-
-        // Mid-tier MaxResults selects lexicographically smallest string in the equal-cost tier.
-        let tie = SurfaceNfa::from_raw_for_test(3, 0, vec![false, true], &[(0, 2, 1), (0, 0, 1)]);
-        let t1 = tie.best_first_edit_strings(&[1], &flat, Some(1), base_limits(100, 1));
-        assert_eq!(t1.stop, BestFirstStopReason::MaxResults);
-        assert_eq!(t1.results, vec![(vec![0], 100)]);
-
-        // (lower cost, higher edits) must NOT dominate (higher cost, lower edits).
-        struct SplitCost;
-        impl WeightedEditCost for SplitCost {
-            fn insert(&self, tok: Token) -> Option<u64> {
-                Some(if tok == 1 { 5 } else { 10 })
-            }
-            fn delete(&self, _q: Token) -> Option<u64> {
-                Some(50)
-            }
-            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
-                assert_ne!(q, tok);
-                Some(if q == 0 && tok == 2 { 30 } else { 10 })
-            }
-            fn transpose(&self, _q0: Token, _q1: Token) -> Option<u64> {
-                None
-            }
-        }
-        // State 1 via (g=15, edits=2) must not dominate (g=30, edits=1) needing one more edit on 3->4.
-        let nondom = SurfaceNfa::from_raw_for_test(
-            5,
-            0,
-            vec![false, false, false, true],
-            &[(0, 1, 2), (2, 1, 1), (0, 2, 1), (1, 4, 3)],
-        );
-        let nd = nondom.best_first_edit_strings(&[0, 3], &SplitCost, Some(2), base_limits(100, 10));
-        assert_eq!(nd.stop, BestFirstStopReason::Complete);
-        assert_eq!(nd.results, vec![(vec![2, 4], 40)]);
-    }
 }

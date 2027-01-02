@@ -1285,6 +1285,7 @@ mod best_first_tests {
                 max_results: 10,
                 max_pops: 10_000,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(out.stop, BestFirstStopReason::Complete);
@@ -1325,6 +1326,7 @@ mod best_first_tests {
                     max_results: 50_000,
                     max_pops: 500_000,
                     interrupt: None,
+                    composed_damerau2: false,
                 },
             );
             assert_eq!(got.stop, BestFirstStopReason::Complete, "case={case}");
@@ -1344,6 +1346,7 @@ mod best_first_tests {
                         max_results: k,
                         max_pops: 500_000,
                         interrupt: None,
+                        composed_damerau2: false,
                     },
                 );
                 assert_eq!(
@@ -1401,6 +1404,7 @@ mod best_first_tests {
                 max_results: 50_000,
                 max_pops: 500_000,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(got.stop, BestFirstStopReason::Complete);
@@ -1419,6 +1423,7 @@ mod best_first_tests {
                 max_results: 10,
                 max_pops: 10_000,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(refused.stop, BestFirstStopReason::ZeroCostCycle);
@@ -1433,6 +1438,7 @@ mod best_first_tests {
                 max_results: 10_000,
                 max_pops: 5,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(capped.stop, BestFirstStopReason::StepCap);
@@ -1446,6 +1452,7 @@ mod best_first_tests {
                 max_results: 10_000,
                 max_pops: 10_000,
                 interrupt: Some(&flag),
+                composed_damerau2: false,
             },
         );
         assert_eq!(stopped.stop, BestFirstStopReason::Interrupted);
@@ -1471,6 +1478,7 @@ mod best_first_tests {
                 max_results: 5,
                 max_pops: 100,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(out.stop, BestFirstStopReason::Complete);
@@ -1489,6 +1497,7 @@ mod best_first_tests {
                 max_results: 5,
                 max_pops: 100,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(out_eps.stop, BestFirstStopReason::Complete);
@@ -1503,6 +1512,7 @@ mod best_first_tests {
                 max_results: 0,
                 max_pops: 100,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(zero_k.stop, BestFirstStopReason::MaxResults);
@@ -1536,6 +1546,7 @@ mod best_first_tests {
                 max_results: 5,
                 max_pops: 100,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(pruned.stop, BestFirstStopReason::Complete);
@@ -1592,6 +1603,7 @@ mod best_first_tests {
                 max_results: 20,
                 max_pops: 100_000,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -1648,6 +1660,7 @@ mod best_first_tests {
             max_results: 20,
             max_pops: 5_000,
             interrupt: None,
+            composed_damerau2: false,
         };
 
         // Mixed cycle: `0 --(1, ins=10)--> 1 --(0, ins=0)--> 0` is strictly positive per cycle.
@@ -1723,6 +1736,7 @@ mod best_first_tests {
                 max_results: 1,
                 max_pops: 100,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(out.stop, BestFirstStopReason::Complete);
@@ -1756,6 +1770,7 @@ mod best_first_tests {
                 max_results: 50,
                 max_pops: 1_000,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(out.stop, BestFirstStopReason::Complete);
@@ -1794,6 +1809,7 @@ mod best_first_tests {
                 max_results: 5,
                 max_pops: 100,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(no_del.stop, BestFirstStopReason::Complete);
@@ -1827,6 +1843,7 @@ mod best_first_tests {
                 max_results: 10,
                 max_pops: 100,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(ovf.stop, BestFirstStopReason::Complete);
@@ -1850,9 +1867,176 @@ mod best_first_tests {
                 max_results: 10,
                 max_pops: 4,
                 interrupt: None,
+                composed_damerau2: false,
             },
         );
         assert_eq!(capped.stop, BestFirstStopReason::StepCap);
         assert_eq!(capped.results, vec![(vec![0], 0)]);
+    }
+
+    #[test]
+    fn composed_damerau2_matches_oracle_on_ball_and_surface_nfa() {
+        use std::collections::HashMap;
+
+        use super::super::best_first::{
+            BestFirstLimits, BestFirstStopReason, FlatEditCost, WeightedEditCost,
+        };
+        use super::super::surface_acceptor::SurfaceNfa;
+
+        fn edit1_all<C: WeightedEditCost>(
+            w: &[Token],
+            alpha: &[Token],
+            cost: &C,
+        ) -> HashMap<Vec<Token>, u64> {
+            let mut out: HashMap<Vec<Token>, u64> = HashMap::new();
+            let mut put = |s: Vec<Token>, c: u64| {
+                out.entry(s)
+                    .and_modify(|prev| *prev = (*prev).min(c))
+                    .or_insert(c);
+            };
+            for i in 0..w.len() {
+                if let Some(c) = cost.delete(w[i]) {
+                    let mut s = w.to_vec();
+                    s.remove(i);
+                    put(s, c);
+                }
+                for &tok in alpha {
+                    if tok != w[i] {
+                        if let Some(c) = cost.substitute(w[i], tok) {
+                            let mut s = w.to_vec();
+                            s[i] = tok;
+                            put(s, c);
+                        }
+                    }
+                }
+            }
+            for i in 0..=w.len() {
+                for &tok in alpha {
+                    if let Some(c) = cost.insert(tok) {
+                        let mut s = w.to_vec();
+                        s.insert(i, tok);
+                        put(s, c);
+                    }
+                }
+            }
+            for i in 0..w.len().saturating_sub(1) {
+                if w[i] != w[i + 1] {
+                    if let Some(c) = cost.transpose(w[i], w[i + 1]) {
+                        let mut s = w.to_vec();
+                        s.swap(i, i + 1);
+                        put(s, c);
+                    }
+                }
+            }
+            out
+        }
+
+        fn oracle<C: WeightedEditCost>(
+            q: &[Token],
+            alpha: &[Token],
+            cost: &C,
+            max_cost: u64,
+        ) -> Vec<(Vec<Token>, u64)> {
+            let mut best: HashMap<Vec<Token>, u64> = HashMap::new();
+            best.insert(q.to_vec(), 0);
+            let e1 = edit1_all(q, alpha, cost);
+            for (s, c) in &e1 {
+                best.entry(s.clone())
+                    .and_modify(|p| *p = (*p).min(*c))
+                    .or_insert(*c);
+            }
+            for (p, pc) in e1 {
+                for (s, sc) in edit1_all(&p, alpha, cost) {
+                    if let Some(total) = pc.checked_add(sc) {
+                        best.entry(s)
+                            .and_modify(|prev| *prev = (*prev).min(total))
+                            .or_insert(total);
+                    }
+                }
+            }
+            let mut out: Vec<(Vec<Token>, u64)> =
+                best.into_iter().filter(|(_, c)| *c <= max_cost).collect();
+            out.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+            out
+        }
+
+        struct AsymTrans;
+        impl WeightedEditCost for AsymTrans {
+            fn insert(&self, _tok: Token) -> Option<u64> {
+                Some(100)
+            }
+            fn delete(&self, _q: Token) -> Option<u64> {
+                Some(100)
+            }
+            fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+                assert_ne!(q, tok);
+                Some(if (q, tok) == (2, 3) { 90 } else { 100 })
+            }
+            fn transpose(&self, q0: Token, q1: Token) -> Option<u64> {
+                Some(if q0 < q1 { 70 } else { 90 })
+            }
+        }
+
+        let alpha = [0u32, 1, 2, 3, 4];
+        let ball = Ball {
+            finals: vec![true],
+            arcs: vec![alpha.iter().map(|&t| (t, 0)).collect()],
+        };
+        let nfa = SurfaceNfa::from_raw_for_test(
+            5,
+            0,
+            vec![true],
+            &alpha.iter().map(|&t| (0, t, 0)).collect::<Vec<_>>(),
+        );
+        let flat = FlatEditCost {
+            insert: 100,
+            delete: 100,
+            substitute: 100,
+            transpose: 80,
+        };
+        let limits = BestFirstLimits {
+            max_cost: 200,
+            max_results: 2_000,
+            max_pops: 500_000,
+            interrupt: None,
+            composed_damerau2: true,
+        };
+        // Explicit checks: ace->aed(1.8), ab->bxa(1.8), axb->ba(1.8), abc->bca/cab(1.6).
+        for (q, check) in [
+            (&[0u32, 2, 4][..], (&[0u32, 4, 3][..], 180u64)),
+            (&[0u32, 1][..], (&[1u32, 4, 0][..], 180u64)),
+            (&[0u32, 4, 1][..], (&[1u32, 0][..], 180u64)),
+            (&[0u32, 1, 2][..], (&[1u32, 2, 0][..], 160u64)),
+            (&[0u32, 1, 2][..], (&[2u32, 0, 1][..], 160u64)),
+        ] {
+            let want = oracle(q, &alpha, &flat, 200);
+            assert!(
+                want.iter().any(|(s, c)| s == check.0 && *c == check.1),
+                "oracle missing {check:?} for q={q:?}"
+            );
+            let got_nfa = nfa.best_first_edit_strings(q, &flat, Some(2), limits);
+            assert_eq!(got_nfa.stop, BestFirstStopReason::Complete);
+            assert_eq!(got_nfa.results, want, "nfa flat q={q:?}");
+
+            let want_asym = oracle(q, &alpha, &AsymTrans, 200);
+            let got_nfa_asym = nfa.best_first_edit_strings(q, &AsymTrans, Some(2), limits);
+            assert_eq!(got_nfa_asym.stop, BestFirstStopReason::Complete);
+            assert_eq!(got_nfa_asym.results, want_asym, "nfa asym q={q:?}");
+
+            // On Ball (bounded by exact edit-2 ball for this query).
+            let q_units: Vec<Vec<Token>> = q.iter().map(|&t| vec![t]).collect();
+            let a_units: Vec<Vec<Token>> = alpha.iter().map(|&t| vec![t]).collect();
+            let eball = super::super::ball_build::edit_ball(&q_units, &a_units, 2, 1 << 20, &|u| {
+                (u[0], true)
+            })
+            .unwrap();
+            let got_ball = eball.best_first_strings(q, &flat, limits);
+            assert_eq!(got_ball.stop, BestFirstStopReason::Complete);
+            assert_eq!(got_ball.results, want, "ball flat q={q:?}");
+            let got_ball_asym = eball.best_first_strings(q, &AsymTrans, limits);
+            assert_eq!(got_ball_asym.stop, BestFirstStopReason::Complete);
+            assert_eq!(got_ball_asym.results, want_asym, "ball asym q={q:?}");
+        }
+        let _ = ball;
     }
 }

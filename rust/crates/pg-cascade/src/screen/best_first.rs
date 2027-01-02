@@ -69,6 +69,53 @@ pub struct BestFirstLimits<'a> {
     pub max_pops: usize,
     /// Optional cooperative cancellation flag polled every 256 pops.
     pub interrupt: Option<&'a AtomicBool>,
+    /// When `true`, enables composed 2-step Damerau-Levenshtein overlap macros (`trans+sub`/`sub+trans`, `trans+ins`, `del+trans`, `trans+trans`).
+    pub composed_damerau2: bool,
+}
+
+/// Computes the minimum cost of `ab -> (t1, t2)` via composed `trans+sub` or `sub+trans` (excluding 1-edit cases).
+pub(super) fn composed_sub_trans_cost<C: WeightedEditCost>(
+    cost: &C,
+    a: Token,
+    b: Token,
+    t1: Token,
+    t2: Token,
+) -> Option<u64> {
+    let mut best: Option<u64> = None;
+    let mut consider = |c: Option<u64>| {
+        if let Some(v) = c {
+            best = Some(best.map_or(v, |prev| prev.min(v)));
+        }
+    };
+    if t2 == a && t1 != a && t1 != b {
+        if a != b {
+            consider(
+                cost.transpose(a, b)
+                    .zip(cost.substitute(b, t1))
+                    .and_then(|(c1, c2)| c1.checked_add(c2)),
+            );
+        }
+        consider(
+            cost.substitute(b, t1)
+                .zip(cost.transpose(a, t1))
+                .and_then(|(c1, c2)| c1.checked_add(c2)),
+        );
+    }
+    if t1 == b && t2 != b && t2 != a {
+        if a != b {
+            consider(
+                cost.transpose(a, b)
+                    .zip(cost.substitute(a, t2))
+                    .and_then(|(c1, c2)| c1.checked_add(c2)),
+            );
+        }
+        consider(
+            cost.substitute(a, t2)
+                .zip(cost.transpose(t2, b))
+                .and_then(|(c1, c2)| c1.checked_add(c2)),
+        );
+    }
+    best
 }
 
 /// Why [`Ball::best_first_strings`] terminated.
@@ -781,6 +828,212 @@ impl Ball {
                                                 ng,
                                                 nf,
                                             );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 5. Optional composed 2-step Damerau-Levenshtein overlap macros.
+                if limits.composed_damerau2 && q_pos + 1 < q_len {
+                    let a = q0;
+                    let b = query[q_pos + 1];
+                    let nq2 = q_pos + 2;
+                    let nq2_u32 = u32::try_from(nq2).expect("query length exceeded u32::MAX");
+                    let trans_ab = if a != b { cost.transpose(a, b) } else { None };
+                    for &(t1, mid) in &self.arcs[state] {
+                        if !analysis.live[mid as usize] {
+                            continue;
+                        }
+                        for &(t2, to) in &self.arcs[mid as usize] {
+                            if !analysis.live[to as usize] {
+                                continue;
+                            }
+                            if let Some(op_cost) = composed_sub_trans_cost(cost, a, b, t1, t2) {
+                                if let Some(ng) = item.g.checked_add(op_cost) {
+                                    if let Some(nf) = candidate_f(to, nq2, ng) {
+                                        let dom = arena
+                                            .get(item.prefix_id, t1)
+                                            .and_then(|p1| arena.get(p1, t2))
+                                            .is_some_and(|p2| {
+                                                best_cost
+                                                    .get(&(p2, to, nq2_u32))
+                                                    .copied()
+                                                    .is_some_and(|prev| prev <= ng)
+                                            });
+                                        if !dom {
+                                            let p1 = arena.push(item.prefix_id, t1);
+                                            let p2 = arena.push(p1, t2);
+                                            try_push_existing(
+                                                &mut heap,
+                                                &mut best_cost,
+                                                p2,
+                                                item.len + 2,
+                                                to,
+                                                nq2,
+                                                ng,
+                                                nf,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            // trans(a, b) + ins(x): ab -> b x a
+                            if t1 == b {
+                                if let Some(tc) = trans_ab {
+                                    if let Some(ic) = cost.insert(t2) {
+                                        if let Some(ng) =
+                                            tc.checked_add(ic).and_then(|c| item.g.checked_add(c))
+                                        {
+                                            for &(t3, to3) in &self.arcs[to as usize] {
+                                                if t3 != a || !analysis.live[to3 as usize] {
+                                                    continue;
+                                                }
+                                                if let Some(nf) = candidate_f(to3, nq2, ng) {
+                                                    let dom = arena
+                                                        .get(item.prefix_id, b)
+                                                        .and_then(|p1| arena.get(p1, t2))
+                                                        .and_then(|p2| arena.get(p2, a))
+                                                        .is_some_and(|p3| {
+                                                            best_cost
+                                                                .get(&(p3, to3, nq2_u32))
+                                                                .copied()
+                                                                .is_some_and(|prev| prev <= ng)
+                                                        });
+                                                    if !dom {
+                                                        let p1 = arena.push(item.prefix_id, b);
+                                                        let p2 = arena.push(p1, t2);
+                                                        let p3 = arena.push(p2, a);
+                                                        try_push_existing(
+                                                            &mut heap,
+                                                            &mut best_cost,
+                                                            p3,
+                                                            item.len + 3,
+                                                            to3,
+                                                            nq2,
+                                                            ng,
+                                                            nf,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if q_pos + 2 < q_len {
+                        let c = query[q_pos + 2];
+                        let nq3 = q_pos + 3;
+                        let nq3_u32 = u32::try_from(nq3).expect("query length exceeded u32::MAX");
+                        let del_b_trans_ac = if a != c {
+                            cost.delete(b)
+                                .zip(cost.transpose(a, c))
+                                .and_then(|(d, t)| d.checked_add(t))
+                        } else {
+                            None
+                        };
+                        let trans_bca = if a != b && a != c {
+                            trans_ab
+                                .zip(cost.transpose(a, c))
+                                .and_then(|(t1, t2)| t1.checked_add(t2))
+                        } else {
+                            None
+                        };
+                        let trans_cab = if b != c && a != c {
+                            cost.transpose(b, c)
+                                .zip(cost.transpose(a, c))
+                                .and_then(|(t1, t2)| t1.checked_add(t2))
+                        } else {
+                            None
+                        };
+                        // del(b) + trans(a, c): abc -> ca
+                        if let Some(op_cost) = del_b_trans_ac {
+                            if let Some(ng) = item.g.checked_add(op_cost) {
+                                for &(t1, mid) in &self.arcs[state] {
+                                    if t1 != c || !analysis.live[mid as usize] {
+                                        continue;
+                                    }
+                                    for &(t2, to) in &self.arcs[mid as usize] {
+                                        if t2 != a || !analysis.live[to as usize] {
+                                            continue;
+                                        }
+                                        if let Some(nf) = candidate_f(to, nq3, ng) {
+                                            let dom = arena
+                                                .get(item.prefix_id, c)
+                                                .and_then(|p1| arena.get(p1, a))
+                                                .is_some_and(|p2| {
+                                                    best_cost
+                                                        .get(&(p2, to, nq3_u32))
+                                                        .copied()
+                                                        .is_some_and(|prev| prev <= ng)
+                                                });
+                                            if !dom {
+                                                let p1 = arena.push(item.prefix_id, c);
+                                                let p2 = arena.push(p1, a);
+                                                try_push_existing(
+                                                    &mut heap,
+                                                    &mut best_cost,
+                                                    p2,
+                                                    item.len + 2,
+                                                    to,
+                                                    nq3,
+                                                    ng,
+                                                    nf,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // trans+trans: abc -> bca and abc -> cab
+                        for (op_cost, o1, o2, o3) in [(trans_bca, b, c, a), (trans_cab, c, a, b)] {
+                            let Some(op_cost) = op_cost else { continue };
+                            let Some(ng) = item.g.checked_add(op_cost) else {
+                                continue;
+                            };
+                            for &(t1, m1) in &self.arcs[state] {
+                                if t1 != o1 || !analysis.live[m1 as usize] {
+                                    continue;
+                                }
+                                for &(t2, m2) in &self.arcs[m1 as usize] {
+                                    if t2 != o2 || !analysis.live[m2 as usize] {
+                                        continue;
+                                    }
+                                    for &(t3, to) in &self.arcs[m2 as usize] {
+                                        if t3 != o3 || !analysis.live[to as usize] {
+                                            continue;
+                                        }
+                                        if let Some(nf) = candidate_f(to, nq3, ng) {
+                                            let dom = arena
+                                                .get(item.prefix_id, o1)
+                                                .and_then(|p1| arena.get(p1, o2))
+                                                .and_then(|p2| arena.get(p2, o3))
+                                                .is_some_and(|p3| {
+                                                    best_cost
+                                                        .get(&(p3, to, nq3_u32))
+                                                        .copied()
+                                                        .is_some_and(|prev| prev <= ng)
+                                                });
+                                            if !dom {
+                                                let p1 = arena.push(item.prefix_id, o1);
+                                                let p2 = arena.push(p1, o2);
+                                                let p3 = arena.push(p2, o3);
+                                                try_push_existing(
+                                                    &mut heap,
+                                                    &mut best_cost,
+                                                    p3,
+                                                    item.len + 3,
+                                                    to,
+                                                    nq3,
+                                                    ng,
+                                                    nf,
+                                                );
+                                            }
                                         }
                                     }
                                 }

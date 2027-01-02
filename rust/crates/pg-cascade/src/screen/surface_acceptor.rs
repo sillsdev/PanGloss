@@ -812,7 +812,7 @@ fn enum_flat(
 }
 
 impl super::Screen {
-    fn surface_overlay_ok(&self) -> bool {
+    pub(super) fn surface_overlay_ok(&self) -> bool {
         self.guess_top.is_none()
             && self.marks.is_empty()
             && self.extra_top.is_none()

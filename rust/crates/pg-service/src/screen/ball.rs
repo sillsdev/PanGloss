@@ -290,9 +290,70 @@ impl ScreenSession {
             let class = *classes.entry(strip(&text)).or_insert(next);
             (class, attested.contains(text.as_str()))
         };
+        let convert_best_first_outcome =
+            |outcome: pg_cascade::screen::BestFirstOutcome,
+             allow_step_cap_fallback: bool|
+             -> Option<(ReadingBallOutcome, Option<BallDetail>)> {
+                if !stop_is_usable(outcome.stop) {
+                    if matches!(outcome.stop, BestFirstStopReason::StepCap)
+                        && allow_step_cap_fallback
+                    {
+                        return None;
+                    }
+                    return Some(match outcome.stop {
+                        BestFirstStopReason::Interrupted => (
+                            ReadingBallOutcome::Stopped,
+                            Some(BallDetail {
+                                phase: BallPhaseCode::Strings,
+                                cap: None,
+                            }),
+                        ),
+                        BestFirstStopReason::StepCap | BestFirstStopReason::ZeroCostCycle => (
+                            ReadingBallOutcome::Undecided(ScreenReason::StepCap.code().to_string()),
+                            Some(BallDetail {
+                                phase: BallPhaseCode::Strings,
+                                cap: Some(BallCapKind::Steps),
+                            }),
+                        ),
+                        BestFirstStopReason::Complete | BestFirstStopReason::MaxResults => {
+                            unreachable!("usable stops handled above")
+                        }
+                    });
+                }
+                let mut words = Vec::with_capacity(outcome.results.len());
+                for (toks, cost) in outcome.results {
+                    if toks.is_empty() {
+                        continue;
+                    }
+                    let w: String = toks.iter().map(|t| by_token[t]).collect();
+                    if matches!(self.tokenize(&w), Some(Tokenized::Tokens(_))) {
+                        words.push((w, cost));
+                    }
+                }
+                // Re-sort equal-cost ties by UTF-8 `String` to match `ball_costed_edit2` determinism.
+                words.sort_by(|a, b| (a.1, a.0.as_str()).cmp(&(b.1, b.0.as_str())));
+                Some((
+                    ReadingBallOutcome::BestFirst(CostedBallWords {
+                        words,
+                        capped_results: matches!(outcome.stop, BestFirstStopReason::MaxResults),
+                        pops: outcome.pops,
+                    }),
+                    None,
+                ))
+            };
         let interrupt = bounds.interrupt_within(timeout);
         let mut stop_now = || interrupt.why().is_some();
         let mut stop = |_: u64| interrupt.why().is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_nh_witness = supplied.nh_witness().is_some();
+        #[cfg(target_arch = "wasm32")]
+        let has_nh_witness = false;
+        let single_token_units_ok = off_positions == 0
+            && outside_alphabet.is_empty()
+            && owned_units
+                .iter()
+                .all(|u| matches!(u, OwnedUnit::Tokens(t) if t.len() == 1))
+            && letters.iter().all(|t| t.len() == 1);
         let (direct_strings, witness_strings) = {
             let mut guard = screen
                 .lock()
@@ -311,6 +372,45 @@ impl ScreenSession {
                 let code = ScreenReason::SuppliedRoots.code().to_string();
                 return (ReadingBallOutcome::Undecided(code), None);
             };
+            // Tier-1 lazy best-first directly on `SurfaceNfa` avoids building an eager edit ball.
+            if !has_nh_witness && single_token_units_ok {
+                if let Some(request) = best_first.filter(|r| r.exact_d2 && r.prefer_best_first) {
+                    let query_tokens: Vec<u32> = owned_units
+                        .iter()
+                        .map(|u| match u {
+                            OwnedUnit::Tokens(t) => t[0],
+                            OwnedUnit::Off(_) => unreachable!("checked off_positions == 0"),
+                        })
+                        .collect();
+                    let alpha_tokens: Vec<u32> = letters.iter().map(|t| t[0]).collect();
+                    if let Some(adapter) = CostTableBallCost::new(
+                        request.table,
+                        &by_token,
+                        &query_tokens,
+                        &alpha_tokens,
+                        &attested,
+                    ) {
+                        let limits = pg_cascade::screen::BestFirstLimits {
+                            max_cost: request.max_cost,
+                            max_results: request.max_results,
+                            max_pops: request.max_pops,
+                            interrupt: None,
+                            composed_damerau2: true,
+                        };
+                        if let Some(outcome) = guard.surface_best_first_edit_strings_with_stop(
+                            &query_tokens,
+                            &adapter,
+                            Some(edits),
+                            limits,
+                            || interrupt.why().is_some(),
+                        ) {
+                            if let Some(res) = convert_best_first_outcome(outcome, true) {
+                                return res;
+                            }
+                        }
+                    }
+                }
+            }
             let ball = match ball_build::edit_ball_query_stoppable(
                 &word_units,
                 &letters,
@@ -418,8 +518,13 @@ impl ScreenSession {
                 })
                 .collect();
             let alpha_tokens: Vec<u32> = letters.iter().map(|t| t[0]).collect();
-            let adapter =
-                CostTableBallCost::new(request.table, &by_token, &query_tokens, &alpha_tokens)?;
+            let adapter = CostTableBallCost::new(
+                request.table,
+                &by_token,
+                &query_tokens,
+                &alpha_tokens,
+                &attested,
+            )?;
             let outcome = extract_costed_survivors_with_stop(
                 survivors,
                 &query_tokens,
@@ -427,50 +532,7 @@ impl ScreenSession {
                 request,
                 || interrupt.why().is_some(),
             );
-            if !stop_is_usable(outcome.stop) {
-                if matches!(outcome.stop, BestFirstStopReason::StepCap) && allow_step_cap_fallback {
-                    return None;
-                }
-                return Some(match outcome.stop {
-                    BestFirstStopReason::Interrupted => (
-                        ReadingBallOutcome::Stopped,
-                        Some(BallDetail {
-                            phase: BallPhaseCode::Strings,
-                            cap: None,
-                        }),
-                    ),
-                    BestFirstStopReason::StepCap | BestFirstStopReason::ZeroCostCycle => (
-                        ReadingBallOutcome::Undecided(ScreenReason::StepCap.code().to_string()),
-                        Some(BallDetail {
-                            phase: BallPhaseCode::Strings,
-                            cap: Some(BallCapKind::Steps),
-                        }),
-                    ),
-                    BestFirstStopReason::Complete | BestFirstStopReason::MaxResults => {
-                        unreachable!("usable stops handled above")
-                    }
-                });
-            }
-            let mut words = Vec::with_capacity(outcome.results.len());
-            for (toks, cost) in outcome.results {
-                if toks.is_empty() {
-                    continue;
-                }
-                let w: String = toks.iter().map(|t| by_token[t]).collect();
-                if matches!(self.tokenize(&w), Some(Tokenized::Tokens(_))) {
-                    words.push((w, cost));
-                }
-            }
-            // Re-sort equal-cost ties by UTF-8 `String` to match `ball_costed_edit2` determinism.
-            words.sort_by(|a, b| (a.1, a.0.as_str()).cmp(&(b.1, b.0.as_str())));
-            Some((
-                ReadingBallOutcome::BestFirst(CostedBallWords {
-                    words,
-                    capped_results: matches!(outcome.stop, BestFirstStopReason::MaxResults),
-                    pops: outcome.pops,
-                }),
-                None,
-            ))
+            convert_best_first_outcome(outcome, allow_step_cap_fallback)
         };
         let strings = match direct_strings {
             Ok((res, phase)) => match res {
