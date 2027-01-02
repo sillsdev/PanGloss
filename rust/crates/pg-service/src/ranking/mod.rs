@@ -6,11 +6,12 @@
 //! scoring, early-stop bounds, and tie-breaking to a [`CandidateScorer`] reading from
 //! [`SignalStore`].
 
+mod breakdown;
 #[cfg(feature = "morphlm")]
 mod morphlm;
 #[cfg(feature = "morphlm")]
 mod morphlm_load;
-#[cfg(feature = "morphlm")]
+#[cfg_attr(not(feature = "morphlm"), allow(dead_code))]
 mod morphlm_score;
 #[cfg(feature = "morphlm")]
 mod morphlm_scorer;
@@ -40,6 +41,7 @@ use crate::ops::suggest::SuggestGroup;
 use crate::verdict::Status;
 use crate::Session;
 
+pub use breakdown::CandidateSignalBreakdown;
 #[cfg(feature = "morphlm")]
 pub use morphlm::{MorphLmRuntime, MorphLmVocab};
 #[cfg(all(test, feature = "morphlm"))]
@@ -48,7 +50,6 @@ pub(crate) use morphlm_load::load_verified_morphlm;
 pub(crate) use morphlm_load::load_verified_morphlm_with_vocab;
 #[cfg(feature = "morphlm")]
 pub use morphlm_load::{morphlm_grammar_hash, morphlm_vocab_hash, verify_morphlm_bytes};
-#[cfg(feature = "morphlm")]
 pub use morphlm_score::MorphLmScoringConfig;
 #[cfg(feature = "morphlm")]
 pub(crate) use morphlm_scorer::rerank_morphlm_suggestions;

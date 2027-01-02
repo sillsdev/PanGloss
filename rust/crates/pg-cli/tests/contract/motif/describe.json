@@ -354,6 +354,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--suggest-weights",
+                  "takes_value": true
+                },
+                {
                   "name": "--lm-units-per-nat",
                   "takes_value": true
                 },

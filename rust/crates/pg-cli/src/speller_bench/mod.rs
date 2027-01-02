@@ -128,6 +128,7 @@ pub struct SpellerBenchConfig {
     pub contextual_path: Option<String>,
     pub dump_cases_path: Option<String>,
     pub dump_features_path: Option<String>,
+    pub suggest_weights_path: Option<String>,
     pub lm_units_per_nat: Option<f64>,
     pub lm_affix_weight: Option<f64>,
     pub lm_bayes_lift_alpha: Option<f64>,
@@ -257,6 +258,8 @@ pub struct SpellerBenchReport {
     pub contextual: Option<BTreeMap<String, SuggestTierReport>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub morphlm: Option<pg_service::ranking::MorphLmReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights_used: Option<pg_service::ops::suggest::SuggestWeightsUsed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_word_stress: Option<AddedWordStressReport>,
 }
@@ -793,6 +796,8 @@ pub fn run_speller_bench(
     if let Some(path) = config.dump_features_path.as_deref() {
         features::check_target_writable(path).map_err(SpellerBenchError::OutputUnwritable)?;
     }
+    let suggest_weights = features::load_suggest_weights(config.suggest_weights_path.as_deref())
+        .map_err(SpellerBenchError::BadRequest)?;
     let corpus_text = std::fs::read_to_string(&config.corpus_path).map_err(|e| {
         SpellerBenchError::BadRequest(format!("read corpus {}: {e}", config.corpus_path))
     })?;
@@ -890,16 +895,21 @@ pub fn run_speller_bench(
     };
 
     let mut screen_states_set = BTreeSet::new();
+    let mut weights_used = None;
     let grammar_suggest = evaluate_suggest_tiers(&tiers, feature_recorder.as_mut(), |typo| {
         let out = suggest_grammar_word(
             &session,
             typo,
             config,
             cost_table.as_ref(),
+            suggest_weights.as_ref(),
             &[],
             &[],
             capture_features,
         )?;
+        if weights_used.is_none() {
+            weights_used = out.weights_used.clone();
+        }
         if let Some(s) = out.screen_state.as_deref() {
             screen_states_set.insert(s.to_owned());
         }
@@ -934,11 +944,15 @@ pub fn run_speller_bench(
                         &row.typo,
                         config,
                         cost_table.as_ref(),
+                        suggest_weights.as_ref(),
                         &row.left,
                         &row.right,
                         capture_features,
                     )
                     .map_err(SpellerBenchError::Internal)?;
+                    if weights_used.is_none() {
+                        weights_used = out.weights_used.clone();
+                    }
                     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
                     latencies.push(elapsed_ms);
                     if let Some(rec) = feature_recorder.as_mut() {
@@ -1057,6 +1071,7 @@ pub fn run_speller_bench(
                     limits: Vec::new(),
                     stop_reason: None,
                     morph_lm_applied: false,
+                    weights_used: None,
                     captured: None,
                 })
             })?;
@@ -1083,6 +1098,7 @@ pub fn run_speller_bench(
             &alphabet,
             config,
             cost_table.as_ref(),
+            suggest_weights.as_ref(),
             feature_recorder.as_mut(),
         )?)
     } else {
@@ -1128,6 +1144,7 @@ pub fn run_speller_bench(
         lm_temperature: config.lm_temperature,
         contextual,
         morphlm: session.morphlm_report_of(0).cloned(),
+        weights_used,
         added_word_stress,
     })
 }
@@ -1146,6 +1163,7 @@ mod tests {
             contextual_path: None,
             dump_cases_path: None,
             dump_features_path: None,
+            suggest_weights_path: None,
             lm_units_per_nat: None,
             lm_affix_weight: None,
             lm_bayes_lift_alpha: None,
@@ -1356,6 +1374,7 @@ mod tests {
                     limits: vec!["ball_capped".to_string(), "ball_capped_strings".to_string()],
                     stop_reason: Some("deadline".to_string()),
                     morph_lm_applied: true,
+                    weights_used: None,
                     captured: None,
                 })
             } else {
@@ -1366,6 +1385,7 @@ mod tests {
                     limits: vec!["ball_capped".to_string()],
                     stop_reason: Some("max_suggestions".to_string()),
                     morph_lm_applied: false,
+                    weights_used: None,
                     captured: None,
                 })
             }

@@ -45,6 +45,11 @@ pub(crate) const FLAGS: &[FlagSpec] = &[
         summary: "optional path to write per-candidate ranking features across isolated, contextual, and --added-word-stress runs as JSONL",
     },
     FlagSpec {
+        name: "--suggest-weights",
+        takes_value: true,
+        summary: "optional pangloss-suggest-weights/v1 TOML file applied to suggest scoring and feature breakdowns",
+    },
+    FlagSpec {
         name: "--lm-units-per-nat",
         takes_value: true,
         summary: "optional Morph-LM penalty weight in edit units per nat (>= 0.0)",
@@ -272,6 +277,7 @@ fn parse_args(args: &[String]) -> Result<(SpellerBenchConfig, Option<String>), S
         contextual_path: parsed.value("--contextual").map(str::to_owned),
         dump_cases_path: parsed.value("--dump-cases").map(str::to_owned),
         dump_features_path: parsed.value("--dump-features").map(str::to_owned),
+        suggest_weights_path: parsed.value("--suggest-weights").map(str::to_owned),
         lm_units_per_nat,
         lm_affix_weight,
         lm_bayes_lift_alpha,

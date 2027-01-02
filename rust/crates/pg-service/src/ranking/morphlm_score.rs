@@ -351,22 +351,27 @@ pub(super) fn weighted_conditional_entropy(
     Some((weighted_h / weight_sum).clamp(0.0, 1.0))
 }
 
+/// Combined normalized predictive entropy in `[0.0, 1.0]`, averaging `h_pos` and optional `h_root` equally.
+pub(super) fn combined_normalized_entropy(h_pos: f64, h_root: Option<f64>) -> f64 {
+    let hp = if h_pos.is_finite() {
+        h_pos.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    match h_root {
+        Some(hr) if hr.is_finite() => 0.5 * (hp + hr.clamp(0.0, 1.0)),
+        Some(_) => 0.5 * (hp + 1.0),
+        None => hp,
+    }
+}
+
 /// Gate multiplier `1 - s * H_norm` in `[0.0, 1.0]`, combining `h_pos` and optional `h_root` equally.
 pub(super) fn entropy_gate(h_pos: f64, h_root: Option<f64>, strength: f64) -> f64 {
     if !strength.is_finite() || strength <= 0.0 {
         return 1.0;
     }
     let s = strength.clamp(0.0, 1.0);
-    let hp = if h_pos.is_finite() {
-        h_pos.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    let h_norm = match h_root {
-        Some(hr) if hr.is_finite() => 0.5 * (hp + hr.clamp(0.0, 1.0)),
-        Some(_) => 0.5 * (hp + 1.0),
-        None => hp,
-    };
+    let h_norm = combined_normalized_entropy(h_pos, h_root);
     (1.0 - s * h_norm).clamp(0.0, 1.0)
 }
 

@@ -4,7 +4,11 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use pg_service::cost_table::CostTableWire;
-use pg_service::ops::suggest::{SuggestGroup, SuggestReading, SuggestRequest, SuggestionKind};
+use pg_service::ops::suggest::{
+    SuggestGroup, SuggestReading, SuggestRequest, SuggestWeightsUsed, SuggestionKind,
+};
+use pg_service::ranking::CandidateSignalBreakdown;
+use pg_service::suggest_weights::SuggestWeights;
 use pg_service::{CallCtx, CancelToken, Op, Request, Response, Session, Source};
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
@@ -87,6 +91,18 @@ pub(crate) fn check_target_writable(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Loads and validates an optional `--suggest-weights` TOML file once before evaluation.
+pub(super) fn load_suggest_weights(path: Option<&str>) -> Result<Option<SuggestWeights>, String> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("read --suggest-weights {path}: {e}"))?;
+    let weights = SuggestWeights::from_text(&text)
+        .map_err(|e| format!("invalid --suggest-weights {path}: {}", e.message))?;
+    Ok(Some(weights))
+}
+
 /// Summary of one `suggest` call returned to benchmark evaluators.
 pub(super) struct SuggestWordOutcome {
     pub(super) words: Vec<String>,
@@ -95,12 +111,14 @@ pub(super) struct SuggestWordOutcome {
     pub(super) limits: Vec<String>,
     pub(super) stop_reason: Option<String>,
     pub(super) morph_lm_applied: bool,
+    pub(super) weights_used: Option<SuggestWeightsUsed>,
     pub(super) captured: Option<CapturedSuggest>,
 }
 
 /// Rich group- and candidate-level signal metadata captured only when `--dump-features` is set.
 #[derive(Debug, Clone)]
 pub(super) struct CapturedSuggest {
+    lang: Option<String>,
     status: String,
     max_edits_applied: u64,
     candidates_tried: u64,
@@ -121,6 +139,15 @@ struct CapturedCandidate {
     cost: f64,
     origin: Option<&'static str>,
     log_prob: Option<f64>,
+    edit_cost: f64,
+    tier_offset: f64,
+    trng_shape_nll: f64,
+    trng_attested_bonus: f64,
+    lm_nll: f64,
+    lm_entropy: f64,
+    doc_word_bonus: f64,
+    doc_recency: f64,
+    is_vouched: bool,
     script_changes: usize,
     reading_count: Option<usize>,
     analyses: Option<Vec<FeatureReading>>,
@@ -169,6 +196,15 @@ struct FeatureCandidate {
     origin: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     log_prob: Option<f64>,
+    edit_cost: f64,
+    tier_offset: f64,
+    trng_shape_nll: f64,
+    trng_attested_bonus: f64,
+    lm_nll: f64,
+    lm_entropy: f64,
+    doc_word_bonus: f64,
+    doc_recency: f64,
+    is_vouched: bool,
     script_changes: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     reading_count: Option<usize>,
@@ -181,6 +217,8 @@ struct FeatureRow {
     schema: &'static str,
     mode: &'static str,
     case_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lang: Option<String>,
     category: String,
     query: String,
     gold: String,
@@ -259,21 +297,31 @@ fn convert_analyses(readings: Vec<SuggestReading>) -> Vec<FeatureReading> {
         .collect()
 }
 
-fn capture_group(group: &SuggestGroup) -> CapturedSuggest {
+fn capture_group(group: &SuggestGroup, breakdowns: &[CandidateSignalBreakdown]) -> CapturedSuggest {
     let status = serde_json::to_value(group.status)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_else(|| "unknown".to_string());
+    let lang = group.language.clone().filter(|l| !l.trim().is_empty());
     let candidates = group
         .suggestions
         .iter()
-        .map(|s| {
+        .enumerate()
+        .map(|(idx, s)| {
             let analyses = s.analyses.clone().map(convert_analyses);
             let reading_count = analyses.as_ref().map(Vec::len);
             let cost = serde_json::to_value(s)
                 .ok()
                 .and_then(|v| v["cost"].as_f64())
                 .unwrap_or(0.0);
+            let bd = breakdowns
+                .get(idx)
+                .copied()
+                .unwrap_or_else(|| CandidateSignalBreakdown {
+                    edit_cost: f64::from(s.edits),
+                    is_vouched: matches!(s.source, Some(Source::Wordlist | Source::Fieldworks)),
+                    ..CandidateSignalBreakdown::default()
+                });
             CapturedCandidate {
                 word: s.word.clone(),
                 kind: kind_label(s.kind),
@@ -281,6 +329,15 @@ fn capture_group(group: &SuggestGroup) -> CapturedSuggest {
                 cost,
                 origin: s.source.map(source_label),
                 log_prob: s.log_prob,
+                edit_cost: bd.edit_cost,
+                tier_offset: bd.tier_offset,
+                trng_shape_nll: bd.trng_shape_nll,
+                trng_attested_bonus: bd.trng_attested_bonus,
+                lm_nll: bd.lm_nll,
+                lm_entropy: bd.lm_entropy,
+                doc_word_bonus: bd.doc_word_bonus,
+                doc_recency: bd.doc_recency,
+                is_vouched: bd.is_vouched,
                 script_changes: s.changes.len(),
                 reading_count,
                 analyses,
@@ -288,6 +345,7 @@ fn capture_group(group: &SuggestGroup) -> CapturedSuggest {
         })
         .collect();
     CapturedSuggest {
+        lang,
         status,
         max_edits_applied: group.max_edits_applied,
         candidates_tried: group.candidates_tried,
@@ -311,11 +369,13 @@ fn capture_group(group: &SuggestGroup) -> CapturedSuggest {
 }
 
 /// Calls `Op::Suggest` on `session`, capturing analyses and signal metadata only when `capture_features` is true.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn suggest_grammar_word(
     session: &Session,
     word: &str,
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
+    suggest_weights: Option<&SuggestWeights>,
     context_left: &[String],
     context_right: &[String],
     capture_features: bool,
@@ -325,34 +385,41 @@ pub(super) fn suggest_grammar_word(
         cancel: &token,
         marks: None,
     };
+    let max_suggestions = if capture_features {
+        config.top_k.max(20)
+    } else {
+        config.top_k
+    };
+    let suggest_req = SuggestRequest {
+        word: word.to_string(),
+        languages: None,
+        max_suggestions: Some(max_suggestions as u64),
+        max_edits: Some(config.max_edits),
+        timeout_ms: Some(config.suggest_budget_ms),
+        cost_table: cost_table.map(|t| Box::new(t.clone())),
+        max_cost: None,
+        first_answer_ms: None,
+        max_candidates: Some(config.max_candidates),
+        suggest_weights: None,
+        suggest_weights_path: config.suggest_weights_path.clone(),
+        document_id: None,
+        include_analyses: capture_features,
+        lm_units_per_nat: config.lm_units_per_nat,
+        lm_affix_weight: config.lm_affix_weight,
+        lm_bayes_lift_alpha: config.lm_bayes_lift_alpha,
+        lm_entropy_gate_strength: config.lm_entropy_gate_strength,
+        lm_temperature: config.lm_temperature,
+        context_left: context_left.to_vec(),
+        context_right: context_right.to_vec(),
+    };
+    let scoring_config = suggest_req.morphlm_scoring_config();
     let req = Request {
         id: "bench-suggest".to_string(),
         schema_version: None,
         max_work: None,
         word_timeout_ms: None,
         max_mem_mib: None,
-        op: Op::Suggest(SuggestRequest {
-            word: word.to_string(),
-            languages: None,
-            max_suggestions: Some(config.top_k as u64),
-            max_edits: Some(config.max_edits),
-            timeout_ms: Some(config.suggest_budget_ms),
-            cost_table: cost_table.map(|t| Box::new(t.clone())),
-            max_cost: None,
-            first_answer_ms: None,
-            max_candidates: Some(config.max_candidates),
-            suggest_weights: None,
-            suggest_weights_path: None,
-            document_id: None,
-            include_analyses: capture_features,
-            lm_units_per_nat: config.lm_units_per_nat,
-            lm_affix_weight: config.lm_affix_weight,
-            lm_bayes_lift_alpha: config.lm_bayes_lift_alpha,
-            lm_entropy_gate_strength: config.lm_entropy_gate_strength,
-            lm_temperature: config.lm_temperature,
-            context_left: context_left.to_vec(),
-            context_right: context_right.to_vec(),
-        }),
+        op: Op::Suggest(suggest_req),
     };
     match pg_service::handle(session, req, &ctx) {
         Response::Result(ans) => {
@@ -370,7 +437,9 @@ pub(super) fn suggest_grammar_word(
                         limits: Vec::new(),
                         stop_reason: None,
                         morph_lm_applied: false,
+                        weights_used: None,
                         captured: capture_features.then(|| CapturedSuggest {
+                            lang: None,
                             status: "none".to_string(),
                             max_edits_applied: 0,
                             candidates_tried: 0,
@@ -393,14 +462,27 @@ pub(super) fn suggest_grammar_word(
                         }),
                     });
                 };
-                let captured = capture_features.then(|| capture_group(&group));
+                let captured = capture_features.then(|| {
+                    let breakdowns = session.suggest_signal_breakdowns(
+                        &group,
+                        None,
+                        context_left,
+                        context_right,
+                        scoring_config,
+                        suggest_weights,
+                    );
+                    capture_group(&group, &breakdowns)
+                });
+                let weights_used = Some(group.weights.clone());
                 let stop_reason = group.stop_reason.and_then(|r| {
                     serde_json::to_value(r)
                         .ok()
                         .and_then(|v| v.as_str().map(str::to_owned))
                 });
                 let morph_lm_applied = group.scoring_basis.morph_lm;
-                let words = group.suggestions.into_iter().map(|s| s.word).collect();
+                let mut words: Vec<String> =
+                    group.suggestions.into_iter().map(|s| s.word).collect();
+                words.truncate(config.top_k);
                 Ok(SuggestWordOutcome {
                     words,
                     complete: group.complete,
@@ -408,6 +490,7 @@ pub(super) fn suggest_grammar_word(
                     limits: group.limits,
                     stop_reason,
                     morph_lm_applied,
+                    weights_used,
                     captured,
                 })
             } else {
@@ -524,6 +607,15 @@ impl FeatureRecorder {
                     cost: c.cost,
                     origin: c.origin,
                     log_prob: c.log_prob,
+                    edit_cost: c.edit_cost,
+                    tier_offset: c.tier_offset,
+                    trng_shape_nll: c.trng_shape_nll,
+                    trng_attested_bonus: c.trng_attested_bonus,
+                    lm_nll: c.lm_nll,
+                    lm_entropy: c.lm_entropy,
+                    doc_word_bonus: c.doc_word_bonus,
+                    doc_recency: c.doc_recency,
+                    is_vouched: c.is_vouched,
                     script_changes: c.script_changes,
                     reading_count: c.reading_count,
                     analyses: c.analyses,
@@ -537,6 +629,7 @@ impl FeatureRecorder {
             schema: FEATURES_SCHEMA,
             mode,
             case_index,
+            lang: captured.lang,
             category: category.to_string(),
             query: query.nfc().collect(),
             gold: gold_nfc,
@@ -638,7 +731,9 @@ mod tests {
             limits: Vec::new(),
             stop_reason: None,
             morph_lm_applied: false,
+            weights_used: None,
             captured: Some(CapturedSuggest {
+                lang: Some("isl".to_string()),
                 status: "suggestions".to_string(),
                 max_edits_applied: 2,
                 candidates_tried: 4,
@@ -665,6 +760,15 @@ mod tests {
                         cost: 1.0,
                         origin: None,
                         log_prob: Some(-2.5),
+                        edit_cost: 1.0,
+                        tier_offset: 0.0,
+                        trng_shape_nll: 2.5,
+                        trng_attested_bonus: 1.1,
+                        lm_nll: 0.4,
+                        lm_entropy: 0.65,
+                        doc_word_bonus: 0.0,
+                        doc_recency: 0.0,
+                        is_vouched: false,
                         script_changes: 0,
                         reading_count: Some(1),
                         analyses: Some(vec![FeatureReading {
@@ -683,6 +787,15 @@ mod tests {
                         cost: 1.2,
                         origin: Some("wordlist"),
                         log_prob: None,
+                        edit_cost: 1.0,
+                        tier_offset: 0.0,
+                        trng_shape_nll: 0.0,
+                        trng_attested_bonus: 0.0,
+                        lm_nll: 0.7,
+                        lm_entropy: 0.65,
+                        doc_word_bonus: 0.69,
+                        doc_recency: 0.0,
+                        is_vouched: true,
                         script_changes: 0,
                         reading_count: Some(0),
                         analyses: Some(Vec::new()),
@@ -713,6 +826,7 @@ mod tests {
         assert_eq!(row["schema"], FEATURES_SCHEMA);
         assert_eq!(row["mode"], "added_word_stress");
         assert_eq!(row["case_index"], 0);
+        assert_eq!(row["lang"], "isl");
         assert_eq!(row["category"], "vouched_hijack");
         assert_eq!(row["decoy"], "kit");
         assert_eq!(row["lm_affix_weight"], 1.25);
@@ -724,9 +838,20 @@ mod tests {
         assert_eq!(row["elapsed_ms"], 1.235);
         assert_eq!(row["candidates"][0]["rank"], 1);
         assert_eq!(row["candidates"][0]["is_gold"], false);
+        assert_eq!(row["candidates"][0]["edit_cost"], 1.0);
+        assert_eq!(row["candidates"][0]["tier_offset"], 0.0);
+        assert_eq!(row["candidates"][0]["trng_shape_nll"], 2.5);
+        assert_eq!(row["candidates"][0]["trng_attested_bonus"], 1.1);
+        assert_eq!(row["candidates"][0]["lm_nll"], 0.4);
+        assert_eq!(row["candidates"][0]["lm_entropy"], 0.65);
+        assert_eq!(row["candidates"][0]["doc_word_bonus"], 0.0);
+        assert_eq!(row["candidates"][0]["doc_recency"], 0.0);
+        assert_eq!(row["candidates"][0]["is_vouched"], false);
         assert_eq!(row["candidates"][1]["rank"], 2);
         assert_eq!(row["candidates"][1]["is_gold"], true);
         assert_eq!(row["candidates"][1]["origin"], "wordlist");
+        assert_eq!(row["candidates"][1]["is_vouched"], true);
+        assert_eq!(row["candidates"][1]["doc_word_bonus"], 0.69);
 
         let mut mem = FeatureRecorder::new_memory(None, LmKnobs::default(), false, false);
         mem.record(

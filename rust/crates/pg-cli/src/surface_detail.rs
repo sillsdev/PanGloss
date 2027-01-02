@@ -160,7 +160,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         (
             "speller-bench",
             "--grammar" | "--corpus" | "--never-forms" | "--dictionary" | "--contextual"
-            | "--dump-cases" | "--dump-features",
+            | "--dump-cases" | "--dump-features" | "--suggest-weights",
         ) => PATH,
         (
             "speller-bench",

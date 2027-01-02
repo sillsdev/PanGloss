@@ -457,6 +457,7 @@ fn evaluate_vouched_buckets(
     cases: &[StressCase],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
+    suggest_weights: Option<&pg_service::suggest_weights::SuggestWeights>,
     mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<(HijackBucketReport, RecallBucketReport), SpellerBenchError> {
     let capture = recorder.is_some();
@@ -509,6 +510,7 @@ fn evaluate_vouched_buckets(
                 &case.shared_typo,
                 config,
                 cost_table,
+                suggest_weights,
                 &[],
                 &[],
                 capture,
@@ -555,6 +557,7 @@ fn evaluate_vouched_buckets(
                     decoy_typo,
                     config,
                     cost_table,
+                    suggest_weights,
                     &[],
                     &[],
                     capture,
@@ -618,6 +621,7 @@ fn evaluate_added_stem_buckets(
     cases: &[StressCase],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
+    suggest_weights: Option<&pg_service::suggest_weights::SuggestWeights>,
     mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<(HijackBucketReport, RecallBucketReport), SpellerBenchError> {
     let capture = recorder.is_some();
@@ -728,6 +732,7 @@ fn evaluate_added_stem_buckets(
                 &case.shared_typo,
                 config,
                 cost_table,
+                suggest_weights,
                 &[],
                 &[],
                 capture,
@@ -774,6 +779,7 @@ fn evaluate_added_stem_buckets(
                     decoy_typo,
                     config,
                     cost_table,
+                    suggest_weights,
                     &[],
                     &[],
                     capture,
@@ -842,6 +848,7 @@ fn evaluate_added_stem_buckets(
 }
 
 /// Runs the added-word and typo-hijack stress suite on isolated sessions without mutating `base_session` or legacy RNG state.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_added_word_stress(
     base_session: &Session,
     grammar_sha: &str,
@@ -849,6 +856,7 @@ pub(super) fn run_added_word_stress(
     alphabet: &[char],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
+    suggest_weights: Option<&pg_service::suggest_weights::SuggestWeights>,
     mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<AddedWordStressReport, SpellerBenchError> {
     if accepted_words.is_empty() {
@@ -885,6 +893,7 @@ pub(super) fn run_added_word_stress(
         &cases,
         config,
         cost_table,
+        suggest_weights,
         recorder.as_deref_mut(),
     )?;
     drop(vouched_session);
@@ -892,8 +901,14 @@ pub(super) fn run_added_word_stress(
     let lex_session = super::open_grammar_session(&config.grammar_path, grammar_sha)
         .map_err(SpellerBenchError::Internal)?;
     lex_session.build_screens();
-    let (added_stem_hijack, added_stem_typo_recall) =
-        evaluate_added_stem_buckets(&lex_session, &cases, config, cost_table, recorder)?;
+    let (added_stem_hijack, added_stem_typo_recall) = evaluate_added_stem_buckets(
+        &lex_session,
+        &cases,
+        config,
+        cost_table,
+        suggest_weights,
+        recorder,
+    )?;
 
     Ok(AddedWordStressReport {
         vouched_hijack,
@@ -927,6 +942,7 @@ mod tests {
             contextual_path: None,
             dump_cases_path: None,
             dump_features_path: None,
+            suggest_weights_path: None,
             lm_units_per_nat: None,
             lm_affix_weight: None,
             lm_bayes_lift_alpha: None,
@@ -1033,10 +1049,12 @@ mod tests {
             .expect("open session");
         session.build_screens();
 
-        let r1 = run_added_word_stress(&session, &sha, &accepted, &alphabet, &cfg, None, None)
-            .expect("stress run 1");
-        let r2 = run_added_word_stress(&session, &sha, &accepted, &alphabet, &cfg, None, None)
-            .expect("stress run 2");
+        let r1 =
+            run_added_word_stress(&session, &sha, &accepted, &alphabet, &cfg, None, None, None)
+                .expect("stress run 1");
+        let r2 =
+            run_added_word_stress(&session, &sha, &accepted, &alphabet, &cfg, None, None, None)
+                .expect("stress run 2");
 
         assert_eq!(r1.vouched_hijack.cases, 6);
         assert_eq!(r1.vouched_typo_recall.cases, 6);
