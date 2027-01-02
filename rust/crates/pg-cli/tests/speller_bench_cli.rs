@@ -208,6 +208,7 @@ fn speller_bench_help_lists_flags() {
         "--never-forms",
         "--dictionary",
         "--dump-cases",
+        "--dump-features",
         "--added-word-stress",
         "--lang",
         "--seed",
@@ -444,4 +445,137 @@ fn speller_bench_added_word_stress_reports_four_buckets_without_changing_legacy_
     strip_wall_clock_fields(&mut baseline);
     strip_wall_clock_fields(&mut stress);
     assert_eq!(baseline, stress);
+}
+
+#[test]
+fn speller_bench_dump_features_covers_isolated_contextual_and_added_word_stress() {
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (grammar, corpus) = fixture_paths();
+    let ctx_path = dir.path().join("ctx.jsonl");
+    std::fs::write(
+        &ctx_path,
+        "{\"sentence\": [\"kat\", \"tak\", \"kat\"], \"target_idx\": 1, \"typo\": \"tok\", \"gold\": \"tak\", \"bucket\": \"ctx_test\"}\n",
+    )
+    .expect("write contextual jsonl");
+    let features_path = dir.path().join("features.jsonl");
+
+    let out = Command::new(BIN)
+        .args([
+            "speller-bench",
+            "--grammar",
+            &grammar.display().to_string(),
+            "--corpus",
+            &corpus.display().to_string(),
+            "--contextual",
+            &ctx_path.display().to_string(),
+            "--added-word-stress",
+            "--dump-features",
+            &features_path.display().to_string(),
+            "--lang",
+            "und",
+            "--seed",
+            "42",
+            "--sample-size",
+            "10",
+        ])
+        .output()
+        .expect("run speller-bench --dump-features");
+    assert!(
+        out.status.success(),
+        "speller-bench --dump-features failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let text = std::fs::read_to_string(&features_path).expect("read features jsonl");
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid feature JSONL line"))
+        .collect();
+    assert!(!rows.is_empty());
+
+    let mut modes = BTreeSet::new();
+    let mut stress_categories = BTreeSet::new();
+    let mut saw_ctx = false;
+    for (idx, row) in rows.iter().enumerate() {
+        assert_eq!(row["schema"], "pangloss.speller_bench.features/v1");
+        assert_eq!(row["case_index"].as_u64(), Some(idx as u64));
+        let mode = row["mode"].as_str().expect("mode string");
+        modes.insert(mode.to_string());
+        if mode == "contextual" {
+            saw_ctx = true;
+            assert_eq!(row["category"], "ctx_test");
+            assert_eq!(row["left_ctx"], serde_json::json!(["kat"]));
+            assert_eq!(row["right_ctx"], serde_json::json!(["kat"]));
+        }
+        if mode == "added_word_stress" {
+            stress_categories.insert(row["category"].as_str().unwrap().to_string());
+        }
+        let candidates = row["candidates"].as_array().expect("candidates array");
+        assert_eq!(
+            row["candidate_count"].as_u64(),
+            Some(candidates.len() as u64)
+        );
+        let gold = row["gold"].as_str().expect("gold string");
+        let mut expected_gold_rank = None;
+        for (c_idx, cand) in candidates.iter().enumerate() {
+            assert_eq!(cand["rank"].as_u64(), Some((c_idx + 1) as u64));
+            let is_gold = cand["word"].as_str() == Some(gold);
+            assert_eq!(cand["is_gold"].as_bool(), Some(is_gold));
+            if is_gold && expected_gold_rank.is_none() {
+                expected_gold_rank = Some((c_idx + 1) as u64);
+            }
+            assert!(cand["cost"].is_number());
+            assert!(cand["edits"].is_u64());
+            if cand.get("origin").and_then(Value::as_str) != Some("wordlist") {
+                assert!(
+                    cand["reading_count"].is_u64(),
+                    "grammar candidate missing reading_count: {cand}"
+                );
+            }
+        }
+        assert_eq!(row["gold_rank"].as_u64(), expected_gold_rank);
+        assert!(!row.to_string().contains(&grammar.display().to_string()));
+    }
+    assert!(modes.contains("isolated"));
+    assert!(saw_ctx);
+    assert!(modes.contains("added_word_stress"));
+    for cat in [
+        "vouched_hijack",
+        "vouched_typo_recall",
+        "added_stem_hijack",
+        "added_stem_typo_recall",
+    ] {
+        assert!(
+            stress_categories.contains(cat),
+            "missing {cat}: {stress_categories:?}"
+        );
+    }
+}
+
+#[test]
+fn speller_bench_dump_features_fails_on_unwritable_path() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (grammar, corpus) = fixture_paths();
+    let missing_parent = dir.path().join("no_such_dir").join("features.jsonl");
+    for bad_path in [missing_parent.as_path(), dir.path()] {
+        let out = Command::new(BIN)
+            .args([
+                "speller-bench",
+                "--grammar",
+                &grammar.display().to_string(),
+                "--corpus",
+                &corpus.display().to_string(),
+                "--dump-features",
+                &bad_path.display().to_string(),
+                "--json",
+            ])
+            .output()
+            .expect("run speller-bench with unwritable --dump-features");
+        assert_eq!(out.status.code(), Some(1));
+        let err: Value = serde_json::from_slice(&out.stdout).expect("pangloss.error JSON");
+        assert_eq!(err["schema"], "pangloss.error");
+        assert_eq!(err["code"], "output_unwritable");
+    }
 }

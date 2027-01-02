@@ -16,7 +16,8 @@ use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 use super::corrupt::Rng;
-use super::{check_grammar_words, percentile_ms, suggest_grammar_word, SpellerBenchConfig};
+use super::features::{suggest_grammar_word, FeatureRecorder};
+use super::{check_grammar_words, percentile_ms, SpellerBenchConfig};
 
 /// Domain separator mixed into `config.seed` so stress generation never perturbs legacy RNG streams.
 const STRESS_SEED_MIX: u64 = 0xAADD_ED17_57EE_5501;
@@ -450,12 +451,15 @@ fn replace_single_stem_lexicon(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_vouched_buckets(
     session: &Session,
     cases: &[StressCase],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
+    mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<(HijackBucketReport, RecallBucketReport), String> {
+    let capture = recorder.is_some();
     if cases.is_empty() {
         return Ok((
             HijackBucketReport::skipped("no_eligible_word_pairs"),
@@ -498,9 +502,29 @@ fn evaluate_vouched_buckets(
         {
             h_cases += 1;
             let started = Instant::now();
-            let outcome =
-                suggest_grammar_word(session, &case.shared_typo, config, cost_table, &[], &[])?;
-            h_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+            let outcome = suggest_grammar_word(
+                session,
+                &case.shared_typo,
+                config,
+                cost_table,
+                &[],
+                &[],
+                capture,
+            )?;
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            h_latencies.push(elapsed_ms);
+            if let Some(rec) = recorder.as_deref_mut() {
+                rec.record(
+                    "added_word_stress",
+                    "vouched_hijack",
+                    &case.shared_typo,
+                    &case.gold,
+                    &[],
+                    &[],
+                    elapsed_ms,
+                    &outcome,
+                );
+            }
             if let Some(pos) = outcome.words.iter().position(|w| w == &case.gold) {
                 if pos == 0 {
                     h_gold_t1 += 1;
@@ -521,9 +545,29 @@ fn evaluate_vouched_buckets(
             {
                 r_cases += 1;
                 let started = Instant::now();
-                let recall_out =
-                    suggest_grammar_word(session, decoy_typo, config, cost_table, &[], &[])?;
-                r_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+                let recall_out = suggest_grammar_word(
+                    session,
+                    decoy_typo,
+                    config,
+                    cost_table,
+                    &[],
+                    &[],
+                    capture,
+                )?;
+                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                r_latencies.push(elapsed_ms);
+                if let Some(rec) = recorder.as_deref_mut() {
+                    rec.record(
+                        "added_word_stress",
+                        "vouched_typo_recall",
+                        decoy_typo,
+                        &case.decoy,
+                        &[],
+                        &[],
+                        elapsed_ms,
+                        &recall_out,
+                    );
+                }
                 if let Some(pos) = recall_out.words.iter().position(|w| w == &case.decoy) {
                     if pos == 0 {
                         r_t1 += 1;
@@ -560,12 +604,15 @@ fn evaluate_vouched_buckets(
     Ok((hijack, recall))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_added_stem_buckets(
     session: &Session,
     cases: &[StressCase],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
+    mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<(HijackBucketReport, RecallBucketReport), String> {
+    let capture = recorder.is_some();
     if cases.is_empty() {
         return Ok((
             HijackBucketReport::skipped("no_eligible_word_pairs"),
@@ -666,9 +713,29 @@ fn evaluate_added_stem_buckets(
         {
             h_cases += 1;
             let started = Instant::now();
-            let outcome =
-                suggest_grammar_word(session, &case.shared_typo, config, cost_table, &[], &[])?;
-            h_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+            let outcome = suggest_grammar_word(
+                session,
+                &case.shared_typo,
+                config,
+                cost_table,
+                &[],
+                &[],
+                capture,
+            )?;
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            h_latencies.push(elapsed_ms);
+            if let Some(rec) = recorder.as_deref_mut() {
+                rec.record(
+                    "added_word_stress",
+                    "added_stem_hijack",
+                    &case.shared_typo,
+                    &case.gold,
+                    &[],
+                    &[],
+                    elapsed_ms,
+                    &outcome,
+                );
+            }
             if let Some(pos) = outcome.words.iter().position(|w| w == &case.gold) {
                 if pos == 0 {
                     h_gold_t1 += 1;
@@ -689,9 +756,29 @@ fn evaluate_added_stem_buckets(
             {
                 r_cases += 1;
                 let started = Instant::now();
-                let recall_out =
-                    suggest_grammar_word(session, decoy_typo, config, cost_table, &[], &[])?;
-                r_latencies.push(started.elapsed().as_secs_f64() * 1000.0);
+                let recall_out = suggest_grammar_word(
+                    session,
+                    decoy_typo,
+                    config,
+                    cost_table,
+                    &[],
+                    &[],
+                    capture,
+                )?;
+                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                r_latencies.push(elapsed_ms);
+                if let Some(rec) = recorder.as_deref_mut() {
+                    rec.record(
+                        "added_word_stress",
+                        "added_stem_typo_recall",
+                        decoy_typo,
+                        &case.decoy,
+                        &[],
+                        &[],
+                        elapsed_ms,
+                        &recall_out,
+                    );
+                }
                 if let Some(pos) = recall_out.words.iter().position(|w| w == &case.decoy) {
                     if pos == 0 {
                         r_t1 += 1;
@@ -746,6 +833,7 @@ pub(super) fn run_added_word_stress(
     alphabet: &[char],
     config: &SpellerBenchConfig,
     cost_table: Option<&CostTableWire>,
+    mut recorder: Option<&mut FeatureRecorder>,
 ) -> Result<AddedWordStressReport, String> {
     if accepted_words.is_empty() {
         return Ok(AddedWordStressReport {
@@ -774,14 +862,19 @@ pub(super) fn run_added_word_stress(
 
     let vouched_session = super::open_grammar_session(&config.grammar_path, grammar_sha)?;
     vouched_session.build_screens();
-    let (vouched_hijack, vouched_typo_recall) =
-        evaluate_vouched_buckets(&vouched_session, &cases, config, cost_table)?;
+    let (vouched_hijack, vouched_typo_recall) = evaluate_vouched_buckets(
+        &vouched_session,
+        &cases,
+        config,
+        cost_table,
+        recorder.as_deref_mut(),
+    )?;
     drop(vouched_session);
 
     let lex_session = super::open_grammar_session(&config.grammar_path, grammar_sha)?;
     lex_session.build_screens();
     let (added_stem_hijack, added_stem_typo_recall) =
-        evaluate_added_stem_buckets(&lex_session, &cases, config, cost_table)?;
+        evaluate_added_stem_buckets(&lex_session, &cases, config, cost_table, recorder)?;
 
     Ok(AddedWordStressReport {
         vouched_hijack,
@@ -814,6 +907,7 @@ mod tests {
             incumbent_licence: None,
             contextual_path: None,
             dump_cases_path: None,
+            dump_features_path: None,
             lm_units_per_nat: None,
             added_word_stress: true,
             lang: "und".to_string(),
@@ -916,9 +1010,9 @@ mod tests {
             .expect("open session");
         session.build_screens();
 
-        let r1 = run_added_word_stress(&session, &sha, &accepted, &alphabet, &cfg, None)
+        let r1 = run_added_word_stress(&session, &sha, &accepted, &alphabet, &cfg, None, None)
             .expect("stress run 1");
-        let r2 = run_added_word_stress(&session, &sha, &accepted, &alphabet, &cfg, None)
+        let r2 = run_added_word_stress(&session, &sha, &accepted, &alphabet, &cfg, None, None)
             .expect("stress run 2");
 
         assert_eq!(r1.vouched_hijack.cases, 6);
