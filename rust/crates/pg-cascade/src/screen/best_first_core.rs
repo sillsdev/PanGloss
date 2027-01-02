@@ -548,39 +548,41 @@ pub(super) fn run_best_first<A: EditAutomaton, C: WeightedEditCost>(
                     if q0 != q1 {
                         if let Some(op_cost) = cost.transpose(q0, q1) {
                             if let Some(ng) = item.g.checked_add(op_cost) {
-                                let nq2 = q_pos + 2;
-                                let nq2_u32 = item.q_pos + 2;
-                                automaton.for_each_live_target(state, q1, |mid| {
-                                    automaton.for_each_live_target(mid, q0, |to| {
-                                        if let Some(nf) = candidate_f(to, nq2, next_edits, ng) {
-                                            if !is_dom2(
-                                                &best_cost,
-                                                &arena,
-                                                item.prefix_id,
-                                                q1,
-                                                q0,
-                                                to,
-                                                nq2_u32,
-                                                next_edits,
-                                                ng,
-                                            ) {
-                                                let p1 = arena.push(item.prefix_id, q1);
-                                                let p2 = arena.push(p1, q0);
-                                                try_push(
-                                                    &mut heap,
-                                                    &mut best_cost,
-                                                    p2,
-                                                    item.len + 2,
+                                if ng <= limits.max_cost {
+                                    let nq2 = q_pos + 2;
+                                    let nq2_u32 = item.q_pos + 2;
+                                    automaton.for_each_live_target(state, q1, |mid| {
+                                        automaton.for_each_live_target(mid, q0, |to| {
+                                            if let Some(nf) = candidate_f(to, nq2, next_edits, ng) {
+                                                if !is_dom2(
+                                                    &best_cost,
+                                                    &arena,
+                                                    item.prefix_id,
+                                                    q1,
+                                                    q0,
                                                     to,
                                                     nq2_u32,
                                                     next_edits,
                                                     ng,
-                                                    nf,
-                                                );
+                                                ) {
+                                                    let p1 = arena.push(item.prefix_id, q1);
+                                                    let p2 = arena.push(p1, q0);
+                                                    try_push(
+                                                        &mut heap,
+                                                        &mut best_cost,
+                                                        p2,
+                                                        item.len + 2,
+                                                        to,
+                                                        nq2_u32,
+                                                        next_edits,
+                                                        ng,
+                                                        nf,
+                                                    );
+                                                }
                                             }
-                                        }
+                                        });
                                     });
-                                });
+                                }
                             }
                         }
                     }
@@ -675,37 +677,39 @@ pub(super) fn run_best_first<A: EditAutomaton, C: WeightedEditCost>(
                                 if let Some(ng) =
                                     tc.checked_add(ic).and_then(|c| item.g.checked_add(c))
                                 {
-                                    automaton.for_each_live_target(to, a, |to3| {
-                                        if let Some(nf) = candidate_f(to3, nq2, e2, ng) {
-                                            if !is_dom3(
-                                                &best_cost,
-                                                &arena,
-                                                item.prefix_id,
-                                                b,
-                                                t2,
-                                                a,
-                                                to3,
-                                                nq2_u32,
-                                                e2,
-                                                ng,
-                                            ) {
-                                                let p1 = arena.push(item.prefix_id, b);
-                                                let p2 = arena.push(p1, t2);
-                                                let p3 = arena.push(p2, a);
-                                                try_push(
-                                                    &mut heap,
-                                                    &mut best_cost,
-                                                    p3,
-                                                    item.len + 3,
+                                    if ng <= limits.max_cost {
+                                        automaton.for_each_live_target(to, a, |to3| {
+                                            if let Some(nf) = candidate_f(to3, nq2, e2, ng) {
+                                                if !is_dom3(
+                                                    &best_cost,
+                                                    &arena,
+                                                    item.prefix_id,
+                                                    b,
+                                                    t2,
+                                                    a,
                                                     to3,
                                                     nq2_u32,
                                                     e2,
                                                     ng,
-                                                    nf,
-                                                );
+                                                ) {
+                                                    let p1 = arena.push(item.prefix_id, b);
+                                                    let p2 = arena.push(p1, t2);
+                                                    let p3 = arena.push(p2, a);
+                                                    try_push(
+                                                        &mut heap,
+                                                        &mut best_cost,
+                                                        p3,
+                                                        item.len + 3,
+                                                        to3,
+                                                        nq2_u32,
+                                                        e2,
+                                                        ng,
+                                                        nf,
+                                                    );
+                                                }
                                             }
-                                        }
-                                    });
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -726,37 +730,39 @@ pub(super) fn run_best_first<A: EditAutomaton, C: WeightedEditCost>(
                         .and_then(|(d, t)| d.checked_add(t))
                     {
                         if let Some(ng) = item.g.checked_add(op_cost) {
-                            automaton.for_each_live_target(state, c, |mid| {
-                                automaton.for_each_live_target(mid, a, |to| {
-                                    if let Some(nf) = candidate_f(to, nq3, e2, ng) {
-                                        if !is_dom2(
-                                            &best_cost,
-                                            &arena,
-                                            item.prefix_id,
-                                            c,
-                                            a,
-                                            to,
-                                            nq3_u32,
-                                            e2,
-                                            ng,
-                                        ) {
-                                            let p1 = arena.push(item.prefix_id, c);
-                                            let p2 = arena.push(p1, a);
-                                            try_push(
-                                                &mut heap,
-                                                &mut best_cost,
-                                                p2,
-                                                item.len + 2,
+                            if ng <= limits.max_cost {
+                                automaton.for_each_live_target(state, c, |mid| {
+                                    automaton.for_each_live_target(mid, a, |to| {
+                                        if let Some(nf) = candidate_f(to, nq3, e2, ng) {
+                                            if !is_dom2(
+                                                &best_cost,
+                                                &arena,
+                                                item.prefix_id,
+                                                c,
+                                                a,
                                                 to,
                                                 nq3_u32,
                                                 e2,
                                                 ng,
-                                                nf,
-                                            );
+                                            ) {
+                                                let p1 = arena.push(item.prefix_id, c);
+                                                let p2 = arena.push(p1, a);
+                                                try_push(
+                                                    &mut heap,
+                                                    &mut best_cost,
+                                                    p2,
+                                                    item.len + 2,
+                                                    to,
+                                                    nq3_u32,
+                                                    e2,
+                                                    ng,
+                                                    nf,
+                                                );
+                                            }
                                         }
-                                    }
+                                    });
                                 });
-                            });
+                            }
                         }
                     }
                 }
@@ -780,6 +786,9 @@ pub(super) fn run_best_first<A: EditAutomaton, C: WeightedEditCost>(
                     let Some(ng) = item.g.checked_add(op_cost) else {
                         continue;
                     };
+                    if ng > limits.max_cost {
+                        continue;
+                    }
                     automaton.for_each_live_target(state, o1, |m1| {
                         automaton.for_each_live_target(m1, o2, |m2| {
                             automaton.for_each_live_target(m2, o3, |to| {

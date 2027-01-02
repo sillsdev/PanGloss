@@ -24,7 +24,7 @@ pub(crate) struct BestFirstBallRequest<'a> {
     pub(crate) max_pops: usize,
     /// True iff `table` obeys exact 2-edit Damerau-Levenshtein semantics on this word and alphabet.
     pub(crate) exact_d2: bool,
-    /// When `true` (and `exact_d2`), Tier-2 balls try `best_first_strings` before `strings_stoppable`.
+    /// When `true` (and `exact_d2`), Tier-1 `SurfaceNfa` and Tier-2 balls try best-first extraction before eager enumeration.
     pub(crate) prefer_best_first: bool,
 }
 
