@@ -200,6 +200,7 @@ pub fn embed_mlm1_and_mlv1_from_read(
             training_payload: read.training_payload.as_deref(),
             morphlm_payload: Some(mlm1_bytes),
             morphlm_vocab_payload: Some(mlv1_bytes),
+            speller_weights_payload: read.speller_weights_payload.as_deref(),
         },
     )?;
     Ok(out)

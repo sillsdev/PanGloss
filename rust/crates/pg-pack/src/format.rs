@@ -162,7 +162,7 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `384 MiB` total unpacked, `128 MiB` screen, `64 MiB` meta, `2 MiB` tier0, `16 MiB` training, `16 MiB` morphlm, `8 MiB` morphlm vocab, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
+    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `384 MiB` total unpacked, `128 MiB` screen, `64 MiB` meta, `2 MiB` tier0, `16 MiB` training, `16 MiB` morphlm, `8 MiB` morphlm vocab, `256 KiB` speller weights, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
     pub const fn untrusted_native() -> Self {
         Self {
             version: VersionLimits {
@@ -187,7 +187,7 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `128 MiB` total unpacked, `80 MiB` runtime, `48 MiB` foma, `36 MiB` meta, `48 MiB` screen, `2 MiB` tier0, `8 MiB` training, `8 MiB` morphlm, `4 MiB` morphlm vocab; with `foma-gzip-check`, `80 MiB` for any unpacked section and a `100:1` ratio above `1 MiB`).
+    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `128 MiB` total unpacked, `80 MiB` runtime, `48 MiB` foma, `36 MiB` meta, `48 MiB` screen, `2 MiB` tier0, `8 MiB` training, `8 MiB` morphlm, `4 MiB` morphlm vocab, `256 KiB` speller weights; with `foma-gzip-check`, `80 MiB` for any unpacked section and a `100:1` ratio above `1 MiB`).
     ///
     /// Runtime and meta are about 1.5 times the published Cebuano pack, which unpacks to 53.6 MiB of runtime and 23.0 MiB of meta (#1822).
     pub const fn untrusted_wasm() -> Self {
@@ -413,7 +413,7 @@ pub fn fingerprint_hex(runtime_payload: &[u8], foma_payload: &[u8]) -> String {
 ///
 /// Matches [`fingerprint_hex`] identically when `meta_payload`, `screen_payload`, and
 /// `tier0_payload` are absent/empty, and mixes length-prefixed `META` / `SCRN` / `T0AC` payloads
-/// when present. Excludes `TRNG` and `MLM1` so training counts and Morph-LM weights can be
+/// when present. Excludes `TRNG`, `MLM1`, `MLV1`, and `SWGT` so unsigned auxiliary payloads can be
 /// attached, replaced, or stripped without mutating the fingerprint.
 pub fn fingerprint_v2_hex(
     runtime_payload: &[u8],

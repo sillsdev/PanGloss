@@ -1308,6 +1308,75 @@ fn v2_speller_weights_roundtrip_replace_tamper_limits_dup_and_unpacked_budget() 
         read_pack_with_limits(&original, tight),
         Err(PgPackError::TotalUnpackedExceedsLimit { .. })
     ));
+
+    // Replacing TRNG, MLM1, or MLV1 must preserve an existing SWGT section.
+    let after_trng = replace_training_section_v2(&original, Some(b"{}"), limits).unwrap();
+    let after_mlm = replace_morphlm_section_v2(&after_trng, Some(b"MLM1new"), limits).unwrap();
+    let after_mlv =
+        replace_morphlm_vocab_section_v2(&after_mlm, Some(b"{\"version\":1}"), limits).unwrap();
+    let read_after = read_pack_with_limits(&after_mlv, limits).unwrap();
+    assert_eq!(read_after.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_after.speller_weights_payload.as_deref(),
+        Some(&swgt_a[..])
+    );
+
+    // Zero-byte SWGT round-trips cleanly.
+    let empty_swgt = replace_speller_weights_section_v2(&original, Some(b""), limits).unwrap();
+    let read_empty = read_pack_with_limits(&empty_swgt, limits).unwrap();
+    assert_eq!(read_empty.speller_weights_payload.as_deref(), Some(&[][..]));
+
+    // Exact limit succeeds on write_pack_v2; limit + 1 fails.
+    let exact = vec![b'w'; limit as usize];
+    let exact_pack = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: runtime,
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: Some(meta),
+            meta_flags: 0,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+            morphlm_payload: None,
+            morphlm_vocab_payload: None,
+            speller_weights_payload: Some(&exact),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        read_pack_with_limits(&exact_pack, limits)
+            .unwrap()
+            .speller_weights_payload
+            .as_deref(),
+        Some(&exact[..])
+    );
+    assert_eq!(
+        write_pack_v2(
+            &manifest,
+            &PackV2Sections {
+                runtime_payload: runtime,
+                runtime_flags: 0,
+                foma_payload: b"",
+                meta_payload: Some(meta),
+                meta_flags: 0,
+                screen_payload: None,
+                screen_flags: 0,
+                tier0_payload: None,
+                training_payload: None,
+                morphlm_payload: None,
+                morphlm_vocab_payload: None,
+                speller_weights_payload: Some(&too_big),
+            },
+        ),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "speller weights payload",
+            declared: limit + 1,
+            limit,
+        })
+    );
 }
 
 #[test]

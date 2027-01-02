@@ -181,7 +181,7 @@ fn write_pack_v2_with_limits(
     let manifest_json = manifest.to_canonical_json();
     let manifest_bytes = manifest_json.as_bytes();
 
-    // Canonical section list (stack-allocated, <= 9 entries).
+    // Canonical section list (<= 10 entries).
     struct SectionSpec<'a> {
         tag: [u8; 4],
         flags: u32,
@@ -189,7 +189,7 @@ fn write_pack_v2_with_limits(
         label: &'static str,
         limit: u64,
     }
-    let mut entries: Vec<SectionSpec<'_>> = Vec::with_capacity(9);
+    let mut entries: Vec<SectionSpec<'_>> = Vec::with_capacity(10);
     let mut push = |tag, flags, data, label, limit| {
         entries.push(SectionSpec {
             tag,
@@ -510,7 +510,7 @@ pub fn replace_training_section_v2(
 }
 
 /// Attaches, replaces, or removes the optional `MLM1` section in a container v2 `.pgpack`
-/// without mutating `MNFT` (`package_fingerprint` or Ed25519 `signature`), `TRNG`, `MLV1`, or any
+/// without mutating `MNFT` (`package_fingerprint` or Ed25519 `signature`), `TRNG`, `MLV1`, `SWGT`, or any
 /// analyzer section. Recomputes only the directory offsets and the trailing outer SHA-256 digest.
 pub fn replace_morphlm_section_v2(
     pack_bytes: &[u8],
