@@ -5,13 +5,12 @@ use std::sync::Arc;
 use pg_parse::WordAnalysis;
 
 use super::morphlm::MorphLmRuntime;
-use super::morphlm_score::{
-    apply_bayes_lift, median_of_sorted, MorphLmScoringConfig, MAX_LM_NATS, MAX_OOV_ROOT_NLL,
-};
+use super::morphlm_score::{apply_bayes_lift, MorphLmScoringConfig, MAX_LM_NATS};
 use super::scorer::{
     CachedSuggestFeatures, CandidateScorer, PredictFeatures, StemScorer, SuggestFeatures,
     SuggestScore, SuggestSearchPolicy,
 };
+use super::slot_config::{eligible_morphlm_indices, score_morphlm_cohort};
 use super::{SignalStore, WeightedLinearScorer};
 use crate::cost_table::UNIT;
 use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, Suggestion};
@@ -65,21 +64,7 @@ pub(crate) fn rerank_morphlm_suggestions_with_config(
         return false;
     }
     let scoring = scoring.sanitized();
-    let eligible: Vec<usize> = suggestions
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, s)| {
-            // Include vouched-only candidates (not word splits) so they impute cohort median instead of 0.
-            let is_vouched_only = !s.from_grammar && s.source.is_some();
-            if s.from_override
-                || s.kind == crate::ops::suggest::SuggestionKind::Script
-                || (!s.from_grammar && !is_vouched_only)
-            {
-                return None;
-            }
-            Some(idx)
-        })
-        .collect();
+    let eligible = eligible_morphlm_indices(suggestions);
     if eligible.is_empty() || deadline_or_cancelled(bounds) {
         return false;
     }
@@ -88,86 +73,20 @@ pub(crate) fn rerank_morphlm_suggestions_with_config(
         .iter()
         .map(|&idx| readings_by_idx.get(idx).copied().unwrap_or(empty_readings))
         .collect();
-    let context = signals.context();
-    let (nlls, g_ent) = match context.target_idx {
-        Some(target) if target < context.sentence_tokens.len() => runtime
-            .score_readings_batch_scored_ctx(
-                context.sentence_tokens,
-                target,
-                &reading_slices,
-                scoring,
-                Some(bounds),
-            ),
-        _ => {
-            let mut out = Vec::with_capacity(reading_slices.len());
-            let mut g_sum = 0.0f64;
-            let mut g_cnt = 0usize;
-            for readings in &reading_slices {
-                if deadline_or_cancelled(bounds) {
-                    return false;
-                }
-                match runtime.score_readings_scored(readings, scoring) {
-                    Some((nll, g)) => {
-                        out.push(Some(nll));
-                        g_sum += g;
-                        g_cnt += 1;
-                    }
-                    None => out.push(None),
-                }
-            }
-            let g = if g_cnt > 0 {
-                g_sum / (g_cnt as f64)
-            } else {
-                1.0
-            };
-            (out, g)
-        }
-    };
-    let use_bayes = scoring.bayes_lift_alpha > 0.0;
-    let bg_nlls: Vec<Option<f64>> = if use_bayes {
-        reading_slices
-            .iter()
-            .map(|r| base.word_shape_nll(r, signals))
-            .collect()
-    } else {
-        vec![None; reading_slices.len()]
-    };
-    let bg_fallback = if use_bayes {
-        let mut finite_bg: Vec<f64> = bg_nlls
-            .iter()
-            .filter_map(|opt| opt.filter(|v| v.is_finite()))
-            .collect();
-        finite_bg.sort_by(f64::total_cmp);
-        median_of_sorted(&finite_bg).unwrap_or(0.0)
-    } else {
-        0.0
-    };
-    let lifted: Vec<Option<f64>> = nlls
-        .iter()
-        .zip(bg_nlls.iter())
-        .map(|(nll, bg)| {
-            nll.filter(|v| v.is_finite())
-                .map(|v| apply_bayes_lift(v, *bg, scoring.bayes_lift_alpha, bg_fallback))
-        })
-        .collect();
-    let mut finite_nlls: Vec<f64> = lifted
-        .iter()
-        .filter_map(|opt| opt.filter(|v| v.is_finite()))
-        .collect();
-    if finite_nlls.is_empty() {
+    let Some(cohort) = score_morphlm_cohort(
+        &reading_slices,
+        base,
+        runtime,
+        lm_units_per_nat,
+        scoring,
+        signals,
+        bounds,
+        false,
+        false,
+    ) else {
         return false;
-    }
-    finite_nlls.sort_by(f64::total_cmp);
-    let min_nll = finite_nlls[0];
-    let fallback_nll = median_of_sorted(&finite_nlls).unwrap_or(MAX_OOV_ROOT_NLL);
-    let eff_weight = lm_units_per_nat * g_ent.clamp(0.0, 1.0);
-    for (idx, nll) in eligible.into_iter().zip(lifted) {
-        let eff_nll = nll.filter(|v| v.is_finite()).unwrap_or(fallback_nll);
-        // Subtract cohort min NLL so best-LM stays at 0 and edit-1 isn't pushed past edit2_offset.
-        let delta_nll = (eff_nll - min_nll).clamp(0.0, MAX_LM_NATS);
-        let lm_penalty = (delta_nll * eff_weight * (UNIT as f64))
-            .round()
-            .min(f64::from(u32::MAX)) as u64;
+    };
+    for (idx, lm_penalty) in eligible.into_iter().zip(cohort.penalties_units) {
         if lm_penalty == 0 {
             continue;
         }

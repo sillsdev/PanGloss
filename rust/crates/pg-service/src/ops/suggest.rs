@@ -874,16 +874,19 @@ fn search_language(
                     let ctx_bounds = search.bounds.within_from_now(remaining);
                     let prepared_ctx = has_ctx
                         .then(|| {
-                            pool::prepare_morphlm_context(
+                            crate::ranking::slot_config::prepare_morphlm_context(
                                 session,
                                 slot_idx,
-                                request,
-                                lm.lm_units_per_nat,
+                                &request.context_left,
+                                &request.context_right,
+                                lm.runtime.model().config.max_seq_len,
                                 &ctx_bounds,
                             )
                         })
                         .flatten();
-                    let ctx_tokens = prepared_ctx.as_ref().map(pool::PreparedContext::tokens);
+                    let ctx_tokens = prepared_ctx
+                        .as_ref()
+                        .map(crate::ranking::slot_config::PreparedContext::tokens);
                     let mut lm_signals = search.signals.clone();
                     if let (Some(prepared), Some(tokens)) =
                         (prepared_ctx.as_ref(), ctx_tokens.as_deref())
@@ -1137,7 +1140,7 @@ pub(crate) fn run(
     Ok(answer)
 }
 
-/// The weights `request` names: its inline file, its file, or `Weights::Shipped` (per-slot pack `SWGT` applies via `effective_weights_for_slot`).
+/// The weights `request` names: its inline file, its file, or `Weights::Shipped` (per-slot pack `SWGT` applies via `EffectiveSlotRanking`).
 fn weights_of(request: &SuggestRequest) -> Result<Weights, ErrorBody> {
     let text = match (&request.suggest_weights, &request.suggest_weights_path) {
         (Some(text), _) => text.clone(),
@@ -1145,86 +1148,6 @@ fn weights_of(request: &SuggestRequest) -> Result<Weights, ErrorBody> {
         (None, None) => return Ok(Weights::Shipped),
     };
     Ok(Weights::Host(Arc::new(SuggestWeights::from_text(&text)?)))
-}
-
-/// Effective weights for one grammar slot: explicit request host file, else pack `SWGT`, else shipped.
-pub(super) fn effective_weights_for_slot<'a>(
-    request_weights: &'a Weights,
-    session: &'a Session,
-    slot_idx: usize,
-    language: Option<&str>,
-) -> &'a Arc<SuggestWeights> {
-    match request_weights {
-        Weights::Host(own) => own,
-        Weights::Shipped => session
-            .speller_weights_of(slot_idx)
-            .unwrap_or_else(|| request_weights.for_language(language)),
-    }
-}
-
-fn any_effective_weight_matches(
-    request_weights: &Weights,
-    session: &Session,
-    shipped_any: fn(&Weights) -> bool,
-    single: fn(&SuggestWeights) -> bool,
-) -> bool {
-    match request_weights {
-        Weights::Host(_) => shipped_any(request_weights),
-        Weights::Shipped => (0..session.grammar_count()).any(|slot_idx| {
-            session
-                .speller_weights_of(slot_idx)
-                .map_or_else(|| shipped_any(request_weights), |w| single(w))
-        }),
-    }
-}
-
-/// Whether any effective weight file across `session`'s grammar slots uses live doc word-shape counts.
-pub(super) fn any_effective_uses_word_shape_document(
-    request_weights: &Weights,
-    session: &Session,
-) -> bool {
-    any_effective_weight_matches(
-        request_weights,
-        session,
-        Weights::any_uses_word_shape_document,
-        SuggestWeights::uses_word_shape_document,
-    )
-}
-
-/// Whether any effective weight file across `session`'s grammar slots uses live doc surface-word counts.
-pub(super) fn any_effective_uses_doc_word_counts(
-    request_weights: &Weights,
-    session: &Session,
-) -> bool {
-    any_effective_weight_matches(
-        request_weights,
-        session,
-        Weights::any_uses_doc_word_counts,
-        SuggestWeights::uses_doc_word_counts,
-    )
-}
-
-/// Whether any effective weight file across `session`'s grammar slots uses live doc recency.
-pub(super) fn any_effective_uses_doc_recency(request_weights: &Weights, session: &Session) -> bool {
-    any_effective_weight_matches(
-        request_weights,
-        session,
-        Weights::any_uses_doc_recency,
-        SuggestWeights::uses_doc_recency,
-    )
-}
-
-/// Whether any effective weight file across `session`'s grammar slots enables MorphLM Bayes lift.
-pub(super) fn any_effective_uses_morphlm_bayes_lift(
-    request_weights: &Weights,
-    session: &Session,
-) -> bool {
-    any_effective_weight_matches(
-        request_weights,
-        session,
-        Weights::any_uses_morphlm_bayes_lift,
-        SuggestWeights::uses_morphlm_bayes_lift,
-    )
 }
 
 /// Runs one grammar slot through an arbitrary [`CandidateScorer`] implementation.

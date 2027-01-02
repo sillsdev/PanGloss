@@ -3,27 +3,25 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "morphlm")]
-use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 use super::morphlm_score::MorphLmScoringConfig;
+use super::slot_config::EffectiveSlotRanking;
 #[cfg(feature = "morphlm")]
-use super::morphlm_score::{apply_bayes_lift, median_of_sorted, MAX_LM_NATS, MAX_OOV_ROOT_NLL};
+use super::slot_config::{
+    eligible_morphlm_indices, prepare_morphlm_context, score_morphlm_cohort, PreparedContext,
+};
+#[cfg(feature = "morphlm")]
+use super::ContextSignals;
 use super::{CandidateScorer, SurfaceWordCounts, WeightedLinearScorer};
-#[cfg(feature = "morphlm")]
-use super::{ContextSignals, MorphLmToken};
 use crate::bounds::Bounds;
 use crate::cost_table::UNIT;
 use crate::morpheme_stats::{LiveShape, RecentWindow, Training};
-use crate::ops::suggest::{SuggestGroup, Suggestion, SuggestionKind};
+use crate::ops::suggest::{SuggestGroup, SuggestRequest, Suggestion, SuggestionKind};
 use crate::session::{Session, SpellingSource};
-use crate::suggest_weights::SuggestWeights;
+use crate::suggest_weights::{SuggestWeights, Weights};
 use crate::verdict::Status;
 use crate::CancelToken;
-
-#[cfg(feature = "morphlm")]
-const MAX_CONTEXT_SIDE: usize = 16;
 
 /// Unscaled per-candidate ranking signals aligned with `pangloss.speller_bench.features/v1`.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -83,116 +81,6 @@ fn split_edit_and_tier_cost(s: &Suggestion, weights: &SuggestWeights) -> (f64, f
     )
 }
 
-#[cfg(feature = "morphlm")]
-struct PreparedContext {
-    slots: Vec<Option<(Option<Arc<crate::verdict::WordVerdict>>, bool)>>,
-    target_idx: usize,
-}
-
-#[cfg(feature = "morphlm")]
-impl PreparedContext {
-    fn tokens(&self) -> Vec<MorphLmToken<'_>> {
-        self.slots
-            .iter()
-            .map(|slot| match slot {
-                None => MorphLmToken {
-                    readings: &[],
-                    is_punct: false,
-                },
-                Some((None, is_punct)) => MorphLmToken {
-                    readings: &[],
-                    is_punct: *is_punct,
-                },
-                Some((Some(verdict), is_punct)) => {
-                    let readings = if verdict.status == Status::Accepted {
-                        verdict.structured.as_slice()
-                    } else {
-                        &[]
-                    };
-                    MorphLmToken {
-                        readings,
-                        is_punct: *is_punct,
-                    }
-                }
-            })
-            .collect()
-    }
-}
-
-#[cfg(feature = "morphlm")]
-fn token_is_punct(word: &str) -> bool {
-    !word.is_empty() && !word.chars().any(char::is_alphanumeric)
-}
-
-#[cfg(feature = "morphlm")]
-fn trim_outer_punct(word: &str) -> &str {
-    word.trim_matches(|c: char| !c.is_alphanumeric() && !is_combining_mark(c))
-}
-
-#[cfg(feature = "morphlm")]
-fn outward_context_order<'a>(left: &'a [String], right: &'a [String]) -> Vec<(usize, &'a str)> {
-    let target_idx = left.len();
-    let mut order = Vec::with_capacity(left.len() + right.len());
-    let max_dist = left.len().max(right.len());
-    for dist in 1..=max_dist {
-        if dist <= left.len() {
-            let slot_idx = target_idx - dist;
-            order.push((slot_idx, left[slot_idx].as_str()));
-        }
-        if dist <= right.len() {
-            let slot_idx = target_idx + dist;
-            order.push((slot_idx, right[dist - 1].as_str()));
-        }
-    }
-    order
-}
-
-#[cfg(feature = "morphlm")]
-fn prepare_breakdown_context(
-    session: &Session,
-    slot_idx: usize,
-    left: &[String],
-    right: &[String],
-    max_seq_len: usize,
-    bounds: &Bounds,
-) -> Option<PreparedContext> {
-    if (left.is_empty() && right.is_empty()) || max_seq_len == 0 {
-        return None;
-    }
-    let left_cap = MAX_CONTEXT_SIDE.min(max_seq_len / 2);
-    let left_start = left.len().saturating_sub(left_cap);
-    let left_slice = &left[left_start..];
-    let right_cap = MAX_CONTEXT_SIDE.min(max_seq_len.saturating_sub(left_slice.len() + 1));
-    let right_slice = &right[..right.len().min(right_cap)];
-
-    let target_idx = left_slice.len();
-    let mut slots = vec![None; left_slice.len() + 1 + right_slice.len()];
-    for (pos, word) in outward_context_order(left_slice, right_slice) {
-        let is_punct = token_is_punct(word);
-        if is_punct || word.is_empty() {
-            slots[pos] = Some((None, is_punct));
-            continue;
-        }
-        let nfd: String = word.nfd().collect();
-        let verdict = session.check_word_bounded_of(slot_idx, &nfd, bounds);
-        if verdict.status == Status::Accepted {
-            slots[pos] = Some((Some(verdict), false));
-            continue;
-        }
-        let trimmed = trim_outer_punct(word);
-        if !trimmed.is_empty() && trimmed.len() != word.len() {
-            let trimmed_nfd: String = trimmed.nfd().collect();
-            let retry = session.check_word_bounded_of(slot_idx, &trimmed_nfd, bounds);
-            if retry.status == Status::Accepted {
-                slots[pos] = Some((Some(retry), false));
-                continue;
-            }
-        }
-        slots[pos] = Some((Some(verdict), false));
-    }
-    Some(PreparedContext { slots, target_idx })
-}
-
 fn load_doc_snapshot(
     session: &Session,
     slot_idx: usize,
@@ -235,21 +123,7 @@ fn fill_morphlm_signals(
     signals: &super::SignalStore<'_>,
     bounds: &Bounds,
 ) {
-    let scoring = scoring.sanitized();
-    let eligible: Vec<usize> = suggestions
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, s)| {
-            let is_vouched_only = !s.from_grammar && s.source.is_some();
-            if s.from_override
-                || s.kind == SuggestionKind::Script
-                || (!s.from_grammar && !is_vouched_only)
-            {
-                return None;
-            }
-            Some(idx)
-        })
-        .collect();
+    let eligible = eligible_morphlm_indices(suggestions);
     if eligible.is_empty() {
         return;
     }
@@ -258,89 +132,67 @@ fn fill_morphlm_signals(
         .iter()
         .map(|&idx| readings_by_idx.get(idx).copied().unwrap_or(empty_readings))
         .collect();
-    let context = signals.context();
-    let (nlls, cohort_h): (Vec<Option<f64>>, Option<f64>) = match context.target_idx {
-        Some(target) if target < context.sentence_tokens.len() => {
-            let (nlls, _, raw_h) = runtime.score_readings_batch_with_entropy_ctx(
-                context.sentence_tokens,
-                target,
-                &reading_slices,
-                scoring,
-                true,
-                Some(bounds),
-            );
-            (nlls, raw_h)
-        }
-        _ => {
-            // Compute cohort-mean H_pos matching `morphlm_scorer.rs` no-context fallback.
-            let mut nlls = Vec::with_capacity(reading_slices.len());
-            let mut h_sum = 0.0f64;
-            let mut h_cnt = 0usize;
-            for readings in &reading_slices {
-                match runtime.score_readings_scored_with_entropy(readings, scoring, true) {
-                    Some((nll, _, h)) => {
-                        nlls.push(Some(nll));
-                        if let Some(hv) = h.filter(|v| v.is_finite()) {
-                            h_sum += hv.clamp(0.0, 1.0);
-                            h_cnt += 1;
-                        }
-                    }
-                    None => nlls.push(None),
-                }
-            }
-            let mean_h = (h_cnt > 0).then(|| (h_sum / (h_cnt as f64)).clamp(0.0, 1.0));
-            (nlls, mean_h)
-        }
-    };
-
-    let use_bayes = scoring.bayes_lift_alpha > 0.0;
-    let bg_nlls: Vec<Option<f64>> = if use_bayes {
-        reading_slices
-            .iter()
-            .map(|r| base.word_shape_nll(r, signals))
-            .collect()
-    } else {
-        vec![None; reading_slices.len()]
-    };
-    let bg_fallback = if use_bayes {
-        let mut finite_bg: Vec<f64> = bg_nlls
-            .iter()
-            .filter_map(|opt| opt.filter(|v| v.is_finite()))
-            .collect();
-        finite_bg.sort_by(f64::total_cmp);
-        median_of_sorted(&finite_bg).unwrap_or(0.0)
-    } else {
-        0.0
-    };
-    let lifted: Vec<Option<f64>> = nlls
-        .iter()
-        .zip(bg_nlls.iter())
-        .map(|(nll, bg)| {
-            nll.filter(|v| v.is_finite())
-                .map(|v| apply_bayes_lift(v, *bg, scoring.bayes_lift_alpha, bg_fallback))
-        })
-        .collect();
-    let mut finite_nlls: Vec<f64> = lifted
-        .iter()
-        .filter_map(|opt| opt.filter(|v| v.is_finite()))
-        .collect();
-    if finite_nlls.is_empty() {
+    let Some(cohort) = score_morphlm_cohort(
+        &reading_slices,
+        base,
+        runtime,
+        0.0,
+        scoring,
+        signals,
+        bounds,
+        true,
+        true,
+    ) else {
         return;
-    }
-    finite_nlls.sort_by(f64::total_cmp);
-    let min_nll = finite_nlls[0];
-    let fallback_nll = median_of_sorted(&finite_nlls).unwrap_or(MAX_OOV_ROOT_NLL);
-    let eff_h = cohort_h
+    };
+    let eff_h = cohort
+        .lm_entropy
         .filter(|v| v.is_finite())
         .map_or(0.0, |v| v.clamp(0.0, 1.0));
-    for (idx, nll) in eligible.into_iter().zip(lifted) {
-        let eff_nll = nll.filter(|v| v.is_finite()).unwrap_or(fallback_nll);
-        out[idx].lm_nll = (eff_nll - min_nll).clamp(0.0, MAX_LM_NATS);
+    for (idx, delta_nll) in eligible.into_iter().zip(cohort.delta_nlls) {
+        out[idx].lm_nll = delta_nll;
         out[idx].lm_entropy = eff_h;
     }
 }
 
 impl Session {
+    /// Computes raw unscaled per-candidate ranking signals for `group` using `request`'s effective slot weights and `[morphlm]` precedence.
+    pub fn suggest_signal_breakdowns_for_request(
+        &self,
+        group: &SuggestGroup,
+        request: &SuggestRequest,
+        weights: Option<&SuggestWeights>,
+    ) -> Vec<CandidateSignalBreakdown> {
+        if group.suggestions.is_empty() {
+            return Vec::new();
+        }
+        let slot_idx = grammar_slot_of(self, group.language.as_deref());
+        let request_weights = match weights {
+            Some(w) => Weights::Host(Arc::new(w.clone())),
+            None => Weights::Shipped,
+        };
+        let resolved = EffectiveSlotRanking::resolve(
+            self,
+            slot_idx,
+            group.language.as_deref(),
+            &request_weights,
+            request,
+        );
+        #[cfg(feature = "morphlm")]
+        let scoring = resolved.lm_scoring;
+        #[cfg(not(feature = "morphlm"))]
+        let scoring = MorphLmScoringConfig::default();
+        self.compute_signal_breakdowns(
+            slot_idx,
+            group,
+            request.document_id.as_deref(),
+            &request.context_left,
+            &request.context_right,
+            scoring,
+            &resolved.weights,
+        )
+    }
+
     /// Computes raw unscaled per-candidate ranking signals for `group`, independent of active scalar weights.
     pub fn suggest_signal_breakdowns(
         &self,
@@ -355,15 +207,44 @@ impl Session {
             return Vec::new();
         }
         let slot_idx = grammar_slot_of(self, group.language.as_deref());
-        let effective_weights = weights
-            .or_else(|| self.speller_weights_of(slot_idx).map(Arc::as_ref))
-            .unwrap_or_else(|| SuggestWeights::default_weights());
+        let request_weights = match weights {
+            Some(w) => Weights::Host(Arc::new(w.clone())),
+            None => Weights::Shipped,
+        };
+        let effective_weights = EffectiveSlotRanking::effective_weights(
+            self,
+            slot_idx,
+            group.language.as_deref(),
+            &request_weights,
+        );
+        self.compute_signal_breakdowns(
+            slot_idx,
+            group,
+            document_id,
+            context_left,
+            context_right,
+            scoring,
+            effective_weights,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compute_signal_breakdowns(
+        &self,
+        slot_idx: usize,
+        group: &SuggestGroup,
+        document_id: Option<&str>,
+        context_left: &[String],
+        context_right: &[String],
+        scoring: MorphLmScoringConfig,
+        effective_weights: &Arc<SuggestWeights>,
+    ) -> Vec<CandidateSignalBreakdown> {
         let token = CancelToken::new();
         let bounds = Bounds::unbounded(&token);
         let slot_training = self.training_of(slot_idx);
         let (live_shape, doc_word_counts, doc_recency) =
             load_doc_snapshot(self, slot_idx, document_id);
-        let base_scorer = WeightedLinearScorer::new(Arc::new(effective_weights.clone()));
+        let base_scorer = WeightedLinearScorer::new(Arc::clone(effective_weights));
 
         #[cfg_attr(not(feature = "morphlm"), allow(unused_mut))]
         let mut signals = super::suggest_signals(
@@ -458,7 +339,7 @@ impl Session {
         #[cfg(feature = "morphlm")]
         if let Some(runtime) = self.morphlm_of(slot_idx) {
             let max_seq_len = runtime.model().config.max_seq_len;
-            let prepared_ctx = prepare_breakdown_context(
+            let prepared_ctx = prepare_morphlm_context(
                 self,
                 slot_idx,
                 context_left,
@@ -504,8 +385,11 @@ mod tests {
     use crate::ops::suggest::{
         ScoringBasis, SuggestStatus, SuggestWeightsUsed, Suggestion, SuggestionKind,
     };
+    use crate::ranking::morphlm_score::MAX_LM_NATS;
     use crate::ranking::morphlm_tests::{load_fixture_session, tiny_config};
-    use crate::ranking::MorphLmRuntime;
+    use crate::ranking::{
+        rerank_morphlm_suggestions_with_config, CandidateOrigin, MorphLmRuntime, SuggestFeatures,
+    };
     use crate::Source;
 
     fn make_suggestion(
@@ -787,5 +671,329 @@ scale = 1.0
             (breakdowns[1].edit_cost, breakdowns[1].tier_offset),
             (2.0, 50.0)
         );
+    }
+
+    #[test]
+    fn live_cost_matches_pg_train_eval_formula_with_and_without_context() {
+        let (grammar, _src, session) =
+            load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+        let stats = count_texts(
+            &session,
+            [b"kib kib kib kib kib kib kib kib kib kib zodes".as_slice()],
+            1,
+        )
+        .expect("count texts");
+        let attested =
+            SurfaceWordCounts::from_entries([("kib", 5u32), ("zodes", 1u32), ("filler", 9_994u32)]);
+        let training = Training::load(&session, &stats)
+            .expect("load training")
+            .with_word_counts(Arc::new(attested));
+        session.replace_training_of(0, Some(training));
+
+        // Open a document containing recent grammar word "kib" and vouched words (clamped vs unclamped).
+        let doc_req = crate::Request::from_value(serde_json::json!({
+            "id": "doc-parity",
+            "op": "documentStats",
+            "documentId": "doc-parity",
+            "replace": "vouchclmp vouchclmp vouchclmp vouchclmp vouchclmp vouchclmp vouchclmp vouchclmp vouchclmp vouchclmp vouchunc kib kib",
+            "maxChecks": 0
+        }))
+        .expect("doc request");
+        let cancel = CancelToken::new();
+        let ctx = crate::CallCtx {
+            cancel: &cancel,
+            marks: None,
+        };
+        assert!(matches!(
+            crate::handle(&session, doc_req, &ctx),
+            crate::Response::Result(_)
+        ));
+
+        let cfg = ModelConfig {
+            max_seq_len: 8,
+            n_roots: grammar.morphemes.len().max(16),
+            n_pos: 12,
+            n_root_pos: 12,
+            ..tiny_config()
+        };
+        let model = MorphLm::synthetic(cfg, 17, Precision::F32);
+        let runtime = Arc::new(
+            MorphLmRuntime::from_model(Arc::new(model))
+                .expect("runtime")
+                .with_lexicon(&grammar),
+        );
+        session.set_morphlm_of(0, Arc::clone(&runtime));
+
+        let vouched_cost_scale = 1.5;
+        let trng_units_per_nat_raw = 8.0;
+        let attested_word_weight = 0.8;
+        let doc_word_weight = 0.6;
+        let doc_recency_weight = 0.8;
+        let lm_units_per_nat = 10.0;
+        let bayes_lift_alpha = 0.3;
+        let entropy_gate_strength = 0.4;
+        let temperature = 1.2;
+
+        let toml = format!(
+            r#"
+format = "pangloss-suggest-weights/v1"
+language = "parity"
+[edit]
+sub = 1.0
+ins = 1.0
+del = 1.0
+trans = 1.0
+[variant]
+case = 0.2
+diacritic = 0.3
+script = 0.5
+[tier]
+edit1_offset = 0.0
+edit2_offset = 101.0
+[wordlist]
+vouched_cost_scale = {vouched_cost_scale}
+[frequency]
+units_per_nat = {trng_units_per_nat_raw}
+attested_word_weight = {attested_word_weight}
+doc_word_weight = {doc_word_weight}
+doc_recency_weight = {doc_recency_weight}
+[keyboard]
+scale = 1.0
+[morphlm]
+lm_units_per_nat = {lm_units_per_nat}
+bayes_lift_alpha = {bayes_lift_alpha}
+entropy_gate_strength = {entropy_gate_strength}
+temperature = {temperature}
+"#
+        );
+        let swgt = Arc::new(SuggestWeights::from_text(&toml).expect("parse parity swgt"));
+        session
+            .set_speller_weights_of(0, Arc::clone(&swgt))
+            .expect("install swgt");
+
+        for (label, left, right) in [
+            (
+                "with_context",
+                vec!["kib".to_string()],
+                vec!["zodes".to_string()],
+            ),
+            ("no_context", Vec::new(), Vec::new()),
+        ] {
+            let token = CancelToken::new();
+            let bounds = Bounds::unbounded(&token);
+            let slot_training = session.training_of(0);
+            let (live_shape, doc_word_counts, doc_recency) =
+                load_doc_snapshot(&session, 0, Some("doc-parity"));
+            let scorer = WeightedLinearScorer::new(Arc::clone(&swgt));
+            let mut signals = super::super::suggest_signals(
+                &session,
+                0,
+                &bounds,
+                slot_training.as_deref(),
+                live_shape.as_ref(),
+                slot_training.as_deref().and_then(Training::word_counts),
+                doc_word_counts.as_deref(),
+                doc_recency.as_ref(),
+                None,
+                None,
+                scorer.cheapest_flat_edit(),
+            );
+            let prepared = prepare_morphlm_context(
+                &session,
+                0,
+                &left,
+                &right,
+                runtime.model().config.max_seq_len,
+                &bounds,
+            );
+            let ctx_tokens = prepared.as_ref().map(PreparedContext::tokens);
+            if let (Some(p), Some(toks)) = (prepared.as_ref(), ctx_tokens.as_deref()) {
+                signals = signals.with_context(ContextSignals {
+                    sentence_tokens: toks,
+                    target_idx: Some(p.target_idx),
+                    ..Default::default()
+                });
+            }
+
+            let raw_cands: Vec<(&str, u8, u64, bool, Option<Source>)> = vec![
+                ("kib", 1, UNIT, true, Some(Source::Grammar)),
+                ("zodes", 2, 103 * UNIT, true, Some(Source::Grammar)),
+                (
+                    "vouchunc",
+                    1,
+                    swgt.vouched(SuggestionKind::Edit, 1),
+                    false,
+                    Some(Source::Wordlist),
+                ),
+                (
+                    "vouchclmp",
+                    1,
+                    swgt.vouched(SuggestionKind::Edit, 1),
+                    false,
+                    Some(Source::Wordlist),
+                ),
+                (
+                    "vouche2",
+                    2,
+                    swgt.vouched(SuggestionKind::Edit, 2),
+                    false,
+                    Some(Source::Wordlist),
+                ),
+            ];
+            let verdicts: Vec<Option<Arc<crate::verdict::WordVerdict>>> = raw_cands
+                .iter()
+                .map(|(word, _, _, from_grammar, _)| {
+                    from_grammar.then(|| {
+                        let nfd: String = word.nfd().collect();
+                        session.check_word_bounded_of(0, &nfd, &bounds)
+                    })
+                })
+                .collect();
+            let empty_readings: &[pg_parse::WordAnalysis] = &[];
+            let readings_by_idx: Vec<&[pg_parse::WordAnalysis]> = verdicts
+                .iter()
+                .map(|v| match v.as_deref() {
+                    Some(v) if v.status == Status::Accepted => v.structured.as_slice(),
+                    _ => empty_readings,
+                })
+                .collect();
+
+            let mut suggestions: Vec<Suggestion> = raw_cands
+                .iter()
+                .enumerate()
+                .map(
+                    |(idx, (word, edits, _base_cost_units, from_grammar, source))| {
+                        let origin = if *from_grammar {
+                            CandidateOrigin::Grammar
+                        } else {
+                            CandidateOrigin::Vouched(source.expect("vouched source"))
+                        };
+                        let scored = scorer.score_suggest(
+                            &SuggestFeatures {
+                                word,
+                                kind: SuggestionKind::Edit,
+                                edits: *edits,
+                                raw_edit_cost_units: u64::from(*edits) * UNIT,
+                                script_swapped: false,
+                                origin,
+                                readings: readings_by_idx[idx],
+                            },
+                            &signals,
+                        );
+                        Suggestion {
+                            word: (*word).to_string(),
+                            kind: SuggestionKind::Edit,
+                            edits: *edits,
+                            cost_units: scored.cost_units,
+                            changes: Vec::new(),
+                            log_prob: scored.log_prob,
+                            source: *source,
+                            analyses: None,
+                            penalty_units: scored.penalty_units,
+                            base_cost_units: scored.base_cost_units,
+                            search_index: idx as u32,
+                            from_grammar: *from_grammar,
+                            from_override: false,
+                            has_verdict: *from_grammar,
+                        }
+                    },
+                )
+                .collect();
+
+            assert!(
+                rerank_morphlm_suggestions_with_config(
+                    &mut suggestions,
+                    &readings_by_idx,
+                    &scorer,
+                    &runtime,
+                    lm_units_per_nat,
+                    swgt.morphlm_scoring_config(),
+                    &signals,
+                    &bounds,
+                ),
+                "{label}: morphlm rerank must apply"
+            );
+
+            // Re-align readings after sort_suggest.
+            let sorted_readings: Vec<&[pg_parse::WordAnalysis]> = suggestions
+                .iter()
+                .map(|s| readings_by_idx[s.search_index as usize])
+                .collect();
+            assert_eq!(sorted_readings.len(), suggestions.len());
+
+            // Build SuggestRequest inheriting SWGT [morphlm] defaults (all lm* fields None).
+            let req = SuggestRequest {
+                word: "kibx".to_string(),
+                languages: None,
+                max_suggestions: None,
+                max_edits: Some(2),
+                timeout_ms: None,
+                cost_table: None,
+                max_cost: None,
+                first_answer_ms: None,
+                max_candidates: None,
+                suggest_weights: None,
+                suggest_weights_path: None,
+                document_id: Some("doc-parity".to_string()),
+                include_analyses: false,
+                lm_units_per_nat: None,
+                lm_affix_weight: None,
+                lm_bayes_lift_alpha: None,
+                lm_entropy_gate_strength: None,
+                lm_temperature: None,
+                context_left: left,
+                context_right: right,
+            };
+            let group = make_group(suggestions.clone());
+            let breakdowns = session.suggest_signal_breakdowns_for_request(&group, &req, None);
+            assert_eq!(breakdowns.len(), suggestions.len());
+
+            let max_bonus_shift = (scorer.max_surface_word_bonus(&signals) as f64) / (UNIT as f64);
+            let trng_units_per_nat = trng_units_per_nat_raw;
+            let mut eval_costs = Vec::with_capacity(breakdowns.len());
+            for (idx, (s, c)) in suggestions.iter().zip(breakdowns.iter()).enumerate() {
+                let lm_gate = (1.0 - entropy_gate_strength * c.lm_entropy.clamp(0.0, 1.0)).max(0.0);
+                let lm_term = lm_units_per_nat * lm_gate * c.lm_nll;
+                let recon = if c.is_vouched {
+                    let scaled_edit = vouched_cost_scale * c.edit_cost;
+                    let raw_doc =
+                        doc_word_weight * c.doc_word_bonus + doc_recency_weight * c.doc_recency;
+                    if s.word == "vouchclmp" {
+                        assert!(
+                            raw_doc > scaled_edit,
+                            "{label}: vouchclmp must exercise clamping"
+                        );
+                    }
+                    if s.word == "vouchunc" {
+                        assert!(
+                            raw_doc < scaled_edit,
+                            "{label}: vouchunc must stay unclamped"
+                        );
+                    }
+                    c.tier_offset + (scaled_edit - raw_doc).max(0.0) + lm_term
+                } else {
+                    c.tier_offset + c.edit_cost + trng_units_per_nat * c.trng_shape_nll
+                        - attested_word_weight * c.trng_attested_bonus
+                        - doc_word_weight * c.doc_word_bonus
+                        - doc_recency_weight * c.doc_recency
+                        + lm_term
+                };
+                let live_shifted = s.cost() - max_bonus_shift;
+                let diff = (recon - live_shifted).abs();
+                // Three independent `.round()` calls (TRNG, surface bonus, LM) bound total drift at 3 * 0.5 / UNIT.
+                assert!(
+                    diff <= 1.5 / (UNIT as f64),
+                    "{label} cand {} ({}): recon={recon} live_shifted={live_shifted} diff={diff} > 1.5/UNIT ({:?})",
+                    idx,
+                    s.word,
+                    c
+                );
+                eval_costs.push((idx, recon));
+            }
+            let live_order: Vec<usize> = (0..suggestions.len()).collect();
+            eval_costs.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            let recon_order: Vec<usize> = eval_costs.into_iter().map(|(i, _)| i).collect();
+            assert_eq!(recon_order, live_order, "{label}: ranking order mismatch");
+        }
     }
 }
