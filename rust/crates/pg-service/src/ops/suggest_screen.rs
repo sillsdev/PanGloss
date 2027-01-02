@@ -241,6 +241,47 @@ pub(super) fn ball_filter_for_words(
         .map(|(ball, _)| ball)
 }
 
+/// Runs the costed ball screen using `Ball::best_first_strings` on Tier-2 survivors when applicable.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ball_costed_with_detail_for_words(
+    session: &Session,
+    slot_idx: usize,
+    word: &str,
+    edits: u8,
+    alphabet: &Alphabet,
+    bounds: &Bounds,
+    budget: Duration,
+    request: &super::suggest_ball_cost::BestFirstBallRequest<'_>,
+) -> Option<(
+    crate::screen::CostedBallOutcome,
+    Option<crate::screen::BallDetail>,
+)> {
+    let interrupt = bounds.interrupt_within(budget);
+    let screen = session.screen_of(slot_idx, &interrupt).ok()?;
+    let supplied = match supplied_overlay_for(session, slot_idx, screen, &interrupt) {
+        Ok(s) => s,
+        Err(crate::screen::CompileSuppliedErr::Transient) => {
+            return Some((crate::screen::CostedBallOutcome::Stopped, None));
+        }
+        Err(crate::screen::CompileSuppliedErr::Fallback) => {
+            unreachable!("overlay returns Ok(Fallback)")
+        }
+    };
+    if matches!(supplied, crate::screen::SuppliedOverlay::Fallback) {
+        return None;
+    }
+    if let crate::screen::SuppliedOverlay::Ready(top) = &supplied {
+        if top.cached_extra_surface().is_none() && needs_extra_surface_build(screen) {
+            if let Err(crate::screen::CompileSuppliedErr::Transient) =
+                screen.ensure_extra_surface(top, &interrupt)
+            {
+                return Some((crate::screen::CostedBallOutcome::Stopped, None));
+            }
+        }
+    }
+    Some(screen.ball_costed_with_detail(word, edits, alphabet, bounds, budget, &supplied, request))
+}
+
 /// Runs `ball_filter_for_words` and also returns phase/cap detail when capped or time-stopped.
 pub(super) fn ball_filter_with_detail_for_words(
     session: &Session,

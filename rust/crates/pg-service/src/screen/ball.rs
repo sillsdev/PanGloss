@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use pg_cascade::screen::{
-    ball_build, BallOutcome, BallPhase, ScreenReason, StringsStop, SurfaceBallPhase,
-    SurfaceBallStop,
+    ball_build, BallOutcome, BallPhase, BestFirstStopReason, ScreenReason, StringsStop,
+    SurfaceBallPhase, SurfaceBallStop,
 };
 use unicode_normalization::char::canonical_combining_class;
 
@@ -14,6 +14,9 @@ use super::supplied::TopGuard;
 use super::{Answerer, ScreenSession, SuppliedOverlay};
 use crate::bounds::Bounds;
 use crate::candidates::{readings, strip, units, Alphabet};
+use crate::ops::suggest_ball_cost::{
+    extract_costed_survivors_with_stop, stop_is_usable, BestFirstBallRequest, CostTableBallCost,
+};
 
 /// Most survivors one ball lists; a larger answer is undecided, not truncated.
 const MAX_SURVIVORS: usize = 200_000;
@@ -99,6 +102,7 @@ impl BallDetail {
             }
             (BallPhaseCode::ForwardDet, None) => "ball_stopped_forward_det",
             (BallPhaseCode::Strings, Some(BallCapKind::Survivors)) => "ball_capped_strings",
+            (BallPhaseCode::Strings, Some(BallCapKind::Steps)) => "ball_capped_strings_steps",
             (BallPhaseCode::Strings, None) => "ball_stopped_strings",
             (_, Some(_)) => "ball_capped",
         }
@@ -141,6 +145,13 @@ pub(super) fn surface_stop_detail(
     }
 }
 
+enum ReadingBallOutcome {
+    Words(BallSurvivors),
+    BestFirst(CostedBallWords),
+    Undecided(String),
+    Stopped,
+}
+
 impl ScreenSession {
     /// The survivors around every reading of the typed `word`; `Undecided` or `Stopped` excludes nothing, so the caller keeps screening candidate by candidate.
     #[cfg(test)]
@@ -171,19 +182,26 @@ impl ScreenSession {
         let mut all: Option<BallSurvivors> = None;
         for reading in readings(word, alphabet.casing()) {
             let left = timeout.saturating_sub(started.elapsed());
-            match self.survivors_around(&reading, edits, alphabet, bounds, left, supplied) {
-                (Survivors::Words(found), _) => match &mut all {
+            match self.run_ball_around(&reading, edits, alphabet, bounds, left, supplied, None) {
+                (ReadingBallOutcome::Words(found), _) => match &mut all {
                     Some(held) => held.words.extend(found.words),
                     None => all = Some(found),
                 },
-                other => return other,
+                (ReadingBallOutcome::Undecided(code), d) => {
+                    return (Survivors::Undecided(code), d);
+                }
+                (ReadingBallOutcome::Stopped, d) => return (Survivors::Stopped, d),
+                (ReadingBallOutcome::BestFirst(_), _) => {
+                    unreachable!("best-first outcome requires a request")
+                }
             }
         }
         (Survivors::Words(all.expect("a word has a reading")), None)
     }
 
-    /// The survivors within `edits` of the lowercase NFD `lower`.
-    fn survivors_around(
+    /// Runs the edit ball around `lower`, optionally using `best_first` directly on Tier-2 `Ball` survivors.
+    #[allow(clippy::too_many_arguments)]
+    fn run_ball_around(
         &self,
         lower: &str,
         edits: u8,
@@ -191,10 +209,11 @@ impl ScreenSession {
         bounds: &Bounds,
         timeout: Duration,
         supplied: &SuppliedOverlay,
-    ) -> (Survivors, Option<BallDetail>) {
+        best_first: Option<&BestFirstBallRequest<'_>>,
+    ) -> (ReadingBallOutcome, Option<BallDetail>) {
         let (Answerer::Screen(screen), Some(ids)) = (&self.answerer, &self.char_ids) else {
             return (
-                Survivors::Undecided(
+                ReadingBallOutcome::Undecided(
                     self.refusal
                         .as_ref()
                         .map_or_else(String::new, |r| r.code.clone()),
@@ -229,7 +248,9 @@ impl ScreenSession {
         }
         if off_positions > edits as usize {
             return (
-                Survivors::Undecided(ScreenReason::TokenOutsideAlphabet.code().to_string()),
+                ReadingBallOutcome::Undecided(
+                    ScreenReason::TokenOutsideAlphabet.code().to_string(),
+                ),
                 None,
             );
         }
@@ -288,7 +309,7 @@ impl ScreenSession {
             let (mut top, unattached) = TopGuard::attach(Some(target), supplied);
             let (false, Some(guard)) = (unattached, top.screen_mut()) else {
                 let code = ScreenReason::SuppliedRoots.code().to_string();
-                return (Survivors::Undecided(code), None);
+                return (ReadingBallOutcome::Undecided(code), None);
             };
             let ball = match ball_build::edit_ball_query_stoppable(
                 &word_units,
@@ -301,7 +322,7 @@ impl ScreenSession {
                 Ok(ball) => ball,
                 Err(ball_build::BuildStop::ByteCap) => {
                     return (
-                        Survivors::Undecided(ScreenReason::ByteCap.code().to_string()),
+                        ReadingBallOutcome::Undecided(ScreenReason::ByteCap.code().to_string()),
                         Some(BallDetail {
                             phase: BallPhaseCode::Build,
                             cap: Some(BallCapKind::Bytes),
@@ -310,7 +331,7 @@ impl ScreenSession {
                 }
                 Err(ball_build::BuildStop::Stopped) => {
                     return (
-                        Survivors::Stopped,
+                        ReadingBallOutcome::Stopped,
                         Some(BallDetail {
                             phase: BallPhaseCode::Build,
                             cap: None,
@@ -340,7 +361,7 @@ impl ScreenSession {
                     Ok(ws) => ws,
                     Err(super::nh_witness::WitnessBallError::Stopped) => {
                         return (
-                            Survivors::Stopped,
+                            ReadingBallOutcome::Stopped,
                             Some(BallDetail {
                                 phase: BallPhaseCode::Strings,
                                 cap: None,
@@ -349,7 +370,9 @@ impl ScreenSession {
                     }
                     Err(super::nh_witness::WitnessBallError::Capped) => {
                         return (
-                            Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                            ReadingBallOutcome::Undecided(
+                                ScreenReason::StateCap.code().to_string(),
+                            ),
                             Some(BallDetail {
                                 phase: BallPhaseCode::Strings,
                                 cap: Some(BallCapKind::Survivors),
@@ -364,12 +387,97 @@ impl ScreenSession {
             let witness: Vec<Vec<u32>> = Vec::new();
             (direct, witness)
         };
+        let try_best_first = |survivors: &pg_cascade::screen::Ball,
+                              request: &BestFirstBallRequest<'_>,
+                              allow_step_cap_fallback: bool|
+         -> Option<(ReadingBallOutcome, Option<BallDetail>)> {
+            let single_token_ok = off_positions == 0
+                && outside_alphabet.is_empty()
+                && witness_strings.is_empty()
+                && owned_units
+                    .iter()
+                    .all(|u| matches!(u, OwnedUnit::Tokens(t) if t.len() == 1))
+                && letters.iter().all(|t| t.len() == 1);
+            if !single_token_ok {
+                return None;
+            }
+            if interrupt.why().is_some() {
+                return Some((
+                    ReadingBallOutcome::Stopped,
+                    Some(BallDetail {
+                        phase: BallPhaseCode::Strings,
+                        cap: None,
+                    }),
+                ));
+            }
+            let query_tokens: Vec<u32> = owned_units
+                .iter()
+                .map(|u| match u {
+                    OwnedUnit::Tokens(t) => t[0],
+                    OwnedUnit::Off(_) => unreachable!("checked off_positions == 0"),
+                })
+                .collect();
+            let alpha_tokens: Vec<u32> = letters.iter().map(|t| t[0]).collect();
+            let adapter =
+                CostTableBallCost::new(request.table, &by_token, &query_tokens, &alpha_tokens)?;
+            let outcome = extract_costed_survivors_with_stop(
+                survivors,
+                &query_tokens,
+                &adapter,
+                request,
+                || interrupt.why().is_some(),
+            );
+            if !stop_is_usable(outcome.stop) {
+                if matches!(outcome.stop, BestFirstStopReason::StepCap) && allow_step_cap_fallback {
+                    return None;
+                }
+                return Some(match outcome.stop {
+                    BestFirstStopReason::Interrupted => (
+                        ReadingBallOutcome::Stopped,
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Strings,
+                            cap: None,
+                        }),
+                    ),
+                    BestFirstStopReason::StepCap | BestFirstStopReason::ZeroCostCycle => (
+                        ReadingBallOutcome::Undecided(ScreenReason::StepCap.code().to_string()),
+                        Some(BallDetail {
+                            phase: BallPhaseCode::Strings,
+                            cap: Some(BallCapKind::Steps),
+                        }),
+                    ),
+                    BestFirstStopReason::Complete | BestFirstStopReason::MaxResults => {
+                        unreachable!("usable stops handled above")
+                    }
+                });
+            }
+            let mut words = Vec::with_capacity(outcome.results.len());
+            for (toks, cost) in outcome.results {
+                if toks.is_empty() {
+                    continue;
+                }
+                let w: String = toks.iter().map(|t| by_token[t]).collect();
+                if matches!(self.tokenize(&w), Some(Tokenized::Tokens(_))) {
+                    words.push((w, cost));
+                }
+            }
+            // Re-sort equal-cost ties by UTF-8 `String` to match `ball_costed_edit2` determinism.
+            words.sort_by(|a, b| (a.1, a.0.as_str()).cmp(&(b.1, b.0.as_str())));
+            Some((
+                ReadingBallOutcome::BestFirst(CostedBallWords {
+                    words,
+                    capped_results: matches!(outcome.stop, BestFirstStopReason::MaxResults),
+                    pops: outcome.pops,
+                }),
+                None,
+            ))
+        };
         let strings = match direct_strings {
             Ok((res, phase)) => match res {
                 Ok(strings) => strings,
                 Err(SurfaceBallStop::StepCap) => {
                     return (
-                        Survivors::Undecided(ScreenReason::StepCap.code().to_string()),
+                        ReadingBallOutcome::Undecided(ScreenReason::StepCap.code().to_string()),
                         Some(BallDetail {
                             phase: BallPhaseCode::Forward,
                             cap: Some(BallCapKind::Steps),
@@ -378,7 +486,7 @@ impl ScreenSession {
                 }
                 Err(SurfaceBallStop::ByteCap) => {
                     return (
-                        Survivors::Undecided(ScreenReason::ByteCap.code().to_string()),
+                        ReadingBallOutcome::Undecided(ScreenReason::ByteCap.code().to_string()),
                         Some(BallDetail {
                             phase: BallPhaseCode::Forward,
                             cap: Some(BallCapKind::Bytes),
@@ -387,19 +495,22 @@ impl ScreenSession {
                 }
                 Err(SurfaceBallStop::Capped) => {
                     return (
-                        Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                        ReadingBallOutcome::Undecided(ScreenReason::StateCap.code().to_string()),
                         surface_stop_detail(phase, true),
                     );
                 }
                 Err(SurfaceBallStop::Stopped) => {
-                    return (Survivors::Stopped, surface_stop_detail(phase, false));
+                    return (
+                        ReadingBallOutcome::Stopped,
+                        surface_stop_detail(phase, false),
+                    );
                 }
             },
             Err((outcome, phase)) => {
                 let survivors = match outcome {
                     BallOutcome::Stopped => {
                         return (
-                            Survivors::Stopped,
+                            ReadingBallOutcome::Stopped,
                             phase.map(|p| BallDetail {
                                 phase: phase_code(p),
                                 cap: None,
@@ -411,15 +522,34 @@ impl ScreenSession {
                             phase: phase_code(p),
                             cap: Some(cap),
                         });
-                        return (Survivors::Undecided(reason.code().to_string()), detail);
+                        return (
+                            ReadingBallOutcome::Undecided(reason.code().to_string()),
+                            detail,
+                        );
                     }
                     BallOutcome::Survivors(s) => s,
                 };
+                let mut tried_best_first = false;
+                if let Some(request) = best_first.filter(|r| r.exact_d2 && r.prefer_best_first) {
+                    tried_best_first = true;
+                    if let Some(res) = try_best_first(&survivors, request, true) {
+                        return res;
+                    }
+                }
                 match survivors.strings_stoppable(MAX_SURVIVORS, MAX_TOKENS, &mut stop_now) {
                     Ok(strings) => strings,
                     Err(StringsStop::Capped) => {
+                        if !tried_best_first {
+                            if let Some(request) = best_first.filter(|r| r.exact_d2) {
+                                if let Some(res) = try_best_first(&survivors, request, false) {
+                                    return res;
+                                }
+                            }
+                        }
                         return (
-                            Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                            ReadingBallOutcome::Undecided(
+                                ScreenReason::StateCap.code().to_string(),
+                            ),
                             Some(BallDetail {
                                 phase: BallPhaseCode::Strings,
                                 cap: Some(BallCapKind::Survivors),
@@ -428,7 +558,7 @@ impl ScreenSession {
                     }
                     Err(StringsStop::Stopped) => {
                         return (
-                            Survivors::Stopped,
+                            ReadingBallOutcome::Stopped,
                             Some(BallDetail {
                                 phase: BallPhaseCode::Strings,
                                 cap: None,
@@ -448,7 +578,7 @@ impl ScreenSession {
                 words.insert(w);
                 if words.len() > MAX_SURVIVORS {
                     return (
-                        Survivors::Undecided(ScreenReason::StateCap.code().to_string()),
+                        ReadingBallOutcome::Undecided(ScreenReason::StateCap.code().to_string()),
                         Some(BallDetail {
                             phase: BallPhaseCode::Strings,
                             cap: Some(BallCapKind::Survivors),
@@ -458,7 +588,7 @@ impl ScreenSession {
             }
         }
         (
-            Survivors::Words(BallSurvivors {
+            ReadingBallOutcome::Words(BallSurvivors {
                 words: words.into_iter().collect(),
                 outside_alphabet,
             }),
@@ -520,6 +650,24 @@ impl Undecided {
             Undecided::Other => "ball_undecided",
         }
     }
+}
+
+/// Distinct lowest-cost NFD survivors extracted via `Ball::best_first_strings`.
+#[derive(Debug)]
+pub(crate) struct CostedBallWords {
+    pub(crate) words: Vec<(String, u64)>,
+    pub(crate) capped_results: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) pops: usize,
+}
+
+/// One costed ball run as `suggest_costed` reads it.
+#[derive(Debug)]
+pub(crate) enum CostedBallOutcome {
+    BestFirst(CostedBallWords),
+    Filter(BallFilter),
+    Undecided(Undecided),
+    Stopped,
 }
 
 /// One ball run as `suggest` reads it.
@@ -625,6 +773,104 @@ impl ScreenSession {
                 None,
             ),
         }
+    }
+
+    /// Like `ball_filter_with_detail`, using `Ball::best_first_strings` directly on Tier-2 survivors.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ball_costed_with_detail(
+        &self,
+        word: &str,
+        edits: u8,
+        alphabet: &Alphabet,
+        bounds: &Bounds,
+        timeout: Duration,
+        supplied: &SuppliedOverlay,
+        request: &BestFirstBallRequest<'_>,
+    ) -> (CostedBallOutcome, Option<BallDetail>) {
+        if has_virama_and_higher_mark(word, edits, alphabet) {
+            return (CostedBallOutcome::Undecided(Undecided::Other), None);
+        }
+        let started = web_time::Instant::now();
+        let mut all_words: Option<BallSurvivors> = None;
+        let mut all_best: Option<std::collections::HashMap<String, u64>> = None;
+        let mut any_capped = false;
+        let mut total_pops = 0usize;
+        for reading in readings(word, alphabet.casing()) {
+            let left = timeout.saturating_sub(started.elapsed());
+            match self.run_ball_around(
+                &reading,
+                edits,
+                alphabet,
+                bounds,
+                left,
+                supplied,
+                Some(request),
+            ) {
+                (ReadingBallOutcome::Stopped, detail) => {
+                    return (CostedBallOutcome::Stopped, detail);
+                }
+                (ReadingBallOutcome::Undecided(code), _)
+                    if code == ScreenReason::TokenOutsideAlphabet.code() =>
+                {
+                    return (CostedBallOutcome::Undecided(Undecided::OffAlphabet), None);
+                }
+                (ReadingBallOutcome::Undecided(code), detail) if code.starts_with("budget.") => {
+                    return (CostedBallOutcome::Undecided(Undecided::Capped), detail);
+                }
+                (ReadingBallOutcome::Undecided(_), _) => {
+                    return (CostedBallOutcome::Undecided(Undecided::Other), None);
+                }
+                (ReadingBallOutcome::Words(found), _) => {
+                    if all_best.is_some() {
+                        return (CostedBallOutcome::Undecided(Undecided::Other), None);
+                    }
+                    if edits >= 2 && !found.outside_alphabet.is_empty() {
+                        return (CostedBallOutcome::Undecided(Undecided::OffAlphabet), None);
+                    }
+                    match &mut all_words {
+                        Some(held) => held.words.extend(found.words),
+                        None => all_words = Some(found),
+                    }
+                }
+                (ReadingBallOutcome::BestFirst(bf), _) => {
+                    if all_words.is_some() {
+                        return (CostedBallOutcome::Undecided(Undecided::Other), None);
+                    }
+                    any_capped |= bf.capped_results;
+                    total_pops = total_pops.saturating_add(bf.pops);
+                    let map = all_best.get_or_insert_with(std::collections::HashMap::new);
+                    for (w, c) in bf.words {
+                        map.entry(w)
+                            .and_modify(|prev| *prev = (*prev).min(c))
+                            .or_insert(c);
+                    }
+                }
+            }
+        }
+        if let Some(map) = all_best {
+            let mut words: Vec<(String, u64)> = map.into_iter().collect();
+            words.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            if words.len() > request.max_results {
+                words.truncate(request.max_results);
+                any_capped = true;
+            }
+            return (
+                CostedBallOutcome::BestFirst(CostedBallWords {
+                    words,
+                    capped_results: any_capped,
+                    pops: total_pops,
+                }),
+                None,
+            );
+        }
+        let found = all_words.expect("a word has a reading");
+        (
+            CostedBallOutcome::Filter(BallFilter {
+                words: found.words.into_iter().collect(),
+                supplied: supplied.clone(),
+            }),
+            None,
+        )
     }
 
     /// True when the screen proves `candidate` unparsable; a candidate it cannot read stays in.
