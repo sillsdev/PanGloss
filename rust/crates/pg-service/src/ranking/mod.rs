@@ -289,6 +289,7 @@ pub(crate) fn rerank_suggest_group(
                     base_cost_units: suggestion.base_cost_units,
                     script_swapped: !suggestion.changes.is_empty(),
                     from_grammar: suggestion.from_grammar,
+                    source: suggestion.source,
                     readings,
                 },
                 signals,

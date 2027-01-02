@@ -274,6 +274,7 @@ fn default_scorer_matches_blended_penalty_and_rerank_parity() {
                 base_cost_units: expected_base,
                 script_swapped: false,
                 from_grammar: true,
+                source: None,
                 readings: &verdict.structured,
             },
             &signals,
@@ -786,6 +787,7 @@ fn surface_word_weights_activate_by_default_and_rank_attested_and_doc_words_mono
             base_cost_units: UNIT,
             script_swapped: false,
             from_grammar: true,
+            source: None,
             readings: &[],
         },
         &populated,
@@ -799,6 +801,7 @@ fn surface_word_weights_activate_by_default_and_rank_attested_and_doc_words_mono
             base_cost_units: UNIT,
             script_swapped: false,
             from_grammar: true,
+            source: None,
             readings: &[],
         },
         &populated,
@@ -846,6 +849,7 @@ fn surface_word_weights_activate_by_default_and_rank_attested_and_doc_words_mono
             base_cost_units: UNIT,
             script_swapped: false,
             from_grammar: true,
+            source: None,
             readings: &[],
         },
         &populated,
@@ -902,7 +906,7 @@ fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
     let expected_diff = ((0.25 - 0.20) * UNIT as f64 + (b_hi - b_mid)).round() as u64;
     assert_eq!(mid.cost_units - hi.cost_units, expected_diff);
 
-    // Vouched and Script share +max_bonus so 1-edit vouched never beats 0-edit Case/Diacritic.
+    // Vouched words ignore attested_word_weight and clamp doc_word_weight to scaled edit cost so 0-edit fixes stay dominant.
     let max_bonus = scorer.max_surface_word_bonus(&signals);
     let vouched_edit1 = scorer.score_suggest(
         &SuggestFeatures {
@@ -916,8 +920,8 @@ fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
         },
         &signals,
     );
-    assert_eq!(vouched_edit1.base_cost_units, 0);
-    assert_eq!(vouched_edit1.cost_units, max_bonus);
+    assert_eq!(vouched_edit1.base_cost_units, UNIT);
+    assert_eq!(vouched_edit1.cost_units, UNIT + max_bonus);
     let grammar_case_unseen = scorer.score_suggest(
         &SuggestFeatures {
             word: "unseen-case",
@@ -952,6 +956,7 @@ fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
             base_cost_units: 0,
             script_swapped: false,
             from_grammar: false,
+            source: Some(crate::Source::Wordlist),
             readings: &[],
         },
         &signals,
@@ -1016,7 +1021,7 @@ fn surface_word_bonus_shift_prevents_zero_clamp_collapse_at_a4_scale() {
         },
         &signals,
     );
-    assert_eq!(vouched_edit2.cost_units, 101 * UNIT + extreme_max);
+    assert_eq!(vouched_edit2.cost_units, 103 * UNIT + extreme_max);
     assert_eq!(unseen_case_ext.cost_units, extreme_max);
     assert_eq!(unseen_script_ext.cost_units, extreme_max);
     assert_eq!(unseen_edit1_ext.cost_units, UNIT + extreme_max);
@@ -1513,4 +1518,225 @@ fn a_stem_keeps_the_reading_whose_affix_the_counts_favour() {
     ask(json!({"id": "m", "op": "morphemeStats", "document": document}));
     let with = suffixes(ask(stems));
     assert_eq!(with, ["mrAlt"]);
+}
+
+#[test]
+fn vouched_words_pay_edit_cost_lose_ties_to_grammar_and_earn_surface_bonus() {
+    let scorer = WeightedLinearScorer::default_scorer();
+    let doc_words = SurfaceWordCounts::from_entries([("barack", 10u32)]);
+    let signals = SignalStore::empty().with_doc_word_counts(Some(&doc_words));
+
+    // Unattested vouched decoy at edit-1 ties grammar edit-1 on cost and loses tie-break.
+    let mut items = vec![
+        Suggestion {
+            word: "katoz".to_string(),
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            changes: Vec::new(),
+            source: Some(Source::Wordlist),
+            cost_units: UNIT,
+            base_cost_units: UNIT,
+            penalty_units: 0,
+            search_index: 0,
+            from_grammar: false,
+            from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
+        },
+        Suggestion {
+            word: "gato".to_string(),
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            changes: Vec::new(),
+            source: None,
+            cost_units: UNIT,
+            base_cost_units: UNIT,
+            penalty_units: 0,
+            search_index: 1,
+            from_grammar: true,
+            from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: true,
+        },
+    ];
+    scorer.sort_suggest(&mut items);
+    assert_eq!(items[0].word, "gato");
+    assert_eq!(items[1].word, "katoz");
+
+    // Vouched edit-1 still beats grammar edit-2 (typo recall preserved).
+    let vouched_1 = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "katoz",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(Source::Wordlist),
+            readings: &[],
+        },
+        &signals,
+    );
+    let grammar_2 = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "other",
+            kind: SuggestionKind::Edit,
+            edits: 2,
+            raw_edit_cost_units: 2 * UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &signals,
+    );
+    assert!(vouched_1.cost_units < grammar_2.cost_units);
+
+    // Document-attested vouched word beats unattested grammar, ignores attested_word_weight, and keeps 0-edit dominance.
+    let attested_words =
+        SurfaceWordCounts::from_entries([("corpusonly", 5_000u32), ("barack", 5_000u32)]);
+    let doc_and_att = SignalStore::empty()
+        .with_attested_word_counts(Some(&attested_words))
+        .with_doc_word_counts(Some(&doc_words));
+    let max_b = scorer.max_surface_word_bonus(&doc_and_att);
+    let vouched_corpus_only = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "corpusonly",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(Source::Wordlist),
+            readings: &[],
+        },
+        &doc_and_att,
+    );
+    assert_eq!(
+        vouched_corpus_only.cost_units,
+        UNIT + max_b,
+        "vouched word must ignore static attested_word_weight"
+    );
+    let vouched_doc = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "barack",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(Source::Wordlist),
+            readings: &[],
+        },
+        &doc_and_att,
+    );
+    let grammar_unseen = scorer.score_suggest(
+        &SuggestFeatures {
+            word: "unseen",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: UNIT,
+            script_swapped: false,
+            origin: CandidateOrigin::Grammar,
+            readings: &[],
+        },
+        &doc_and_att,
+    );
+    assert!(vouched_doc.cost_units < grammar_unseen.cost_units);
+    assert!(
+        vouched_doc.cost_units >= max_b,
+        "must preserve 0-edit dominance"
+    );
+
+    // rerank_cached_suggest matches score_suggest identically for vouched words.
+    let vouched_cached = scorer.rerank_cached_suggest(
+        &CachedSuggestFeatures {
+            word: "barack",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            base_cost_units: UNIT,
+            script_swapped: false,
+            from_grammar: false,
+            source: Some(Source::Wordlist),
+            readings: &[],
+        },
+        &doc_and_att,
+    );
+    assert_eq!(vouched_cached.cost_units, vouched_doc.cost_units);
+
+    // At extreme doc_word_weight = 100.0, vouched edit-1 still never drops below unseen 0-edit Case.
+    let extreme_toml = DEFAULT_TOML.replace("doc_word_weight = 0.032", "doc_word_weight = 100.0");
+    let extreme_scorer =
+        WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&extreme_toml).unwrap()));
+    let ext_max = extreme_scorer.max_surface_word_bonus(&doc_and_att);
+    let vouched_ext = extreme_scorer.score_suggest(
+        &SuggestFeatures {
+            word: "barack",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(Source::Wordlist),
+            readings: &[],
+        },
+        &doc_and_att,
+    );
+    assert_eq!(vouched_ext.cost_units, ext_max);
+
+    // Word splits (from_grammar=false, source=None) must NOT be demoted behind vouched-only entries.
+    let mut split_vs_vouched = vec![
+        Suggestion {
+            word: "katoz".to_string(),
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            changes: Vec::new(),
+            source: Some(Source::Wordlist),
+            cost_units: UNIT,
+            base_cost_units: UNIT,
+            penalty_units: 0,
+            search_index: 0,
+            from_grammar: false,
+            from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
+        },
+        Suggestion {
+            word: "a b".to_string(),
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            changes: Vec::new(),
+            source: None,
+            cost_units: UNIT,
+            base_cost_units: UNIT,
+            penalty_units: 0,
+            search_index: 1,
+            from_grammar: false,
+            from_override: false,
+            log_prob: None,
+            analyses: None,
+            has_verdict: false,
+        },
+    ];
+    scorer.sort_suggest(&mut split_vs_vouched);
+    assert_eq!(split_vs_vouched[0].word, "a b");
+
+    // At vouched_cost_scale = 0.0, edit-1 vouched gets zero doc bonus so it never beats 0-edit fixes.
+    let zero_toml = DEFAULT_TOML
+        .replace("vouched_cost_scale = 1.0", "vouched_cost_scale = 0.0")
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 100.0");
+    let zero_scorer =
+        WeightedLinearScorer::new(Arc::new(SuggestWeights::from_text(&zero_toml).unwrap()));
+    let zero_max = zero_scorer.max_surface_word_bonus(&doc_and_att);
+    let vouched_zero = zero_scorer.score_suggest(
+        &SuggestFeatures {
+            word: "barack",
+            kind: SuggestionKind::Edit,
+            edits: 1,
+            raw_edit_cost_units: 0,
+            script_swapped: false,
+            origin: CandidateOrigin::Vouched(Source::Wordlist),
+            readings: &[],
+        },
+        &doc_and_att,
+    );
+    assert_eq!(vouched_zero.cost_units, zero_max);
 }

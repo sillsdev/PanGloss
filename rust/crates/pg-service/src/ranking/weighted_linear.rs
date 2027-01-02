@@ -12,7 +12,7 @@ use super::scorer::{
 };
 use super::SignalStore;
 use crate::cost_table::UNIT;
-use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, SuggestionKind};
+use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, Suggestion, SuggestionKind};
 use crate::suggest_weights::SuggestWeights;
 
 /// Weights of a `stems` `(stem, class)` row score, in nats, tuned on held-out roots.
@@ -136,6 +136,29 @@ impl WeightedLinearScorer {
         }
     }
 
+    fn cached_surface_shift(
+        &self,
+        cached: &CachedSuggestFeatures<'_>,
+        signals: &SignalStore<'_>,
+        max_bonus: u64,
+    ) -> u64 {
+        if cached.kind == SuggestionKind::Script {
+            max_bonus
+        } else if !cached.from_grammar && cached.source.is_some() {
+            self.vouched_surface_shift(
+                cached.word,
+                cached.kind,
+                cached.edits,
+                cached.base_cost_units,
+                signals,
+                max_bonus,
+            )
+        } else {
+            let bonus = self.surface_word_bonus(cached.word, signals);
+            max_bonus.saturating_sub(bonus)
+        }
+    }
+
     /// Re-scores a cached `suggest` candidate with an explicit `penalty_units` and identical clamping.
     #[cfg(feature = "morphlm")]
     pub(crate) fn rerank_cached_with_penalty(
@@ -145,8 +168,8 @@ impl WeightedLinearScorer {
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
         let max_bonus = self.max_surface_word_bonus(signals);
-        let bonus = self.surface_word_bonus(cached.word, signals);
-        if penalty_units == 0 && bonus == 0 && max_bonus == 0 {
+        let shift = self.cached_surface_shift(cached, signals, max_bonus);
+        if penalty_units == 0 && shift == 0 {
             return SuggestScore {
                 cost_units: cached.base_cost_units,
                 base_cost_units: cached.base_cost_units,
@@ -164,7 +187,7 @@ impl WeightedLinearScorer {
                 cached.script_swapped,
                 penalty_units,
             )
-            .saturating_add(max_bonus.saturating_sub(bonus));
+            .saturating_add(shift);
         SuggestScore {
             cost_units: cost,
             base_cost_units: cached.base_cost_units,
@@ -264,12 +287,46 @@ impl WeightedLinearScorer {
         } else {
             0
         };
-        let bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        let raw_bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        Self::bonus_to_units(raw_bonus)
+    }
+
+    fn doc_only_surface_word_bonus(&self, word: &str, signals: &SignalStore<'_>) -> u64 {
+        let doc_count = if self.uses_doc_word_counts() {
+            signals.doc_word_count(word)
+        } else {
+            0
+        };
+        Self::bonus_to_units(self.raw_surface_word_bonus(0, doc_count))
+    }
+
+    fn bonus_to_units(bonus: f64) -> u64 {
         if !bonus.is_finite() || bonus <= 0.0 {
             0
         } else {
             (bonus * UNIT as f64).round().min(f64::from(u32::MAX)) as u64
         }
+    }
+
+    // Vouched words earn doc-only bonus clamped to their scaled edit cost so 0-edit fixes stay dominant.
+    fn vouched_surface_shift(
+        &self,
+        word: &str,
+        kind: SuggestionKind,
+        edits: u8,
+        base_cost_units: u64,
+        signals: &SignalStore<'_>,
+        max_bonus: u64,
+    ) -> u64 {
+        if kind == SuggestionKind::Script || edits == 0 {
+            return max_bonus;
+        }
+        let doc_bonus = self.doc_only_surface_word_bonus(word, signals);
+        let cap = self
+            .weights
+            .vouched_edit_portion(kind, edits)
+            .min(base_cost_units);
+        max_bonus.saturating_sub(doc_bonus.min(cap))
     }
 
     /// Monotone `.ceil()` upper bound on [`Self::surface_word_bonus`] across `signals`; shifting grammar scores by `max_bonus - bonus` prevents `saturating_sub` collapse to `0`.
@@ -400,8 +457,16 @@ impl CandidateScorer for WeightedLinearScorer {
         let max_bonus = self.max_surface_word_bonus(signals);
         if matches!(features.origin, CandidateOrigin::Vouched(_)) {
             let cost = self.weights.vouched(features.kind, features.edits);
+            let shift = self.vouched_surface_shift(
+                features.word,
+                features.kind,
+                features.edits,
+                cost,
+                signals,
+                max_bonus,
+            );
             return SuggestScore {
-                cost_units: cost.saturating_add(max_bonus),
+                cost_units: cost.saturating_add(shift),
                 base_cost_units: cost,
                 penalty_units: 0,
                 log_prob: None,
@@ -486,17 +551,17 @@ impl CandidateScorer for WeightedLinearScorer {
         let max_bonus = self.max_surface_word_bonus(signals);
         let prior = self.word_prior(cached.readings, signals);
         let log_prob = prior.map(f64::ln);
+        let shift = self.cached_surface_shift(cached, signals, max_bonus);
         if !cached.from_grammar || cached.kind == SuggestionKind::Script {
             return SuggestScore {
-                cost_units: cached.base_cost_units.saturating_add(max_bonus),
+                cost_units: cached.base_cost_units.saturating_add(shift),
                 base_cost_units: cached.base_cost_units,
                 penalty_units: 0,
                 log_prob: log_prob.filter(|_| cached.from_grammar),
             };
         }
         let penalty = self.penalty_of(prior);
-        let bonus = self.surface_word_bonus(cached.word, signals);
-        if penalty == 0 && bonus == 0 && max_bonus == 0 {
+        if penalty == 0 && shift == 0 {
             return SuggestScore {
                 cost_units: cached.base_cost_units,
                 base_cost_units: cached.base_cost_units,
@@ -514,13 +579,24 @@ impl CandidateScorer for WeightedLinearScorer {
                 cached.script_swapped,
                 penalty,
             )
-            .saturating_add(max_bonus.saturating_sub(bonus));
+            .saturating_add(shift);
         SuggestScore {
             cost_units: cost,
             base_cost_units: cached.base_cost_units,
             penalty_units: penalty,
             log_prob,
         }
+    }
+
+    fn sort_suggest(&self, suggestions: &mut [Suggestion]) {
+        // Tie-break grammar and word splits ahead of vouched-only user-list entries.
+        suggestions.sort_by_key(|s| {
+            (
+                !s.from_override,
+                s.cost_units,
+                !s.from_grammar && s.source.is_some(),
+            )
+        });
     }
 
     fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {

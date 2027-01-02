@@ -17,13 +17,13 @@ score = edit offset (by edit count) + variant cost + keyboard scale * (sum of th
       + (max_surface_word_bonus - surface_word_bonus) (grammar words, non-script; 0 when both surface-word weights are 0.0)
 ```
 
-Where `surface_word_bonus = attested_word_weight * ln(1 + ln(1 + c_train)) + doc_word_weight * ln(1 + c_doc)` and `max_surface_word_bonus` is its `.ceil()` upper bound over the attached tables' maximum counts (`0` when weights are `0.0` or counts are absent/empty). Every candidate scored into the same group shares this shift (`max_surface_word_bonus - surface_word_bonus` for grammar non-script candidates, `max_surface_word_bonus` for vouched and script candidates), so scores stay non-negative without collapsing common edit-1 words to `0` under `saturating_sub`, vouched 1-edit words never jump ahead of 0-edit case/diacritic fixes, `cost` remains comparable within a single `suggest` response, and `stage_floors` stays tight and sound for early stop.
+Where `surface_word_bonus = attested_word_weight * ln(1 + ln(1 + c_train)) + doc_word_weight * ln(1 + c_doc)` and `max_surface_word_bonus` is its `.ceil()` upper bound over the attached tables' maximum counts (`0` when weights are `0.0` or counts are absent/empty). Every candidate scored into the same group shares this shift (`max_surface_word_bonus - surface_word_bonus` for grammar non-script candidates; `max_surface_word_bonus - min(doc_word_bonus, vouched_edit_cost)` for vouched non-script edits, ignoring `attested_word_weight`; `max_surface_word_bonus` for script and 0-edit vouched candidates), so scores stay non-negative without collapsing common edit-1 words to `0` under `saturating_sub`, vouched 1-edit words never jump ahead of 0-edit case/diacritic fixes, `cost` remains comparable within a single `suggest` response, and `stage_floors` stays tight and sound for early stop.
 
 Case, diacritic and script suggestions have 0 edits. The sum of the edits' costs is the request's `costTable` price, or the `[edit]` prices without one. `maxCost` bounds that sum before the scale, offsets and penalty. Edit offsets and scores are in cost units of one edit.
 
-A vouched word (a person's accepted list or a FieldWorks `correct` mark) scores its offset plus its edit count times `vouched_cost_scale`. At the default 0 it ranks ahead of every grammar word with the same edit count.
+A vouched word (a person's accepted list or a FieldWorks `correct` mark) scores its offset plus its edit count times `vouched_cost_scale`. At the default `1.0` it pays full edit cost and loses exact cost ties to verified grammar candidates and word splits (an explicit `0.0` override puts vouched edit-1 ahead of nonzero-cost grammar edit-1, while `sort_suggest` still prefers grammar on exact `0.0` ties).
 
-Equal scores keep the search's order: script, case, diacritic, vouched words, then the grammar's candidates (by `costTable` price, then word). The stems class order and a dictionary group's pack order are not weights.
+Equal scores keep verified grammar words and word splits ahead of vouched-only user-list entries; remaining ties keep the search's order (script, case, diacritic, then candidates by `costTable` price and word). The stems class order and a dictionary group's pack order are not weights.
 
 ### Overlapping tiers
 
@@ -40,7 +40,7 @@ Every key is required except `frequency.document_weight`, `frequency.attested_wo
 | `variant.case`, `variant.diacritic` | 0.0 | cost of a case or diacritic variant |
 | `variant.script` | 0.0 | added once to every suggestion made from a script-swapped word |
 | `tier.edit1_offset`, `tier.edit2_offset` | 0.0, 101.0 | added by edit count |
-| `wordlist.vouched_cost_scale` | 0.0 | multiplies a vouched word's edit cost |
+| `wordlist.vouched_cost_scale` | 1.0 | multiplies a vouched word's edit cost (default `1.0`; `0.0` puts vouched edit-1 ahead of nonzero-cost grammar edit-1, while exact `0.0` ties still prefer grammar) |
 | `frequency.units_per_nat` | 0.033 | cost of a nat of a word's surprise under the loaded counts, 0 to 10; 0 makes counts change nothing |
 | `frequency.document_weight` | 0.0 | optional blend weight (`0.0..=1.0`, `0.0` when omitted) for an open `documentStats` document's word-shape counts vs static training; `0.0` ignores open-document word-shape blending |
 | `frequency.attested_word_weight` | 0.662 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per `ln(1 + ln(1 + c_train))` from static corpus surface-word counts carried in `TRNG` v2 |

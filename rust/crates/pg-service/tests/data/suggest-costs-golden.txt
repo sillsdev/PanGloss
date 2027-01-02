@@ -1,47 +1,47 @@
 guessing kta plain: kat:edit:1@1.0
-guessing kta plain +words: kat:edit:1@1.0 kom:edit:2@101.0 tya:edit:2@101.0
+guessing kta plain +words: kat:edit:1@1.0 kom:edit:2@103.0 tya:edit:2@103.0
 guessing kta max1: kat:edit:1@1.0
 guessing kta max1 +words: kat:edit:1@1.0
 guessing kta top3: kat:edit:1@1.0
-guessing kta top3 +words: kat:edit:1@1.0 kom:edit:2@101.0 tya:edit:2@101.0
+guessing kta top3 +words: kat:edit:1@1.0 kom:edit:2@103.0 tya:edit:2@103.0
 guessing kta table: kat:edit:1@0.5
-guessing kta table +words: kat:edit:1@0.5 kom:edit:2@101.0 tya:edit:2@101.0
+guessing kta table +words: kat:edit:1@0.5 kom:edit:2@103.0 tya:edit:2@103.0
 guessing kta table-top4: kat:edit:1@0.5
-guessing kta table-top4 +words: kat:edit:1@0.5 kom:edit:2@101.0 tya:edit:2@101.0
+guessing kta table-top4 +words: kat:edit:1@0.5 kom:edit:2@103.0 tya:edit:2@103.0
 guessing kta table-maxcost: kat:edit:1@0.5
-guessing kta table-maxcost +words: kat:edit:1@0.5 kom:edit:2@101.0 tya:edit:2@101.0
+guessing kta table-maxcost +words: kat:edit:1@0.5 kom:edit:2@103.0 tya:edit:2@103.0
 guessing kta plain +counts: kat:edit:1@1.009494
 guessing kta max1 +counts: kat:edit:1@1.009494
 guessing kta top3 +counts: kat:edit:1@1.009494
 guessing kta table +counts: kat:edit:1@0.509494
 guessing tka plain: kat:edit:2@103.0
-guessing tka plain +words: tya:edit:1@0.0 tyay:edit:2@101.0 kat:edit:2@103.0
+guessing tka plain +words: tya:edit:1@1.0 kat:edit:2@103.0 tyay:edit:2@103.0
 guessing tka max1: 
-guessing tka max1 +words: tya:edit:1@0.0
+guessing tka max1 +words: tya:edit:1@1.0
 guessing tka top3: kat:edit:2@103.0
-guessing tka top3 +words: tya:edit:1@0.0 tyay:edit:2@101.0 kat:edit:2@103.0
+guessing tka top3 +words: tya:edit:1@1.0 kat:edit:2@103.0 tyay:edit:2@103.0
 guessing tka table: kat:edit:2@102.0
-guessing tka table +words: tya:edit:1@0.0 tyay:edit:2@101.0 kat:edit:2@102.0
+guessing tka table +words: tya:edit:1@1.0 kat:edit:2@102.0 tyay:edit:2@103.0
 guessing tka table-top4: kat:edit:2@102.0
-guessing tka table-top4 +words: tya:edit:1@0.0 tyay:edit:2@101.0 kat:edit:2@102.0
+guessing tka table-top4 +words: tya:edit:1@1.0 kat:edit:2@102.0 tyay:edit:2@103.0
 guessing tka table-maxcost: 
-guessing tka table-maxcost +words: tya:edit:1@0.0 tyay:edit:2@101.0
+guessing tka table-maxcost +words: tya:edit:1@1.0 tyay:edit:2@103.0
 guessing tka plain +counts: kat:edit:2@103.009494
 guessing tka max1 +counts: 
 guessing tka top3 +counts: kat:edit:2@103.009494
 guessing tka table +counts: kat:edit:2@102.009494
 guessing kt plain: kat:edit:1@1.0
-guessing kt plain +words: kat:edit:1@1.0 kom:edit:2@101.0 vo:edit:2@101.0
+guessing kt plain +words: kat:edit:1@1.0 kom:edit:2@103.0 vo:edit:2@103.0
 guessing kt max1: kat:edit:1@1.0
 guessing kt max1 +words: kat:edit:1@1.0
 guessing kt top3: kat:edit:1@1.0
-guessing kt top3 +words: kat:edit:1@1.0 kom:edit:2@101.0 vo:edit:2@101.0
+guessing kt top3 +words: kat:edit:1@1.0 kom:edit:2@103.0 vo:edit:2@103.0
 guessing kt table: kat:edit:1@0.5
-guessing kt table +words: kat:edit:1@0.5 kom:edit:2@101.0 vo:edit:2@101.0
+guessing kt table +words: kat:edit:1@0.5 kom:edit:2@103.0 vo:edit:2@103.0
 guessing kt table-top4: kat:edit:1@0.5
-guessing kt table-top4 +words: kat:edit:1@0.5 kom:edit:2@101.0 vo:edit:2@101.0
+guessing kt table-top4 +words: kat:edit:1@0.5 kom:edit:2@103.0 vo:edit:2@103.0
 guessing kt table-maxcost: kat:edit:1@0.5
-guessing kt table-maxcost +words: kat:edit:1@0.5 kom:edit:2@101.0 vo:edit:2@101.0
+guessing kt table-maxcost +words: kat:edit:1@0.5 kom:edit:2@103.0 vo:edit:2@103.0
 guessing kt plain +counts: kat:edit:1@1.009494
 guessing kt max1 +counts: kat:edit:1@1.009494
 guessing kt top3 +counts: kat:edit:1@1.009494
@@ -63,17 +63,17 @@ guessing kaat max1 +counts: kat:edit:1@1.009494
 guessing kaat top3 +counts: kat:edit:1@1.009494
 guessing kaat table +counts: kat:edit:1@0.509494
 guessing ktaa plain: kat:edit:2@103.0
-guessing ktaa plain +words: tya:edit:2@101.0 kat:edit:2@103.0
+guessing ktaa plain +words: kat:edit:2@103.0 tya:edit:2@103.0
 guessing ktaa max1: 
 guessing ktaa max1 +words: 
 guessing ktaa top3: kat:edit:2@103.0
-guessing ktaa top3 +words: tya:edit:2@101.0 kat:edit:2@103.0
+guessing ktaa top3 +words: kat:edit:2@103.0 tya:edit:2@103.0
 guessing ktaa table: kat:edit:2@102.0
-guessing ktaa table +words: tya:edit:2@101.0 kat:edit:2@102.0
+guessing ktaa table +words: kat:edit:2@102.0 tya:edit:2@103.0
 guessing ktaa table-top4: kat:edit:2@102.0
-guessing ktaa table-top4 +words: tya:edit:2@101.0 kat:edit:2@102.0
+guessing ktaa table-top4 +words: kat:edit:2@102.0 tya:edit:2@103.0
 guessing ktaa table-maxcost: 
-guessing ktaa table-maxcost +words: tya:edit:2@101.0
+guessing ktaa table-maxcost +words: tya:edit:2@103.0
 guessing ktaa plain +counts: kat:edit:2@103.009494
 guessing ktaa max1 +counts: 
 guessing ktaa top3 +counts: kat:edit:2@103.009494
@@ -95,33 +95,33 @@ guessing aktt max1 +counts:
 guessing aktt top3 +counts: kat:edit:2@103.009494
 guessing aktt table +counts: kat:edit:2@102.009494
 diacritic vom plain: fom:edit:1@1.0 vem:edit:1@1.0
-diacritic vom plain +words: Vom:case:0@0.0 kom:edit:1@0.0 vim:edit:1@0.0 vo:edit:1@0.0 fom:edit:1@1.0 vem:edit:1@1.0
+diacritic vom plain +words: Vom:case:0@0.0 fom:edit:1@1.0 vem:edit:1@1.0 kom:edit:1@1.0 vim:edit:1@1.0 vo:edit:1@1.0
 diacritic vom max1: fom:edit:1@1.0 vem:edit:1@1.0
-diacritic vom max1 +words: Vom:case:0@0.0 kom:edit:1@0.0 vim:edit:1@0.0 vo:edit:1@0.0 fom:edit:1@1.0 vem:edit:1@1.0
+diacritic vom max1 +words: Vom:case:0@0.0 fom:edit:1@1.0 vem:edit:1@1.0 kom:edit:1@1.0 vim:edit:1@1.0 vo:edit:1@1.0
 diacritic vom top3: fom:edit:1@1.0 vem:edit:1@1.0
-diacritic vom top3 +words: Vom:case:0@0.0 kom:edit:1@0.0 vim:edit:1@0.0
+diacritic vom top3 +words: Vom:case:0@0.0 fom:edit:1@1.0 vem:edit:1@1.0
 diacritic vom table: vem:edit:1@0.2 fom:edit:1@0.25
-diacritic vom table +words: Vom:case:0@0.0 kom:edit:1@0.0 vim:edit:1@0.0 vo:edit:1@0.0 vem:edit:1@0.2 fom:edit:1@0.25
+diacritic vom table +words: Vom:case:0@0.0 vem:edit:1@0.2 fom:edit:1@0.25 kom:edit:1@1.0 vim:edit:1@1.0 vo:edit:1@1.0
 diacritic vom table-top4: vem:edit:1@0.2 fom:edit:1@0.25
-diacritic vom table-top4 +words: Vom:case:0@0.0 kom:edit:1@0.0 vim:edit:1@0.0 vo:edit:1@0.0
+diacritic vom table-top4 +words: Vom:case:0@0.0 vem:edit:1@0.2 fom:edit:1@0.25 kom:edit:1@1.0
 diacritic vom table-maxcost: vem:edit:1@0.2 fom:edit:1@0.25
-diacritic vom table-maxcost +words: Vom:case:0@0.0 kom:edit:1@0.0 vim:edit:1@0.0 vo:edit:1@0.0 vem:edit:1@0.2 fom:edit:1@0.25
+diacritic vom table-maxcost +words: Vom:case:0@0.0 vem:edit:1@0.2 fom:edit:1@0.25 kom:edit:1@1.0 vim:edit:1@1.0 vo:edit:1@1.0
 diacritic vom plain +counts: vem:edit:1@1.037789 fom:edit:1@1.057971
 diacritic vom max1 +counts: vem:edit:1@1.037789 fom:edit:1@1.057971
 diacritic vom top3 +counts: vem:edit:1@1.037789 fom:edit:1@1.057971
 diacritic vom table +counts: vem:edit:1@0.237789 fom:edit:1@0.307971
 diacritic kem plain: kém:diacritic:0@0.0 vem:edit:1@1.0
-diacritic kem plain +words: kém:diacritic:0@0.0 kom:edit:1@0.0 vem:edit:1@1.0
+diacritic kem plain +words: kém:diacritic:0@0.0 vem:edit:1@1.0 kom:edit:1@1.0
 diacritic kem max1: kém:diacritic:0@0.0 vem:edit:1@1.0
-diacritic kem max1 +words: kém:diacritic:0@0.0 kom:edit:1@0.0 vem:edit:1@1.0
+diacritic kem max1 +words: kém:diacritic:0@0.0 vem:edit:1@1.0 kom:edit:1@1.0
 diacritic kem top3: kém:diacritic:0@0.0 vem:edit:1@1.0
-diacritic kem top3 +words: kém:diacritic:0@0.0 kom:edit:1@0.0 vem:edit:1@1.0
+diacritic kem top3 +words: kém:diacritic:0@0.0 vem:edit:1@1.0 kom:edit:1@1.0
 diacritic kem table: kém:diacritic:0@0.0 vem:edit:1@0.5
-diacritic kem table +words: kém:diacritic:0@0.0 kom:edit:1@0.0 vem:edit:1@0.5
+diacritic kem table +words: kém:diacritic:0@0.0 vem:edit:1@0.5 kom:edit:1@1.0
 diacritic kem table-top4: kém:diacritic:0@0.0 vem:edit:1@0.5
-diacritic kem table-top4 +words: kém:diacritic:0@0.0 kom:edit:1@0.0 vem:edit:1@0.5
+diacritic kem table-top4 +words: kém:diacritic:0@0.0 vem:edit:1@0.5 kom:edit:1@1.0
 diacritic kem table-maxcost: kém:diacritic:0@0.0 vem:edit:1@0.5
-diacritic kem table-maxcost +words: kém:diacritic:0@0.0 kom:edit:1@0.0 vem:edit:1@0.5
+diacritic kem table-maxcost +words: kém:diacritic:0@0.0 vem:edit:1@0.5 kom:edit:1@1.0
 diacritic kem plain +counts: kém:diacritic:0@0.101513 vem:edit:1@1.037789
 diacritic kem max1 +counts: kém:diacritic:0@0.101513 vem:edit:1@1.037789
 diacritic kem top3 +counts: kém:diacritic:0@0.101513 vem:edit:1@1.037789
@@ -143,33 +143,33 @@ diacritic vem max1 +counts:
 diacritic vem top3 +counts: 
 diacritic vem table +counts: 
 diacritic fim plain: fom:edit:1@1.0
-diacritic fim plain +words: vim:edit:1@0.0 fom:edit:1@1.0
+diacritic fim plain +words: fom:edit:1@1.0 vim:edit:1@1.0
 diacritic fim max1: fom:edit:1@1.0
-diacritic fim max1 +words: vim:edit:1@0.0 fom:edit:1@1.0
+diacritic fim max1 +words: fom:edit:1@1.0 vim:edit:1@1.0
 diacritic fim top3: fom:edit:1@1.0
-diacritic fim top3 +words: vim:edit:1@0.0 fom:edit:1@1.0
+diacritic fim top3 +words: fom:edit:1@1.0 vim:edit:1@1.0
 diacritic fim table: fom:edit:1@0.5
-diacritic fim table +words: vim:edit:1@0.0 fom:edit:1@0.5
+diacritic fim table +words: fom:edit:1@0.5 vim:edit:1@1.0
 diacritic fim table-top4: fom:edit:1@0.5
-diacritic fim table-top4 +words: vim:edit:1@0.0 fom:edit:1@0.5
+diacritic fim table-top4 +words: fom:edit:1@0.5 vim:edit:1@1.0
 diacritic fim table-maxcost: fom:edit:1@0.5
-diacritic fim table-maxcost +words: vim:edit:1@0.0 fom:edit:1@0.5
+diacritic fim table-maxcost +words: fom:edit:1@0.5 vim:edit:1@1.0
 diacritic fim plain +counts: fom:edit:1@1.057971
 diacritic fim max1 +counts: fom:edit:1@1.057971
 diacritic fim top3 +counts: fom:edit:1@1.057971
 diacritic fim table +counts: fom:edit:1@0.557971
 diacritic vomm plain: fom:edit:2@103.0 vem:edit:2@103.0
-diacritic vomm plain +words: Vom:edit:1@0.0 vemm:edit:1@0.0 fom:edit:2@103.0 vem:edit:2@103.0
+diacritic vomm plain +words: Vom:edit:1@1.0 vemm:edit:1@1.0 fom:edit:2@103.0 vem:edit:2@103.0
 diacritic vomm max1: 
-diacritic vomm max1 +words: Vom:edit:1@0.0 vemm:edit:1@0.0
+diacritic vomm max1 +words: Vom:edit:1@1.0 vemm:edit:1@1.0
 diacritic vomm top3: fom:edit:2@103.0 vem:edit:2@103.0
-diacritic vomm top3 +words: Vom:edit:1@0.0 vemm:edit:1@0.0 fom:edit:2@103.0
+diacritic vomm top3 +words: Vom:edit:1@1.0 vemm:edit:1@1.0 fom:edit:2@103.0
 diacritic vomm table: vem:edit:2@101.7 fom:edit:2@101.75
-diacritic vomm table +words: Vom:edit:1@0.0 vemm:edit:1@0.0 vem:edit:2@101.7 fom:edit:2@101.75
+diacritic vomm table +words: Vom:edit:1@1.0 vemm:edit:1@1.0 vem:edit:2@101.7 fom:edit:2@101.75
 diacritic vomm table-top4: vem:edit:2@101.7 fom:edit:2@101.75
-diacritic vomm table-top4 +words: Vom:edit:1@0.0 vemm:edit:1@0.0 vem:edit:2@101.7 fom:edit:2@101.75
+diacritic vomm table-top4 +words: Vom:edit:1@1.0 vemm:edit:1@1.0 vem:edit:2@101.7 fom:edit:2@101.75
 diacritic vomm table-maxcost: 
-diacritic vomm table-maxcost +words: Vom:edit:1@0.0 vemm:edit:1@0.0
+diacritic vomm table-maxcost +words: Vom:edit:1@1.0 vemm:edit:1@1.0
 diacritic vomm plain +counts: vem:edit:2@103.037789 fom:edit:2@103.057971
 diacritic vomm max1 +counts: 
 diacritic vomm top3 +counts: vem:edit:2@103.037789 fom:edit:2@103.057971
@@ -239,33 +239,33 @@ wrong-script tya max1 +counts: tay:edit:1@1.059581
 wrong-script tya top3 +counts: tay:edit:1@1.059581
 wrong-script tya table +counts: tay:edit:1@0.559581
 wrong-script tyy plain: tay:edit:1@1.0
-wrong-script tyy plain +words: tya:edit:1@0.0 tyay:edit:1@0.0 tay:edit:1@1.0
+wrong-script tyy plain +words: tay:edit:1@1.0 tya:edit:1@1.0 tyay:edit:1@1.0
 wrong-script tyy max1: tay:edit:1@1.0
-wrong-script tyy max1 +words: tya:edit:1@0.0 tyay:edit:1@0.0 tay:edit:1@1.0
+wrong-script tyy max1 +words: tay:edit:1@1.0 tya:edit:1@1.0 tyay:edit:1@1.0
 wrong-script tyy top3: tay:edit:1@1.0
-wrong-script tyy top3 +words: tya:edit:1@0.0 tyay:edit:1@0.0 tay:edit:1@1.0
+wrong-script tyy top3 +words: tay:edit:1@1.0 tya:edit:1@1.0 tyay:edit:1@1.0
 wrong-script tyy table: tay:edit:1@0.5
-wrong-script tyy table +words: tya:edit:1@0.0 tyay:edit:1@0.0 tay:edit:1@0.5
+wrong-script tyy table +words: tay:edit:1@0.5 tya:edit:1@1.0 tyay:edit:1@1.0
 wrong-script tyy table-top4: tay:edit:1@0.5
-wrong-script tyy table-top4 +words: tya:edit:1@0.0 tyay:edit:1@0.0 tay:edit:1@0.5
+wrong-script tyy table-top4 +words: tay:edit:1@0.5 tya:edit:1@1.0 tyay:edit:1@1.0
 wrong-script tyy table-maxcost: tay:edit:1@0.5
-wrong-script tyy table-maxcost +words: tya:edit:1@0.0 tyay:edit:1@0.0 tay:edit:1@0.5
+wrong-script tyy table-maxcost +words: tay:edit:1@0.5 tya:edit:1@1.0 tyay:edit:1@1.0
 wrong-script tyy plain +counts: tay:edit:1@1.059581
 wrong-script tyy max1 +counts: tay:edit:1@1.059581
 wrong-script tyy top3 +counts: tay:edit:1@1.059581
 wrong-script tyy table +counts: tay:edit:1@0.559581
 wrong-script ta plain: tay:edit:1@1.0
-wrong-script ta plain +words: tya:edit:1@0.0 tay:edit:1@1.0
+wrong-script ta plain +words: tay:edit:1@1.0 tya:edit:1@1.0
 wrong-script ta max1: tay:edit:1@1.0
-wrong-script ta max1 +words: tya:edit:1@0.0 tay:edit:1@1.0
+wrong-script ta max1 +words: tay:edit:1@1.0 tya:edit:1@1.0
 wrong-script ta top3: tay:edit:1@1.0
-wrong-script ta top3 +words: tya:edit:1@0.0 tay:edit:1@1.0
+wrong-script ta top3 +words: tay:edit:1@1.0 tya:edit:1@1.0
 wrong-script ta table: tay:edit:1@0.5
-wrong-script ta table +words: tya:edit:1@0.0 tay:edit:1@0.5
+wrong-script ta table +words: tay:edit:1@0.5 tya:edit:1@1.0
 wrong-script ta table-top4: tay:edit:1@0.5
-wrong-script ta table-top4 +words: tya:edit:1@0.0 tay:edit:1@0.5
+wrong-script ta table-top4 +words: tay:edit:1@0.5 tya:edit:1@1.0
 wrong-script ta table-maxcost: tay:edit:1@0.5
-wrong-script ta table-maxcost +words: tya:edit:1@0.0 tay:edit:1@0.5
+wrong-script ta table-maxcost +words: tay:edit:1@0.5 tya:edit:1@1.0
 wrong-script ta plain +counts: tay:edit:1@1.059581
 wrong-script ta max1 +counts: tay:edit:1@1.059581
 wrong-script ta top3 +counts: tay:edit:1@1.059581

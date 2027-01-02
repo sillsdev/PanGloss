@@ -330,13 +330,13 @@ fn list_words_rank_with_grammar_words_by_kind_then_edits_then_cost() {
         at("milo\u{301}".nfc().collect::<String>().as_str()) < at("milk"),
         "{words:?}"
     );
-    // Equal rank (edit 1, cost 1): the person's word first, then the grammar's.
-    assert!(at("milk") < at("milu"), "{words:?}");
+    // Equal rank (edit 1, cost 1): the grammar's word wins ties over a vouched-only word.
+    assert!(at("milu") < at("milk"), "{words:?}");
     // Without the screen the group caps at edit 1 and the list with it; with the screen (the `screen` feature builds it) edit 2 opens, and the vouched edit-2 word follows every edit-1 word.
     if answer["results"][0]["maxEditsApplied"] == 1 {
         assert!(!words.contains(&"mxlk".to_string()), "{words:?}");
     } else {
-        assert!(at("milu") < at("mxlk"), "{words:?}");
+        assert!(at("milk") < at("mxlk"), "{words:?}");
     }
 }
 
@@ -365,7 +365,7 @@ fn the_list_words_count_against_max_suggestions_and_the_cut_is_said() {
     );
     assert_eq!(
         offered(&answer),
-        vec![("mild".to_string(), json!("wordlist"))],
+        vec![("milu".to_string(), json!(null))],
         "{answer}"
     );
     assert_eq!(
@@ -400,9 +400,9 @@ fn fieldworks_correct_words_are_offered_and_incorrect_ones_never() {
     assert_eq!(got.iter().find(|(w, _)| w == "mill").unwrap().1, "wordlist");
 }
 
-/// A grammar edit-1 priced 0.3 by a cost table still comes after the person's edit-1 word: a vouched word sorts by (kind, edits) only.
+/// A grammar edit-1 priced 0.3 by a cost table beats a vouched edit-1 word priced 1.0 under default `vouched_cost_scale = 1.0`; explicit `vouched_cost_scale = 0.0` restores the old override order.
 #[test]
-fn a_vouched_edit_1_word_goes_before_a_cheaper_grammar_edit_1_word_under_a_cost_table() {
+fn a_cheaper_grammar_edit_1_word_beats_a_vouched_edit_1_word_unless_scale_is_zero() {
     let session = session();
     lists(&session, &["milk"], &[]);
     let table = json!({
@@ -422,7 +422,26 @@ fn a_vouched_edit_1_word_goes_before_a_cheaper_grammar_edit_1_word_under_a_cost_
         .map(|s| s["word"].as_str().unwrap())
         .collect();
     let at = |w: &str| words.iter().position(|x| *x == w).unwrap();
-    assert!(at("milk") < at("milu"), "{answer}");
+    assert!(at("milu") < at("milk"), "{answer}");
+
+    let old_weights = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("weights/default.toml"),
+    )
+    .unwrap()
+    .replace("vouched_cost_scale = 1.0", "vouched_cost_scale = 0.0");
+    let answer_override = ask(
+        &session,
+        "suggest",
+        json!({"word": "milo", "maxSuggestions": 20, "costTable": table, "suggestWeights": old_weights}),
+    );
+    let words_override: Vec<&str> = answer_override["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    let at_ov = |w: &str| words_override.iter().position(|x| *x == w).unwrap();
+    assert!(at_ov("milk") < at_ov("milu"), "{answer_override}");
 }
 
 /// A list longer than the scan cap is cut at the same word on any machine, and the answer says so.

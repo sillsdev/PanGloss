@@ -42,8 +42,8 @@ edit2_offset = 101.0
 
 # Words a person vouches for: their accepted list and FieldWorks `correct` marks.
 [wordlist]
-# Multiplies the edit cost of a vouched word. 0 puts it ahead of every grammar word with the same edit count.
-vouched_cost_scale = 0.0
+# Multiplies the edit cost of a vouched word. 1 charges full edit cost so vouched words do not hijack mistyped grammar words (0 puts them ahead of every grammar word of equal edit count).
+vouched_cost_scale = 1.0
 
 # What the word-shape counts of a `morphemeStats` document add to a grammar suggestion's score. Unused without one.
 [frequency]

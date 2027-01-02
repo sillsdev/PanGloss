@@ -69,9 +69,11 @@ pub(crate) fn rerank_morphlm_suggestions_with_config(
         .iter()
         .enumerate()
         .filter_map(|(idx, s)| {
-            if !s.from_grammar
-                || s.from_override
+            // Include vouched-only candidates (not word splits) so they impute cohort median instead of 0.
+            let is_vouched_only = !s.from_grammar && s.source.is_some();
+            if s.from_override
                 || s.kind == crate::ops::suggest::SuggestionKind::Script
+                || (!s.from_grammar && !is_vouched_only)
             {
                 return None;
             }
@@ -178,6 +180,7 @@ pub(crate) fn rerank_morphlm_suggestions_with_config(
                 base_cost_units: s.base_cost_units,
                 script_swapped: !s.changes.is_empty(),
                 from_grammar: s.from_grammar,
+                source: s.source,
                 readings: readings_by_idx.get(idx).copied().unwrap_or(empty_readings),
             },
             s.penalty_units,
