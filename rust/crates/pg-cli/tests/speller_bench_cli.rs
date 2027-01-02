@@ -209,6 +209,7 @@ fn speller_bench_help_lists_flags() {
         "--dictionary",
         "--dump-cases",
         "--dump-features",
+        "--suggest-weights",
         "--added-word-stress",
         "--lang",
         "--seed",
@@ -546,7 +547,30 @@ fn speller_bench_dump_features_covers_isolated_contextual_and_added_word_stress(
             }
             assert!(cand["cost"].is_number());
             assert!(cand["edits"].is_u64());
-            if cand.get("origin").and_then(Value::as_str) != Some("wordlist") {
+            for key in [
+                "edit_cost",
+                "tier_offset",
+                "trng_shape_nll",
+                "trng_attested_bonus",
+                "lm_nll",
+                "lm_entropy",
+                "doc_word_bonus",
+                "doc_recency",
+            ] {
+                let v = cand[key]
+                    .as_f64()
+                    .unwrap_or_else(|| panic!("candidate missing finite {key}: {cand}"));
+                assert!(v.is_finite() && v >= 0.0, "invalid {key}={v} on {cand}");
+            }
+            let is_vouched = cand["is_vouched"]
+                .as_bool()
+                .unwrap_or_else(|| panic!("candidate missing bool is_vouched: {cand}"));
+            if cand.get("origin").and_then(Value::as_str) == Some("wordlist") {
+                assert!(is_vouched, "wordlist candidate must be vouched: {cand}");
+                assert_eq!(cand["trng_shape_nll"].as_f64(), Some(0.0));
+                assert_eq!(cand["trng_attested_bonus"].as_f64(), Some(0.0));
+            } else {
+                assert!(!is_vouched, "grammar candidate must not be vouched: {cand}");
                 assert!(
                     cand["reading_count"].is_u64(),
                     "grammar candidate missing reading_count: {cand}"
@@ -664,4 +688,76 @@ fn speller_bench_lm_scoring_flags_serialize_and_validate() {
         let bad = Command::new(BIN).args(&args).output().expect("bad flag");
         assert_eq!(bad.status.code(), Some(2), "expected exit 2 for {args:?}");
     }
+}
+
+#[test]
+fn speller_bench_suggest_weights_and_dump_features_metric_invariance() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (grammar, corpus) = fixture_paths();
+    let weights_path = dir.path().join("custom.toml");
+    let custom_toml = include_str!("../../pg-service/weights/default.toml")
+        .replace("language = \"default\"", "language = \"und-test\"");
+    std::fs::write(&weights_path, custom_toml).expect("write weights");
+    let features_path = dir.path().join("features.jsonl");
+
+    let run = |with_dump: bool| -> Value {
+        let mut args = vec![
+            "speller-bench".to_string(),
+            "--grammar".to_string(),
+            grammar.display().to_string(),
+            "--corpus".to_string(),
+            corpus.display().to_string(),
+            "--suggest-weights".to_string(),
+            weights_path.display().to_string(),
+            "--top-k".to_string(),
+            "1".to_string(),
+            "--sample-size".to_string(),
+            "5".to_string(),
+        ];
+        if with_dump {
+            args.push("--dump-features".to_string());
+            args.push(features_path.display().to_string());
+        }
+        let out = Command::new(BIN).args(&args).output().expect("run bench");
+        assert!(
+            out.status.success(),
+            "speller-bench failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: Value = serde_json::from_slice(&out.stdout).expect("report JSON");
+        strip_wall_clock_fields(&mut v);
+        v
+    };
+
+    let base = run(false);
+    let dumped = run(true);
+    assert_eq!(base["weightsUsed"]["language"], "und-test");
+    assert_eq!(dumped["weightsUsed"]["language"], "und-test");
+    let base_tiers = base["grammar"]["suggest"].as_object().expect("base tiers");
+    let dumped_tiers = dumped["grammar"]["suggest"]
+        .as_object()
+        .expect("dumped tiers");
+    assert_eq!(base_tiers.len(), dumped_tiers.len());
+    for (tier, b) in base_tiers {
+        let d = &dumped_tiers[tier];
+        for key in [
+            "count", "top1", "top1Pct", "top3", "top3Pct", "top5", "top5Pct",
+        ] {
+            assert_eq!(b[key], d[key], "tier {tier} {key} differed");
+        }
+    }
+    let text = std::fs::read_to_string(&features_path).expect("read features jsonl");
+    let max_cands = text
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).expect("json")["candidate_count"]
+                .as_u64()
+                .unwrap_or(0)
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_cands > 1,
+        "expected --dump-features to capture > 1 candidates at top_k=1, got {max_cands}"
+    );
 }

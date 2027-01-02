@@ -16,12 +16,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use pg_service::cost_table::CostTableWire;
 use pg_service::ops::check::{CheckItem, CheckRequest};
-use pg_service::ops::keyboard::{answer as keyboard_answer, KeyboardCostTableRequest};
 use pg_service::ops::suggest::{
     MAX_CANDIDATES, MAX_EDITS, MAX_SUGGESTIONS, MAX_TIMEOUT_MS, MAX_WORD_CHARS,
 };
+use pg_service::ranking::{CandidateScorer, WeightedLinearScorer};
 use pg_service::{
     AnswerBody, CallCtx, CancelToken, GrammarInput, GrammarSource, LoadReport, Op, Request,
     Response, Session, Status,
@@ -35,7 +34,10 @@ pub use dictionary::IncumbentMeta;
 pub use features::FEATURES_SCHEMA;
 pub use fuzz::FuzzReport;
 
-use features::{suggest_grammar_word, FeatureRecorder, SuggestWordOutcome};
+use features::{
+    evaluate_suggest_tiers, load_cost_table, suggest_grammar_word, FeatureRecorder,
+    SuggestWordOutcome,
+};
 
 /// Schema discriminator emitted in `schema`.
 pub const SCHEMA: &str = "pangloss.spellerBench";
@@ -128,6 +130,7 @@ pub struct SpellerBenchConfig {
     pub contextual_path: Option<String>,
     pub dump_cases_path: Option<String>,
     pub dump_features_path: Option<String>,
+    pub suggest_weights_path: Option<String>,
     pub lm_units_per_nat: Option<f64>,
     pub lm_affix_weight: Option<f64>,
     pub lm_bayes_lift_alpha: Option<f64>,
@@ -257,6 +260,8 @@ pub struct SpellerBenchReport {
     pub contextual: Option<BTreeMap<String, SuggestTierReport>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub morphlm: Option<pg_service::ranking::MorphLmReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights_used: Option<pg_service::ops::suggest::SuggestWeightsUsed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_word_stress: Option<AddedWordStressReport>,
 }
@@ -683,105 +688,6 @@ fn build_tier_targets(
     tiers
 }
 
-fn evaluate_suggest_tiers<F>(
-    tiers: &BTreeMap<String, Vec<(String, String)>>,
-    mut recorder: Option<&mut FeatureRecorder>,
-    mut suggest_fn: F,
-) -> Result<BTreeMap<String, SuggestTierReport>, SpellerBenchError>
-where
-    F: FnMut(&str) -> Result<SuggestWordOutcome, String>,
-{
-    let mut out = BTreeMap::new();
-    for (tier, pairs) in tiers {
-        let mut top1 = 0usize;
-        let mut top3 = 0usize;
-        let mut top5 = 0usize;
-        let mut complete_count = 0usize;
-        let mut limit_counts: BTreeMap<String, u64> = BTreeMap::new();
-        let mut stop_reason_counts: BTreeMap<String, u64> = BTreeMap::new();
-        let mut morph_lm_applied_count = 0u64;
-        let mut latencies = Vec::with_capacity(pairs.len());
-        for (typo, target) in pairs {
-            let target_nfc: String = target.nfc().collect();
-            let started = Instant::now();
-            let outcome = suggest_fn(typo).map_err(SpellerBenchError::Internal)?;
-            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            latencies.push(elapsed_ms);
-            if let Some(rec) = recorder.as_deref_mut() {
-                rec.record(
-                    "isolated",
-                    tier,
-                    typo,
-                    &target_nfc,
-                    None,
-                    &[],
-                    &[],
-                    elapsed_ms,
-                    &outcome,
-                )
-                .map_err(SpellerBenchError::OutputUnwritable)?;
-            }
-            if outcome.complete {
-                complete_count += 1;
-            }
-            for limit in outcome.limits {
-                *limit_counts.entry(limit).or_insert(0) += 1;
-            }
-            if let Some(reason) = outcome.stop_reason {
-                *stop_reason_counts.entry(reason).or_insert(0) += 1;
-            }
-            if outcome.morph_lm_applied {
-                morph_lm_applied_count += 1;
-            }
-            if let Some(pos) = outcome.words.iter().position(|s| s == &target_nfc) {
-                if pos < 1 {
-                    top1 += 1;
-                }
-                if pos < 3 {
-                    top3 += 1;
-                }
-                if pos < 5 {
-                    top5 += 1;
-                }
-            }
-        }
-        let count = pairs.len();
-        out.insert(
-            tier.clone(),
-            SuggestTierReport {
-                count,
-                top1,
-                top3,
-                top5,
-                top1_pct: opt_pct(top1, count),
-                top3_pct: opt_pct(top3, count),
-                top5_pct: opt_pct(top5, count),
-                complete_count,
-                complete_pct: opt_pct(complete_count, count),
-                latency_p50_ms: percentile_ms(&mut latencies, 0.50),
-                latency_p95_ms: percentile_ms(&mut latencies, 0.95),
-                limit_counts,
-                stop_reason_counts,
-                morph_lm_applied_count,
-            },
-        );
-    }
-    Ok(out)
-}
-
-fn load_cost_table(lang: &str) -> Option<(CostTableWire, String)> {
-    if lang.eq_ignore_ascii_case("und") {
-        return None;
-    }
-    let req = KeyboardCostTableRequest {
-        language: Some(lang.to_string()),
-        ..Default::default()
-    };
-    let ans = keyboard_answer(&req).ok()?;
-    let id = ans.cost_table.id.clone();
-    Some((ans.cost_table, id))
-}
-
 /// Runs the full deterministic benchmark and returns the `pangloss.spellerBench/1` report.
 pub fn run_speller_bench(
     config: &SpellerBenchConfig,
@@ -793,6 +699,8 @@ pub fn run_speller_bench(
     if let Some(path) = config.dump_features_path.as_deref() {
         features::check_target_writable(path).map_err(SpellerBenchError::OutputUnwritable)?;
     }
+    let suggest_weights = features::load_suggest_weights(config.suggest_weights_path.as_deref())
+        .map_err(SpellerBenchError::BadRequest)?;
     let corpus_text = std::fs::read_to_string(&config.corpus_path).map_err(|e| {
         SpellerBenchError::BadRequest(format!("read corpus {}: {e}", config.corpus_path))
     })?;
@@ -890,16 +798,28 @@ pub fn run_speller_bench(
     };
 
     let mut screen_states_set = BTreeSet::new();
+    let mut weights_used = suggest_weights
+        .as_ref()
+        .map(|lw| WeightedLinearScorer::new(Arc::new(lw.weights.clone())).weights_used())
+        .or_else(|| {
+            session
+                .speller_weights_of(0)
+                .map(|w| WeightedLinearScorer::new(Arc::clone(w)).weights_used())
+        });
     let grammar_suggest = evaluate_suggest_tiers(&tiers, feature_recorder.as_mut(), |typo| {
         let out = suggest_grammar_word(
             &session,
             typo,
             config,
             cost_table.as_ref(),
+            suggest_weights.as_ref(),
             &[],
             &[],
             capture_features,
         )?;
+        if weights_used.is_none() {
+            weights_used = out.weights_used.clone();
+        }
         if let Some(s) = out.screen_state.as_deref() {
             screen_states_set.insert(s.to_owned());
         }
@@ -934,11 +854,15 @@ pub fn run_speller_bench(
                         &row.typo,
                         config,
                         cost_table.as_ref(),
+                        suggest_weights.as_ref(),
                         &row.left,
                         &row.right,
                         capture_features,
                     )
                     .map_err(SpellerBenchError::Internal)?;
+                    if weights_used.is_none() {
+                        weights_used = out.weights_used.clone();
+                    }
                     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
                     latencies.push(elapsed_ms);
                     if let Some(rec) = feature_recorder.as_mut() {
@@ -1057,6 +981,7 @@ pub fn run_speller_bench(
                     limits: Vec::new(),
                     stop_reason: None,
                     morph_lm_applied: false,
+                    weights_used: None,
                     captured: None,
                 })
             })?;
@@ -1083,6 +1008,7 @@ pub fn run_speller_bench(
             &alphabet,
             config,
             cost_table.as_ref(),
+            suggest_weights.as_ref(),
             feature_recorder.as_mut(),
         )?)
     } else {
@@ -1128,6 +1054,7 @@ pub fn run_speller_bench(
         lm_temperature: config.lm_temperature,
         contextual,
         morphlm: session.morphlm_report_of(0).cloned(),
+        weights_used,
         added_word_stress,
     })
 }
@@ -1146,6 +1073,7 @@ mod tests {
             contextual_path: None,
             dump_cases_path: None,
             dump_features_path: None,
+            suggest_weights_path: None,
             lm_units_per_nat: None,
             lm_affix_weight: None,
             lm_bayes_lift_alpha: None,
@@ -1356,6 +1284,7 @@ mod tests {
                     limits: vec!["ball_capped".to_string(), "ball_capped_strings".to_string()],
                     stop_reason: Some("deadline".to_string()),
                     morph_lm_applied: true,
+                    weights_used: None,
                     captured: None,
                 })
             } else {
@@ -1366,6 +1295,7 @@ mod tests {
                     limits: vec!["ball_capped".to_string()],
                     stop_reason: Some("max_suggestions".to_string()),
                     morph_lm_applied: false,
+                    weights_used: None,
                     captured: None,
                 })
             }

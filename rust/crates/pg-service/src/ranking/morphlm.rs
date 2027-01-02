@@ -11,9 +11,9 @@ use serde::Deserialize;
 
 use super::morphlm_load::encode_hex_32;
 use super::morphlm_score::{
-    affix_nll_from_logits, combine_reading_nlls_unclamped, entropy_gate, logit_log_z_temp,
-    logit_nll_from_log_z_temp, normalized_entropy, normalized_root_entropy,
-    weighted_conditional_entropy, MorphLmScoringConfig,
+    affix_nll_from_logits, combine_reading_nlls_unclamped, combined_normalized_entropy,
+    entropy_gate, logit_log_z_temp, logit_nll_from_log_z_temp, normalized_entropy,
+    normalized_root_entropy, weighted_conditional_entropy, MorphLmScoringConfig,
 };
 pub(super) use super::morphlm_score::{combine_reading_nlls, median_root_nll};
 #[cfg(test)]
@@ -416,6 +416,18 @@ impl MorphLmRuntime {
         readings: &[WordAnalysis],
         config: MorphLmScoringConfig,
     ) -> Option<(f64, f64)> {
+        let want_ent = config.sanitized().entropy_gate_strength > 0.0;
+        self.score_readings_scored_with_entropy(readings, config, want_ent)
+            .map(|(nll, g, _)| (nll, g))
+    }
+
+    /// Scores one candidate's readings with `config`, returning `(nll, entropy_gate, raw_h_norm)`.
+    pub(super) fn score_readings_scored_with_entropy(
+        &self,
+        readings: &[WordAnalysis],
+        config: MorphLmScoringConfig,
+        want_entropy: bool,
+    ) -> Option<(f64, f64, Option<f64>)> {
         let cfg = config.sanitized();
         let cands = self.candidate_readings_for(readings, cfg.affix_weight > 0.0);
         if cands.is_empty() {
@@ -434,7 +446,14 @@ impl MorphLmRuntime {
             })
             .collect();
         // Mask when no in-vocab root exists (e.g., Added stem) so the backbone uses the mask embedding.
-        self.nll_after_pass(&[&inputs], &[inputs.is_empty()], 0, &cands, cfg)
+        self.nll_after_pass(
+            &[&inputs],
+            &[inputs.is_empty()],
+            0,
+            &cands,
+            cfg,
+            want_entropy,
+        )
     }
 
     /// Scores one candidate's readings as a masked cloze at `target_idx` of the sentence (`None` also if `target_idx` is outside it).
@@ -472,7 +491,9 @@ impl MorphLmRuntime {
         let (encoded, masked, target) = self.encode_context_window(sentence_tokens, target_idx);
         let inputs = build_reading_inputs(&encoded);
         let slices: Vec<&[ReadingInput<'_>]> = inputs.iter().map(Vec::as_slice).collect();
-        self.nll_after_pass(&slices, &masked, target, &cands, cfg)
+        let want_ent = cfg.entropy_gate_strength > 0.0;
+        self.nll_after_pass(&slices, &masked, target, &cands, cfg, want_ent)
+            .map(|(nll, g, _)| (nll, g))
     }
 
     /// Scores every candidate's readings with a single unmasked pass per candidate using only the POS and root heads.
@@ -516,10 +537,32 @@ impl MorphLmRuntime {
         scoring: MorphLmScoringConfig,
         bounds: Option<&crate::bounds::Bounds>,
     ) -> (Vec<Option<f64>>, f64) {
+        let want_ent = scoring.sanitized().entropy_gate_strength > 0.0;
+        let (nlls, g, _) = self.score_readings_batch_with_entropy_ctx(
+            sentence_tokens,
+            target_idx,
+            candidates,
+            scoring,
+            want_ent,
+            bounds,
+        );
+        (nlls, g)
+    }
+
+    /// Scores every candidate against one masked-context pass, returning `(nlls, entropy_gate, raw_h_norm)`.
+    pub(super) fn score_readings_batch_with_entropy_ctx(
+        &self,
+        sentence_tokens: &[MorphLmToken<'_>],
+        target_idx: usize,
+        candidates: &[&[WordAnalysis]],
+        scoring: MorphLmScoringConfig,
+        want_entropy: bool,
+        bounds: Option<&crate::bounds::Bounds>,
+    ) -> (Vec<Option<f64>>, f64, Option<f64>) {
         let scoring = scoring.sanitized();
         let len = sentence_tokens.len();
         if target_idx >= len || candidates.is_empty() {
-            return (vec![None; candidates.len()], 1.0);
+            return (vec![None; candidates.len()], 1.0, None);
         }
         let run_affix = scoring.affix_weight > 0.0 && self.supports_affix_scoring();
         let per_cand: Vec<Vec<CandidateReading>> = candidates
@@ -527,7 +570,7 @@ impl MorphLmRuntime {
             .map(|readings| self.candidate_readings_for(readings, run_affix))
             .collect();
         if per_cand.iter().all(Vec::is_empty) {
-            return (vec![None; candidates.len()], 1.0);
+            return (vec![None; candidates.len()], 1.0, None);
         }
         let (encoded, masked, target) = self.encode_context_window(sentence_tokens, target_idx);
         let inputs = build_reading_inputs(&encoded);
@@ -535,7 +578,7 @@ impl MorphLmRuntime {
 
         let cfg = &self.model.config;
         let Some(mut ws) = self.take_workspace() else {
-            return (vec![None; candidates.len()], 1.0);
+            return (vec![None; candidates.len()], 1.0, None);
         };
         let state =
             self.model
@@ -544,10 +587,9 @@ impl MorphLmRuntime {
         let temp = scoring.temperature;
         let Some(pos_log_z) = logit_log_z_temp(pos_logits, temp) else {
             self.return_workspace(ws);
-            return (vec![None; candidates.len()], 1.0);
+            return (vec![None; candidates.len()], 1.0, None);
         };
-        let want_ent = scoring.entropy_gate_strength > 0.0;
-        let h_pos = if want_ent {
+        let h_pos = if want_entropy {
             normalized_entropy(pos_logits, temp)
         } else {
             0.0
@@ -580,7 +622,7 @@ impl MorphLmRuntime {
                 let Some((pos_nll, root_logits, root_log_z)) = entry else {
                     return true;
                 };
-                if want_ent {
+                if want_entropy {
                     pos_entropies.push((pos_id, normalized_root_entropy(root_logits, temp)));
                 }
                 let mut oov_root_nll: Option<f64> = None;
@@ -616,7 +658,7 @@ impl MorphLmRuntime {
             for (pos_id, root_id) in affix_pairs {
                 if bounds.is_some_and(super::morphlm_scorer::deadline_or_cancelled) {
                     self.return_workspace(ws);
-                    return (vec![None; candidates.len()], 1.0);
+                    return (vec![None; candidates.len()], 1.0, None);
                 }
                 if pos_id >= cfg.n_pos || root_id.is_some_and(|r| r >= cfg.n_roots) {
                     continue;
@@ -649,6 +691,7 @@ impl MorphLmRuntime {
         self.return_workspace(ws);
 
         let h_root = weighted_conditional_entropy(pos_logits, &pos_entropies, temp);
+        let raw_h_norm = want_entropy.then(|| combined_normalized_entropy(h_pos, h_root));
         let g_ent = entropy_gate(h_pos, h_root, scoring.entropy_gate_strength);
         let cap_before_shift = scoring.is_s0_default();
         let out = offsets
@@ -665,7 +708,7 @@ impl MorphLmRuntime {
                 })
             })
             .collect();
-        (out, g_ent)
+        (out, g_ent, raw_h_norm)
     }
 
     fn encode_context_window(
@@ -1060,7 +1103,8 @@ impl MorphLmRuntime {
         target: usize,
         cands: &[CandidateReading],
         scoring: MorphLmScoringConfig,
-    ) -> Option<(f64, f64)> {
+        want_entropy: bool,
+    ) -> Option<(f64, f64, Option<f64>)> {
         if cands.is_empty() {
             return None;
         }
@@ -1076,8 +1120,7 @@ impl MorphLmRuntime {
             self.return_workspace(ws);
             return None;
         };
-        let want_ent = scoring.entropy_gate_strength > 0.0;
-        let h_pos = if want_ent {
+        let h_pos = if want_entropy {
             normalized_entropy(pos_logits, temp)
         } else {
             0.0
@@ -1178,8 +1221,9 @@ impl MorphLmRuntime {
             combine_reading_nlls_unclamped(&reading_nlls)?
         };
         // Context-only POS gate keeps single-candidate scoring monotonic across candidates.
+        let raw_h_norm = want_entropy.then(|| combined_normalized_entropy(h_pos, None));
         let g_ent = entropy_gate(h_pos, None, scoring.entropy_gate_strength);
-        Some((nll, g_ent))
+        Some((nll, g_ent, raw_h_norm))
     }
 }
 
