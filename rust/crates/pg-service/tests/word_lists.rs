@@ -402,7 +402,7 @@ fn fieldworks_correct_words_are_offered_and_incorrect_ones_never() {
 
 /// A grammar edit-1 priced 0.3 by a cost table beats a vouched edit-1 word priced 1.0 under default `vouched_cost_scale = 1.0`; explicit `vouched_cost_scale = 0.0` restores the old override order.
 #[test]
-fn a_vouched_edit_1_word_goes_before_a_cheaper_grammar_edit_1_word_under_a_cost_table() {
+fn a_cheaper_grammar_edit_1_word_beats_a_vouched_edit_1_word_unless_scale_is_zero() {
     let session = session();
     lists(&session, &["milk"], &[]);
     let table = json!({

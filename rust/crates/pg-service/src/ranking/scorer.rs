@@ -53,8 +53,10 @@ pub struct CachedSuggestFeatures<'a> {
     pub base_cost_units: u64,
     /// Whether the candidate was derived from a script-swapped form of the query word.
     pub script_swapped: bool,
-    /// Whether the suggestion came from the grammar (rather than a vouched list).
+    /// Whether the suggestion came from the grammar (rather than a vouched list or word split).
     pub from_grammar: bool,
+    /// Optional vouched provenance (`Wordlist` / `Fieldworks`); `None` for grammar and word splits.
+    pub source: Option<Source>,
     /// Verified grammar readings for the cached candidate.
     pub readings: &'a [WordAnalysis],
 }

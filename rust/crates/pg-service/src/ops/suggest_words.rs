@@ -27,7 +27,7 @@ fn rank(kind: SuggestionKind) -> u8 {
     }
 }
 
-/// Where a vouched word sorts: kind, then edits. Cost is left out: a list word has no cost table, and the person's own word goes before a grammar word of equal (kind, edits) whatever the grammar priced it.
+/// Where a vouched word sorts within `scan` / `merge`: kind, then edits (final order is decided by `CandidateScorer::sort_suggest` using `vouched_cost_scale`).
 fn key(s: &Suggestion) -> (u8, u8) {
     (rank(s.kind), s.edits)
 }
@@ -146,7 +146,7 @@ fn finish(mut found: Vec<Suggestion>) -> Vec<Suggestion> {
     found
 }
 
-/// Merges the vouched words into a search's `found`, which is already in order. A vouched word goes before a found one of equal (kind, edits): the person's own word is the likelier. The caller then orders the whole by score, which keeps that order whenever the weights give the vouched word the lower score. A found word the person also vouches for keeps its place and gains the `source`.
+/// Merges the vouched words into a search's `found`. The caller orders the result with `CandidateScorer::sort_suggest` (default `vouched_cost_scale = 1.0` breaks exact cost ties in favor of grammar words; `0.0` ranks vouched first). A found word the person also vouches for keeps its place and gains the `source`.
 pub(super) fn merge(found: &mut Vec<Suggestion>, vouched: &[Suggestion]) {
     for word in vouched {
         if let Some(own) = found.iter_mut().find(|s| s.word == word.word) {

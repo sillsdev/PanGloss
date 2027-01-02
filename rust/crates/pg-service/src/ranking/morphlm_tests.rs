@@ -456,6 +456,7 @@ fn morphlm_scorer_noop_at_zero_weight_and_scores_with_positive_weight() {
         base_cost_units: base_score.base_cost_units,
         script_swapped: false,
         from_grammar: true,
+        source: None,
         readings: &readings,
     };
     assert_eq!(
@@ -2448,6 +2449,7 @@ fn rerank_morphlm_suggestions_multi_pos_matches_per_pos_scores() {
                 base_cost_units: s.base_cost_units,
                 script_swapped: !s.changes.is_empty(),
                 from_grammar: s.from_grammar,
+                source: s.source,
                 readings: reading_slices[idx],
             },
             s.penalty_units,

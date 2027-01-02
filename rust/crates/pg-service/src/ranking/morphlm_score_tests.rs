@@ -611,4 +611,49 @@ fn vouched_only_candidate_imputes_cohort_median_in_morphlm_rerank() {
         suggs[1].penalty_units > 0 && suggs[1].penalty_units < suggs[2].penalty_units,
         "vouched-only decoy must impute cohort median instead of free-riding at 0: {suggs:?}"
     );
+
+    // All-vouched cohort returns false without mutating or sorting.
+    let mut all_vouched = vec![make_sugg("v2", 0, false), make_sugg("v1", 1, false)];
+    let before = all_vouched.clone();
+    assert!(!rerank_morphlm_suggestions_with_config(
+        &mut all_vouched,
+        &[&empty_r, &empty_r],
+        &scorer,
+        &rt,
+        30.0,
+        MorphLmScoringConfig::default(),
+        &signals,
+        &bounds,
+    ));
+    assert_eq!(all_vouched, before);
+
+    // Word splits (from_grammar=false, source=None) are excluded from LM median imputation.
+    let mut split_sugg = Suggestion {
+        word: "a b".to_string(),
+        source: None,
+        from_grammar: false,
+        has_verdict: false,
+        ..make_sugg("a b", 0, false)
+    };
+    split_sugg.source = None;
+    let mut mixed = vec![
+        split_sugg,
+        make_sugg("vouched_decoy", 1, false),
+        make_sugg("best", 2, true),
+        make_sugg("worst", 3, true),
+    ];
+    assert!(rerank_morphlm_suggestions_with_config(
+        &mut mixed,
+        &[&empty_r, &empty_r, &r_best, &r_worst],
+        &scorer,
+        &rt,
+        30.0,
+        MorphLmScoringConfig::default(),
+        &signals,
+        &bounds,
+    ));
+    let split_after = mixed.iter().find(|s| s.word == "a b").unwrap();
+    let vouched_after = mixed.iter().find(|s| s.word == "vouched_decoy").unwrap();
+    assert_eq!(split_after.penalty_units, 0, "word split stays excluded");
+    assert!(vouched_after.penalty_units > 0, "vouched gets median");
 }

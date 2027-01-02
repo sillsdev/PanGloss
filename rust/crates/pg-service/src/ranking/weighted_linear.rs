@@ -264,12 +264,46 @@ impl WeightedLinearScorer {
         } else {
             0
         };
-        let bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        let raw_bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        Self::bonus_to_units(raw_bonus)
+    }
+
+    fn doc_only_surface_word_bonus(&self, word: &str, signals: &SignalStore<'_>) -> u64 {
+        let doc_count = if self.uses_doc_word_counts() {
+            signals.doc_word_count(word)
+        } else {
+            0
+        };
+        Self::bonus_to_units(self.raw_surface_word_bonus(0, doc_count))
+    }
+
+    fn bonus_to_units(bonus: f64) -> u64 {
         if !bonus.is_finite() || bonus <= 0.0 {
             0
         } else {
             (bonus * UNIT as f64).round().min(f64::from(u32::MAX)) as u64
         }
+    }
+
+    // Vouched words earn doc-only bonus clamped to their scaled edit cost so 0-edit fixes stay dominant.
+    fn vouched_surface_shift(
+        &self,
+        word: &str,
+        kind: SuggestionKind,
+        edits: u8,
+        base_cost_units: u64,
+        signals: &SignalStore<'_>,
+        max_bonus: u64,
+    ) -> u64 {
+        if kind == SuggestionKind::Script || edits == 0 {
+            return max_bonus;
+        }
+        let doc_bonus = self.doc_only_surface_word_bonus(word, signals);
+        let cap = self
+            .weights
+            .vouched_edit_portion(kind, edits)
+            .min(base_cost_units);
+        max_bonus.saturating_sub(doc_bonus.min(cap))
     }
 
     /// Monotone `.ceil()` upper bound on [`Self::surface_word_bonus`] across `signals`; shifting grammar scores by `max_bonus - bonus` prevents `saturating_sub` collapse to `0`.
@@ -400,8 +434,14 @@ impl CandidateScorer for WeightedLinearScorer {
         let max_bonus = self.max_surface_word_bonus(signals);
         if matches!(features.origin, CandidateOrigin::Vouched(_)) {
             let cost = self.weights.vouched(features.kind, features.edits);
-            let bonus = self.surface_word_bonus(features.word, signals);
-            let shift = max_bonus.saturating_sub(bonus);
+            let shift = self.vouched_surface_shift(
+                features.word,
+                features.kind,
+                features.edits,
+                cost,
+                signals,
+                max_bonus,
+            );
             return SuggestScore {
                 cost_units: cost.saturating_add(shift),
                 base_cost_units: cost,
@@ -489,11 +529,17 @@ impl CandidateScorer for WeightedLinearScorer {
         let prior = self.word_prior(cached.readings, signals);
         let log_prob = prior.map(f64::ln);
         if !cached.from_grammar || cached.kind == SuggestionKind::Script {
-            let shift = if cached.kind == SuggestionKind::Script {
+            let shift = if cached.kind == SuggestionKind::Script || cached.source.is_none() {
                 max_bonus
             } else {
-                let bonus = self.surface_word_bonus(cached.word, signals);
-                max_bonus.saturating_sub(bonus)
+                self.vouched_surface_shift(
+                    cached.word,
+                    cached.kind,
+                    cached.edits,
+                    cached.base_cost_units,
+                    signals,
+                    max_bonus,
+                )
             };
             return SuggestScore {
                 cost_units: cached.base_cost_units.saturating_add(shift),
@@ -532,7 +578,14 @@ impl CandidateScorer for WeightedLinearScorer {
     }
 
     fn sort_suggest(&self, suggestions: &mut [Suggestion]) {
-        suggestions.sort_by_key(|s| (!s.from_override, s.cost_units, !s.from_grammar));
+        // Tie-break grammar and word splits ahead of vouched-only user-list entries.
+        suggestions.sort_by_key(|s| {
+            (
+                !s.from_override,
+                s.cost_units,
+                !s.from_grammar && s.source.is_some(),
+            )
+        });
     }
 
     fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {

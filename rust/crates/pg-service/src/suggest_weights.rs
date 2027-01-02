@@ -277,14 +277,18 @@ impl SuggestWeights {
         own + if swapped { self.script } else { 0 }
     }
 
-    /// The score of a vouched word: the offset of its edits, its kind's cost, and its edit cost times `vouched_cost_scale`.
-    pub(crate) fn vouched(&self, kind: SuggestionKind, edits: u8) -> u64 {
-        let raw = if kind == SuggestionKind::Edit {
+    /// The scaled edit-cost portion of a vouched word's score (excluding tier offsets and variant costs).
+    pub(crate) fn vouched_edit_portion(&self, kind: SuggestionKind, edits: u8) -> u64 {
+        if kind == SuggestionKind::Edit {
             (u64::from(edits) as f64 * UNIT as f64 * self.vouched_scale).round() as u64
         } else {
             0
-        };
-        self.score(kind, edits, 0, false) + raw
+        }
+    }
+
+    /// The score of a vouched word: the offset of its edits, its kind's cost, and its edit cost times `vouched_cost_scale`.
+    pub(crate) fn vouched(&self, kind: SuggestionKind, edits: u8) -> u64 {
+        self.score(kind, edits, 0, false) + self.vouched_edit_portion(kind, edits)
     }
 
     fn scaled(&self, raw: u64) -> u64 {
