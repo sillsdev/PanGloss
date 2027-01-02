@@ -145,62 +145,6 @@ pub(crate) fn morphlm_cache_key(session: &Session, lm_units_per_nat: Option<f64>
 #[cfg(feature = "morphlm")]
 pub(crate) const DEFAULT_LM_UNITS_PER_NAT: f64 = 0.0;
 
-/// Runs `f` with `MorphLmScorer` when slot `slot_idx` holds a verified `MLM1` model, else `scorer`.
-pub(crate) fn with_slot_scorer<R>(
-    session: &Session,
-    slot_idx: usize,
-    scorer: WeightedLinearScorer,
-    f: impl FnOnce(&dyn CandidateScorer) -> R,
-) -> R {
-    with_slot_scorer_with_lm(session, slot_idx, scorer, None, f)
-}
-
-/// Runs `f` with `MorphLmScorer` (using `lm_units_per_nat` when given) if slot `slot_idx` holds a verified `MLM1` model.
-pub(crate) fn with_slot_scorer_with_lm<R>(
-    session: &Session,
-    slot_idx: usize,
-    scorer: WeightedLinearScorer,
-    lm_units_per_nat: Option<f64>,
-    f: impl FnOnce(&dyn CandidateScorer) -> R,
-) -> R {
-    #[cfg(feature = "morphlm")]
-    {
-        with_slot_scorer_with_lm_config(
-            session,
-            slot_idx,
-            scorer,
-            lm_units_per_nat,
-            MorphLmScoringConfig::default(),
-            f,
-        )
-    }
-    #[cfg(not(feature = "morphlm"))]
-    {
-        let _ = (session, slot_idx, lm_units_per_nat);
-        f(&scorer)
-    }
-}
-
-/// Runs `f` with `MorphLmScorer` configured with `scoring` when slot `slot_idx` holds a verified `MLM1` model.
-#[cfg(feature = "morphlm")]
-pub(crate) fn with_slot_scorer_with_lm_config<R>(
-    session: &Session,
-    slot_idx: usize,
-    scorer: WeightedLinearScorer,
-    lm_units_per_nat: Option<f64>,
-    scoring: MorphLmScoringConfig,
-    f: impl FnOnce(&dyn CandidateScorer) -> R,
-) -> R {
-    if let Some(runtime) = session.morphlm_of(slot_idx) {
-        let weight = effective_lm_units_per_nat(lm_units_per_nat);
-        let lm_scorer = MorphLmScorer::new(scorer, std::sync::Arc::clone(runtime))
-            .with_lm_units_per_nat(weight)
-            .with_scoring_config(scoring);
-        return f(&lm_scorer);
-    }
-    f(&scorer)
-}
-
 /// Builds a read-only [`SignalStore`] for one `suggest` grammar slot from `session`, `bounds`,
 /// and request-level cost/count inputs.
 #[allow(clippy::too_many_arguments)]
