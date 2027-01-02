@@ -1,7 +1,7 @@
 //! Deterministic Morph-LM sweep selector over `pangloss speller-bench` JSON reports.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -117,7 +117,9 @@ impl MorphLmParams {
 
     /// Render a `[morphlm]` TOML snippet containing the recorded scoring parameters.
     pub fn to_toml_snippet(&self) -> String {
-        let mut out = String::from("# Targets SuggestWeights [morphlm]\n[morphlm]\n");
+        let mut out = String::from(
+            "# Upcoming SuggestWeights [morphlm] table (not yet parsed by SuggestWeights v1)\n[morphlm]\n",
+        );
         out.push_str(&format!("lm_units_per_nat = {}\n", self.lm_units_per_nat));
         if let Some(v) = self.affix_weight {
             out.push_str(&format!("affix_weight = {v}\n"));
@@ -164,8 +166,8 @@ pub struct BenchReportSummary {
     pub primary_top1_pct: f64,
     pub primary_top5_pct: f64,
     pub primary_p50_ms: f64,
-    #[serde(default)]
-    pub has_grammar_suggest: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub grammar_suggest_tiers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rare_inflected_d1_top1_pct: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,7 +361,11 @@ pub fn parse_speller_bench_report(
 
     let primary_count = tier.count;
     let primary_p50_ms = tier.latency_p50_ms;
-    let has_grammar_suggest = raw.grammar.as_ref().is_some_and(|g| !g.suggest.is_empty());
+    let grammar_suggest_tiers: BTreeSet<String> = raw
+        .grammar
+        .as_ref()
+        .map(|g| g.suggest.keys().cloned().collect())
+        .unwrap_or_default();
     Ok(BenchReportSummary {
         label: label.to_owned(),
         lang: raw.lang,
@@ -368,7 +374,7 @@ pub fn parse_speller_bench_report(
         primary_top1_pct,
         primary_top5_pct,
         primary_p50_ms,
-        has_grammar_suggest,
+        grammar_suggest_tiers,
         rare_inflected_d1_top1_pct,
         vouched_hijack_top1,
         deadlines,
@@ -471,9 +477,18 @@ fn evaluate_candidate(
         _ => None,
     };
 
-    if baseline.has_grammar_suggest && !cand.has_grammar_suggest {
-        failure_reasons
-            .push("missing grammar.suggest deadline buckets present in baseline".to_owned());
+    if !baseline.grammar_suggest_tiers.is_empty() {
+        let missing: Vec<&str> = baseline
+            .grammar_suggest_tiers
+            .difference(&cand.grammar_suggest_tiers)
+            .map(String::as_str)
+            .collect();
+        if !missing.is_empty() {
+            failure_reasons.push(format!(
+                "missing grammar.suggest deadline tier(s) present in baseline: {}",
+                missing.join(", ")
+            ));
+        }
     }
 
     let deadline_limit = baseline.deadlines.saturating_add(cfg.max_deadline_increase);
@@ -501,19 +516,15 @@ fn evaluate_candidate(
     }
 }
 
-fn cmp_pct_desc(a: f64, b: f64) -> Ordering {
-    if (a - b).abs() <= TIE_EPS {
-        Ordering::Equal
-    } else if a > b {
-        Ordering::Less
-    } else {
-        Ordering::Greater
-    }
+fn pct_bucket(x: f64) -> i64 {
+    // Validated percentages sit in [0.0, 100.0], so x / TIE_EPS stays within +/-1e11 (<< i64::MAX).
+    (x / TIE_EPS).round() as i64
 }
 
 fn cmp_candidate(a: &BenchReportSummary, b: &BenchReportSummary) -> Ordering {
-    cmp_pct_desc(a.primary_top1_pct, b.primary_top1_pct)
-        .then_with(|| cmp_pct_desc(a.primary_top5_pct, b.primary_top5_pct))
+    pct_bucket(b.primary_top1_pct)
+        .cmp(&pct_bucket(a.primary_top1_pct))
+        .then_with(|| pct_bucket(b.primary_top5_pct).cmp(&pct_bucket(a.primary_top5_pct)))
         .then_with(|| a.primary_p50_ms.total_cmp(&b.primary_p50_ms))
         .then_with(|| a.params.cmp_canonical(&b.params))
         .then_with(|| a.label.cmp(&b.label))
@@ -985,15 +996,97 @@ mod tests {
         .unwrap();
         let a = parse_speller_bench_report(
             "a_slow",
-            &report_json(90.0 + 5e-10, 99.0, 60.0, None, None, 0, 0.5, None),
+            &report_json(90.0 + 1e-10, 99.0, 60.0, None, None, 0, 0.5, None),
         )
         .unwrap();
         let b = parse_speller_bench_report(
             "b_fast",
-            &report_json(90.0, 99.0 - 5e-10, 40.0, None, None, 0, 0.5, None),
+            &report_json(90.0, 99.0 - 1e-10, 40.0, None, None, 0, 0.5, None),
         )
         .unwrap();
         let sel = select_morphlm(&base, &[a, b], &MorphLmSelectConfig::default()).unwrap();
         assert_eq!(sel.selected_label, "b_fast");
+    }
+
+    #[test]
+    fn candidate_sort_order_is_transitive_across_eps_steps() {
+        // Three values spaced by 0.8 * TIE_EPS used to violate transitivity under epsilon equality.
+        let step = 0.8 * TIE_EPS;
+        let base = parse_speller_bench_report(
+            "base",
+            &report_json(80.0, 90.0, 50.0, None, None, 0, 0.0, None),
+        )
+        .unwrap();
+        let items = [
+            parse_speller_bench_report(
+                "c0",
+                &report_json(90.0, 99.0, 10.0, None, None, 0, 0.5, None),
+            )
+            .unwrap(),
+            parse_speller_bench_report(
+                "c1",
+                &report_json(90.0 + step, 99.0, 20.0, None, None, 0, 0.5, None),
+            )
+            .unwrap(),
+            parse_speller_bench_report(
+                "c2",
+                &report_json(90.0 + 2.0 * step, 99.0, 30.0, None, None, 0, 0.5, None),
+            )
+            .unwrap(),
+        ];
+        for i in 0..3 {
+            for j in 0..3 {
+                for k in 0..3 {
+                    let ab = cmp_candidate(&items[i], &items[j]);
+                    let bc = cmp_candidate(&items[j], &items[k]);
+                    let ac = cmp_candidate(&items[i], &items[k]);
+                    if ab != Ordering::Greater && bc != Ordering::Greater {
+                        assert_ne!(ac, Ordering::Greater, "non-transitive at ({i}, {j}, {k})");
+                    }
+                    if ab == Ordering::Equal && bc == Ordering::Equal {
+                        assert_eq!(ac, Ordering::Equal, "non-transitive eq at ({i}, {j}, {k})");
+                    }
+                }
+            }
+        }
+        let sel = select_morphlm(&base, &items, &MorphLmSelectConfig::default()).unwrap();
+        assert_eq!(sel.selected_label, "c2");
+    }
+
+    #[test]
+    fn fails_candidate_missing_a_single_baseline_grammar_suggest_tier() {
+        let base = parse_speller_bench_report(
+            "base",
+            r#"{
+                "lang": "tur",
+                "lmUnitsPerNat": 0.0,
+                "contextual": {"ctx_200": {"count": 200, "top1Pct": 88.0, "top5Pct": 98.0, "latencyP50Ms": 50.0}},
+                "grammar": {
+                    "suggest": {
+                        "d1_kbd": {"count": 200, "top1Pct": 90.0, "top5Pct": 99.0, "latencyP50Ms": 10.0},
+                        "d2": {"count": 200, "top1Pct": 70.0, "top5Pct": 85.0, "latencyP50Ms": 20.0, "stopReasonCounts": {"deadline": 3}}
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let dropped_d2 = parse_speller_bench_report(
+            "dropped_d2",
+            r#"{
+                "lang": "tur",
+                "lmUnitsPerNat": 0.5,
+                "contextual": {"ctx_200": {"count": 200, "top1Pct": 95.0, "top5Pct": 99.0, "latencyP50Ms": 40.0}},
+                "grammar": {
+                    "suggest": {
+                        "d1_kbd": {"count": 200, "top1Pct": 90.0, "top5Pct": 99.0, "latencyP50Ms": 10.0}
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let sel = select_morphlm(&base, &[dropped_d2], &MorphLmSelectConfig::default()).unwrap();
+        assert!(sel.selected_baseline);
+        let reasons = sel.candidates[0].failure_reasons.join("; ");
+        assert!(reasons.contains("d2"), "got {reasons}");
     }
 }

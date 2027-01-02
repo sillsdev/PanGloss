@@ -2200,7 +2200,7 @@ fn select_morphlm_subprocess_selects_winner_and_emits_toml() {
     assert_eq!(decision["selected_params"]["lm_units_per_nat"], 0.5);
     assert!(out_json.exists());
     let toml = std::fs::read_to_string(&out_toml).unwrap();
-    assert!(toml.contains("# Targets SuggestWeights [morphlm]"));
+    assert!(toml.contains("# Upcoming SuggestWeights [morphlm] table"));
     assert!(toml.contains("[morphlm]"));
     assert!(toml.contains("lm_units_per_nat = 0.5"));
     assert!(toml.contains("affix_weight = 0.2"));
