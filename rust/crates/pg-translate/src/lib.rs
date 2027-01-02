@@ -20,6 +20,7 @@ mod realize;
 mod realize_helpers;
 mod sense_pref;
 mod sorted;
+pub mod structured_gloss;
 pub mod word_forms;
 mod word_gloss;
 
@@ -38,6 +39,10 @@ pub use readings::{
     TranslateMode, Translation, Uncertain, Why,
 };
 pub use sense_pref::{SensePreference, TranslateOptions};
+pub use structured_gloss::{
+    parse_sense_glosses, parse_structured_gloss, SemanticGroupIndex, SenseGroupMember,
+    StructuredGloss,
+};
 
 /// What a piece does in its word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
