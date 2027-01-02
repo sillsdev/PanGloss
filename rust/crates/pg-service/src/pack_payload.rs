@@ -656,7 +656,9 @@ pub fn attach_pack_bundle_to_session(
             crate::suggest_weights::SuggestWeights::from_text(toml_text).map_err(|e| {
                 PackPayloadError::Session(format!("invalid SWGT speller weights: {}", e.message))
             })?;
-        session.set_speller_weights_of(slot_idx, Arc::new(weights));
+        session
+            .set_speller_weights_of(slot_idx, Arc::new(weights))
+            .map_err(PackPayloadError::Session)?;
     }
     if let Some(training_bytes) = bundle.training_payload.as_deref() {
         let report = crate::morpheme_stats::pack::load_pack_training_into_session(

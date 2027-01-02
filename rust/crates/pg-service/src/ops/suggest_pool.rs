@@ -8,9 +8,11 @@ use unicode_normalization::UnicodeNormalization;
 use web_time::Instant;
 
 use super::{
-    capitals, readings, screen_state_for_request, search_grammar_slot, stage, suggest_dictionary,
-    timeout_duration, weights_of, Costing, ScoringBasis, ScreenState, SuggestAnswer, SuggestGroup,
-    SuggestRequest, SuggestStatus,
+    any_effective_uses_doc_recency, any_effective_uses_doc_word_counts,
+    any_effective_uses_word_shape_document, capitals, effective_weights_for_slot, readings,
+    screen_state_for_request, search_grammar_slot, stage, suggest_dictionary, timeout_duration,
+    weights_of, Costing, ScoringBasis, ScreenState, SuggestAnswer, SuggestGroup, SuggestRequest,
+    SuggestStatus,
 };
 use crate::bounds::Bounds;
 use crate::candidates;
@@ -195,13 +197,18 @@ fn rerank_cached_answer(
     max_cost: Option<u64>,
 ) {
     for group in &mut answer.results {
-        let own = weights.for_language(group.language.as_deref());
+        let slot_idx = grammar_slot_of(session, group.language.as_deref());
+        let own =
+            if group.source == Source::Grammar && group.status != SuggestStatus::UnknownLanguage {
+                effective_weights_for_slot(weights, session, slot_idx, group.language.as_deref())
+            } else {
+                weights.for_language(group.language.as_deref())
+            };
         let scorer = WeightedLinearScorer::new(Arc::clone(own));
         group.weights = scorer.weights_used();
         if group.source != Source::Grammar || group.status != SuggestStatus::Suggestions {
             continue;
         }
-        let slot_idx = grammar_slot_of(session, group.language.as_deref());
         let counts_active = scorer.uses_word_shape_signals();
         let attested_active = scorer.uses_attested_word_counts();
         let doc_wc_active = scorer.uses_doc_word_counts();
@@ -360,12 +367,11 @@ pub(super) fn run_with_training(
                     .rank_snapshot(
                         doc_id,
                         session,
-                        weights.any_uses_word_shape_document(),
-                        weights.any_uses_doc_word_counts(),
+                        any_effective_uses_word_shape_document(&weights, session),
+                        any_effective_uses_doc_word_counts(&weights, session),
                     )
                     .map_err(|e| super::super::document_stats::rank_document_error("suggest", e))?;
-                let recency = weights
-                    .any_uses_doc_recency()
+                let recency = any_effective_uses_doc_recency(&weights, session)
                     .then(|| docs.recency_snapshot(doc_id))
                     .flatten();
                 (snap, recency)
@@ -585,7 +591,12 @@ fn run_pooled_with_doc(
         });
     }
     for (language, source) in held {
-        let own: &Arc<SuggestWeights> = weights.for_language(language.as_deref());
+        let own: &Arc<SuggestWeights> = match &source {
+            SpellingSource::Grammar(slot_idx) => {
+                effective_weights_for_slot(weights, session, *slot_idx, language.as_deref())
+            }
+            SpellingSource::Dictionary(_) => weights.for_language(language.as_deref()),
+        };
         let scorer = WeightedLinearScorer::new(Arc::clone(own));
         let group = match source {
             SpellingSource::Grammar(slot_idx) => {
