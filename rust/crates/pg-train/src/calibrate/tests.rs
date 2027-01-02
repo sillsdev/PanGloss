@@ -502,3 +502,176 @@ fn suggest_weights_toml_contains_all_required_v1_sections() {
         assert!(toml.contains(section), "missing {section:?} in:\n{toml}");
     }
 }
+
+#[test]
+fn ingest_direct_calibration_query_backward_compat_and_denies_unknown_candidate_fields() {
+    let ok_line = r#"{"group":"swh","category":"ctx_200","candidates":[{"is_gold":true,"edit_cost":1.0,"trng_shape_nll":3.5,"is_vouched":true},{"is_gold":false,"edit_cost":2.0,"lm_nll":1.2}]}"#;
+    let (q, summary) = parse_query_line(ok_line, None).unwrap();
+    assert_eq!(q.group, "swh");
+    assert_eq!(q.category, "ctx_200");
+    assert_eq!(summary.direct_rows, 1);
+    assert_eq!(summary.features_v1_rows, 0);
+    assert_eq!(summary.total_candidates, 2);
+    assert_eq!(summary.nonzero_trng_shape_nll, 1);
+    assert_eq!(summary.nonzero_lm_nll, 1);
+    assert_eq!(summary.vouched_candidates, 1);
+
+    let bad_line =
+        r#"{"group":"swh","candidates":[{"is_gold":true,"edit_cost":1.0,"unexpected_field":99}]}"#;
+    let err = parse_query_line(bad_line, None).unwrap_err();
+    assert!(matches!(err, CalibrationError::InvalidInput(_)));
+    assert!(err.to_string().contains("unknown field"));
+}
+
+#[test]
+fn ingest_features_v1_maps_signals_without_conflating_log_prob() {
+    let no_raw = r#"{
+        "schema": "pangloss.speller_bench.features/v1",
+        "mode": "contextual",
+        "case_index": 7,
+        "category": "ctx_200",
+        "query": "katab",
+        "gold": "kitab",
+        "left_ctx": ["the"],
+        "right_ctx": ["is"],
+        "lm_units_per_nat": 0.25,
+        "trng_loaded": true,
+        "morphlm_loaded": true,
+        "elapsed_ms": 12.4,
+        "complete": true,
+        "stop_reason": null,
+        "limits": [],
+        "screen_state": "used",
+        "status": "ok",
+        "max_edits_applied": 2,
+        "candidates_tried": 50,
+        "verified": 4,
+        "screened_out": 46,
+        "candidates_made": 50,
+        "counts_loaded": true,
+        "scoring_basis": {"training_shape": true, "word_counts": true, "document_shape": false, "document_words": false, "morph_lm": true},
+        "weights": {"language": "tur", "sha": "abc123"},
+        "gold_rank": 1,
+        "candidate_count": 2,
+        "decoy": false,
+        "candidates": [
+            {"rank": 1, "word": "kitab", "is_gold": true, "kind": "edit", "edits": 1, "cost": 1.25, "origin": "wordlist", "log_prob": -4.2, "script_changes": 0, "reading_count": 1, "analyses": [{"morphs": [{"form": "kitab", "gloss": "book"}]}]},
+            {"rank": 2, "word": "katap", "is_gold": false, "kind": "edit", "edits": 2, "origin": "grammar", "log_prob": -9.8}
+        ]
+    }"#;
+    let (q, s) = parse_query_line(no_raw, None).unwrap();
+    assert_eq!(q.group, "tur");
+    assert_eq!(q.category, "ctx_200");
+    assert_eq!(s.features_v1_rows, 1);
+    assert_eq!(s.direct_rows, 0);
+    assert_eq!(s.vouched_candidates, 1);
+    assert_eq!(s.nonzero_trng_shape_nll, 0);
+    assert_eq!(s.nonzero_lm_nll, 0);
+    assert!(q.candidates[0].is_vouched);
+    assert!((q.candidates[0].edit_cost - 1.25).abs() < 1e-12);
+    assert_eq!(q.candidates[0].trng_shape_nll, 0.0);
+    assert_eq!(q.candidates[0].lm_nll, 0.0);
+    assert!(!q.candidates[1].is_vouched);
+    assert!((q.candidates[1].edit_cost - 2.0).abs() < 1e-12);
+
+    let with_raw = r#"{
+        "schema": "pangloss.speller_bench.features/v1",
+        "category": "rare_inflected_d1",
+        "weights": {"language": "default", "sha": "000"},
+        "candidates": [
+            {"is_gold": true, "edit_cost": 0.9, "cost": 1.8, "edits": 1, "is_vouched": false, "origin": "wordlist", "trng_shape_nll": 5.5, "trng_attested_bonus": 1.2, "lm_nll": 2.3, "lm_entropy": 0.7, "doc_word_bonus": 0.4, "doc_recency": 0.8},
+            {"is_gold": false, "cost": 1.5, "edits": 1}
+        ]
+    }"#;
+    let (qr, sr) = parse_query_line(with_raw, None).unwrap();
+    assert_eq!(qr.group, "default");
+    assert!(!qr.candidates[0].is_vouched);
+    assert!((qr.candidates[0].edit_cost - 0.9).abs() < 1e-12);
+    assert!((qr.candidates[0].trng_shape_nll - 5.5).abs() < 1e-12);
+    assert!((qr.candidates[0].trng_attested_bonus - 1.2).abs() < 1e-12);
+    assert!((qr.candidates[0].lm_nll - 2.3).abs() < 1e-12);
+    assert!((qr.candidates[0].lm_entropy - 0.7).abs() < 1e-12);
+    assert!((qr.candidates[0].doc_word_bonus - 0.4).abs() < 1e-12);
+    assert!((qr.candidates[0].doc_recency - 0.8).abs() < 1e-12);
+    assert_eq!(sr.nonzero_trng_shape_nll, 1);
+    assert_eq!(sr.nonzero_trng_attested_bonus, 1);
+    assert_eq!(sr.nonzero_lm_nll, 1);
+    assert_eq!(sr.nonzero_lm_entropy, 1);
+    assert_eq!(sr.nonzero_doc_word_bonus, 1);
+    assert_eq!(sr.nonzero_doc_recency, 1);
+    assert_eq!(sr.vouched_candidates, 0);
+}
+
+#[test]
+fn ingest_group_override_priority_and_unknown_schema_rejection() {
+    let base = r#"{"schema":"pangloss.speller_bench.features/v1","group":"row_g","lang":"row_l","weights":{"language":"w_lang"},"candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    assert_eq!(
+        parse_query_line(base, Some("cli_g")).unwrap().0.group,
+        "cli_g"
+    );
+    assert_eq!(
+        parse_query_line(base, Some("   ")).unwrap().0.group,
+        "row_g"
+    );
+    assert_eq!(parse_query_line(base, None).unwrap().0.group, "row_g");
+
+    let no_group = r#"{"schema":"pangloss.speller_bench.features/v1","lang":"row_l","weights":{"language":"w_lang"},"candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    assert_eq!(parse_query_line(no_group, None).unwrap().0.group, "row_l");
+
+    let only_w_lang = r#"{"schema":"pangloss.speller_bench.features/v1","weights":{"language":"isl"},"candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    assert_eq!(parse_query_line(only_w_lang, None).unwrap().0.group, "isl");
+
+    let default_w_lang = r#"{"schema":"pangloss.speller_bench.features/v1","weights":{"language":"default"},"candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    assert_eq!(
+        parse_query_line(default_w_lang, None).unwrap().0.group,
+        "default"
+    );
+
+    let unknown_schema = r#"{"schema":"pangloss.speller_bench.features/v2","candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    let err = parse_query_line(unknown_schema, None).unwrap_err();
+    assert!(matches!(err, CalibrationError::InvalidInput(_)));
+    assert!(err.to_string().contains("unsupported features schema"));
+
+    let non_finite = r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edit_cost":1e999}]}"#;
+    let err = parse_query_line(non_finite, None).unwrap_err();
+    assert!(matches!(err, CalibrationError::InvalidInput(_)));
+}
+
+#[test]
+fn ingest_multi_file_lolo_calibration_end_to_end() {
+    let make_jsonl = || {
+        let mut s = String::new();
+        for i in 0..30 {
+            let line = format!(
+                r#"{{"schema":"pangloss.speller_bench.features/v1","category":"ctx_200","weights":{{"language":"default"}},"candidates":[{{"is_gold":true,"cost":1.0,"lm_nll":0.2,"trng_shape_nll":{:.2}}},{{"is_gold":false,"cost":0.8,"lm_nll":4.0,"trng_shape_nll":{:.2}}}]}}"#,
+                5.0 + (i % 3) as f64,
+                14.0 + (i % 4) as f64,
+            );
+            s.push_str(&line);
+            s.push('\n');
+        }
+        s
+    };
+
+    let (mut all, mut summary) = parse_queries_jsonl(&make_jsonl(), Some("swh")).unwrap();
+    let (tur_q, tur_s) = parse_queries_jsonl(&make_jsonl(), Some("tur")).unwrap();
+    summary.merge(&tur_s);
+    all.extend(tur_q);
+    assert_eq!(summary.features_v1_rows, 60);
+    assert_eq!(summary.direct_rows, 0);
+    assert_eq!(summary.nonzero_lm_nll, 120);
+    assert_eq!(summary.nonzero_trng_shape_nll, 120);
+
+    let cfg = CalibrationConfig {
+        min_dev_queries: 20,
+        run_lolo: true,
+        shrinkage_lambda: 0.1,
+        ..CalibrationConfig::default()
+    };
+    let report = calibrate_weights(&all, &cfg).unwrap();
+    let lolo = report.lolo.as_ref().expect("2-group LOLO present");
+    assert_eq!(lolo.folds.len(), 2);
+    assert_eq!(lolo.folds[0].group, "swh");
+    assert_eq!(lolo.folds[1].group, "tur");
+    assert!(report.gates_passed);
+}
