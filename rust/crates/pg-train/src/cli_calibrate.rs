@@ -331,12 +331,28 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
             pack_out: t.to_owned(),
             swgt_bytes: 0,
             embedded: false,
+            skipped_reason: Some("gates_failed".to_owned()),
+        })
+    } else if let Some(ref reason) = report.fallback_reason {
+        let text = parsed.out_toml.is_some().then(|| {
+            report
+                .calibrated_weights
+                .to_suggest_weights_toml(&report.language, Some(reason.as_str()))
+        });
+        if let (Some(p), Some(toml)) = (parsed.out_toml, text.as_deref()) {
+            write_bytes_atomic(p, toml.as_bytes())?;
+        }
+        embed_target.map(|t| SwgtEmbedSummary {
+            pack_out: t.to_owned(),
+            swgt_bytes: 0,
+            embedded: false,
+            skipped_reason: Some(reason.clone()),
         })
     } else {
         let text = (parsed.out_toml.is_some() || parsed.embed_swgt.is_some()).then(|| {
             report
                 .calibrated_weights
-                .to_suggest_weights_toml(&report.language, report.fallback_reason.as_deref())
+                .to_suggest_weights_toml(&report.language, None)
         });
         // Write --out-toml before embedding so an --out-toml write error never mutates --embed-swgt.
         if let (Some(p), Some(toml)) = (parsed.out_toml, text.as_deref()) {
@@ -804,11 +820,13 @@ mod tests {
         assert_eq!(fail_sum["gates_passed"], false);
         assert_eq!(fail_sum["embedded_swgt"], false);
         assert_eq!(fail_sum["swgt_embed"]["embedded"], false);
+        assert_eq!(fail_sum["swgt_embed"]["skipped_reason"], "gates_failed");
         assert_eq!(fs::read(&pack_in).unwrap(), orig);
         assert!(!fail_out_pack.exists());
         let fail_rep: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&report_fail).unwrap()).unwrap();
         assert_eq!(fail_rep["embedded_swgt"], false);
+        assert_eq!(fail_rep["swgt_embed"]["skipped_reason"], "gates_failed");
 
         // In-place --embed-swgt is also untouched on gate failure.
         let inplace_fail_err = run_calibrate_weights(&args(&[
@@ -824,5 +842,52 @@ mod tests {
         .unwrap_err();
         assert!(!inplace_fail_err.usage);
         assert_eq!(fs::read(&pack_in).unwrap(), orig);
+    }
+
+    #[test]
+    fn run_calibrate_weights_refuses_embed_swgt_on_fallback_even_when_gates_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack_in = dir.path().join("in.pgpack");
+        let pack_out = dir.path().join("must_not_exist.pgpack");
+        let feat_small = dir.path().join("small.jsonl");
+        let report_path = dir.path().join("report.json");
+        let orig = make_signed_v2_pack();
+        fs::write(&pack_in, &orig).unwrap();
+
+        let pass_line = r#"{"schema":"pangloss.speller_bench.features/v1","group":"swh","category":"ctx_200","candidates":[{"is_gold":true,"edits":1,"lm_nll":0.2},{"is_gold":false,"edits":1,"lm_nll":2.5}]}"#;
+        fs::write(&feat_small, format!("{pass_line}\n").repeat(5)).unwrap();
+
+        let out = run_calibrate_weights(&args(&[
+            "--features",
+            feat_small.to_str().unwrap(),
+            "--min-dev",
+            "20",
+            "--embed-swgt",
+            pack_in.to_str().unwrap(),
+            "--embed-out",
+            pack_out.to_str().unwrap(),
+            "--report",
+            report_path.to_str().unwrap(),
+        ]))
+        .unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(summary["gates_passed"], true);
+        assert_eq!(summary["fallback_reason"], "insufficient_dev_samples");
+        assert_eq!(summary["embedded_swgt"], false);
+        assert_eq!(summary["swgt_embed"]["embedded"], false);
+        assert_eq!(
+            summary["swgt_embed"]["skipped_reason"],
+            "insufficient_dev_samples"
+        );
+        assert!(!pack_out.exists());
+        assert_eq!(fs::read(&pack_in).unwrap(), orig);
+
+        let report: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&report_path).unwrap()).unwrap();
+        assert_eq!(report["embedded_swgt"], false);
+        assert_eq!(
+            report["swgt_embed"]["skipped_reason"],
+            "insufficient_dev_samples"
+        );
     }
 }

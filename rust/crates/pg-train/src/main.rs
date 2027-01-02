@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod cli_calibrate;
+mod cli_select_morphlm;
 mod cli_transfer;
 
 use std::fs::{self, File};
@@ -73,7 +74,8 @@ fn help_text() -> &'static str {
      \x20 pg-train inspect --pack <in.pgpack>\n\
      \x20 pg-train collapse --base <base.pgbase1> --inventory <inv.json> [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--config <collapse.json>] [--verify]\n\
      \x20 pg-train finetune --base <base.pgbase1> --inventory <inv.json> --corpus <train.jsonl> [--dev <dev.jsonl>] [--report <report.json>] [--out <out.pgmlm1>] [--pack <in.pgpack> --out-pack <out.pgpack>] [--emit-mlv1 <mlv1.json>] [--quant f32|i8] [--sem-vecs <sem.json>] [--grammar-hash <hex>] [--vocab-hash <hex>] [--collapse-config <collapse.json>] [--config <finetune.json>] [--verify]\n\
-     \x20 pg-train calibrate-weights [--features <features.jsonl>]... [--group-features <group> <features.jsonl>]... [--out-toml <weights.toml>] [--report <report.json>] [--embed-swgt <pack.pgpack> [--embed-out <out.pgpack>]] [--language <tag>] [--shrinkage <f64>] [--min-dev <usize>] [--max-rare-drop-pp <f64>] [--max-hijack-rate <f64>] [--tau-loss <f64>] [--v1-only] [--lolo] [--no-lolo] [--config <cfg.json>]\n"
+     \x20 pg-train calibrate-weights [--features <features.jsonl>]... [--group-features <group> <features.jsonl>]... [--out-toml <weights.toml>] [--report <report.json>] [--embed-swgt <pack.pgpack> [--embed-out <out.pgpack>]] [--language <tag>] [--shrinkage <f64>] [--min-dev <usize>] [--max-rare-drop-pp <f64>] [--max-hijack-rate <f64>] [--tau-loss <f64>] [--v1-only] [--lolo] [--no-lolo] [--config <cfg.json>]\n\
+     \x20 pg-train select-morphlm --baseline <baseline.json> --candidate <cand.json> [--candidate <cand.json>...] [--max-rare-drop-pp <0.5>] [--max-hijack <0>] [--max-deadline-increase <2>] [--out-json <report.json>] [--out-toml <morphlm.toml>]\n"
 }
 
 fn parse_flags(args: &[String]) -> Result<Vec<(&str, &str)>, CliFailure> {
@@ -323,7 +325,7 @@ fn run_inspect(args: &[String]) -> Result<String, CliFailure> {
 fn dispatch(args: &[String]) -> Result<String, CliFailure> {
     let Some((command, rest)) = args.split_first() else {
         return Err(CliFailure::usage(
-            "missing subcommand (expected gate, split, attach-mlm, strip-mlm, inspect, collapse, finetune, or calibrate-weights)",
+            "missing subcommand (expected gate, split, attach-mlm, strip-mlm, inspect, collapse, finetune, calibrate-weights, or select-morphlm)",
         ));
     };
     match command.as_str() {
@@ -336,6 +338,7 @@ fn dispatch(args: &[String]) -> Result<String, CliFailure> {
         "collapse" => cli_transfer::run_collapse(rest),
         "finetune" => cli_transfer::run_finetune(rest),
         "calibrate-weights" => cli_calibrate::run_calibrate_weights(rest),
+        "select-morphlm" => cli_select_morphlm::run_select_morphlm(rest),
         other => Err(CliFailure::usage(format!("unknown subcommand: {other}"))),
     }
 }
