@@ -10,11 +10,17 @@
 mod morphlm;
 #[cfg(feature = "morphlm")]
 mod morphlm_load;
+#[cfg(feature = "morphlm")]
+mod morphlm_score;
+#[cfg(feature = "morphlm")]
+mod morphlm_scorer;
 mod scorer;
 mod signals;
 mod surface_word_counts;
 mod weighted_linear;
 
+#[cfg(all(test, feature = "morphlm"))]
+mod morphlm_score_tests;
 #[cfg(all(test, feature = "morphlm"))]
 mod morphlm_tests;
 #[cfg(test)]
@@ -35,15 +41,21 @@ use crate::verdict::Status;
 use crate::Session;
 
 #[cfg(feature = "morphlm")]
-pub(crate) use morphlm::rerank_morphlm_suggestions;
-#[cfg(feature = "morphlm")]
-pub use morphlm::{MorphLmRuntime, MorphLmScorer, MorphLmVocab};
+pub use morphlm::{MorphLmRuntime, MorphLmVocab};
 #[cfg(all(test, feature = "morphlm"))]
 pub(crate) use morphlm_load::load_verified_morphlm;
 #[cfg(feature = "morphlm")]
 pub(crate) use morphlm_load::load_verified_morphlm_with_vocab;
 #[cfg(feature = "morphlm")]
 pub use morphlm_load::{morphlm_grammar_hash, morphlm_vocab_hash, verify_morphlm_bytes};
+#[cfg(feature = "morphlm")]
+pub use morphlm_score::MorphLmScoringConfig;
+#[cfg(feature = "morphlm")]
+pub(crate) use morphlm_scorer::rerank_morphlm_suggestions;
+#[cfg(all(test, feature = "morphlm"))]
+pub(crate) use morphlm_scorer::rerank_morphlm_suggestions_with_config;
+#[cfg(feature = "morphlm")]
+pub use morphlm_scorer::MorphLmScorer;
 pub(crate) use scorer::SettleAdapter;
 pub use scorer::{
     CachedSuggestFeatures, CandidateOrigin, CandidateScorer, PredictFeatures, StemFeatures,
