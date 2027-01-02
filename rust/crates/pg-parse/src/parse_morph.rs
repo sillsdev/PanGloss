@@ -448,6 +448,62 @@ fn finalize_events(mut events: Vec<Event>) -> ProjectedMorphs {
     }
 }
 
+/// Matches one circumfix application's first and last non-subsumed pieces, consuming any infix-split fragments in between.
+fn match_circumfix_group(
+    occurrences: &[MorphOccurrence],
+    used: &[bool],
+    i: usize,
+    preserve_occurrences: bool,
+) -> Option<(usize, Vec<usize>)> {
+    let occ = &occurrences[i];
+    if occ.application.is_some() {
+        let app_group: Vec<usize> = (i..occurrences.len())
+            .filter(|&k| {
+                !used[k]
+                    && occurrences[k].allomorph_id == occ.allomorph_id
+                    && occurrences[k].morpheme_id == occ.morpheme_id
+                    && occurrences[k].application == occ.application
+                    && occurrences[k].subsumed != Some(true)
+            })
+            .collect();
+        let group_with_interior = |last: usize| -> Vec<usize> {
+            (i..last)
+                .filter(|&k| {
+                    !used[k]
+                        && occurrences[k].allomorph_id == occ.allomorph_id
+                        && occurrences[k].morpheme_id == occ.morpheme_id
+                        && occurrences[k].application == occ.application
+                })
+                .collect()
+        };
+        if preserve_occurrences {
+            if occ.subsumed == Some(true) || app_group.len() < 2 {
+                return None;
+            }
+            let last = *app_group.last().unwrap();
+            return Some((last, group_with_interior(last)));
+        }
+        if occ.subsumed != Some(true) && app_group.len() >= 3 {
+            let last = *app_group.last().unwrap();
+            return Some((last, group_with_interior(last)));
+        }
+    }
+    let j = occurrences
+        .iter()
+        .enumerate()
+        .skip(i + 1)
+        .find_map(|(j, candidate)| {
+            // An unannotated piece must never steal a later `Some(application)` piece.
+            let same_app = occ.application.is_some() || candidate.application.is_none();
+            (!used[j]
+                && candidate.allomorph_id == occ.allomorph_id
+                && candidate.morpheme_id == occ.morpheme_id
+                && same_app)
+                .then_some(j)
+        })?;
+    Some((j, vec![i]))
+}
+
 fn project_parse_analysis_core(
     analysis: &WordAnalysis,
     grammar: &Grammar,
@@ -711,24 +767,13 @@ fn project_parse_analysis_core(
                             .map(|(j, _)| j)
                     })
                     .flatten();
-                let j = occurrences
-                    .iter()
-                    .enumerate()
-                    .skip(i + 1)
-                    .find_map(|(j, candidate)| {
-                        let same_app = !preserve_occurrences
-                            || occurrence.application.is_none()
-                            || candidate.application == occurrence.application;
-                        (!used[j]
-                            && candidate.allomorph_id == occurrence.allomorph_id
-                            && candidate.morpheme_id == occurrence.morpheme_id
-                            && same_app)
-                            .then_some(j)
-                    });
-                let j = j.ok_or(ParseProjectionError::MissingCircumfixOccurrence {
-                    allomorph: occurrence.allomorph_id,
-                    occurrence: 1,
-                })?;
+                let (j, first_own) =
+                    match_circumfix_group(&occurrences, &used, i, preserve_occurrences).ok_or(
+                        ParseProjectionError::MissingCircumfixOccurrence {
+                            allomorph: occurrence.allomorph_id,
+                            occurrence: 1,
+                        },
+                    )?;
                 if also_collapse && first_candidate != Some(j) {
                     circumfix_repaired = true;
                 }
@@ -746,7 +791,9 @@ fn project_parse_analysis_core(
                     },
                 )?;
                 let second = require_guid(second, "MoForm", occurrence.allomorph_id, Some(1))?;
-                used[i] = true;
+                for &idx in &first_own {
+                    used[idx] = true;
+                }
                 used[j] = true;
                 let first_event = (
                     occurrence.order,
@@ -761,7 +808,7 @@ fn project_parse_analysis_core(
                         overrides_entry: None,
                     },
                     occurrence.morpheme_id,
-                    vec![i],
+                    first_own,
                 );
                 let second_event = (
                     occurrences[j].order,
