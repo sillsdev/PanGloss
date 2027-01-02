@@ -1087,13 +1087,21 @@ impl Session {
         self.grammars[slot_idx].tier0.get()
     }
 
-    /// Stores validated `.pgpack` `SWGT` speller weights on slot `slot_idx`.
+    /// Stores validated `.pgpack` `SWGT` speller weights on slot `slot_idx` at most once.
     pub(crate) fn set_speller_weights_of(
         &self,
         slot_idx: usize,
         weights: Arc<crate::suggest_weights::SuggestWeights>,
-    ) {
-        let _ = self.grammars[slot_idx].speller_weights.set(weights);
+    ) -> Result<(), String> {
+        let Some(slot) = self.grammars.get(slot_idx) else {
+            return Err(format!(
+                "grammar slot {slot_idx} out of range (count {})",
+                self.grammars.len()
+            ));
+        };
+        slot.speller_weights
+            .set(weights)
+            .map_err(|_| format!("SWGT speller weights already set on grammar slot {slot_idx}"))
     }
 
     /// Returns the `.pgpack` `SWGT` speller weights loaded on slot `slot_idx`, if any.

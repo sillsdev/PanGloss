@@ -1031,68 +1031,26 @@ language = \"swh\"\n\
     // No SWGT -> session.speller_weights() is None.
     let no_swgt = build_pack(None);
     let read_none = pg_pack::read_pack_with_limits(&no_swgt, limits).unwrap();
-    let sess_none = Session::open_pack(&read_none, &limits, pg_parse::EngineConfig::cli());
-    // Note: semantic_hash check may fail if fallback hash differs; assert via attach_pack_bundle_to_session too.
-    let mut dummy_sess = sess_none;
-    if dummy_sess.is_err() {
-        let mut bundle = decode_pack_bundle(&read_none, &limits).unwrap();
-        let s = Session::open(
-            Arc::clone(&bundle.grammar),
-            bundle.source.clone(),
-            pg_parse::EngineConfig::cli(),
-            LoadReport::default(),
-        );
-        dummy_sess = attach_pack_bundle_to_session(s, 0, &bundle);
-        assert!(dummy_sess.as_ref().unwrap().speller_weights().is_none());
-
-        // Valid SWGT attaches exact parsed SuggestWeights.
-        bundle.speller_weights_payload = Some(valid_toml.as_bytes().to_vec());
-        let expected = crate::suggest_weights::SuggestWeights::from_text(valid_toml).unwrap();
-        let s_ok = Session::open(
-            Arc::clone(&bundle.grammar),
-            bundle.source.clone(),
-            pg_parse::EngineConfig::cli(),
-            LoadReport::default(),
-        );
-        let s_ok = attach_pack_bundle_to_session(s_ok, 0, &bundle).unwrap();
-        assert_eq!(s_ok.speller_weights_of(0).unwrap().as_ref(), &expected);
-        assert_eq!(s_ok.speller_weights().unwrap().as_ref(), &expected);
-
-        // Invalid UTF-8 SWGT returns Session error.
-        bundle.speller_weights_payload = Some(vec![0xff, 0xfe]);
-        let s_utf8 = Session::open(
-            Arc::clone(&bundle.grammar),
-            bundle.source.clone(),
-            pg_parse::EngineConfig::cli(),
-            LoadReport::default(),
-        );
-        let err = attach_pack_bundle_to_session(s_utf8, 0, &bundle)
-            .err()
-            .unwrap();
-        assert!(err.to_string().contains("UTF-8"));
-
-        // Invalid TOML SWGT returns Session error.
-        bundle.speller_weights_payload = Some(br#"format = "wrong/v99""#.to_vec());
-        let s_bad = Session::open(
-            Arc::clone(&bundle.grammar),
-            bundle.source.clone(),
-            pg_parse::EngineConfig::cli(),
-            LoadReport::default(),
-        );
-        let err = attach_pack_bundle_to_session(s_bad, 0, &bundle)
-            .err()
-            .unwrap();
-        assert!(err.to_string().contains("invalid SWGT speller weights"));
-        return;
-    }
-
-    assert!(dummy_sess.unwrap().speller_weights().is_none());
+    let sess_none = Session::open_pack(&read_none, &limits, pg_parse::EngineConfig::cli()).unwrap();
+    assert!(sess_none.speller_weights_of(0).is_none());
+    assert!(sess_none.speller_weights().is_none());
 
     let with_swgt = build_pack(Some(valid_toml.as_bytes()));
     let read_ok = pg_pack::read_pack_with_limits(&with_swgt, limits).unwrap();
     let sess_ok = Session::open_pack(&read_ok, &limits, pg_parse::EngineConfig::cli()).unwrap();
     let expected = crate::suggest_weights::SuggestWeights::from_text(valid_toml).unwrap();
+    assert_eq!(sess_ok.speller_weights_of(0).unwrap().as_ref(), &expected);
     assert_eq!(sess_ok.speller_weights().unwrap().as_ref(), &expected);
+
+    // Double-attach and out-of-range slot fail cleanly instead of ignoring or panicking.
+    let err_dup = sess_ok
+        .set_speller_weights_of(0, Arc::new(expected.clone()))
+        .unwrap_err();
+    assert!(err_dup.contains("already set"), "{err_dup}");
+    let err_oob = sess_ok
+        .set_speller_weights_of(9, Arc::new(expected))
+        .unwrap_err();
+    assert!(err_oob.contains("out of range"), "{err_oob}");
 
     let bad_utf8 = build_pack(Some(&[0xff, 0xfe]));
     let read_utf8 = pg_pack::read_pack_with_limits(&bad_utf8, limits).unwrap();

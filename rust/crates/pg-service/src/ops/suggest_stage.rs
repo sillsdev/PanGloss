@@ -312,6 +312,28 @@ fn morphlm_request_cache_key(session: &Session, request: &SuggestRequest) -> u64
     base
 }
 
+fn effective_weights_identity(
+    session: &Session,
+    weights: &crate::suggest_weights::Weights,
+) -> String {
+    let base = weights.identity();
+    if matches!(weights, crate::suggest_weights::Weights::Host(_)) {
+        return base;
+    }
+    let pack_slots: Vec<String> = (0..session.grammar_count())
+        .filter_map(|i| {
+            session
+                .speller_weights_of(i)
+                .map(|w| format!("{i}:{}", w.id()))
+        })
+        .collect();
+    if pack_slots.is_empty() {
+        base
+    } else {
+        format!("{base}|pack:{}", pack_slots.join(","))
+    }
+}
+
 /// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its content hash, the weights by their identity.
 pub(crate) fn key_of(
     session: &Session,
@@ -347,7 +369,7 @@ pub(crate) fn key_of(
         max_cost_bits: request.max_cost.map(f64::to_bits),
         max_candidates: request.max_candidates,
         training: training_key,
-        weights: weights.identity(),
+        weights: effective_weights_identity(session, weights),
         morphlm: morphlm_request_cache_key(session, request),
         context_hash: context_cache_key(&request.context_left, &request.context_right),
         marks: bounds
