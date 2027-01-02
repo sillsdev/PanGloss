@@ -1914,11 +1914,8 @@ fn cli_calibrate_weights_emits_toml_and_report_and_guards_usage() {
     let summary: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(summary["status"], "calibrated");
     assert_eq!(summary["gates_passed"], true);
-    assert_eq!(summary["v1_toml_partial"], true);
-    assert_eq!(
-        summary["v1_toml_omitted_fields"],
-        serde_json::json!(["lm_units_per_nat", "entropy_gate_strength"])
-    );
+    assert_eq!(summary["v1_toml_partial"], false);
+    assert_eq!(summary["v1_toml_omitted_fields"], json!([]));
     assert!(summary["lolo_delta_top1_pp"].is_number());
 
     let toml_text = std::fs::read_to_string(&toml_path).unwrap();
@@ -1926,6 +1923,7 @@ fn cli_calibrate_weights_emits_toml_and_report_and_guards_usage() {
     assert!(toml_text.contains("language = \"swh\""));
     assert!(toml_text.contains("[frequency]"));
     assert!(toml_text.contains("doc_recency_weight ="));
+    assert!(toml_text.contains("[morphlm]"));
 
     let report: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&report_path).unwrap()).unwrap();
@@ -1956,9 +1954,14 @@ fn cli_calibrate_weights_emits_toml_and_report_and_guards_usage() {
     assert!(v1_out.status.success());
     let v1_summary: serde_json::Value = serde_json::from_slice(&v1_out.stdout).unwrap();
     assert_eq!(v1_summary["v1_only"], true);
-    assert_eq!(v1_summary["v1_toml_partial"], false);
-    assert_eq!(v1_summary["v1_toml_omitted_fields"], json!([]));
+    assert_eq!(v1_summary["v1_toml_partial"], true);
+    assert_eq!(
+        v1_summary["v1_toml_omitted_fields"],
+        json!(["lm_units_per_nat", "entropy_gate_strength"])
+    );
     assert_eq!(v1_summary["calibrated_weights"]["lm_units_per_nat"], 0.0);
+    let v1_toml_text = std::fs::read_to_string(&v1_toml).unwrap();
+    assert!(!v1_toml_text.contains("[morphlm]"));
 
     // Gate failure writes --report, omits --out-toml, prints status=failed_gates, and exits 1.
     let fail_feat = dir.path().join("fail_hijack.jsonl");
@@ -2201,8 +2204,62 @@ fn select_morphlm_subprocess_selects_winner_and_emits_toml() {
     assert_eq!(decision["selected_params"]["lm_units_per_nat"], 0.5);
     assert!(out_json.exists());
     let toml = std::fs::read_to_string(&out_toml).unwrap();
-    assert!(toml.contains("# Upcoming SuggestWeights [morphlm] table"));
+    assert!(toml.contains("# Valid pangloss-suggest-weights/v1 [morphlm] section"));
     assert!(toml.contains("[morphlm]"));
     assert!(toml.contains("lm_units_per_nat = 0.5"));
     assert!(toml.contains("affix_weight = 0.2"));
+
+    // Merging select-morphlm output into calibrate-weights populates [morphlm] extras.
+    let feat = dir.path().join("merge_feat.jsonl");
+    let merged_toml = dir.path().join("merged.toml");
+    let line = r#"{"schema":"pangloss.speller_bench.features/v1","group":"tur","category":"ctx_200","candidates":[{"is_gold":true,"edits":1,"lm_nll":0.2},{"is_gold":false,"edits":1,"lm_nll":2.5}]}"#;
+    std::fs::write(&feat, format!("{line}\n").repeat(25)).unwrap();
+    let merge_out = Command::new(env!("CARGO_BIN_EXE_pg-train"))
+        .args([
+            "calibrate-weights",
+            "--features",
+            feat.to_str().unwrap(),
+            "--min-dev",
+            "10",
+            "--morphlm-report",
+            out_json.to_str().unwrap(),
+            "--out-toml",
+            merged_toml.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        merge_out.status.success(),
+        "stderr={} stdout={}",
+        String::from_utf8_lossy(&merge_out.stderr),
+        String::from_utf8_lossy(&merge_out.stdout)
+    );
+    let merged_text = std::fs::read_to_string(&merged_toml).unwrap();
+    assert!(merged_text.contains("[morphlm]"));
+    assert!(merged_text.contains("affix_weight = 0.200000"));
+    assert!(merged_text.contains("temperature = 1.000000"));
+
+    // --morphlm-report with all_candidates_failed_gates fails cleanly.
+    let bad_sel = dir.path().join("bad_sel.json");
+    std::fs::write(
+        &bad_sel,
+        r#"{"selected_baseline":true,"decision_reason":"all_candidates_failed_gates","selected_label":"base","selected_params":{"lm_units_per_nat":0.0},"selected_deltas":{"top1_pp":0.0,"top5_pp":0.0,"p50_ms":0.0,"deadlines":0},"config":{"max_rare_drop_pp":0.5,"max_hijack":0,"max_deadline_increase":2},"baseline":{"label":"base","primary_tier":"ctx_200","primary_count":10,"primary_top1_pct":80.0,"primary_top5_pct":90.0,"primary_p50_ms":10.0,"deadlines":0,"params":{"lm_units_per_nat":0.0}},"candidates":[]}"#,
+    )
+    .unwrap();
+    let bad_merge = Command::new(env!("CARGO_BIN_EXE_pg-train"))
+        .args([
+            "calibrate-weights",
+            "--features",
+            feat.to_str().unwrap(),
+            "--min-dev",
+            "10",
+            "--morphlm-report",
+            bad_sel.to_str().unwrap(),
+            "--out-toml",
+            dir.path().join("must_not_write.toml").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_merge.status.success());
+    assert!(!dir.path().join("must_not_write.toml").exists());
 }

@@ -73,7 +73,8 @@ pub struct MorphLmParams {
 }
 
 impl MorphLmParams {
-    fn validate(&self, label: &str) -> Result<(), MorphLmSelectError> {
+    /// Validate finite bounds matching `pg-service` `SuggestRequest` Morph-LM knobs.
+    pub fn validate(&self, label: &str) -> Result<(), MorphLmSelectError> {
         let check_nonneg = |name: &str, val: f64| -> Result<(), MorphLmSelectError> {
             if !val.is_finite() || val < 0.0 {
                 return Err(MorphLmSelectError::InvalidReport {
@@ -117,9 +118,8 @@ impl MorphLmParams {
 
     /// Render a `[morphlm]` TOML snippet containing the recorded scoring parameters.
     pub fn to_toml_snippet(&self) -> String {
-        let mut out = String::from(
-            "# Upcoming SuggestWeights [morphlm] table (not yet parsed by SuggestWeights v1)\n[morphlm]\n",
-        );
+        let mut out =
+            String::from("# Valid pangloss-suggest-weights/v1 [morphlm] section\n[morphlm]\n");
         out.push_str(&format!("lm_units_per_nat = {}\n", self.lm_units_per_nat));
         if let Some(v) = self.affix_weight {
             out.push_str(&format!("affix_weight = {v}\n"));

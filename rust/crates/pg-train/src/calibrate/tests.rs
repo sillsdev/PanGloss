@@ -37,6 +37,7 @@ fn synthetic_queries(
             for _ in 0..4 {
                 cands.push(CalibrationCandidate {
                     is_gold: false,
+                    tier_offset: 0.0,
                     edit_cost: rng.range(0.5, 2.0),
                     trng_shape_nll: rng.range(8.0, 22.0),
                     trng_attested_bonus: rng.range(0.0, 3.0),
@@ -124,44 +125,106 @@ fn finite_difference_gradient_matches_analytic_across_all_weights() {
 }
 
 #[test]
-fn vouched_candidate_ignores_grammar_and_lm_terms_and_subgrad_at_gate_zero() {
+fn vouched_candidate_matches_pg_service_clamped_doc_unscaled_offset_and_lm_imputation() {
     let w = WeightVector {
         trng_units_per_nat: 0.7,
         attested_word_weight: 1.5,
         doc_word_weight: 0.4,
         doc_recency_weight: 0.3,
         lm_units_per_nat: 3.0,
-        entropy_gate_strength: 1.0,
-        vouched_cost_scale: 0.8,
+        entropy_gate_strength: 0.5,
+        vouched_cost_scale: 1.5,
     };
-    let c = CalibrationCandidate {
+
+    // Unclamped doc bonus + unscaled edit-2 tier_offset + LM cohort-median imputation.
+    let unclamped = CalibrationCandidate {
         is_gold: true,
+        tier_offset: 101.0,
         edit_cost: 2.0,
         trng_shape_nll: 15.0,
         trng_attested_bonus: 4.0,
-        lm_nll: 7.0,
-        lm_entropy: 5.0,
+        lm_nll: 1.5,
+        lm_entropy: 0.6,
         doc_word_bonus: 1.0,
         doc_recency: 0.5,
         is_vouched: true,
     };
-    let (cost, grad) = candidate_cost_and_grad(&c, &w);
-    let expected = 0.8 * 2.0 - 0.4 * 1.0 - 0.3 * 0.5;
+    let (cost, grad) = candidate_cost_and_grad(&unclamped, &w);
+    let lm_gate = 1.0 - 0.5 * 0.6;
+    let expected = 101.0 + (1.5 * 2.0 - (0.4 * 1.0 + 0.3 * 0.5)) + 3.0 * lm_gate * 1.5;
     assert!((cost - expected).abs() < 1e-12);
     assert_eq!(grad[0], 0.0);
     assert_eq!(grad[1], 0.0);
-    assert_eq!(grad[4], 0.0);
-    assert_eq!(grad[5], 0.0);
+    assert!((grad[2] + 1.0).abs() < 1e-12);
+    assert!((grad[3] + 0.5).abs() < 1e-12);
+    assert!((grad[4] - lm_gate * 1.5).abs() < 1e-12);
+    assert!((grad[5] + 3.0 * 0.6 * 1.5).abs() < 1e-12);
     assert!((grad[6] - 2.0).abs() < 1e-12);
 
+    // Unscaled edit-2 tier_offset check with zero doc bonus and zero LM.
+    let edit2_vouched = CalibrationCandidate {
+        is_gold: true,
+        tier_offset: 101.0,
+        edit_cost: 2.0,
+        is_vouched: true,
+        ..CalibrationCandidate::default()
+    };
+    assert!((candidate_cost(&edit2_vouched, &w) - 104.0).abs() < 1e-12);
+
+    // Clamped doc bonus (raw_doc_bonus > scaled_edit): doc & vouched_scale grads become 0, LM grads remain active.
+    let clamped = CalibrationCandidate {
+        is_gold: true,
+        tier_offset: 0.0,
+        edit_cost: 1.0,
+        doc_word_bonus: 10.0,
+        doc_recency: 2.0,
+        lm_nll: 2.0,
+        lm_entropy: 0.4,
+        is_vouched: true,
+        ..CalibrationCandidate::default()
+    };
+    let (clamped_cost, clamped_grad) = candidate_cost_and_grad(&clamped, &w);
+    let clamped_lm_gate = 1.0 - 0.5 * 0.4;
+    assert!((clamped_cost - 3.0 * clamped_lm_gate * 2.0).abs() < 1e-12);
+    assert_eq!(clamped_grad[2], 0.0);
+    assert_eq!(clamped_grad[3], 0.0);
+    assert_eq!(clamped_grad[6], 0.0);
+    assert!((clamped_grad[4] - clamped_lm_gate * 2.0).abs() < 1e-12);
+    assert!((clamped_grad[5] + 3.0 * 0.4 * 2.0).abs() < 1e-12);
+
+    // Finite-difference check on both unclamped and clamped vouched candidates across all 7 weights.
+    let eps = 1e-6;
+    for (tag, cand) in [("unclamped", &unclamped), ("clamped", &clamped)] {
+        let (_, analytic) = candidate_cost_and_grad(cand, &w);
+        let base = w.as_array();
+        for k in 0..N_WEIGHTS {
+            let mut wp = base;
+            let mut wm = base;
+            wp[k] += eps;
+            wm[k] -= eps;
+            let fd = (candidate_cost(cand, &WeightVector::from_array_clamped(wp))
+                - candidate_cost(cand, &WeightVector::from_array_clamped(wm)))
+                / (2.0 * eps);
+            assert!(
+                (analytic[k] - fd).abs() < 1e-6,
+                "{tag} weight {k}: analytic {} vs fd {fd}",
+                analytic[k]
+            );
+        }
+    }
+
     // At raw_gate == 0.0 (entropy_gate_strength=1.0, clamped H_norm=1.0), left subgradient stays non-zero.
+    let w_full_gate = WeightVector {
+        entropy_gate_strength: 1.0,
+        ..w
+    };
     let g_cand = CalibrationCandidate {
         is_vouched: false,
         lm_entropy: 50.0,
         lm_nll: 2.0,
-        ..c
+        ..unclamped
     };
-    let (_, g_grad) = candidate_cost_and_grad(&g_cand, &w);
+    let (_, g_grad) = candidate_cost_and_grad(&g_cand, &w_full_gate);
     assert!(
         g_grad[5] < 0.0,
         "expected left subgradient < 0, got {}",
@@ -495,13 +558,17 @@ fn suggest_weights_toml_contains_all_required_v1_sections() {
         "[wordlist]",
         "[frequency]",
         "[keyboard]",
+        "[morphlm]",
         "vouched_cost_scale =",
         "units_per_nat =",
         "attested_word_weight =",
         "doc_word_weight =",
         "doc_recency_weight =",
-        "# lm_units_per_nat =",
-        "# entropy_gate_strength =",
+        "lm_units_per_nat =",
+        "affix_weight = 0.000000",
+        "bayes_lift_alpha = 0.000000",
+        "entropy_gate_strength =",
+        "temperature = 1.000000",
     ] {
         assert!(toml.contains(section), "missing {section:?} in:\n{toml}");
     }
@@ -516,6 +583,30 @@ fn suggest_weights_toml_contains_all_required_v1_sections() {
         freq_section.contains("doc_recency_weight ="),
         "doc_recency_weight missing from [frequency] section:\n{freq_section}"
     );
+
+    let extra = MorphLmParams {
+        lm_units_per_nat: 9.0,
+        affix_weight: Some(0.35),
+        bayes_lift_alpha: Some(0.25),
+        entropy_gate_strength: Some(0.9),
+        temperature: Some(1.2),
+    };
+    let merged = WeightVector::default().to_suggest_weights_toml_with_morphlm(
+        "swh",
+        None,
+        Some(&extra),
+        true,
+    );
+    assert!(merged.contains("affix_weight = 0.350000"));
+    assert!(merged.contains("bayes_lift_alpha = 0.250000"));
+    assert!(merged.contains("temperature = 1.200000"));
+    assert!(merged.contains("lm_units_per_nat = 0.350000"));
+
+    let v1_toml =
+        WeightVector::default().to_suggest_weights_toml_with_morphlm("swh", None, None, false);
+    assert!(!v1_toml.contains("[morphlm]"));
+    assert!(v1_toml.contains("# lm_units_per_nat ="));
+    assert!(v1_toml.contains("# entropy_gate_strength ="));
 }
 
 #[test]

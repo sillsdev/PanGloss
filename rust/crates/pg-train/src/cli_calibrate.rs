@@ -4,7 +4,7 @@ use std::path::Path;
 
 use pg_train::calibrate::{
     calibrate_weights, parse_queries_jsonl, CalibrationConfig, CalibrationError, CalibrationQuery,
-    IngestSummary,
+    IngestSummary, MorphLmParams, MorphLmSelectReport,
 };
 use pg_train::pgpack_embed::{embed_speller_weights_into_pgpack, SwgtEmbedSummary};
 use serde_json::json;
@@ -25,6 +25,7 @@ struct CalibrateArgs<'a> {
     report: Option<&'a str>,
     embed_swgt: Option<&'a str>,
     embed_out: Option<&'a str>,
+    morphlm_report: Option<&'a str>,
     config_path: Option<&'a str>,
     language: Option<&'a str>,
     shrinkage: Option<f64>,
@@ -53,6 +54,7 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
         report: None,
         embed_swgt: None,
         embed_out: None,
+        morphlm_report: None,
         config_path: None,
         language: None,
         shrinkage: None,
@@ -150,15 +152,20 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
                 });
                 i += 3;
             }
-            "--out-toml" | "--report" | "--embed-swgt" | "--embed-out" | "--config"
-            | "--language" | "--shrinkage" | "--min-dev" | "--max-rare-drop-pp"
+            "--out-toml" | "--report" | "--embed-swgt" | "--embed-out" | "--morphlm-report"
+            | "--config" | "--language" | "--shrinkage" | "--min-dev" | "--max-rare-drop-pp"
             | "--max-hijack-rate" | "--tau-loss" => {
                 let val = args
                     .get(i + 1)
                     .ok_or_else(|| CliFailure::usage(format!("flag {key} requires a value")))?;
                 if matches!(
                     key,
-                    "--out-toml" | "--report" | "--embed-swgt" | "--embed-out" | "--config"
+                    "--out-toml"
+                        | "--report"
+                        | "--embed-swgt"
+                        | "--embed-out"
+                        | "--morphlm-report"
+                        | "--config"
                 ) {
                     if val.trim().is_empty() {
                         return Err(CliFailure::usage(format!(
@@ -176,6 +183,7 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
                     "--report" => set_once(&mut out.report, key, val.as_str())?,
                     "--embed-swgt" => set_once(&mut out.embed_swgt, key, val.as_str())?,
                     "--embed-out" => set_once(&mut out.embed_out, key, val.as_str())?,
+                    "--morphlm-report" => set_once(&mut out.morphlm_report, key, val.as_str())?,
                     "--config" => set_once(&mut out.config_path, key, val.as_str())?,
                     "--language" => set_once(&mut out.language, key, val.as_str())?,
                     "--shrinkage" => set_once(&mut out.shrinkage, key, parse_f64_flag(key, val)?)?,
@@ -208,6 +216,11 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
     if out.embed_out.is_some() && out.embed_swgt.is_none() {
         return Err(CliFailure::usage(
             "flag --embed-out requires --embed-swgt <pack.pgpack>",
+        ));
+    }
+    if out.v1_only && out.morphlm_report.is_some() {
+        return Err(CliFailure::usage(
+            "flag --morphlm-report cannot be combined with --v1-only",
         ));
     }
     if out.out_toml.is_none() && out.report.is_none() && out.embed_swgt.is_none() {
@@ -270,6 +283,7 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         })
         .collect();
     inputs.push(("--config", parsed.config_path));
+    inputs.push(("--morphlm-report", parsed.morphlm_report));
     if parsed.embed_out.is_some() {
         inputs.push(("--embed-swgt", parsed.embed_swgt));
     }
@@ -324,16 +338,35 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
     cfg.validate()
         .map_err(|e| CliFailure::usage(e.to_string()))?;
 
+    let morphlm_extra: Option<MorphLmParams> = match parsed.morphlm_report {
+        Some(path) => {
+            let text = read_text_capped(path, MAX_JSON_BYTES)?;
+            let sel: MorphLmSelectReport = serde_json::from_str(&text)
+                .map_err(|e| CliFailure::runtime(format!("parse {path}: {e}")))?;
+            if sel.selected_baseline && sel.decision_reason == "all_candidates_failed_gates" {
+                return Err(CliFailure::runtime(format!(
+                    "--morphlm-report {path} has no passing Morph-LM candidate (all_candidates_failed_gates)"
+                )));
+            }
+            sel.selected_params
+                .validate(path)
+                .map_err(|e| CliFailure::runtime(e.to_string()))?;
+            Some(sel.selected_params)
+        }
+        None => None,
+    };
+
     let (queries, ingest) = load_queries(&parsed.features)?;
     let report = calibrate_weights(&queries, &cfg).map_err(|e| match e {
         CalibrationError::InvalidConfig(_) => CliFailure::usage(e.to_string()),
         other => CliFailure::runtime(format!("calibrate-weights: {other}")),
     })?;
 
+    let include_morphlm_section = !cfg.v1_only;
     let omitted_fields: &[&str] = if cfg.v1_only {
-        &[]
-    } else {
         &["lm_units_per_nat", "entropy_gate_strength"]
+    } else {
+        &[]
     };
 
     let swgt_embed = if let Some(reason) = swgt_embed_skip_reason(
@@ -345,7 +378,12 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
             let text = parsed.out_toml.is_some().then(|| {
                 report
                     .calibrated_weights
-                    .to_suggest_weights_toml(&report.language, Some(reason.as_str()))
+                    .to_suggest_weights_toml_with_morphlm(
+                        &report.language,
+                        Some(reason.as_str()),
+                        morphlm_extra.as_ref(),
+                        include_morphlm_section,
+                    )
             });
             if let (Some(p), Some(toml)) = (parsed.out_toml, text.as_deref()) {
                 write_bytes_atomic(p, toml.as_bytes())?;
@@ -361,7 +399,12 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         let text = (parsed.out_toml.is_some() || parsed.embed_swgt.is_some()).then(|| {
             report
                 .calibrated_weights
-                .to_suggest_weights_toml(&report.language, report.fallback_reason.as_deref())
+                .to_suggest_weights_toml_with_morphlm(
+                    &report.language,
+                    report.fallback_reason.as_deref(),
+                    morphlm_extra.as_ref(),
+                    include_morphlm_section,
+                )
         });
         // Write --out-toml before embedding so an --out-toml write error never mutates --embed-swgt.
         if let (Some(p), Some(toml)) = (parsed.out_toml, text.as_deref()) {
@@ -402,7 +445,7 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         "gates_passed": report.gates_passed,
         "shrink_alpha": report.shrink_alpha,
         "v1_only": cfg.v1_only,
-        "v1_toml_partial": !cfg.v1_only,
+        "v1_toml_partial": cfg.v1_only,
         "v1_toml_omitted_fields": omitted_fields,
         "calibrated_weights": report.calibrated_weights,
         "default_top1_rate": report.default_metrics.top1_rate,

@@ -88,6 +88,8 @@ struct FeaturesV1Candidate {
     #[serde(default)]
     origin: Option<String>,
     #[serde(default)]
+    tier_offset: Option<f64>,
+    #[serde(default)]
     edit_cost: Option<f64>,
     #[serde(default)]
     edits: Option<u32>,
@@ -179,6 +181,8 @@ fn convert_features_v1(
                 )));
             }
         };
+        let tier_offset =
+            non_negative_finite_or_err(c.tier_offset.unwrap_or(0.0), "tier_offset", ci)?;
         let edit_cost = non_negative_finite_or_err(raw_edit_cost, "edit_cost", ci)?;
         let trng_shape_nll =
             non_negative_finite_or_err(c.trng_shape_nll.unwrap_or(0.0), "trng_shape_nll", ci)?;
@@ -199,6 +203,7 @@ fn convert_features_v1(
         ));
         candidates.push(CalibrationCandidate {
             is_gold: c.is_gold,
+            tier_offset,
             edit_cost,
             trng_shape_nll,
             trng_attested_bonus,
