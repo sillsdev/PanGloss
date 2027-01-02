@@ -1,10 +1,17 @@
 //! Canonical `MLV1` vocabulary builder, `META.semanticHash` reader, and `.pgpack` v2 `MLM1`/`MLV1` embedder.
 
 use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static EMBED_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use pg_pack::{
-    read_pack_with_limits, write_pack_v2, PackLimits, PackV2Sections, PgPackError, ReadPack,
-    CONTAINER_VERSION, SECTION_FLAG_GZIP,
+    read_pack_with_limits, replace_speller_weights_section_v2, write_pack_v2, PackLimits,
+    PackV2Sections, PgPackError, ReadPack, CONTAINER_VERSION, DEFAULT_MAX_SPELLER_WEIGHTS_BYTES,
+    SECTION_FLAG_GZIP,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,8 +35,14 @@ const MAX_EXPANDED_META_BYTES: usize = 64 * 1024 * 1024;
 pub enum PgPackEmbedError {
     #[error(transparent)]
     Pack(#[from] PgPackError),
-    #[error("container version {0} does not support unsigned MLM1/MLV1 sections (expected v2)")]
+    #[error(
+        "container version {0} does not support unsigned MLM1/MLV1/SWGT sections (expected v2)"
+    )]
     UnsupportedContainerVersion(u32),
+    #[error("invalid SWGT speller-weights payload: {0}")]
+    InvalidSpellerWeights(String),
+    #[error("I/O error for {path}: {detail}")]
+    Io { path: String, detail: String },
     #[error("pack META section is missing")]
     MissingMeta,
     #[error("pack META section is gzip-compressed; pass --grammar-hash explicitly")]
@@ -173,6 +186,125 @@ pub fn embed_mlm1_and_mlv1_v2(
 ) -> Result<Vec<u8>, PgPackEmbedError> {
     let read = read_pack_with_limits(pack_bytes, PackLimits::untrusted_native())?;
     embed_mlm1_and_mlv1_from_read(&read, mlm1_bytes, mlv1_bytes)
+}
+
+/// Summary emitted after embedding `SWGT` speller weights into a `.pgpack` v2 container.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwgtEmbedSummary {
+    pub pack_out: String,
+    pub swgt_bytes: usize,
+    pub embedded: bool,
+}
+
+/// Insert or replace the unsigned `SWGT` speller-weights section in a container v2 `.pgpack` byte buffer.
+pub fn embed_speller_weights_v2(
+    pack_bytes: &[u8],
+    swgt_toml: &str,
+) -> Result<Vec<u8>, PgPackEmbedError> {
+    if swgt_toml.trim().is_empty() {
+        return Err(PgPackEmbedError::InvalidSpellerWeights(
+            "TOML payload must be non-empty".to_owned(),
+        ));
+    }
+    let swgt_bytes = swgt_toml.as_bytes();
+    if swgt_bytes.len() as u64 > DEFAULT_MAX_SPELLER_WEIGHTS_BYTES {
+        return Err(PgPackEmbedError::InvalidSpellerWeights(format!(
+            "payload size {} bytes exceeds limit of {} bytes",
+            swgt_bytes.len(),
+            DEFAULT_MAX_SPELLER_WEIGHTS_BYTES
+        )));
+    }
+    let limits = PackLimits::untrusted_native();
+    let read = read_pack_with_limits(pack_bytes, limits)?;
+    if read.container_version != CONTAINER_VERSION {
+        return Err(PgPackEmbedError::UnsupportedContainerVersion(
+            read.container_version,
+        ));
+    }
+    let out = replace_speller_weights_section_v2(pack_bytes, Some(swgt_bytes), limits)?;
+    read_pack_with_limits(&out, limits)?;
+    Ok(out)
+}
+
+/// Atomically embed `swgt_toml` into `pack_in`'s unsigned `SWGT` section and write to `pack_out`.
+pub fn embed_speller_weights_into_pgpack(
+    pack_in: &Path,
+    pack_out: &Path,
+    swgt_toml: &str,
+) -> Result<SwgtEmbedSummary, PgPackEmbedError> {
+    let limits = PackLimits::untrusted_native();
+    let max_total = limits.version.max_total_bytes;
+    let file = File::open(pack_in).map_err(|e| PgPackEmbedError::Io {
+        path: pack_in.display().to_string(),
+        detail: e.to_string(),
+    })?;
+    let meta = file.metadata().map_err(|e| PgPackEmbedError::Io {
+        path: pack_in.display().to_string(),
+        detail: e.to_string(),
+    })?;
+    if meta.len() > max_total {
+        return Err(PgPackEmbedError::Io {
+            path: pack_in.display().to_string(),
+            detail: format!(
+                "file size {} bytes exceeds limit of {max_total} bytes",
+                meta.len()
+            ),
+        });
+    }
+    let mut existing = Vec::new();
+    file.take(max_total.saturating_add(1))
+        .read_to_end(&mut existing)
+        .map_err(|e| PgPackEmbedError::Io {
+            path: pack_in.display().to_string(),
+            detail: e.to_string(),
+        })?;
+    if existing.len() as u64 > max_total {
+        return Err(PgPackEmbedError::Io {
+            path: pack_in.display().to_string(),
+            detail: format!("file exceeds limit of {max_total} bytes"),
+        });
+    }
+
+    let updated = embed_speller_weights_v2(&existing, swgt_toml)?;
+    write_file_atomic(pack_out, &updated)?;
+    Ok(SwgtEmbedSummary {
+        pack_out: pack_out.display().to_string(),
+        swgt_bytes: swgt_toml.len(),
+        embedded: true,
+    })
+}
+
+fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PgPackEmbedError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| PgPackEmbedError::Io {
+                path: parent.display().to_string(),
+                detail: format!("mkdir: {e}"),
+            })?;
+        }
+    }
+    let stem = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pgpack");
+    let seq = EMBED_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = path.with_file_name(format!(".{stem}.{}.{seq}.tmp", std::process::id()));
+    let res = (|| -> std::io::Result<()> {
+        let mut f = File::create(&tmp_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+    if let Err(e) = res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(PgPackEmbedError::Io {
+            path: path.display().to_string(),
+            detail: e.to_string(),
+        });
+    }
+    Ok(())
 }
 
 /// Write a container v2 `.pgpack` from an already-validated `ReadPack`, replacing `MLM1` and `MLV1`.
@@ -346,5 +478,165 @@ fn nibble(b: u8) -> Option<u8> {
         b'a'..=b'f' => Some(b - b'a' + 10),
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pg_health::health::HealthReport;
+    use pg_pack::{
+        fingerprint_hex, fingerprint_v2_hex, sign, signature, write_pack_v1, PackManifest,
+        RequiredRuntimeFeatures, SignatureState, CONTAINER_VERSION_V1, MANIFEST_SCHEMA_VERSION,
+    };
+
+    fn signed_v2_pack_with_siblings() -> (Vec<u8>, PackManifest) {
+        let rt = b"rt";
+        let foma = b"";
+        let trng = b"trng-bytes";
+        let mlm = b"mlm-bytes";
+        let mlv = b"mlv-bytes";
+        let mut manifest = PackManifest {
+            manifest_schema_version: MANIFEST_SCHEMA_VERSION,
+            grammar_id: "pg1:swgt-test:0.67.0".to_owned(),
+            package_fingerprint: fingerprint_v2_hex(rt, foma, None, None, None),
+            required_runtime_features: RequiredRuntimeFeatures {
+                payload_format_version: CONTAINER_VERSION,
+                runtime_operations: vec![],
+                foma_feature_level: 1,
+                hc_port_semver: (0, 67, 0),
+                extensions: vec![],
+            },
+            fst_health: HealthReport::new(vec![]),
+            backend_assessments: vec![],
+            license: None,
+            created_by: "pg-train-test".to_owned(),
+            created_at: "2027-01-01T00:00:00Z".to_owned(),
+            text_policy: None,
+            signature: None,
+        };
+        let seed = [0x11u8; 32];
+        let msg = signature::domain_separated_signed_bytes_v2(
+            CONTAINER_VERSION,
+            manifest.to_canonical_json().as_bytes(),
+            rt,
+            0,
+            foma,
+            None,
+            0,
+            None,
+            0,
+            None,
+        );
+        manifest.signature = Some(sign(&seed, &msg, Some("k1".to_owned())));
+        let bytes = write_pack_v2(
+            &manifest,
+            &PackV2Sections {
+                runtime_payload: rt,
+                runtime_flags: 0,
+                foma_payload: foma,
+                meta_payload: None,
+                meta_flags: 0,
+                screen_payload: None,
+                screen_flags: 0,
+                tier0_payload: None,
+                training_payload: Some(trng),
+                morphlm_payload: Some(mlm),
+                morphlm_vocab_payload: Some(mlv),
+                speller_weights_payload: None,
+            },
+        )
+        .unwrap();
+        (bytes, manifest)
+    }
+
+    #[test]
+    fn embed_speller_weights_preserves_signature_and_unsigned_siblings() {
+        let (pack, orig_manifest) = signed_v2_pack_with_siblings();
+        let swgt = "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n";
+        let dir = tempfile::tempdir().unwrap();
+        let in_path = dir.path().join("in.pgpack");
+        let out_path = dir.path().join("out.pgpack");
+        fs::write(&in_path, &pack).unwrap();
+
+        let summary = embed_speller_weights_into_pgpack(&in_path, &out_path, swgt).unwrap();
+        assert!(summary.embedded);
+        assert_eq!(summary.swgt_bytes, swgt.len());
+        assert_eq!(summary.pack_out, out_path.display().to_string());
+
+        let updated = fs::read(&out_path).unwrap();
+        let read = read_pack_with_limits(&updated, PackLimits::untrusted_native()).unwrap();
+        assert_eq!(read.signature_state, SignatureState::Valid);
+        assert_eq!(
+            read.manifest.package_fingerprint,
+            orig_manifest.package_fingerprint
+        );
+        assert_eq!(read.training_payload.as_deref(), Some(&b"trng-bytes"[..]));
+        assert_eq!(read.morphlm_payload.as_deref(), Some(&b"mlm-bytes"[..]));
+        assert_eq!(
+            read.morphlm_vocab_payload.as_deref(),
+            Some(&b"mlv-bytes"[..])
+        );
+        assert_eq!(
+            read.speller_weights_payload.as_deref(),
+            Some(swgt.as_bytes())
+        );
+
+        // In-place update also preserves signature and siblings.
+        let swgt2 = "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"tur\"\n";
+        let inplace = embed_speller_weights_into_pgpack(&out_path, &out_path, swgt2).unwrap();
+        assert_eq!(inplace.swgt_bytes, swgt2.len());
+        let read2 = read_pack_with_limits(
+            &fs::read(&out_path).unwrap(),
+            PackLimits::untrusted_native(),
+        )
+        .unwrap();
+        assert_eq!(read2.signature_state, SignatureState::Valid);
+        assert_eq!(
+            read2.speller_weights_payload.as_deref(),
+            Some(swgt2.as_bytes())
+        );
+        assert_eq!(read2.training_payload.as_deref(), Some(&b"trng-bytes"[..]));
+    }
+
+    #[test]
+    fn embed_speller_weights_rejects_empty_oversized_and_v1_pack() {
+        let (pack, _) = signed_v2_pack_with_siblings();
+        assert!(matches!(
+            embed_speller_weights_v2(&pack, "   "),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+        let huge = "a".repeat(DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize + 1);
+        assert!(matches!(
+            embed_speller_weights_v2(&pack, &huge),
+            Err(PgPackEmbedError::InvalidSpellerWeights(_))
+        ));
+
+        let rt = b"rt";
+        let foma = b"";
+        let v1_manifest = PackManifest {
+            manifest_schema_version: MANIFEST_SCHEMA_VERSION,
+            grammar_id: "pg1:v1-test:0.67.0".to_owned(),
+            package_fingerprint: fingerprint_hex(rt, foma),
+            required_runtime_features: RequiredRuntimeFeatures {
+                payload_format_version: CONTAINER_VERSION_V1,
+                runtime_operations: vec![],
+                foma_feature_level: 1,
+                hc_port_semver: (0, 67, 0),
+                extensions: vec![],
+            },
+            fst_health: HealthReport::new(vec![]),
+            backend_assessments: vec![],
+            license: None,
+            created_by: "pg-train-test".to_owned(),
+            created_at: "2027-01-01T00:00:00Z".to_owned(),
+            text_policy: None,
+            signature: None,
+        };
+        let v1_pack = write_pack_v1(&v1_manifest, rt, foma).unwrap();
+        assert!(matches!(
+            embed_speller_weights_v2(&v1_pack, "format = \"pangloss-suggest-weights/v1\"\n"),
+            Err(PgPackEmbedError::UnsupportedContainerVersion(1))
+        ));
     }
 }
