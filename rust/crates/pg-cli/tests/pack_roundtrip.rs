@@ -1390,3 +1390,228 @@ fn attach_mlm_and_mlv_preserves_signature_and_fingerprint() {
         .unwrap();
     assert!(!bad_type_status.success());
 }
+
+#[test]
+fn pack_attach_and_strip_weights_preserve_signature_and_sections() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let snap_path = dir.path().join("grammar.json");
+    std::fs::write(&snap_path, training_snapshot("sen", "go", false).to_json()).unwrap();
+
+    let key_path = dir.path().join("ed25519.key");
+    std::fs::write(&key_path, "07".repeat(32)).unwrap();
+
+    let base_pack = dir.path().join("base.pgpack");
+    let status = Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap_path)
+        .args(["--out"])
+        .arg(&base_pack)
+        .args(["--sign-key"])
+        .arg(&key_path)
+        .args(["--key-id", "pub-k1", "--no-screen"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let limits = pg_pack::PackLimits::untrusted_native();
+    let base_read = pg_pack::read_pack_with_limits(&std::fs::read(&base_pack).unwrap(), limits)
+        .expect("read base pack");
+    let bundle = pg_service::decode_pack_bundle(&base_read, &limits).expect("decode base bundle");
+    let g_hash = pg_service::morphlm_grammar_hash(&bundle.source.semantic_hash);
+    let v_hash = pg_service::morphlm_vocab_hash(&bundle.grammar).expect("vocab hash");
+
+    let mlm_path = dir.path().join("valid.pgmlm1");
+    let mlm_bytes = minimal_pgmlm1_bytes(g_hash, v_hash);
+    std::fs::write(&mlm_path, &mlm_bytes).unwrap();
+    let mlv_path = dir.path().join("vocab.mlv1.json");
+    let mlv_bytes = serde_json::to_vec(&json!({
+        "version": 1,
+        "root_to_id": {"entry-kal:msa-kal": 6},
+        "pos_to_id": {"v": 6},
+        "morph_to_id": {},
+        "slot_to_id": {}
+    }))
+    .unwrap();
+    std::fs::write(&mlv_path, &mlv_bytes).unwrap();
+
+    let weights_toml = "\
+format = \"pangloss-suggest-weights/v1\"\n\
+language = \"sen\"\n\
+[edit]\nsub = 1.0\nins = 1.0\ndel = 1.0\ntrans = 1.0\n\
+[variant]\ncase = 0.0\ndiacritic = 0.0\nscript = 0.0\n\
+[tier]\nedit1_offset = 0.0\nedit2_offset = 101.0\n\
+[wordlist]\nvouched_cost_scale = 0.8\n\
+[frequency]\nunits_per_nat = 0.5\ndocument_weight = 0.0\nattested_word_weight = 1.2\ndoc_word_weight = 0.3\n\
+[keyboard]\nscale = 1.0\n";
+    let weights_path = dir.path().join("weights.toml");
+    std::fs::write(&weights_path, weights_toml).unwrap();
+
+    // Invalid flag combos fail with exit 2.
+    let both_out = Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(dir.path().join("both.pgpack"))
+        .args(["--attach-weights"])
+        .arg(&weights_path)
+        .args(["--strip-weights"])
+        .output()
+        .unwrap();
+    assert_eq!(both_out.status.code(), Some(2));
+
+    let strip_fresh = Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap_path)
+        .args(["--out"])
+        .arg(dir.path().join("strip-fresh.pgpack"))
+        .args(["--strip-weights", "--no-screen"])
+        .output()
+        .unwrap();
+    assert_eq!(strip_fresh.status.code(), Some(2));
+
+    // Attach MLM1 + MLV1 + SWGT onto signed pack; signature and all sections must survive.
+    let with_all = dir.path().join("with-all.pgpack");
+    let attach_out = Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(&with_all)
+        .args(["--attach-mlm"])
+        .arg(&mlm_path)
+        .args(["--attach-mlv"])
+        .arg(&mlv_path)
+        .args(["--attach-weights"])
+        .arg(&weights_path)
+        .args(["--json"])
+        .output()
+        .unwrap();
+    assert!(
+        attach_out.status.success(),
+        "attach weights failed: stderr={}",
+        String::from_utf8_lossy(&attach_out.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&attach_out.stdout).unwrap();
+    assert_eq!(summary["hasSpellerWeights"], json!(true));
+    assert_eq!(
+        summary["sections"]["spellerWeightsBytes"],
+        json!(weights_toml.len())
+    );
+
+    let with_all_read = pg_pack::read_pack_with_limits(&std::fs::read(&with_all).unwrap(), limits)
+        .expect("read attached pack");
+    assert_eq!(
+        with_all_read.signature_state,
+        pg_pack::SignatureState::Valid
+    );
+    assert_eq!(
+        with_all_read.manifest.package_fingerprint,
+        base_read.manifest.package_fingerprint
+    );
+    assert_eq!(
+        with_all_read.morphlm_payload.as_deref(),
+        Some(mlm_bytes.as_slice())
+    );
+    assert_eq!(
+        with_all_read.morphlm_vocab_payload.as_deref(),
+        Some(mlv_bytes.as_slice())
+    );
+    assert_eq!(
+        with_all_read.speller_weights_payload.as_deref(),
+        Some(weights_toml.as_bytes())
+    );
+
+    let session =
+        pg_service::Session::open_pack(&with_all_read, &limits, pg_parse::EngineConfig::cli())
+            .expect("open pack with SWGT");
+    let expected = pg_service::suggest_weights::SuggestWeights::from_text(weights_toml).unwrap();
+    assert_eq!(session.speller_weights().unwrap().as_ref(), &expected);
+
+    // Invalid TOML must fail without writing output pack.
+    let bad_toml = dir.path().join("bad.toml");
+    std::fs::write(
+        &bad_toml,
+        "format = \"pangloss-suggest-weights/v1\"\nunknown_key = 1\n",
+    )
+    .unwrap();
+    let bad_out = dir.path().join("bad-swgt.pgpack");
+    let bad_status = Command::new(BIN)
+        .args(["pack"])
+        .arg(&base_pack)
+        .args(["--out"])
+        .arg(&bad_out)
+        .args(["--attach-weights"])
+        .arg(&bad_toml)
+        .output()
+        .unwrap();
+    assert!(!bad_status.status.success());
+    assert!(!bad_out.exists(), "invalid TOML must not write output pack");
+
+    // Strip SWGT while preserving signature + MLM1 + MLV1.
+    let stripped = dir.path().join("stripped.pgpack");
+    let strip_out = Command::new(BIN)
+        .args(["pack"])
+        .arg(&with_all)
+        .args(["--out"])
+        .arg(&stripped)
+        .args(["--strip-weights", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        strip_out.status.success(),
+        "strip weights failed: stderr={}",
+        String::from_utf8_lossy(&strip_out.stderr)
+    );
+    let strip_summary: Value = serde_json::from_slice(&strip_out.stdout).unwrap();
+    assert!(strip_summary.get("hasSpellerWeights").is_none());
+
+    let stripped_read = pg_pack::read_pack_with_limits(&std::fs::read(&stripped).unwrap(), limits)
+        .expect("read stripped pack");
+    assert_eq!(
+        stripped_read.signature_state,
+        pg_pack::SignatureState::Valid
+    );
+    assert_eq!(
+        stripped_read.manifest.package_fingerprint,
+        base_read.manifest.package_fingerprint
+    );
+    assert!(stripped_read.speller_weights_payload.is_none());
+    assert_eq!(
+        stripped_read.morphlm_payload.as_deref(),
+        Some(mlm_bytes.as_slice())
+    );
+    assert_eq!(
+        stripped_read.morphlm_vocab_payload.as_deref(),
+        Some(mlv_bytes.as_slice())
+    );
+
+    let stripped_session =
+        pg_service::Session::open_pack(&stripped_read, &limits, pg_parse::EngineConfig::cli())
+            .expect("open stripped pack");
+    assert!(stripped_session.speller_weights().is_none());
+
+    // Fresh pack build with --attach-weights embeds SWGT directly.
+    let fresh_pack = dir.path().join("fresh-swgt.pgpack");
+    let fresh_out = Command::new(BIN)
+        .args(["pack"])
+        .arg(&snap_path)
+        .args(["--out"])
+        .arg(&fresh_pack)
+        .args(["--attach-weights"])
+        .arg(&weights_path)
+        .args(["--no-screen", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        fresh_out.status.success(),
+        "fresh pack --attach-weights failed: stderr={}",
+        String::from_utf8_lossy(&fresh_out.stderr)
+    );
+    let fresh_summary: Value = serde_json::from_slice(&fresh_out.stdout).unwrap();
+    assert_eq!(fresh_summary["hasSpellerWeights"], json!(true));
+    let fresh_read = pg_pack::read_pack_with_limits(&std::fs::read(&fresh_pack).unwrap(), limits)
+        .expect("read fresh pack");
+    assert_eq!(
+        fresh_read.speller_weights_payload.as_deref(),
+        Some(weights_toml.as_bytes())
+    );
+}

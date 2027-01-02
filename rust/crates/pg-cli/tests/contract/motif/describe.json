@@ -921,6 +921,14 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--attach-weights",
+                  "takes_value": true
+                },
+                {
+                  "name": "--strip-weights",
+                  "takes_value": false
+                },
+                {
                   "name": "--no-screen",
                   "takes_value": false
                 },
