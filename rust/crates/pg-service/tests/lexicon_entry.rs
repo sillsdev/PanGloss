@@ -530,6 +530,7 @@ fn build_pack_bytes_from_snapshot(
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap()

@@ -1110,6 +1110,7 @@ fn constrain_matches_on_pgpack_v2_roundtrip() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .expect("pack writes");

@@ -48,10 +48,11 @@ use crate::signature::{self, SignatureState};
 pub mod v2;
 
 pub use v2::{
-    replace_morphlm_section_v2, replace_morphlm_vocab_section_v2, replace_training_section_v2,
-    write_pack_v2, PackV2Sections, KNOWN_SECTION_FLAGS, MAX_SECTIONS_V2, SECTION_DIR_ENTRY_LEN,
+    replace_morphlm_section_v2, replace_morphlm_vocab_section_v2,
+    replace_speller_weights_section_v2, replace_training_section_v2, write_pack_v2, PackV2Sections,
+    DEFAULT_MAX_SPELLER_WEIGHTS_BYTES, KNOWN_SECTION_FLAGS, MAX_SECTIONS_V2, SECTION_DIR_ENTRY_LEN,
     SECTION_FLAG_GZIP, TAG_FOMA, TAG_META, TAG_MLM1, TAG_MLV1, TAG_MNFT, TAG_RUNT, TAG_SCRN,
-    TAG_T0AC, TAG_TRNG, V2_HEADER_PREFIX_LEN,
+    TAG_SWGT, TAG_T0AC, TAG_TRNG, V2_HEADER_PREFIX_LEN,
 };
 
 /// Fixed PanGloss magic bytes opening every `.pgpack` container.
@@ -93,6 +94,7 @@ pub struct VersionLimits {
     pub max_training_bytes: u64,
     pub max_morphlm_bytes: u64,
     pub max_morphlm_vocab_bytes: u64,
+    pub max_speller_weights_bytes: u64,
     pub max_total_bytes: u64,
 }
 
@@ -160,7 +162,7 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `384 MiB` total unpacked, `128 MiB` screen, `64 MiB` meta, `2 MiB` tier0, `16 MiB` training, `16 MiB` morphlm, `8 MiB` morphlm vocab, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
+    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `384 MiB` total unpacked, `128 MiB` screen, `64 MiB` meta, `2 MiB` tier0, `16 MiB` training, `16 MiB` morphlm, `8 MiB` morphlm vocab, `256 KiB` speller weights, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
     pub const fn untrusted_native() -> Self {
         Self {
             version: VersionLimits {
@@ -173,6 +175,7 @@ impl PackLimits {
                 max_training_bytes: 16 * 1024 * 1024,
                 max_morphlm_bytes: 16 * 1024 * 1024,
                 max_morphlm_vocab_bytes: 8 * 1024 * 1024,
+                max_speller_weights_bytes: DEFAULT_MAX_SPELLER_WEIGHTS_BYTES,
                 max_total_bytes: 200 * 1024 * 1024,
             },
             max_foma_uncompressed_bytes: Some(256 * 1024 * 1024),
@@ -184,7 +187,7 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `128 MiB` total unpacked, `80 MiB` runtime, `48 MiB` foma, `36 MiB` meta, `48 MiB` screen, `2 MiB` tier0, `8 MiB` training, `8 MiB` morphlm, `4 MiB` morphlm vocab; with `foma-gzip-check`, `80 MiB` for any unpacked section and a `100:1` ratio above `1 MiB`).
+    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `128 MiB` total unpacked, `80 MiB` runtime, `48 MiB` foma, `36 MiB` meta, `48 MiB` screen, `2 MiB` tier0, `8 MiB` training, `8 MiB` morphlm, `4 MiB` morphlm vocab, `256 KiB` speller weights; with `foma-gzip-check`, `80 MiB` for any unpacked section and a `100:1` ratio above `1 MiB`).
     ///
     /// Runtime and meta are about 1.5 times the published Cebuano pack, which unpacks to 53.6 MiB of runtime and 23.0 MiB of meta (#1822).
     pub const fn untrusted_wasm() -> Self {
@@ -209,6 +212,7 @@ impl PackLimits {
                 max_training_bytes: 8 * 1024 * 1024,
                 max_morphlm_bytes: 8 * 1024 * 1024,
                 max_morphlm_vocab_bytes: 4 * 1024 * 1024,
+                max_speller_weights_bytes: DEFAULT_MAX_SPELLER_WEIGHTS_BYTES,
                 max_total_bytes: 64 * 1024 * 1024,
             },
             max_foma_uncompressed_bytes,
@@ -241,6 +245,7 @@ pub const V1_LIMITS: VersionLimits = VersionLimits {
     max_training_bytes: 0,
     max_morphlm_bytes: 0,
     max_morphlm_vocab_bytes: 0,
+    max_speller_weights_bytes: 0,
     // Deliberately less than `max_runtime_payload_bytes + max_foma_payload_bytes`: a package can legally max out one section, but not both at once.
     max_total_bytes: 3_000_000_000,
 };
@@ -256,6 +261,7 @@ pub const V2_LIMITS: VersionLimits = VersionLimits {
     max_training_bytes: 64 * 1024 * 1024,
     max_morphlm_bytes: 32 * 1024 * 1024,
     max_morphlm_vocab_bytes: 16 * 1024 * 1024,
+    max_speller_weights_bytes: DEFAULT_MAX_SPELLER_WEIGHTS_BYTES,
     max_total_bytes: 3_000_000_000,
 };
 
@@ -407,7 +413,7 @@ pub fn fingerprint_hex(runtime_payload: &[u8], foma_payload: &[u8]) -> String {
 ///
 /// Matches [`fingerprint_hex`] identically when `meta_payload`, `screen_payload`, and
 /// `tier0_payload` are absent/empty, and mixes length-prefixed `META` / `SCRN` / `T0AC` payloads
-/// when present. Excludes `TRNG` and `MLM1` so training counts and Morph-LM weights can be
+/// when present. Excludes `TRNG`, `MLM1`, `MLV1`, and `SWGT` so unsigned auxiliary payloads can be
 /// attached, replaced, or stripped without mutating the fingerprint.
 pub fn fingerprint_v2_hex(
     runtime_payload: &[u8],
@@ -543,6 +549,7 @@ pub struct ReadPack {
     pub training_payload: Option<Vec<u8>>,
     pub morphlm_payload: Option<Vec<u8>>,
     pub morphlm_vocab_payload: Option<Vec<u8>>,
+    pub speller_weights_payload: Option<Vec<u8>>,
     /// See `crate::signature::SignatureState`'s own doc: reported for the caller's information
     /// only. **Never used by this function to decide whether to return `Ok`** -- an `Invalid`
     /// signature state is returned inside a successful `ReadPack`, exactly like `Valid` and
@@ -902,6 +909,7 @@ fn read_pack_v1(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackErro
         training_payload: None,
         morphlm_payload: None,
         morphlm_vocab_payload: None,
+        speller_weights_payload: None,
         signature_state,
         total_unpacked_bytes: total_unpacked,
     })
