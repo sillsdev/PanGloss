@@ -774,7 +774,7 @@ mod costed;
 pub(crate) mod root_ngram;
 
 #[path = "suggest_split.rs"]
-mod split;
+pub(crate) mod split;
 
 /// A request's cost table, compiled, and its `maxCost` in [`cost_table::UNIT`]s.
 struct Costing {

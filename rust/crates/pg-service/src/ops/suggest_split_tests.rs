@@ -496,3 +496,277 @@ fn word_split_does_not_evict_cheaper_edit1_when_settle_runs_with_empty_lowered()
     );
     assert_eq!(words(&ans), ["katkim", "katkum"], "{ans}");
 }
+
+#[test]
+fn allowed_separators_deduplicates_policy_only_unicode_joiner_families() {
+    let s_plain = session(false);
+    let alpha_plain = s_plain.alphabet_of(0).read_with(None);
+    let mut policy_all = crate::text_policy::TextPolicySnapshot::default();
+    policy_all.effective.segmentation.joiners = vec![
+        "\u{2010}".into(),
+        "\u{2d}".into(),
+        "\u{2011}".into(),
+        "\u{2019}".into(),
+        "\u{27}".into(),
+        "\u{02bc}".into(),
+    ];
+    let seps = allowed_separators(alpha_plain.as_ref(), &policy_all, None);
+    assert_eq!(
+        seps.iter().map(|(sep, _)| *sep).collect::<Vec<_>>(),
+        vec![" ", "-", "'"]
+    );
+
+    // Without ASCII hyphen/apostrophe in policy, keeps the first allowed variant per family.
+    let mut policy_unicode = crate::text_policy::TextPolicySnapshot::default();
+    policy_unicode.effective.segmentation.joiners = vec![
+        "\u{2010}".into(),
+        "\u{2011}".into(),
+        "\u{2019}".into(),
+        "\u{02bc}".into(),
+    ];
+    let unicode_seps = allowed_separators(alpha_plain.as_ref(), &policy_unicode, None);
+    assert_eq!(
+        unicode_seps.iter().map(|(sep, _)| *sep).collect::<Vec<_>>(),
+        vec![" ", "\u{2010}", "\u{2019}"]
+    );
+
+    // Pricing canonical ASCII '-' above maxCost must not fall through to lookalike U+2010.
+    let cancel = CancelToken::new();
+    let bounds =
+        crate::bounds::Bounds::unbounded(&cancel).with_text_policy(std::sync::Arc::new(policy_all));
+    let req: crate::ops::suggest::SuggestRequest = serde_json::from_value(json!({
+        "word": "katkom",
+        "maxEdits": 1,
+        "maxCost": 1.2,
+        "costTable": {
+            "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+            "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0},
+            "del": {"-": 2.0}
+        }
+    }))
+    .unwrap();
+    let no_fallthrough = crate::ops::suggest::run(&s_plain, &req, &bounds).unwrap();
+    let nf_words: Vec<&str> = no_fallthrough.results[0]
+        .suggestions
+        .iter()
+        .map(|r| r.word.as_str())
+        .collect();
+    assert!(nf_words.contains(&"kat kom"), "{no_fallthrough:?}");
+    assert!(nf_words.contains(&"kat'kom"), "{no_fallthrough:?}");
+    assert!(!nf_words.contains(&"kat-kom"), "{no_fallthrough:?}");
+    assert!(
+        !nf_words.contains(&"kat\u{2010}kom"),
+        "canonical '-' above maxCost must not fall through to U+2010: {no_fallthrough:?}"
+    );
+
+    // Internal separator pairs recognize all 4 Unicode compound joiners.
+    for sep in ["\u{2010}", "\u{2011}", "\u{2019}", "\u{02bc}"] {
+        let joined = format!("kat{sep}kom");
+        assert_eq!(
+            internal_separator_pairs(&joined),
+            vec![("kat", "kom", sep)],
+            "failed for separator {sep:?}"
+        );
+    }
+
+    // Explicit alphabet joiner (U+2010) takes precedence over policy ASCII '-'.
+    let explicit_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>ExplicitJoiner</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t">
+      <Name>Orthography</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sh"><Representations><Representation>&#x2010;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses></NaturalClasses>
+    <Strata><Stratum characterDefinitionTable="t"><Name>main</Name><LexicalEntries/></Stratum></Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let s_explicit = Session::open_hc_xml(explicit_xml, EngineConfig::cli()).unwrap();
+    let alpha_explicit = s_explicit.alphabet_of(0).read_with(None);
+    let mut policy_ascii = crate::text_policy::TextPolicySnapshot::default();
+    policy_ascii.effective.segmentation.joiners = vec!["\u{2d}".into(), "\u{2010}".into()];
+    let explicit_seps = allowed_separators(alpha_explicit.as_ref(), &policy_ascii, None);
+    assert_eq!(
+        explicit_seps
+            .iter()
+            .map(|(sep, _)| *sep)
+            .collect::<Vec<_>>(),
+        vec![" ", "\u{2010}"]
+    );
+}
+
+#[test]
+fn word_split_pays_additive_trng_shape_penalty_for_both_halves() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>SplitTrngTest</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="table1">
+      <Name>Orthography</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sk"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sm"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="so"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="st"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="sn"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1">
+        <Name>main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="n"><Allomorphs><Allomorph id="a1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs><Gloss>kat</Gloss></LexicalEntry>
+          <LexicalEntry id="le2" partOfSpeech="n"><Allomorphs><Allomorph id="a2"><PhoneticShape>kom</PhoneticShape></Allomorph></Allomorphs><Gloss>kom</Gloss></LexicalEntry>
+          <LexicalEntry id="le3" partOfSpeech="n"><Allomorphs><Allomorph id="a3"><PhoneticShape>katkon</PhoneticShape></Allomorph></Allomorphs><Gloss>katkon</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let s = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    let stats = crate::morpheme_stats::count_texts(
+        &s,
+        [std::io::Cursor::new(
+            "katkon katkon katkon katkon kat kom\n",
+        )],
+        1,
+    )
+    .unwrap();
+    let training = crate::morpheme_stats::Training::load(&s, &stats).unwrap();
+    let cancel = CancelToken::new();
+    let mut policy = crate::text_policy::TextPolicySnapshot::default();
+    policy.effective.segmentation.joiners = vec![
+        "\u{2d}".into(),
+        "\u{2010}".into(),
+        "\u{2011}".into(),
+        "\u{27}".into(),
+        "\u{2019}".into(),
+        "\u{02bc}".into(),
+    ];
+    let bounds =
+        crate::bounds::Bounds::unbounded(&cancel).with_text_policy(std::sync::Arc::new(policy));
+    let req: crate::ops::suggest::SuggestRequest =
+        serde_json::from_value(json!({"word": "katkom", "maxEdits": 1, "maxSuggestions": 5}))
+            .unwrap();
+    let no_trng = crate::ops::suggest::run(&s, &req, &bounds).unwrap();
+    let no_trng_split = no_trng.results[0]
+        .suggestions
+        .iter()
+        .find(|r| r.word == "kat kom")
+        .expect("split word without TRNG");
+    let rep_req: crate::ops::suggest::SuggestRequest =
+        serde_json::from_value(json!({"word": "kat\u{2010}kom", "maxEdits": 1})).unwrap();
+    let rep_no_trng = crate::ops::suggest::run(&s, &rep_req, &bounds).unwrap();
+    // Install counts on the session so both cold and SuggestCache-hit calls see them.
+    let load_resp = crate::handle(
+        &s,
+        Request::from_value(json!({
+            "id": "m",
+            "op": "morphemeStats",
+            "document": serde_json::to_value(&stats).unwrap()
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    );
+    let loaded = serde_json::to_value(load_resp).unwrap();
+    assert_eq!(loaded["loaded"], true, "{loaded}");
+    let ans = crate::ops::suggest::run(&s, &req, &bounds).unwrap();
+    let list = &ans.results[0].suggestions;
+    let whole = list
+        .iter()
+        .find(|r| r.word == "katkon")
+        .expect("whole word");
+    let split = list
+        .iter()
+        .find(|r| r.word == "kat kom")
+        .expect("split word");
+    assert!(
+        split.cost_units > no_trng_split.cost_units,
+        "split must pay real TRNG penalty instead of 0: no_trng={no_trng_split:?} with_trng={split:?}"
+    );
+    assert!(
+        split.log_prob.is_some(),
+        "split must report combined log_prob when TRNG is loaded: {split:?}"
+    );
+    assert!(
+        whole.cost_units < split.cost_units,
+        "whole word should beat split: whole={whole:?} split={split:?}"
+    );
+    // Policy-only Unicode joiner lookalikes must not flood Top-5.
+    assert!(
+        !list
+            .iter()
+            .any(|r| r.word.contains('\u{2010}') || r.word.contains('\u{2019}')),
+        "unexpected Unicode lookalike joiner in Top-5: {list:?}"
+    );
+
+    // Repeat call (SuggestCache hit) must produce exact bit-for-bit parity with cold call.
+    let cached = crate::ops::suggest::run(&s, &req, &bounds).unwrap();
+    assert_eq!(
+        cached.results[0].suggestions, ans.results[0].suggestions,
+        "cache-hit split scores drifted from cold call"
+    );
+
+    // Exact additive penalty and strict joint log_prob (None when one half lacks readings).
+    let scorer = crate::ranking::WeightedLinearScorer::default_scorer();
+    let signals = crate::ranking::SignalStore::empty().with_training(Some(&training));
+    let v_kat = s.check_word_bounded_of(0, "kat", &bounds);
+    let v_kom = s.check_word_bounded_of(0, "kom", &bounds);
+    let (pen_both, lp_both) = super::score_split_halves(
+        &scorer,
+        &signals,
+        "kat",
+        Some(&v_kat.structured),
+        "kom",
+        Some(&v_kom.structured),
+    );
+    let (pen_one, lp_one) = super::score_split_halves(
+        &scorer,
+        &signals,
+        "kat",
+        Some(&v_kat.structured),
+        "kom",
+        None,
+    );
+    let (pen_r, _) = super::score_split_halves(
+        &scorer,
+        &signals,
+        "kat",
+        None,
+        "kom",
+        Some(&v_kom.structured),
+    );
+    assert_eq!(pen_both, pen_one.saturating_add(pen_r));
+    assert!(lp_both.is_some());
+    assert!(
+        lp_one.is_none(),
+        "unscored half must not yield Some log_prob"
+    );
+    assert_eq!(split.log_prob, lp_both);
+
+    // Internal Unicode joiner replacement (kat‐kom -> kat kom) also pays additive TRNG penalty.
+    let rep_with_trng = crate::ops::suggest::run(&s, &rep_req, &bounds).unwrap();
+    let r0 = rep_no_trng.results[0]
+        .suggestions
+        .iter()
+        .find(|r| r.word == "kat kom")
+        .expect("replace split without TRNG");
+    let r1 = rep_with_trng.results[0]
+        .suggestions
+        .iter()
+        .find(|r| r.word == "kat kom")
+        .expect("replace split with TRNG");
+    assert!(r1.cost_units > r0.cost_units);
+    assert_eq!(r1.log_prob, lp_both);
+}

@@ -272,6 +272,20 @@ pub(crate) fn rerank_suggest_group(
                 suggestion.log_prob = None;
                 continue;
             }
+            if !suggestion.from_grammar
+                && suggestion.source.is_none()
+                && crate::ops::suggest::split::rerank_cached_split(
+                    session,
+                    slot_idx,
+                    group.language.as_deref(),
+                    suggestion,
+                    bounds,
+                    scorer,
+                    signals,
+                )
+            {
+                continue;
+            }
             let check_readings = need_readings && suggestion.from_grammar;
             let verdict = check_readings.then(|| {
                 let nfd: String = suggestion.word.nfd().collect();
