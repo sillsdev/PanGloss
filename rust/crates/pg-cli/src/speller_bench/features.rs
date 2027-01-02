@@ -420,10 +420,7 @@ fn capture_group(group: &SuggestGroup, breakdowns: &[CandidateSignalBreakdown]) 
         .map(|(idx, s)| {
             let analyses = s.analyses.clone().map(convert_analyses);
             let reading_count = analyses.as_ref().map(Vec::len);
-            let cost = serde_json::to_value(s)
-                .ok()
-                .and_then(|v| v["cost"].as_f64())
-                .unwrap_or(0.0);
+            let cost = s.cost();
             let bd = breakdowns
                 .get(idx)
                 .copied()
@@ -522,7 +519,7 @@ pub(super) fn suggest_grammar_word(
         context_left: context_left.to_vec(),
         context_right: context_right.to_vec(),
     };
-    let scoring_config = suggest_req.morphlm_scoring_config();
+    let breakdown_req = capture_features.then(|| suggest_req.clone());
     let req = Request {
         id: "bench-suggest".to_string(),
         schema_version: None,
@@ -572,13 +569,10 @@ pub(super) fn suggest_grammar_word(
                         }),
                     });
                 };
-                let captured = capture_features.then(|| {
-                    let breakdowns = session.suggest_signal_breakdowns(
+                let captured = breakdown_req.as_ref().map(|breq| {
+                    let breakdowns = session.suggest_signal_breakdowns_for_request(
                         &group,
-                        None,
-                        context_left,
-                        context_right,
-                        scoring_config,
+                        breq,
                         suggest_weights.map(|lw| &lw.weights),
                     );
                     capture_group(&group, &breakdowns)

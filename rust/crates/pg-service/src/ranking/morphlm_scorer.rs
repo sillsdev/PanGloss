@@ -10,7 +10,7 @@ use super::scorer::{
     CachedSuggestFeatures, CandidateScorer, PredictFeatures, StemScorer, SuggestFeatures,
     SuggestScore, SuggestSearchPolicy,
 };
-use super::slot_config::score_morphlm_cohort;
+use super::slot_config::{eligible_morphlm_indices, score_morphlm_cohort};
 use super::{SignalStore, WeightedLinearScorer};
 use crate::cost_table::UNIT;
 use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, Suggestion};
@@ -64,21 +64,7 @@ pub(crate) fn rerank_morphlm_suggestions_with_config(
         return false;
     }
     let scoring = scoring.sanitized();
-    let eligible: Vec<usize> = suggestions
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, s)| {
-            // Include vouched-only candidates (not word splits) so they impute cohort median instead of 0.
-            let is_vouched_only = !s.from_grammar && s.source.is_some();
-            if s.from_override
-                || s.kind == crate::ops::suggest::SuggestionKind::Script
-                || (!s.from_grammar && !is_vouched_only)
-            {
-                return None;
-            }
-            Some(idx)
-        })
-        .collect();
+    let eligible = eligible_morphlm_indices(suggestions);
     if eligible.is_empty() || deadline_or_cancelled(bounds) {
         return false;
     }
@@ -95,6 +81,8 @@ pub(crate) fn rerank_morphlm_suggestions_with_config(
         scoring,
         signals,
         bounds,
+        false,
+        false,
     ) else {
         return false;
     };

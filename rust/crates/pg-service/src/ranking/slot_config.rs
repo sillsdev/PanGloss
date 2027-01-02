@@ -25,7 +25,10 @@ use super::{MorphLmToken, SignalStore, WeightedLinearScorer};
 use crate::bounds::Bounds;
 #[cfg(feature = "morphlm")]
 use crate::cost_table::UNIT;
+#[cfg(not(feature = "morphlm"))]
 use crate::ops::suggest::SuggestRequest;
+#[cfg(feature = "morphlm")]
+use crate::ops::suggest::{SuggestRequest, Suggestion, SuggestionKind};
 use crate::session::Session;
 use crate::suggest_weights::{SuggestWeights, Weights};
 
@@ -412,24 +415,37 @@ pub(crate) fn prepare_morphlm_context(
     Some(PreparedContext { slots, target_idx })
 }
 
+/// Returns indices of candidates eligible for `PGMLM1` scoring (grammar and vouched-only, excluding overrides, splits, and script fixes).
+#[cfg(feature = "morphlm")]
+pub(crate) fn eligible_morphlm_indices(suggestions: &[Suggestion]) -> Vec<usize> {
+    suggestions
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, s)| {
+            // Include vouched-only candidates (not word splits) so they impute cohort median instead of 0.
+            let is_vouched_only = !s.from_grammar && s.source.is_some();
+            if s.from_override
+                || s.kind == SuggestionKind::Script
+                || (!s.from_grammar && !is_vouched_only)
+            {
+                return None;
+            }
+            Some(idx)
+        })
+        .collect()
+}
+
 /// Shared cohort-level `PGMLM1` scoring breakdown consumed by reranking and diagnostics.
 #[cfg(feature = "morphlm")]
-#[allow(dead_code)]
 pub(crate) struct CohortLmScores {
-    pub(crate) g_ent: f64,
-    pub(crate) effective_weight: f64,
-    pub(crate) min_nll: f64,
-    pub(crate) fallback_nll: f64,
-    pub(crate) bg_fallback: f64,
-    pub(crate) raw_nlls: Vec<Option<f64>>,
-    pub(crate) bg_nlls: Vec<Option<f64>>,
-    pub(crate) lifted_nlls: Vec<Option<f64>>,
+    pub(crate) lm_entropy: Option<f64>,
     pub(crate) delta_nlls: Vec<f64>,
     pub(crate) penalties_units: Vec<u64>,
 }
 
 /// Scores an eligible cohort's readings once with Bayes lift, entropy gating, median imputation, and min-NLL shifting.
 #[cfg(feature = "morphlm")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn score_morphlm_cohort(
     reading_slices: &[&[WordAnalysis]],
     base: &WeightedLinearScorer,
@@ -438,38 +454,47 @@ pub(crate) fn score_morphlm_cohort(
     scoring: MorphLmScoringConfig,
     signals: &SignalStore<'_>,
     bounds: &Bounds,
+    want_entropy: bool,
+    allow_zero_weight: bool,
 ) -> Option<CohortLmScores> {
-    if lm_units_per_nat <= 0.0
-        || !lm_units_per_nat.is_finite()
+    if (!allow_zero_weight && (lm_units_per_nat <= 0.0 || !lm_units_per_nat.is_finite()))
         || reading_slices.is_empty()
         || deadline_or_cancelled(bounds)
     {
         return None;
     }
     let scoring = scoring.sanitized();
+    let want_raw_h = want_entropy || scoring.entropy_gate_strength > 0.0;
     let context = signals.context();
-    let (raw_nlls, g_ent) = match context.target_idx {
+    let (raw_nlls, g_ent, lm_entropy) = match context.target_idx {
         Some(target) if target < context.sentence_tokens.len() => runtime
-            .score_readings_batch_scored_ctx(
+            .score_readings_batch_with_entropy_ctx(
                 context.sentence_tokens,
                 target,
                 reading_slices,
                 scoring,
+                want_raw_h,
                 Some(bounds),
             ),
         _ => {
             let mut out = Vec::with_capacity(reading_slices.len());
             let mut g_sum = 0.0f64;
             let mut g_cnt = 0usize;
+            let mut h_sum = 0.0f64;
+            let mut h_cnt = 0usize;
             for readings in reading_slices {
                 if deadline_or_cancelled(bounds) {
                     return None;
                 }
-                match runtime.score_readings_scored(readings, scoring) {
-                    Some((nll, g)) => {
+                match runtime.score_readings_scored_with_entropy(readings, scoring, want_raw_h) {
+                    Some((nll, g, h)) => {
                         out.push(Some(nll));
                         g_sum += g;
                         g_cnt += 1;
+                        if let Some(hv) = h.filter(|v| v.is_finite()) {
+                            h_sum += hv.clamp(0.0, 1.0);
+                            h_cnt += 1;
+                        }
                     }
                     None => out.push(None),
                 }
@@ -479,7 +504,9 @@ pub(crate) fn score_morphlm_cohort(
             } else {
                 1.0
             };
-            (out, g)
+            let raw_h =
+                (want_entropy && h_cnt > 0).then(|| (h_sum / (h_cnt as f64)).clamp(0.0, 1.0));
+            (out, g, raw_h)
         }
     };
     let use_bayes = scoring.bayes_lift_alpha > 0.0;
@@ -519,7 +546,12 @@ pub(crate) fn score_morphlm_cohort(
     finite_nlls.sort_by(f64::total_cmp);
     let min_nll = finite_nlls[0];
     let fallback_nll = median_of_sorted(&finite_nlls).unwrap_or(MAX_OOV_ROOT_NLL);
-    let effective_weight = lm_units_per_nat * g_ent.clamp(0.0, 1.0);
+    let safe_w = if lm_units_per_nat.is_finite() && lm_units_per_nat > 0.0 {
+        lm_units_per_nat
+    } else {
+        0.0
+    };
+    let effective_weight = safe_w * g_ent.clamp(0.0, 1.0);
     let mut delta_nlls = Vec::with_capacity(lifted_nlls.len());
     let mut penalties_units = Vec::with_capacity(lifted_nlls.len());
     for nll in &lifted_nlls {
@@ -533,14 +565,7 @@ pub(crate) fn score_morphlm_cohort(
         penalties_units.push(penalty);
     }
     Some(CohortLmScores {
-        g_ent,
-        effective_weight,
-        min_nll,
-        fallback_nll,
-        bg_fallback,
-        raw_nlls,
-        bg_nlls,
-        lifted_nlls,
+        lm_entropy: want_entropy.then_some(lm_entropy).flatten(),
         delta_nlls,
         penalties_units,
     })
