@@ -488,6 +488,12 @@ pub fn validate_queries(queries: &[CalibrationQuery]) -> Result<(), CalibrationE
                     "query {qi} candidate {ci}: contains non-finite feature"
                 )));
             }
+            if c.tier_offset < 0.0 {
+                return Err(CalibrationError::InvalidQuery(format!(
+                    "query {qi} candidate {ci}: tier_offset must be >= 0, got {}",
+                    c.tier_offset
+                )));
+            }
             if c.is_gold {
                 has_gold = true;
             }

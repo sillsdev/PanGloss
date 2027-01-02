@@ -171,6 +171,21 @@ fn vouched_candidate_matches_pg_service_clamped_doc_unscaled_offset_and_lm_imput
     };
     assert!((candidate_cost(&edit2_vouched, &w) - 104.0).abs() < 1e-12);
 
+    // Negative tier_offset rejected by validate_queries.
+    let bad_tier = vec![CalibrationQuery {
+        group: "swh".to_owned(),
+        category: "ctx_200".to_owned(),
+        candidates: vec![CalibrationCandidate {
+            is_gold: true,
+            tier_offset: -1.0,
+            ..CalibrationCandidate::default()
+        }],
+    }];
+    assert!(matches!(
+        validate_queries(&bad_tier),
+        Err(CalibrationError::InvalidQuery(_))
+    ));
+
     // Clamped doc bonus (raw_doc_bonus > scaled_edit): doc & vouched_scale grads become 0, LM grads remain active.
     let clamped = CalibrationCandidate {
         is_gold: true,

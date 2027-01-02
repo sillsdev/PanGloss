@@ -458,6 +458,12 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
             .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
         summary_val["embedded_swgt"] = json!(em.embedded);
     }
+    if morphlm_extra.is_some() {
+        summary_val["morphlm_report"] = json!(parsed.morphlm_report);
+        summary_val["morphlm_report_merged_fields"] =
+            json!(["affix_weight", "bayes_lift_alpha", "temperature"]);
+        summary_val["morphlm_fitted_fields"] = json!(["lm_units_per_nat", "entropy_gate_strength"]);
+    }
     let summary = to_json(&summary_val)?;
 
     if !report.gates_passed {
