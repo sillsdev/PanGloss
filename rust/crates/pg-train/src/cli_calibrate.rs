@@ -319,11 +319,7 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
     let omitted_fields: &[&str] = if cfg.v1_only {
         &[]
     } else {
-        &[
-            "lm_units_per_nat",
-            "entropy_gate_strength",
-            "doc_recency_weight",
-        ]
+        &["lm_units_per_nat", "entropy_gate_strength"]
     };
 
     let swgt_embed = if !report.gates_passed {

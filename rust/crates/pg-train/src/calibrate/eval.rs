@@ -17,7 +17,7 @@ pub fn candidate_cost(c: &CalibrationCandidate, w: &WeightVector) -> f64 {
             - w.doc_word_weight * c.doc_word_bonus
             - w.doc_recency_weight * c.doc_recency;
     }
-    let gate_term = c.lm_entropy.max(0.0).tanh();
+    let gate_term = c.lm_entropy.clamp(0.0, 1.0);
     let lm_gate = (1.0 - w.entropy_gate_strength * gate_term).max(0.0);
     c.edit_cost + w.trng_units_per_nat * c.trng_shape_nll
         - w.attested_word_weight * c.trng_attested_bonus
@@ -46,7 +46,7 @@ pub fn candidate_cost_and_grad(
         ];
         return (cost, grad);
     }
-    let gate_term = c.lm_entropy.max(0.0).tanh();
+    let gate_term = c.lm_entropy.clamp(0.0, 1.0);
     let raw_gate = 1.0 - w.entropy_gate_strength * gate_term;
     let gate_active = raw_gate >= 0.0;
     let lm_gate = raw_gate.max(0.0);

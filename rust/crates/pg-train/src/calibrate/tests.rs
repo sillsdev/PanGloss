@@ -154,7 +154,7 @@ fn vouched_candidate_ignores_grammar_and_lm_terms_and_subgrad_at_gate_zero() {
     assert_eq!(grad[5], 0.0);
     assert!((grad[6] - 2.0).abs() < 1e-12);
 
-    // At raw_gate == 0.0 (entropy_gate_strength=1.0, tanh=1.0), left subgradient stays non-zero.
+    // At raw_gate == 0.0 (entropy_gate_strength=1.0, clamped H_norm=1.0), left subgradient stays non-zero.
     let g_cand = CalibrationCandidate {
         is_vouched: false,
         lm_entropy: 50.0,
@@ -495,11 +495,64 @@ fn suggest_weights_toml_contains_all_required_v1_sections() {
         "units_per_nat =",
         "attested_word_weight =",
         "doc_word_weight =",
+        "doc_recency_weight =",
         "# lm_units_per_nat =",
         "# entropy_gate_strength =",
-        "# doc_recency_weight =",
     ] {
         assert!(toml.contains(section), "missing {section:?} in:\n{toml}");
+    }
+    assert!(
+        !toml.contains("# doc_recency_weight ="),
+        "doc_recency_weight must be emitted actively under [frequency]:\n{toml}"
+    );
+    let freq_idx = toml.find("[frequency]").unwrap();
+    let kbd_idx = toml.find("[keyboard]").unwrap();
+    let freq_section = &toml[freq_idx..kbd_idx];
+    assert!(
+        freq_section.contains("doc_recency_weight ="),
+        "doc_recency_weight missing from [frequency] section:\n{freq_section}"
+    );
+}
+
+#[test]
+fn entropy_gate_matches_pg_service_linear_clamp_and_finite_diff_gradient() {
+    let w = WeightVector {
+        trng_units_per_nat: 0.0,
+        attested_word_weight: 0.0,
+        doc_word_weight: 0.0,
+        doc_recency_weight: 0.0,
+        lm_units_per_nat: 2.0,
+        entropy_gate_strength: 0.6,
+        vouched_cost_scale: 1.0,
+    };
+    for (h_in, expected_h_norm) in [(-0.25, 0.0), (0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (2.5, 1.0)] {
+        let c = CalibrationCandidate {
+            is_gold: true,
+            edit_cost: 1.0,
+            lm_nll: 3.0,
+            lm_entropy: h_in,
+            ..CalibrationCandidate::default()
+        };
+        let expected_gate = (1.0 - w.entropy_gate_strength * expected_h_norm).clamp(0.0, 1.0);
+        let expected_cost = 1.0 + w.lm_units_per_nat * expected_gate * c.lm_nll;
+        let (cost, grad) = candidate_cost_and_grad(&c, &w);
+        assert!(
+            (cost - expected_cost).abs() < 1e-12,
+            "h_in={h_in}: got {cost}, expected {expected_cost}"
+        );
+        assert!((candidate_cost(&c, &w) - expected_cost).abs() < 1e-12);
+
+        let eps = 1e-6;
+        let mut wp = w;
+        wp.entropy_gate_strength += eps;
+        let mut wm = w;
+        wm.entropy_gate_strength -= eps;
+        let fd = (candidate_cost(&c, &wp) - candidate_cost(&c, &wm)) / (2.0 * eps);
+        assert!(
+            (grad[5] - fd).abs() < 1e-7,
+            "h_in={h_in}: analytic grad {} vs fd {fd}",
+            grad[5]
+        );
     }
 }
 

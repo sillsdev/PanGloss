@@ -123,8 +123,8 @@ impl WeightVector {
 
     /// Emit strict `pangloss-suggest-weights/v1` TOML accepted by `pg-service`.
     ///
-    /// Non-`SuggestWeights` scoring parameters (`lm_units_per_nat`, `entropy_gate_strength`,
-    /// `doc_recency_weight`) are recorded as comments so strict TOML parsing passes cleanly.
+    /// Non-`SuggestWeights` v1 scoring parameters (`lm_units_per_nat`, `entropy_gate_strength`)
+    /// are recorded as comments so strict TOML parsing passes cleanly.
     pub fn to_suggest_weights_toml(&self, language: &str, fallback_reason: Option<&str>) -> String {
         let lang = normalize_language(language);
         let lang_toml = serde_json::to_string(&lang).unwrap_or_else(|_| "\"default\"".to_owned());
@@ -143,7 +143,6 @@ impl WeightVector {
              {note}\n\
              # lm_units_per_nat = {:.6}\n\
              # entropy_gate_strength = {:.6}\n\
-             # doc_recency_weight = {:.6}\n\
              \n\
              format = \"pangloss-suggest-weights/v1\"\n\
              language = {lang_toml}\n\
@@ -171,16 +170,17 @@ impl WeightVector {
              document_weight = 0.0\n\
              attested_word_weight = {:.6}\n\
              doc_word_weight = {:.6}\n\
+             doc_recency_weight = {:.6}\n\
              \n\
              [keyboard]\n\
              scale = 1.0\n",
             self.lm_units_per_nat + 0.0,
             self.entropy_gate_strength + 0.0,
-            self.doc_recency_weight + 0.0,
             self.vouched_cost_scale + 0.0,
             self.trng_units_per_nat + 0.0,
             self.attested_word_weight + 0.0,
             self.doc_word_weight + 0.0,
+            self.doc_recency_weight + 0.0,
         )
     }
 }
