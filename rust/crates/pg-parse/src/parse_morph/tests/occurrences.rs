@@ -510,3 +510,223 @@ fn single_pass_with_occurrences_matches_separate_calls() {
     assert_eq!(actual_analysis, expected_analysis);
     assert_eq!(actual_occs, expected_occs);
 }
+
+#[test]
+fn circumfix_split_by_infix_projects_prefix_suffix_and_both_halves() {
+    let g = multi_affix_grammar();
+    let m = Morpher::new(g.clone(), usize::MAX);
+    let circ_base = &m
+        .parse_word_opts("dkatd", &ParseOptions::default())
+        .structured[0];
+    let inf_base = &m
+        .parse_word_opts("kbat", &ParseOptions::default())
+        .structured[0];
+    let root_occ = circ_base
+        .morph_occurrences
+        .iter()
+        .find(|o| {
+            g.allomorph_sources[o.allomorph_id as usize]
+                .form_guids
+                .len()
+                == 1
+        })
+        .expect("root occurrence");
+    let circ_occ = circ_base
+        .morph_occurrences
+        .iter()
+        .find(|o| {
+            g.allomorph_sources[o.allomorph_id as usize]
+                .form_guids
+                .len()
+                == 2
+        })
+        .expect("circumfix occurrence");
+    let inf_occ = inf_base
+        .morph_occurrences
+        .iter()
+        .find(|o| {
+            g.allomorph_sources[o.allomorph_id as usize]
+                .form_guids
+                .iter()
+                .any(|f| f.as_deref() == Some(INF_FORM))
+        })
+        .expect("infix occurrence");
+
+    let piece = |order: u32, src: &MorphOccurrence, application: Option<u8>| MorphOccurrence {
+        order,
+        allomorph_id: src.allomorph_id,
+        morpheme_id: src.morpheme_id,
+        application,
+        subsumed: None,
+    };
+
+    let cases = [
+        (
+            "prefix split",
+            vec![
+                piece(0, circ_occ, Some(1)),
+                piece(1, inf_occ, Some(2)),
+                piece(2, circ_occ, Some(1)),
+                piece(3, root_occ, Some(0)),
+                piece(4, circ_occ, Some(1)),
+            ],
+            vec![
+                Some(INF_FORM),
+                Some(CIRC_FORM_L),
+                Some(ROOT_FORM),
+                Some(CIRC_FORM_R),
+            ],
+            vec![
+                Some(INF_FORM),
+                Some(CIRC_FORM_L),
+                Some(ROOT_FORM),
+                Some(CIRC_FORM_R),
+            ],
+        ),
+        (
+            "suffix split",
+            vec![
+                piece(0, circ_occ, Some(1)),
+                piece(1, root_occ, Some(0)),
+                piece(2, circ_occ, Some(1)),
+                piece(3, inf_occ, Some(2)),
+                piece(4, circ_occ, Some(1)),
+            ],
+            vec![
+                Some(CIRC_FORM_L),
+                Some(INF_FORM),
+                Some(ROOT_FORM),
+                Some(CIRC_FORM_R),
+            ],
+            vec![
+                Some(CIRC_FORM_L),
+                Some(INF_FORM),
+                Some(ROOT_FORM),
+                Some(CIRC_FORM_R),
+            ],
+        ),
+        (
+            "both halves split",
+            vec![
+                piece(0, circ_occ, Some(1)),
+                piece(1, inf_occ, Some(2)),
+                piece(2, circ_occ, Some(1)),
+                piece(3, root_occ, Some(0)),
+                piece(4, circ_occ, Some(1)),
+                piece(5, inf_occ, Some(3)),
+                piece(6, circ_occ, Some(1)),
+            ],
+            // Plain projection deduplicates the repeated INF morph; occurrences keep both.
+            vec![
+                Some(INF_FORM),
+                Some(CIRC_FORM_L),
+                Some(ROOT_FORM),
+                Some(CIRC_FORM_R),
+            ],
+            vec![
+                Some(INF_FORM),
+                Some(CIRC_FORM_L),
+                Some(INF_FORM),
+                Some(ROOT_FORM),
+                Some(CIRC_FORM_R),
+            ],
+        ),
+    ];
+
+    for (label, occs, expected_plain, expected_occs) in cases {
+        let mut wa = circ_base.clone();
+        wa.morph_occurrences = occs;
+        let plain = project_parse_analysis(&wa, &g).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let projected_occs =
+            project_parse_analysis_occurrences(&wa, &g).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let (combined_plain, combined_occs) = project_parse_analysis_with_occurrences(&wa, &g)
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+        let plain_forms: Vec<_> = plain.morphs.iter().map(|m| m.form.as_deref()).collect();
+        let occ_forms: Vec<_> = projected_occs.iter().map(|o| o.form.as_deref()).collect();
+        assert_eq!(plain_forms, expected_plain, "{label} plain");
+        assert_eq!(occ_forms, expected_occs, "{label} occs");
+        assert_eq!(combined_plain, plain, "{label} combined plain");
+        assert_eq!(combined_occs, projected_occs, "{label} combined occs");
+    }
+
+    // Three unannotated pieces (`application: None`) must NOT be swallowed as one circumfix.
+    let mut legacy_three = circ_base.clone();
+    legacy_three.morph_occurrences = vec![
+        piece(0, circ_occ, None),
+        piece(1, root_occ, None),
+        piece(2, circ_occ, None),
+        piece(3, circ_occ, None),
+    ];
+    assert!(matches!(
+        project_parse_analysis(&legacy_three, &g),
+        Err(ParseProjectionError::MissingCircumfixOccurrence {
+            allomorph,
+            occurrence: 1,
+        }) if allomorph == circ_occ.allomorph_id
+    ));
+    assert!(matches!(
+        project_parse_analysis_occurrences(&legacy_three, &g),
+        Err(ParseProjectionError::MissingCircumfixOccurrence {
+            allomorph,
+            occurrence: 1,
+        }) if allomorph == circ_occ.allomorph_id
+    ));
+
+    // An unannotated `application: None` piece must NOT steal a later `Some(_)` piece.
+    let mut mixed_none_some = circ_base.clone();
+    mixed_none_some.morph_occurrences = vec![
+        piece(0, circ_occ, None),
+        piece(1, root_occ, Some(0)),
+        piece(2, circ_occ, Some(1)),
+    ];
+    assert!(matches!(
+        project_parse_analysis(&mixed_none_some, &g),
+        Err(ParseProjectionError::MissingCircumfixOccurrence {
+            allomorph,
+            occurrence: 1,
+        }) if allomorph == circ_occ.allomorph_id
+    ));
+    assert!(matches!(
+        project_parse_analysis_occurrences(&mixed_none_some, &g),
+        Err(ParseProjectionError::MissingCircumfixOccurrence {
+            allomorph,
+            occurrence: 1,
+        }) if allomorph == circ_occ.allomorph_id
+    ));
+
+    // A trailing subsumed fragment sharing `Some(app)` must never become `CIRC_R`.
+    let mut trailing_subsumed = circ_base.clone();
+    let mut sub_piece = piece(4, circ_occ, Some(1));
+    sub_piece.subsumed = Some(true);
+    trailing_subsumed.morph_occurrences = vec![
+        piece(0, circ_occ, Some(1)),
+        piece(1, root_occ, Some(0)),
+        piece(2, circ_occ, Some(1)),
+        sub_piece,
+    ];
+    assert!(matches!(
+        project_parse_analysis_occurrences(&trailing_subsumed, &g),
+        Err(ParseProjectionError::MissingCircumfixOccurrence {
+            allomorph,
+            occurrence: 1,
+        }) if allomorph == circ_occ.allomorph_id
+    ));
+
+    // Genuine missing second half still fails with MissingCircumfixOccurrence.
+    let mut missing = circ_base.clone();
+    missing.morph_occurrences = vec![piece(0, circ_occ, Some(1)), piece(1, root_occ, Some(0))];
+    assert!(matches!(
+        project_parse_analysis(&missing, &g),
+        Err(ParseProjectionError::MissingCircumfixOccurrence {
+            allomorph,
+            occurrence: 1,
+        }) if allomorph == circ_occ.allomorph_id
+    ));
+    assert!(matches!(
+        project_parse_analysis_occurrences(&missing, &g),
+        Err(ParseProjectionError::MissingCircumfixOccurrence {
+            allomorph,
+            occurrence: 1,
+        }) if allomorph == circ_occ.allomorph_id
+    ));
+}
