@@ -3916,6 +3916,10 @@
                   "documentId",
                   "includeAnalyses",
                   "lmUnitsPerNat",
+                  "lmAffixWeight",
+                  "lmBayesLiftAlpha",
+                  "lmEntropyGateStrength",
+                  "lmTemperature",
                   "contextLeft",
                   "contextRight"
                 ],

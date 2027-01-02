@@ -679,6 +679,22 @@ export type Request =
        */
       languages?: string[] | null;
       /**
+       * Optional Morph-LM affix-head NLL multiplier (finite and >= 0). Absent uses the S0 default (0.0).
+       */
+      lmAffixWeight?: number | null;
+      /**
+       * Optional Morph-LM Bayes context-lift coefficient in [0.0, 1.0]. Absent uses the S0 default (0.0).
+       */
+      lmBayesLiftAlpha?: number | null;
+      /**
+       * Optional Morph-LM predictive entropy gate strength in [0.0, 1.0]. Absent uses the S0 default (0.0).
+       */
+      lmEntropyGateStrength?: number | null;
+      /**
+       * Optional Morph-LM logit temperature (finite and > 0.0 with finite reciprocal). Absent uses the S0 default (1.0).
+       */
+      lmTemperature?: number | null;
+      /**
        * Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).
        */
       lmUnitsPerNat?: number | null;

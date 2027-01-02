@@ -899,15 +899,29 @@ fn search_language(
                                 .map_or(empty_readings, |v| v.structured.as_slice())
                         })
                         .collect();
-                    ranking::rerank_morphlm_suggestions(
-                        &mut search.found,
-                        &readings_by_idx,
-                        lm.base,
-                        lm.runtime,
-                        lm.lm_units_per_nat,
-                        &lm_signals,
-                        &ctx_bounds,
-                    )
+                    let scoring = request.morphlm_scoring_config();
+                    if scoring.is_s0_default() {
+                        ranking::rerank_morphlm_suggestions(
+                            &mut search.found,
+                            &readings_by_idx,
+                            lm.base,
+                            lm.runtime,
+                            lm.lm_units_per_nat,
+                            &lm_signals,
+                            &ctx_bounds,
+                        )
+                    } else {
+                        ranking::rerank_morphlm_suggestions_with_config(
+                            &mut search.found,
+                            &readings_by_idx,
+                            lm.base,
+                            lm.runtime,
+                            lm.lm_units_per_nat,
+                            scoring,
+                            &lm_signals,
+                            &ctx_bounds,
+                        )
+                    }
                 } else {
                     false
                 }
@@ -1280,6 +1294,10 @@ mod ball_tests;
 #[cfg(test)]
 #[path = "suggest_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "morphlm"))]
+#[path = "suggest_morphlm_config_tests.rs"]
+mod morphlm_config_tests;
 
 #[cfg(test)]
 #[path = "suggest_readings_tests.rs"]

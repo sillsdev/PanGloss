@@ -52,7 +52,7 @@ pub use morphlm_load::{morphlm_grammar_hash, morphlm_vocab_hash, verify_morphlm_
 pub use morphlm_score::MorphLmScoringConfig;
 #[cfg(feature = "morphlm")]
 pub(crate) use morphlm_scorer::rerank_morphlm_suggestions;
-#[cfg(all(test, feature = "morphlm"))]
+#[cfg(feature = "morphlm")]
 pub(crate) use morphlm_scorer::rerank_morphlm_suggestions_with_config;
 #[cfg(feature = "morphlm")]
 pub use morphlm_scorer::MorphLmScorer;
@@ -164,14 +164,41 @@ pub(crate) fn with_slot_scorer_with_lm<R>(
     f: impl FnOnce(&dyn CandidateScorer) -> R,
 ) -> R {
     #[cfg(feature = "morphlm")]
+    {
+        with_slot_scorer_with_lm_config(
+            session,
+            slot_idx,
+            scorer,
+            lm_units_per_nat,
+            MorphLmScoringConfig::default(),
+            f,
+        )
+    }
+    #[cfg(not(feature = "morphlm"))]
+    {
+        let _ = (session, slot_idx, lm_units_per_nat);
+        f(&scorer)
+    }
+}
+
+/// Runs `f` with `MorphLmScorer` configured with `scoring` when slot `slot_idx` holds a verified `MLM1` model.
+#[cfg(feature = "morphlm")]
+#[allow(dead_code)]
+pub(crate) fn with_slot_scorer_with_lm_config<R>(
+    session: &Session,
+    slot_idx: usize,
+    scorer: WeightedLinearScorer,
+    lm_units_per_nat: Option<f64>,
+    scoring: MorphLmScoringConfig,
+    f: impl FnOnce(&dyn CandidateScorer) -> R,
+) -> R {
     if let Some(runtime) = session.morphlm_of(slot_idx) {
         let weight = effective_lm_units_per_nat(lm_units_per_nat);
         let lm_scorer = MorphLmScorer::new(scorer, std::sync::Arc::clone(runtime))
-            .with_lm_units_per_nat(weight);
+            .with_lm_units_per_nat(weight)
+            .with_scoring_config(scoring);
         return f(&lm_scorer);
     }
-    #[cfg(not(feature = "morphlm"))]
-    let _ = (session, slot_idx, lm_units_per_nat);
     f(&scorer)
 }
 
