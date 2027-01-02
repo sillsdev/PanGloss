@@ -1,4 +1,4 @@
-//! `MorphLmScorer` (`CandidateScorer` adapter) and Phase-2 batch suggestion reranking (ADR 0038, #2209).
+//! `MorphLmScorer` (`CandidateScorer` adapter) and Phase-2 batch suggestion reranking (ADR 0038).
 
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use super::{SignalStore, WeightedLinearScorer};
 use crate::cost_table::UNIT;
 use crate::ops::suggest::{ScoringBasis, SuggestWeightsUsed, Suggestion};
 
-fn deadline_or_cancelled(bounds: &crate::bounds::Bounds) -> bool {
+pub(super) fn deadline_or_cancelled(bounds: &crate::bounds::Bounds) -> bool {
     matches!(
         bounds.stop_now(0),
         Some(crate::StopReason::Cancelled | crate::StopReason::Deadline)
@@ -94,6 +94,7 @@ pub(crate) fn rerank_morphlm_suggestions_with_config(
                 target,
                 &reading_slices,
                 scoring,
+                Some(bounds),
             ),
         _ => {
             let mut out = Vec::with_capacity(reading_slices.len());
@@ -254,7 +255,8 @@ impl MorphLmScorer {
 
     fn max_lm_penalty_swing(&self) -> f64 {
         if self.lm_units_per_nat > 0.0 && self.lm_units_per_nat.is_finite() {
-            (MAX_LM_NATS * self.lm_units_per_nat * (UNIT as f64))
+            let max_nats = self.scoring.single_candidate_max_nats();
+            (max_nats * self.lm_units_per_nat * (UNIT as f64))
                 .ceil()
                 .min(f64::from(u32::MAX))
         } else {
@@ -262,6 +264,7 @@ impl MorphLmScorer {
         }
     }
 
+    // No cohort here: `g_ent` is context-only (`pos_logits`), and lift shifts by `alpha * MAX_LM_NATS` to stay monotonic.
     fn lm_penalty_units(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> u64 {
         if self.lm_units_per_nat <= 0.0 || readings.is_empty() {
             return 0;
@@ -276,14 +279,16 @@ impl MorphLmScorer {
         let Some((nll, g_ent)) = scored else {
             return 0;
         };
-        let lifted = if self.scoring.bayes_lift_alpha > 0.0 {
+        let shifted = if self.scoring.bayes_lift_alpha > 0.0 {
             let bg = self.base.word_shape_nll(readings, signals);
-            apply_bayes_lift(nll, bg, self.scoring.bayes_lift_alpha, 0.0)
+            let lifted = apply_bayes_lift(nll, bg, self.scoring.bayes_lift_alpha, 0.0);
+            lifted + self.scoring.bayes_lift_alpha * MAX_LM_NATS
         } else {
             nll
         };
+        let max_nats = self.scoring.single_candidate_max_nats();
         let eff_weight = self.lm_units_per_nat * g_ent.clamp(0.0, 1.0);
-        (lifted.clamp(0.0, MAX_LM_NATS) * eff_weight * (UNIT as f64))
+        (shifted.clamp(0.0, max_nats) * eff_weight * (UNIT as f64))
             .round()
             .min(f64::from(u32::MAX)) as u64
     }

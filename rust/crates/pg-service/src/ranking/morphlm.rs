@@ -12,7 +12,8 @@ use serde::Deserialize;
 use super::morphlm_load::encode_hex_32;
 use super::morphlm_score::{
     affix_nll_from_logits, combine_reading_nlls_unclamped, entropy_gate, logit_log_z_temp,
-    logit_nll_from_log_z_temp, normalized_entropy, normalized_root_entropy, MorphLmScoringConfig,
+    logit_nll_from_log_z_temp, normalized_entropy, normalized_root_entropy,
+    weighted_conditional_entropy, MorphLmScoringConfig,
 };
 pub(super) use super::morphlm_score::{combine_reading_nlls, median_root_nll};
 #[cfg(test)]
@@ -114,6 +115,7 @@ struct MorphVocabTables {
     slot_by_morpheme: Vec<Option<usize>>,
     excl_by_morpheme: Vec<Option<usize>>,
     rep_by_morpheme: Vec<Option<usize>>,
+    has_affix_maps: bool,
     is_root: Vec<bool>,
     is_clitic: Vec<bool>,
     unslotted_prefix_slot: usize,
@@ -258,6 +260,7 @@ impl MorphVocabTables {
             slot_by_morpheme,
             excl_by_morpheme,
             rep_by_morpheme,
+            has_affix_maps: !vocab.excl_to_id.is_empty() || !vocab.rep_to_id.is_empty(),
             is_root,
             is_clitic,
             unslotted_prefix_slot: lookup_slot("<unslotted:prefix>"),
@@ -480,6 +483,13 @@ impl MorphLmRuntime {
             .collect()
     }
 
+    /// True when affix-head scoring has mapped IDs (raw mode or `MLV1` with `excl_to_id`/`rep_to_id`).
+    pub(super) fn supports_affix_scoring(&self) -> bool {
+        let cfg = &self.model.config;
+        (cfg.n_excl_logits > 0 || cfg.n_rep > 0)
+            && self.vocab.as_ref().is_none_or(|t| t.has_affix_maps)
+    }
+
     /// Scores every candidate's readings against a single masked-context backbone pass.
     pub fn score_readings_batch_nll_ctx(
         &self,
@@ -492,6 +502,7 @@ impl MorphLmRuntime {
             target_idx,
             candidates,
             MorphLmScoringConfig::default(),
+            None,
         )
         .0
     }
@@ -503,16 +514,17 @@ impl MorphLmRuntime {
         target_idx: usize,
         candidates: &[&[WordAnalysis]],
         scoring: MorphLmScoringConfig,
+        bounds: Option<&crate::bounds::Bounds>,
     ) -> (Vec<Option<f64>>, f64) {
         let scoring = scoring.sanitized();
         let len = sentence_tokens.len();
         if target_idx >= len || candidates.is_empty() {
             return (vec![None; candidates.len()], 1.0);
         }
-        let use_affix = scoring.affix_weight > 0.0;
+        let run_affix = scoring.affix_weight > 0.0 && self.supports_affix_scoring();
         let per_cand: Vec<Vec<CandidateReading>> = candidates
             .iter()
-            .map(|readings| self.candidate_readings_for(readings, use_affix))
+            .map(|readings| self.candidate_readings_for(readings, run_affix))
             .collect();
         if per_cand.iter().all(Vec::is_empty) {
             return (vec![None; candidates.len()], 1.0);
@@ -536,7 +548,7 @@ impl MorphLmRuntime {
         };
         let want_ent = scoring.entropy_gate_strength > 0.0;
         let h_pos = if want_ent {
-            normalized_entropy(pos_logits, pos_log_z, temp)
+            normalized_entropy(pos_logits, temp)
         } else {
             0.0
         };
@@ -554,10 +566,8 @@ impl MorphLmRuntime {
         }
         let total_readings = offsets.last().copied().unwrap_or(0);
         let mut reading_nlls: Vec<Option<f64>> = vec![None; total_readings];
-        let mut h_root_sum = 0.0f64;
-        let mut h_root_count = 0usize;
-        let mut affix_pairs: Vec<(usize, usize)> = Vec::new();
-        let run_affix = use_affix && (cfg.n_excl_logits > 0 || cfg.n_rep > 0);
+        let mut pos_entropies: Vec<(usize, f64)> = Vec::new();
+        let mut affix_pairs: Vec<(usize, Option<usize>)> = Vec::new();
 
         self.visit_root_logits_for_pos_temp(
             &state.hidden,
@@ -571,8 +581,7 @@ impl MorphLmRuntime {
                     return true;
                 };
                 if want_ent {
-                    h_root_sum += normalized_root_entropy(root_logits, temp);
-                    h_root_count += 1;
+                    pos_entropies.push((pos_id, normalized_root_entropy(root_logits, temp)));
                 }
                 let mut oov_root_nll: Option<f64> = None;
                 for (ci, cands) in per_cand.iter().enumerate() {
@@ -581,11 +590,11 @@ impl MorphLmRuntime {
                         if r.pos_id != pos_id {
                             continue;
                         }
+                        if run_affix && !affix_pairs.contains(&(pos_id, r.root_id)) {
+                            affix_pairs.push((pos_id, r.root_id));
+                        }
                         let root_nll = match r.root_id {
                             Some(id) => {
-                                if run_affix && !affix_pairs.contains(&(pos_id, id)) {
-                                    affix_pairs.push((pos_id, id));
-                                }
                                 logit_nll_from_log_z_temp(root_logits, root_log_z, id, temp)
                             }
                             None => Some(*oov_root_nll.get_or_insert_with(|| {
@@ -605,28 +614,32 @@ impl MorphLmRuntime {
         );
         if run_affix {
             for (pos_id, root_id) in affix_pairs {
-                self.model.forward_head_at(
-                    target,
-                    Some(pos_id),
-                    Some(root_id),
-                    &mut ws,
-                    Backend::Auto,
-                );
+                if bounds.is_some_and(super::morphlm_scorer::deadline_or_cancelled) {
+                    self.return_workspace(ws);
+                    return (vec![None; candidates.len()], 1.0);
+                }
+                if pos_id >= cfg.n_pos || root_id.is_some_and(|r| r >= cfg.n_roots) {
+                    continue;
+                }
+                self.model
+                    .forward_head_at(target, Some(pos_id), root_id, &mut ws, Backend::Auto);
                 let excl_logits = &ws.excl_logits[..cfg.n_excl_logits];
                 let rep_logits = &ws.rep_logits[..cfg.n_rep];
                 for (ci, cands) in per_cand.iter().enumerate() {
                     let base = offsets[ci];
                     for (ri, r) in cands.iter().enumerate() {
-                        if r.pos_id == pos_id && r.root_id == Some(root_id) {
+                        if r.pos_id == pos_id && r.root_id == root_id {
                             if let Some(nll) = reading_nlls[base + ri].as_mut() {
-                                *nll += scoring.affix_weight
-                                    * affix_nll_from_logits(
-                                        excl_logits,
-                                        &r.excl_ids,
-                                        rep_logits,
-                                        &r.rep_ids,
-                                        temp,
-                                    );
+                                match affix_nll_from_logits(
+                                    excl_logits,
+                                    &r.excl_ids,
+                                    rep_logits,
+                                    &r.rep_ids,
+                                    temp,
+                                ) {
+                                    Some(aff_nll) => *nll += scoring.affix_weight * aff_nll,
+                                    None => reading_nlls[base + ri] = None,
+                                }
                             }
                         }
                     }
@@ -635,7 +648,7 @@ impl MorphLmRuntime {
         }
         self.return_workspace(ws);
 
-        let h_root = (h_root_count > 0).then(|| h_root_sum / (h_root_count as f64));
+        let h_root = weighted_conditional_entropy(pos_logits, &pos_entropies, temp);
         let g_ent = entropy_gate(h_pos, h_root, scoring.entropy_gate_strength);
         let cap_before_shift = scoring.is_s0_default();
         let out = offsets
@@ -800,6 +813,9 @@ impl MorphLmRuntime {
                     rep.push(r);
                 }
             } else {
+                if matches!(self.morphemes.get(raw), Some(Morpheme::Root { .. })) {
+                    continue;
+                }
                 if raw < cfg.n_excl_logits {
                     excl.push(raw);
                 }
@@ -1062,7 +1078,7 @@ impl MorphLmRuntime {
         };
         let want_ent = scoring.entropy_gate_strength > 0.0;
         let h_pos = if want_ent {
-            normalized_entropy(pos_logits, pos_log_z, temp)
+            normalized_entropy(pos_logits, temp)
         } else {
             0.0
         };
@@ -1075,10 +1091,8 @@ impl MorphLmRuntime {
         }
         let mut reading_nlls: Vec<f64> = Vec::with_capacity(cands.len());
         let mut reading_cand_idx: Vec<usize> = Vec::with_capacity(cands.len());
-        let mut h_root_sum = 0.0f64;
-        let mut h_root_count = 0usize;
-        let mut affix_pairs: Vec<(usize, usize)> = Vec::new();
-        let run_affix = scoring.affix_weight > 0.0 && (cfg.n_excl_logits > 0 || cfg.n_rep > 0);
+        let mut affix_pairs: Vec<(usize, Option<usize>)> = Vec::new();
+        let run_affix = scoring.affix_weight > 0.0 && self.supports_affix_scoring();
         let mut failed = distinct_pos.is_empty();
         if !failed {
             self.visit_root_logits_for_pos_temp(
@@ -1093,20 +1107,16 @@ impl MorphLmRuntime {
                         failed = true;
                         return false;
                     };
-                    if want_ent {
-                        h_root_sum += normalized_root_entropy(root_logits, temp);
-                        h_root_count += 1;
-                    }
                     let mut oov_root_nll: Option<f64> = None;
                     for (ci, r) in cands.iter().enumerate() {
                         if r.pos_id != pos_id {
                             continue;
                         }
+                        if run_affix && !affix_pairs.contains(&(pos_id, r.root_id)) {
+                            affix_pairs.push((pos_id, r.root_id));
+                        }
                         let root_nll = match r.root_id {
                             Some(id) => {
-                                if run_affix && !affix_pairs.contains(&(pos_id, id)) {
-                                    affix_pairs.push((pos_id, id));
-                                }
                                 logit_nll_from_log_z_temp(root_logits, root_log_z, id, temp)
                             }
                             None => Some(*oov_root_nll.get_or_insert_with(|| {
@@ -1126,27 +1136,34 @@ impl MorphLmRuntime {
         }
         if !failed && run_affix {
             for (pos_id, root_id) in affix_pairs {
-                self.model.forward_head_at(
-                    target,
-                    Some(pos_id),
-                    Some(root_id),
-                    &mut ws,
-                    Backend::Auto,
-                );
+                if pos_id >= cfg.n_pos || root_id.is_some_and(|r| r >= cfg.n_roots) {
+                    failed = true;
+                    break;
+                }
+                self.model
+                    .forward_head_at(target, Some(pos_id), root_id, &mut ws, Backend::Auto);
                 let excl_logits = &ws.excl_logits[..cfg.n_excl_logits];
                 let rep_logits = &ws.rep_logits[..cfg.n_rep];
                 for (&ci, nll) in reading_cand_idx.iter().zip(reading_nlls.iter_mut()) {
                     let r = &cands[ci];
-                    if r.pos_id == pos_id && r.root_id == Some(root_id) {
-                        *nll += scoring.affix_weight
-                            * affix_nll_from_logits(
-                                excl_logits,
-                                &r.excl_ids,
-                                rep_logits,
-                                &r.rep_ids,
-                                temp,
-                            );
+                    if r.pos_id == pos_id && r.root_id == root_id {
+                        match affix_nll_from_logits(
+                            excl_logits,
+                            &r.excl_ids,
+                            rep_logits,
+                            &r.rep_ids,
+                            temp,
+                        ) {
+                            Some(aff_nll) => *nll += scoring.affix_weight * aff_nll,
+                            None => {
+                                failed = true;
+                                break;
+                            }
+                        }
                     }
+                }
+                if failed {
+                    break;
                 }
             }
         }
@@ -1160,8 +1177,8 @@ impl MorphLmRuntime {
         } else {
             combine_reading_nlls_unclamped(&reading_nlls)?
         };
-        let h_root = (h_root_count > 0).then(|| h_root_sum / (h_root_count as f64));
-        let g_ent = entropy_gate(h_pos, h_root, scoring.entropy_gate_strength);
+        // Context-only POS gate keeps single-candidate scoring monotonic across candidates.
+        let g_ent = entropy_gate(h_pos, None, scoring.entropy_gate_strength);
         Some((nll, g_ent))
     }
 }

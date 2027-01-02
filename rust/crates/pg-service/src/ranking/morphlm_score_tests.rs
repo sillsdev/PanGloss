@@ -1,4 +1,4 @@
-//! Unit tests for `MorphLmScoringConfig`, affix-head scoring, Bayes lift, entropy gating, and temperature (#2209).
+//! Unit tests for `MorphLmScoringConfig`, affix-head scoring, Bayes lift, entropy gating, and temperature.
 
 use std::sync::Arc;
 
@@ -65,7 +65,8 @@ fn morphlm_scoring_config_default_matches_s0_and_sanitizes_invalid_values() {
         rt.score_readings_ctx_scored(&tokens, 1, &r_b, def)
             .map(|(n, _)| n)
     );
-    let (batch_nlls, g_ent) = rt.score_readings_batch_scored_ctx(&tokens, 1, &[&r_a, &r_b], def);
+    let (batch_nlls, g_ent) =
+        rt.score_readings_batch_scored_ctx(&tokens, 1, &[&r_a, &r_b], def, None);
     assert_eq!(
         batch_nlls,
         rt.score_readings_batch_nll_ctx(&tokens, 1, &[&r_a, &r_b])
@@ -117,6 +118,7 @@ fn affix_head_scoring_separates_same_root_inflections_and_marginalizes() {
         1,
         &[&good_aff, &bad_aff, &multi_aff, &dup_aff],
         aff_cfg,
+        None,
     );
     let n_good = sa[0].expect("good affix");
     let n_bad = sa[1].expect("bad affix");
@@ -146,21 +148,19 @@ fn entropy_gate_and_temperature_behave_monotonically_without_nans() {
 
     // Uniform logits -> normalized entropy = 1.0; peaked logits -> ~0.0.
     let flat = [0.0f32; 8];
-    let flat_lz = logit_log_z_temp(&flat, 1.0).unwrap();
-    let h_flat = normalized_entropy(&flat, flat_lz, 1.0);
+    let h_flat = normalized_entropy(&flat, 1.0);
     assert!((h_flat - 1.0).abs() < 1e-9, "flat H={h_flat}");
     assert!((entropy_gate(h_flat, Some(h_flat), 0.75) - 0.25).abs() < 1e-9);
     assert_eq!(entropy_gate(h_flat, Some(h_flat), 0.0), 1.0);
 
     let peaked = [20.0f32, -20.0, -20.0, -20.0, -20.0, -20.0, -20.0, -20.0];
-    let peaked_lz = logit_log_z_temp(&peaked, 1.0).unwrap();
-    let h_peaked = normalized_entropy(&peaked, peaked_lz, 1.0);
+    let h_peaked = normalized_entropy(&peaked, 1.0);
     assert!(h_peaked < 1e-6, "peaked H={h_peaked}");
     assert!(entropy_gate(h_peaked, Some(h_peaked), 0.75) > 0.999);
 
     // Edge cases: V <= 1 and V <= 4 yield 0.0 with zero NaNs.
-    assert_eq!(normalized_entropy(&[1.0], 1.0, 1.0), 0.0);
-    assert_eq!(normalized_entropy(&[], 0.0, 1.0), 0.0);
+    assert_eq!(normalized_entropy(&[1.0], 1.0), 0.0);
+    assert_eq!(normalized_entropy(&[], 1.0), 0.0);
     assert_eq!(
         normalized_root_entropy(&[1.0, 2.0, 3.0, 4.0, 5.0], 1.0),
         0.0
@@ -346,5 +346,205 @@ fn bayes_context_lift_cancels_frequency_double_counting_and_favors_contextual_ra
     assert_eq!(
         with_lift[0].word, "zodes",
         "Bayes lift must boost rare-shape zodes when LM gap < bg gap"
+    );
+}
+
+#[test]
+fn oov_added_root_pays_affix_bce_and_legacy_mlv1_skips_affixes() {
+    use super::morphlm_score::{affix_nll_from_logits, MorphLmScoringConfig};
+    use crate::ranking::MorphLmVocab;
+
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_roots: 8,
+        n_excl_logits: 6,
+        n_rep: 4,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg.clone(), 271, Precision::F32);
+    model.head.excl_b.fill(3.0);
+    model.head.rep_b.fill(3.0);
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::new(model.clone())).expect("rt"));
+    let ctx_left = [analysis(&[1], 0, 1)];
+    let tokens = [word(&ctx_left), word(&[])];
+
+    let aff_cfg = MorphLmScoringConfig {
+        affix_weight: 1.0,
+        ..Default::default()
+    };
+    let no_aff_cfg = MorphLmScoringConfig::default();
+    let added_bare = [analysis(&[u32::MAX], 0, 1)];
+    let added_with_aff = [analysis(&[2, u32::MAX, 1], 1, 1)];
+    let (s_with_aff, _) = rt.score_readings_batch_scored_ctx(
+        &tokens,
+        1,
+        &[&added_bare, &added_with_aff],
+        aff_cfg,
+        None,
+    );
+    let (s_no_aff, _) = rt.score_readings_batch_scored_ctx(
+        &tokens,
+        1,
+        &[&added_bare, &added_with_aff],
+        no_aff_cfg,
+        None,
+    );
+    assert!(
+        s_with_aff[0].unwrap() > s_no_aff[0].unwrap(),
+        "OOV/added root must NOT get 0.0 affix free-ride: with={:?} without={:?}",
+        s_with_aff[0],
+        s_no_aff[0]
+    );
+    assert!(
+        s_with_aff[1].unwrap() < s_with_aff[0].unwrap(),
+        "OOV root carrying predicted affixes should beat bare OOV root"
+    );
+
+    // Non-finite affix logits or overflow at tiny T fail closed (None), never 0.0.
+    assert_eq!(
+        affix_nll_from_logits(&[f32::NAN, 0.0], &[], &[0.0], &[], 1.0),
+        None
+    );
+    assert_eq!(
+        affix_nll_from_logits(&[0.0], &[], &[f32::INFINITY], &[], 1.0),
+        None
+    );
+    assert_eq!(
+        affix_nll_from_logits(&[10.0], &[], &[0.0], &[], 1e-320),
+        None
+    );
+
+    // Legacy MLV1 without excl_to_id/rep_to_id reports supports_affix_scoring() == false.
+    let (grammar, source, _) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let legacy_vocab = MorphLmVocab::from_json_bytes(br#"{"version": 1}"#).expect("legacy mlv1");
+    let mut legacy_model = MorphLm::synthetic(cfg, 277, Precision::F32);
+    legacy_model.grammar_hash = morphlm_grammar_hash(&source.semantic_hash);
+    legacy_model.vocab_hash = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let legacy_rt = MorphLmRuntime::from_model(Arc::new(legacy_model))
+        .expect("rt")
+        .with_lexicon(&grammar)
+        .with_vocab(&grammar, &legacy_vocab);
+    assert!(!legacy_rt.supports_affix_scoring());
+    assert!(rt.supports_affix_scoring());
+}
+
+#[test]
+fn entropy_stability_pos_weighting_temperature_and_single_candidate_lift() {
+    use super::morphlm_score::{
+        inv_temperature, logit_log_z_temp, logit_nll_from_log_z_temp, normalized_entropy,
+        normalized_root_entropy, weighted_conditional_entropy, MorphLmScoringConfig,
+    };
+    use crate::ranking::{CandidateOrigin, CandidateScorer, MorphLmScorer, SuggestFeatures};
+
+    // Shift-invariant entropy does not cancel at extreme logit/T ratios.
+    let h_extreme = normalized_entropy(&[1.0, 1.0], 1e-16);
+    assert!(
+        (h_extreme - 1.0).abs() < 1e-9,
+        "uniform [1.0, 1.0] at T=1e-16 must stay ~1.0, got {h_extreme}"
+    );
+    // Non-finite logits (including root_logits[0..4]) fail closed to 1.0 uncertainty.
+    assert_eq!(normalized_entropy(&[f32::NAN, 0.0], 1.0), 1.0);
+    assert_eq!(
+        normalized_root_entropy(&[f32::NAN, 0.0, 0.0, 0.0, 1.0, 1.0], 1.0),
+        1.0
+    );
+    // Subnormal T overflowing 1/T is rejected, and * inv_t keeps argmax NLL exact.
+    assert_eq!(inv_temperature(1e-320), None);
+    let lz = logit_log_z_temp(&[0.7, 0.0], 7e-10).expect("log_z");
+    assert_eq!(
+        logit_nll_from_log_z_temp(&[0.7, 0.0], lz, 0, 7e-10),
+        Some(0.0)
+    );
+
+    // P(pos|ctx)-weighted conditional entropy resists unlikely high-entropy POS tags.
+    let pos_logits = [10.0f32, 0.0];
+    let w_h = weighted_conditional_entropy(&pos_logits, &[(0, 0.02), (1, 1.0)], 1.0)
+        .expect("weighted entropy");
+    assert!(
+        w_h < 0.03,
+        "dominant POS (P~0.99995, H=0.02) must dominate rare POS (H=1.0), got {w_h}"
+    );
+
+    // Single-candidate MorphLmScorer with bayes_lift_alpha preserves negative lift ordering and rescore parity.
+    let (grammar, source, session) =
+        load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let stats = crate::morpheme_stats::count_texts(
+        &session,
+        [b"kib kib kib kib kib kib kib kib kib kib zodes".as_slice()],
+        1,
+    )
+    .expect("count texts");
+    let training = crate::morpheme_stats::Training::load(&session, &stats).expect("training");
+    let signals = SignalStore::empty()
+        .with_training(Some(&training))
+        .with_max_cost_units(Some(1_500));
+    let v_kib = session.check_word_bounded_of(0, "kib", &bounds);
+    let v_zod = session.check_word_bounded_of(0, "zodes", &bounds);
+
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_roots: grammar.morphemes.len().max(16),
+        n_pos: 12,
+        n_root_pos: 12,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 281, Precision::F32);
+    model.grammar_hash = morphlm_grammar_hash(&source.semantic_hash);
+    model.vocab_hash = morphlm_vocab_hash(&grammar).expect("vocab hash");
+    let rt = Arc::new(
+        MorphLmRuntime::from_model(Arc::new(model))
+            .expect("rt")
+            .with_lexicon(&grammar),
+    );
+    let scoring = MorphLmScoringConfig {
+        bayes_lift_alpha: 1.0,
+        entropy_gate_strength: 0.5,
+        ..Default::default()
+    };
+    let lm_scorer = MorphLmScorer::new(WeightedLinearScorer::default_scorer(), rt)
+        .with_lm_units_per_nat(30.0)
+        .with_scoring_config(scoring);
+    let f_kib = SuggestFeatures {
+        word: "kib",
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        raw_edit_cost_units: 1_000,
+        script_swapped: false,
+        origin: CandidateOrigin::Grammar,
+        readings: &v_kib.structured,
+    };
+    let f_zod = SuggestFeatures {
+        word: "zodes",
+        ..f_kib
+    };
+    let f_zod = SuggestFeatures {
+        readings: &v_zod.structured,
+        ..f_zod
+    };
+    let s_kib = lm_scorer.score_suggest(&f_kib, &signals);
+    let s_zod = lm_scorer.score_suggest(&f_zod, &signals);
+    assert!(s_kib.cost_units != s_zod.cost_units);
+    assert!(lm_scorer.max_frequency_swing(&signals).is_finite());
+    let res_kib = lm_scorer.rescore_suggest_with_penalty(&f_kib, s_kib.penalty_units, &signals);
+    let res_zod = lm_scorer.rescore_suggest_with_penalty(&f_zod, s_zod.penalty_units, &signals);
+    assert_eq!(
+        (
+            res_kib.cost_units,
+            res_kib.base_cost_units,
+            res_kib.penalty_units
+        ),
+        (s_kib.cost_units, s_kib.base_cost_units, s_kib.penalty_units)
+    );
+    assert_eq!(
+        (
+            res_zod.cost_units,
+            res_zod.base_cost_units,
+            res_zod.penalty_units
+        ),
+        (s_zod.cost_units, s_zod.base_cost_units, s_zod.penalty_units)
     );
 }
