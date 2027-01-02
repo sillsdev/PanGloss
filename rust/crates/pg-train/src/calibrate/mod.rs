@@ -2,6 +2,7 @@
 
 mod eval;
 mod ingest;
+mod morphlm_select;
 #[cfg(test)]
 mod tests;
 
@@ -12,6 +13,12 @@ use thiserror::Error;
 
 pub use eval::{candidate_cost, candidate_cost_and_grad, evaluate_queries, loss_and_grad};
 pub use ingest::{parse_queries_jsonl, parse_query_line, IngestSummary, FEATURES_V1_SCHEMA};
+pub use morphlm_select::{
+    parse_speller_bench_report, select_morphlm, BenchReportSummary, CandidateDeltas,
+    CandidateEvaluation, MorphLmParams, MorphLmSelectConfig, MorphLmSelectError,
+    MorphLmSelectReport, DEFAULT_MAX_DEADLINE_INCREASE, DEFAULT_MAX_HIJACK,
+    DEFAULT_MAX_RARE_DROP_PP,
+};
 
 /// Number of tunable weights in `WeightVector`.
 pub const N_WEIGHTS: usize = 7;

@@ -241,6 +241,20 @@ fn load_queries(
     Ok((queries, ingest))
 }
 
+fn swgt_embed_skip_reason(
+    gates_passed: bool,
+    shrink_alpha: f64,
+    fallback_reason: Option<&str>,
+) -> Option<String> {
+    if !gates_passed {
+        return Some("gates_failed".to_owned());
+    }
+    if shrink_alpha == 0.0 {
+        return Some(fallback_reason.unwrap_or("fallback_to_default").to_owned());
+    }
+    None
+}
+
 pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailure> {
     let parsed = parse_args(args)?;
     let mut inputs: Vec<(&str, Option<&str>)> = parsed
@@ -326,11 +340,26 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         ]
     };
 
-    let swgt_embed = if !report.gates_passed {
+    let swgt_embed = if let Some(reason) = swgt_embed_skip_reason(
+        report.gates_passed,
+        report.shrink_alpha,
+        report.fallback_reason.as_deref(),
+    ) {
+        if report.gates_passed {
+            let text = parsed.out_toml.is_some().then(|| {
+                report
+                    .calibrated_weights
+                    .to_suggest_weights_toml(&report.language, Some(reason.as_str()))
+            });
+            if let (Some(p), Some(toml)) = (parsed.out_toml, text.as_deref()) {
+                write_bytes_atomic(p, toml.as_bytes())?;
+            }
+        }
         embed_target.map(|t| SwgtEmbedSummary {
             pack_out: t.to_owned(),
             swgt_bytes: 0,
             embedded: false,
+            skipped_reason: Some(reason),
         })
     } else {
         let text = (parsed.out_toml.is_some() || parsed.embed_swgt.is_some()).then(|| {
@@ -804,11 +833,13 @@ mod tests {
         assert_eq!(fail_sum["gates_passed"], false);
         assert_eq!(fail_sum["embedded_swgt"], false);
         assert_eq!(fail_sum["swgt_embed"]["embedded"], false);
+        assert_eq!(fail_sum["swgt_embed"]["skipped_reason"], "gates_failed");
         assert_eq!(fs::read(&pack_in).unwrap(), orig);
         assert!(!fail_out_pack.exists());
         let fail_rep: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&report_fail).unwrap()).unwrap();
         assert_eq!(fail_rep["embedded_swgt"], false);
+        assert_eq!(fail_rep["swgt_embed"]["skipped_reason"], "gates_failed");
 
         // In-place --embed-swgt is also untouched on gate failure.
         let inplace_fail_err = run_calibrate_weights(&args(&[
@@ -824,5 +855,77 @@ mod tests {
         .unwrap_err();
         assert!(!inplace_fail_err.usage);
         assert_eq!(fs::read(&pack_in).unwrap(), orig);
+    }
+
+    #[test]
+    fn run_calibrate_weights_refuses_embed_swgt_on_fallback_even_when_gates_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack_in = dir.path().join("in.pgpack");
+        let pack_out = dir.path().join("must_not_exist.pgpack");
+        let feat_small = dir.path().join("small.jsonl");
+        let report_path = dir.path().join("report.json");
+        let orig = make_signed_v2_pack();
+        fs::write(&pack_in, &orig).unwrap();
+
+        let pass_line = r#"{"schema":"pangloss.speller_bench.features/v1","group":"swh","category":"ctx_200","candidates":[{"is_gold":true,"edits":1,"lm_nll":0.2},{"is_gold":false,"edits":1,"lm_nll":2.5}]}"#;
+        fs::write(&feat_small, format!("{pass_line}\n").repeat(5)).unwrap();
+
+        let out = run_calibrate_weights(&args(&[
+            "--features",
+            feat_small.to_str().unwrap(),
+            "--min-dev",
+            "20",
+            "--embed-swgt",
+            pack_in.to_str().unwrap(),
+            "--embed-out",
+            pack_out.to_str().unwrap(),
+            "--report",
+            report_path.to_str().unwrap(),
+        ]))
+        .unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(summary["gates_passed"], true);
+        assert_eq!(summary["fallback_reason"], "insufficient_dev_samples");
+        assert_eq!(summary["embedded_swgt"], false);
+        assert_eq!(summary["swgt_embed"]["embedded"], false);
+        assert_eq!(
+            summary["swgt_embed"]["skipped_reason"],
+            "insufficient_dev_samples"
+        );
+        assert!(!pack_out.exists());
+        assert_eq!(fs::read(&pack_in).unwrap(), orig);
+
+        let report: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&report_path).unwrap()).unwrap();
+        assert_eq!(report["embedded_swgt"], false);
+        assert_eq!(
+            report["swgt_embed"]["skipped_reason"],
+            "insufficient_dev_samples"
+        );
+    }
+
+    #[test]
+    fn swgt_embed_skip_reason_distinguishes_prior_fallback_from_gate_shrinkage() {
+        assert_eq!(
+            swgt_embed_skip_reason(false, 1.0, None).as_deref(),
+            Some("gates_failed")
+        );
+        assert_eq!(
+            swgt_embed_skip_reason(true, 0.0, Some("insufficient_dev_samples")).as_deref(),
+            Some("insufficient_dev_samples")
+        );
+        assert_eq!(
+            swgt_embed_skip_reason(true, 0.0, Some("gate_fallback_to_default")).as_deref(),
+            Some("gate_fallback_to_default")
+        );
+        assert_eq!(
+            swgt_embed_skip_reason(true, 0.0, None).as_deref(),
+            Some("fallback_to_default")
+        );
+        assert_eq!(
+            swgt_embed_skip_reason(true, 0.5, Some("gate_shrinkage")),
+            None
+        );
+        assert_eq!(swgt_embed_skip_reason(true, 1.0, None), None);
     }
 }

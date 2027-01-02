@@ -196,6 +196,8 @@ pub struct SwgtEmbedSummary {
     pub pack_out: String,
     pub swgt_bytes: usize,
     pub embedded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_reason: Option<String>,
 }
 
 /// Insert or replace the unsigned `SWGT` speller-weights section in a container v2 `.pgpack` byte buffer.
@@ -276,6 +278,7 @@ pub fn embed_speller_weights_into_pgpack(
         pack_out: pack_out.display().to_string(),
         swgt_bytes: swgt_toml.len(),
         embedded: true,
+        skipped_reason: None,
     })
 }
 
@@ -535,6 +538,7 @@ mod tests {
     fn signed_v2_pack_with_siblings() -> (Vec<u8>, PackManifest) {
         let rt = b"rt";
         let foma = b"";
+        let meta = br#"{"semanticHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
         let screen = b"scrn-bytes";
         let tier0 = b"t0ac-bytes";
         let trng = b"trng-bytes";
@@ -543,7 +547,13 @@ mod tests {
         let mut manifest = PackManifest {
             manifest_schema_version: MANIFEST_SCHEMA_VERSION,
             grammar_id: "pg1:swgt-test:0.67.0".to_owned(),
-            package_fingerprint: fingerprint_v2_hex(rt, foma, None, Some(screen), Some(tier0)),
+            package_fingerprint: fingerprint_v2_hex(
+                rt,
+                foma,
+                Some(meta),
+                Some(screen),
+                Some(tier0),
+            ),
             required_runtime_features: RequiredRuntimeFeatures {
                 payload_format_version: CONTAINER_VERSION,
                 runtime_operations: vec![],
@@ -566,7 +576,7 @@ mod tests {
             rt,
             0,
             foma,
-            None,
+            Some(meta),
             0,
             Some(screen),
             0,
@@ -579,7 +589,7 @@ mod tests {
                 runtime_payload: rt,
                 runtime_flags: 0,
                 foma_payload: foma,
-                meta_payload: None,
+                meta_payload: Some(meta),
                 meta_flags: 0,
                 screen_payload: Some(screen),
                 screen_flags: 0,
@@ -597,6 +607,7 @@ mod tests {
     #[test]
     fn embed_speller_weights_preserves_signature_and_unsigned_siblings() {
         let (pack, orig_manifest) = signed_v2_pack_with_siblings();
+        let meta = br#"{"semanticHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
         let swgt = "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n";
         let dir = tempfile::tempdir().unwrap();
         let in_path = dir.path().join("in.pgpack");
@@ -605,6 +616,7 @@ mod tests {
 
         let summary = embed_speller_weights_into_pgpack(&in_path, &out_path, swgt).unwrap();
         assert!(summary.embedded);
+        assert_eq!(summary.skipped_reason, None);
         assert_eq!(summary.swgt_bytes, swgt.len());
         assert_eq!(summary.pack_out, out_path.display().to_string());
 
@@ -615,6 +627,7 @@ mod tests {
             read.manifest.package_fingerprint,
             orig_manifest.package_fingerprint
         );
+        assert_eq!(read.meta_payload.as_deref(), Some(&meta[..]));
         assert_eq!(read.screen_payload.as_deref(), Some(&b"scrn-bytes"[..]));
         assert_eq!(read.tier0_payload.as_deref(), Some(&b"t0ac-bytes"[..]));
         assert_eq!(read.training_payload.as_deref(), Some(&b"trng-bytes"[..]));
@@ -691,5 +704,38 @@ mod tests {
             embed_speller_weights_v2(&v1_pack, "format = \"pangloss-suggest-weights/v1\"\n"),
             Err(PgPackEmbedError::UnsupportedContainerVersion(1))
         ));
+    }
+
+    #[test]
+    fn embed_speller_weights_creates_missing_parent_and_errors_on_file_parent() {
+        let (pack, _) = signed_v2_pack_with_siblings();
+        let dir = tempfile::tempdir().unwrap();
+        let in_path = dir.path().join("in.pgpack");
+        fs::write(&in_path, &pack).unwrap();
+
+        let nested_out = dir.path().join("nested_missing").join("out.pgpack");
+        let summary = embed_speller_weights_into_pgpack(
+            &in_path,
+            &nested_out,
+            "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n",
+        )
+        .unwrap();
+        assert!(summary.embedded);
+        assert!(nested_out.exists());
+
+        let file_parent = dir.path().join("not_a_dir");
+        fs::write(&file_parent, b"blocker").unwrap();
+        let bad_out = file_parent.join("out.pgpack");
+        let err = embed_speller_weights_into_pgpack(
+            &in_path,
+            &bad_out,
+            "format = \"pangloss-suggest-weights/v1\"\nlanguage = \"swh\"\n",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, PgPackEmbedError::Io { ref detail, .. } if detail.starts_with("mkdir:")),
+            "got {err:?}"
+        );
+        assert!(!bad_out.exists());
     }
 }
