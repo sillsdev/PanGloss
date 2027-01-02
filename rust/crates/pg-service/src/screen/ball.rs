@@ -388,6 +388,7 @@ impl ScreenSession {
                         &by_token,
                         &query_tokens,
                         &alpha_tokens,
+                        &attested,
                     ) {
                         let limits = pg_cascade::screen::BestFirstLimits {
                             max_cost: request.max_cost,
@@ -517,8 +518,13 @@ impl ScreenSession {
                 })
                 .collect();
             let alpha_tokens: Vec<u32> = letters.iter().map(|t| t[0]).collect();
-            let adapter =
-                CostTableBallCost::new(request.table, &by_token, &query_tokens, &alpha_tokens)?;
+            let adapter = CostTableBallCost::new(
+                request.table,
+                &by_token,
+                &query_tokens,
+                &alpha_tokens,
+                &attested,
+            )?;
             let outcome = extract_costed_survivors_with_stop(
                 survivors,
                 &query_tokens,

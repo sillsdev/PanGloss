@@ -36,6 +36,8 @@ pub(crate) struct CostTableBallCost<'a> {
     sparse_text: HashMap<Token, String>,
     dense_alpha: Vec<bool>,
     sparse_alpha: HashSet<Token>,
+    dense_attested: Vec<bool>,
+    sparse_attested: HashSet<Token>,
     use_dense: bool,
 }
 
@@ -46,6 +48,7 @@ impl<'a> CostTableBallCost<'a> {
         by_token: &HashMap<Token, char>,
         query_tokens: &[Token],
         alphabet_tokens: &[Token],
+        attested: &HashSet<&str>,
     ) -> Option<Self> {
         let max_tok = query_tokens
             .iter()
@@ -66,24 +69,40 @@ impl<'a> CostTableBallCost<'a> {
             Vec::new()
         };
         let mut sparse_alpha = HashSet::new();
+        let mut dense_attested = if use_dense {
+            vec![false; max_tok + 1]
+        } else {
+            Vec::new()
+        };
+        let mut sparse_attested = HashSet::new();
         for &tok in query_tokens {
             let ch = *by_token.get(&tok)?;
             let nfd: String = ch.to_string().nfd().collect();
+            let is_att = attested.contains(nfd.as_str());
             if use_dense {
                 dense_text[tok as usize] = Some(nfd);
+                dense_attested[tok as usize] = is_att;
             } else {
                 sparse_text.insert(tok, nfd);
+                if is_att {
+                    sparse_attested.insert(tok);
+                }
             }
         }
         for &tok in alphabet_tokens {
             let ch = *by_token.get(&tok)?;
             let nfd: String = ch.to_string().nfd().collect();
+            let is_att = attested.contains(nfd.as_str());
             if use_dense {
                 dense_text[tok as usize] = Some(nfd);
                 dense_alpha[tok as usize] = true;
+                dense_attested[tok as usize] = is_att;
             } else {
                 sparse_text.insert(tok, nfd);
                 sparse_alpha.insert(tok);
+                if is_att {
+                    sparse_attested.insert(tok);
+                }
             }
         }
         Some(Self {
@@ -92,6 +111,8 @@ impl<'a> CostTableBallCost<'a> {
             sparse_text,
             dense_alpha,
             sparse_alpha,
+            dense_attested,
+            sparse_attested,
             use_dense,
         })
     }
@@ -111,6 +132,18 @@ impl<'a> CostTableBallCost<'a> {
             self.dense_alpha.get(tok as usize).copied().unwrap_or(false)
         } else {
             self.sparse_alpha.contains(&tok)
+        }
+    }
+
+    #[inline]
+    fn is_attested(&self, tok: Token) -> bool {
+        if self.use_dense {
+            self.dense_attested
+                .get(tok as usize)
+                .copied()
+                .unwrap_or(false)
+        } else {
+            self.sparse_attested.contains(&tok)
         }
     }
 }
@@ -141,6 +174,13 @@ impl WeightedEditCost for CostTableBallCost<'_> {
         }
         let from = self.text(q)?;
         let to = self.text(tok)?;
+        if !pg_grammar::letter_edit::may_replace(
+            false,
+            self.is_attested(tok),
+            candidates::same_bare(from, to),
+        ) {
+            return None;
+        }
         Some(self.table.cost(EditOp::Substitute { from, to }))
     }
 
@@ -294,8 +334,9 @@ mod tests {
             by_token.insert(i as u32, ch);
         }
         // Only {a=0, b=1, e=3} are in the edit alphabet; c=2 is query-only.
-        let adapter =
-            CostTableBallCost::new(&table, &by_token, &[0, 1, 2], &[0, 1, 3]).expect("adapter");
+        let empty_att = HashSet::new();
+        let adapter = CostTableBallCost::new(&table, &by_token, &[0, 1, 2], &[0, 1, 3], &empty_att)
+            .expect("adapter");
 
         assert_eq!(adapter.substitute(0, 0), Some(0));
         assert_eq!(
@@ -306,6 +347,23 @@ mod tests {
         assert_eq!(adapter.substitute(1, 0), Some((UNIT * 3) / 4));
         assert_eq!(adapter.substitute(0, 3), Some(0));
         assert_eq!(adapter.substitute(0, 2), None);
+
+        // `bare_chars` retains the first char, so distinct standalone marks have `same_bare == false`.
+        let mut mark_tokens = HashMap::new();
+        mark_tokens.insert(0u32, '\u{0301}');
+        mark_tokens.insert(1u32, '\u{0300}');
+        let unattested = HashSet::new();
+        let mark_adapter = CostTableBallCost::new(&table, &mark_tokens, &[0], &[0, 1], &unattested)
+            .expect("mark adapter");
+        assert!(!candidates::same_bare("\u{0301}", "\u{0300}"));
+        assert_eq!(
+            mark_adapter.substitute(0, 1),
+            Some(table.cost(EditOp::Substitute {
+                from: "\u{0301}",
+                to: "\u{0300}",
+            }))
+        );
+        assert_eq!(mark_adapter.substitute(0, 0), Some(0));
 
         // Query delete reads `ins[typed]`; output insert reads `del[intended]`.
         assert_eq!(
@@ -409,7 +467,10 @@ mod tests {
             "defaultCosts": { "sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 0.8 },
             "sub": sub_map
         }));
-        let adapter = CostTableBallCost::new(&table, &by_token, &query_toks, &alpha_toks).unwrap();
+        let empty_att = HashSet::new();
+        let adapter =
+            CostTableBallCost::new(&table, &by_token, &query_toks, &alpha_toks, &empty_att)
+                .unwrap();
         let ball = pg_cascade::screen::ball_build::edit_ball(
             &query_toks.iter().map(|&t| vec![t]).collect::<Vec<_>>(),
             &alpha_toks.iter().map(|&t| vec![t]).collect::<Vec<_>>(),

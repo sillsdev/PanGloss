@@ -107,7 +107,7 @@ impl PartialOrd for HeapItem {
 type StateKey = (u32, u32, u32, u8);
 
 impl SurfaceNfa {
-    /// Extracts distinct accepted strings in ascending `(weighted_osa_cost, tokens)` order without building an eager edit ball.
+    /// Extracts distinct accepted strings in ascending `(cost, tokens)` order (OSA, or composed 2-step Damerau-Levenshtein when `limits.composed_damerau2` is set) without building an eager edit ball.
     pub fn best_first_edit_strings<C: WeightedEditCost>(
         &self,
         query: &[Token],
@@ -702,7 +702,7 @@ impl SurfaceNfa {
 }
 
 impl super::Screen {
-    /// Runs lazy weighted best-first OSA edit search directly over the active Tier-1 `SurfaceNfa`(s).
+    /// Runs lazy weighted best-first edit search (OSA, or composed 2-step Damerau-Levenshtein when `limits.composed_damerau2` is set) directly over the active Tier-1 `SurfaceNfa`(s).
     pub fn surface_best_first_edit_strings_with_stop<C: WeightedEditCost, F: FnMut() -> bool>(
         &self,
         query: &[Token],
@@ -778,7 +778,7 @@ impl super::Screen {
                     interrupt: limits.interrupt,
                     composed_damerau2: limits.composed_damerau2,
                 };
-                let extra_out = es.nfa.best_first_edit_strings_with_stop(
+                let mut extra_out = es.nfa.best_first_edit_strings_with_stop(
                     query,
                     cost,
                     max_edits,
@@ -789,6 +789,7 @@ impl super::Screen {
                     extra_out.stop,
                     BestFirstStopReason::Complete | BestFirstStopReason::MaxResults
                 ) {
+                    extra_out.pops = extra_out.pops.saturating_add(base_out.pops);
                     return Some(extra_out);
                 }
                 let total_pops = base_out.pops.saturating_add(extra_out.pops);
