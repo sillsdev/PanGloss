@@ -43,7 +43,7 @@ const MAX_SCALE: f64 = 100.0;
 /// Largest `frequency.units_per_nat`: 10 edits a nat is already two edits of swing for a word of a few nats.
 const MAX_NATS: f64 = 10.0;
 /// Largest `morphlm.lm_units_per_nat`.
-const MAX_LM_UNITS: f64 = 1000.0;
+pub(crate) const MAX_LM_UNITS: f64 = 1000.0;
 
 /// The `[frequency]` section: what the word-shape counts add to a score.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -318,14 +318,12 @@ impl SuggestWeights {
     }
 
     /// Configured `PGMLM1` penalty weight in edit units per nat (`0.0` when omitted).
-    #[allow(dead_code)]
     pub fn lm_units_per_nat(&self) -> f64 {
         self.morphlm.lm_units_per_nat
     }
 
     /// Configured `PGMLM1` scoring knobs (sanitized; S0 defaults when `[morphlm]` is omitted).
     #[cfg(feature = "morphlm")]
-    #[allow(dead_code)]
     pub fn morphlm_scoring_config(&self) -> crate::ranking::MorphLmScoringConfig {
         crate::ranking::MorphLmScoringConfig {
             affix_weight: self.morphlm.affix_weight,
@@ -496,6 +494,14 @@ impl SuggestWeights {
         self.frequency.doc_recency_weight.is_finite() && self.frequency.doc_recency_weight > 0.0
     }
 
+    /// Whether MorphLM Bayes context lift is enabled in `[morphlm]`.
+    pub(crate) fn uses_morphlm_bayes_lift(&self) -> bool {
+        self.morphlm.lm_units_per_nat.is_finite()
+            && self.morphlm.lm_units_per_nat > 0.0
+            && self.morphlm.bayes_lift_alpha.is_finite()
+            && self.morphlm.bayes_lift_alpha > 0.0
+    }
+
     /// Whether an open document's live counts (word-shape, surface-word, or recency) participate in ranking.
     pub(crate) fn uses_document(&self) -> bool {
         self.uses_word_shape_document() || self.uses_doc_word_counts() || self.uses_doc_recency()
@@ -578,6 +584,17 @@ impl Weights {
             Self::Shipped => {
                 SuggestWeights::default_weights().uses_doc_recency()
                     || shipped().iter().any(|w| w.uses_doc_recency())
+            }
+        }
+    }
+
+    /// Whether any file this `Weights` can pick enables MorphLM Bayes context lift.
+    pub(crate) fn any_uses_morphlm_bayes_lift(&self) -> bool {
+        match self {
+            Self::Host(own) => own.uses_morphlm_bayes_lift(),
+            Self::Shipped => {
+                SuggestWeights::default_weights().uses_morphlm_bayes_lift()
+                    || shipped().iter().any(|w| w.uses_morphlm_bayes_lift())
             }
         }
     }

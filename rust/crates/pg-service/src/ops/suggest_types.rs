@@ -119,7 +119,7 @@ pub struct SuggestRequest {
     /// Ask for each suggestion's readings (`suggestions[].analyses`); absent or false leaves them out.
     #[serde(default)]
     pub include_analyses: bool,
-    /// Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).
+    /// Optional Morph-LM penalty weight in edit units per nat (`0.0..=1000.0`). Absent uses `[morphlm].lm_units_per_nat` (`0.0` by default).
     #[serde(default)]
     pub lm_units_per_nat: Option<f64>,
     /// Optional Morph-LM affix-head NLL multiplier (finite and >= 0). Absent uses the S0 default (0.0).
@@ -147,23 +147,29 @@ fn out_of_range(field: &str, least: u64, most: u64) -> String {
 }
 
 impl SuggestRequest {
+    /// Returns the sanitized `MorphLmScoringConfig`, filling omitted fields from `defaults`.
+    #[cfg(feature = "morphlm")]
+    pub fn morphlm_scoring_config_with_defaults(
+        &self,
+        defaults: crate::ranking::MorphLmScoringConfig,
+    ) -> crate::ranking::MorphLmScoringConfig {
+        crate::ranking::MorphLmScoringConfig {
+            affix_weight: self.lm_affix_weight.unwrap_or(defaults.affix_weight),
+            bayes_lift_alpha: self
+                .lm_bayes_lift_alpha
+                .unwrap_or(defaults.bayes_lift_alpha),
+            entropy_gate_strength: self
+                .lm_entropy_gate_strength
+                .unwrap_or(defaults.entropy_gate_strength),
+            temperature: self.lm_temperature.unwrap_or(defaults.temperature),
+        }
+        .sanitized()
+    }
+
     /// Returns the sanitized `MorphLmScoringConfig`, filling S0 defaults for any omitted fields.
     #[cfg(feature = "morphlm")]
     pub fn morphlm_scoring_config(&self) -> crate::ranking::MorphLmScoringConfig {
-        let mut cfg = crate::ranking::MorphLmScoringConfig::default();
-        if let Some(v) = self.lm_affix_weight {
-            cfg.affix_weight = v;
-        }
-        if let Some(v) = self.lm_bayes_lift_alpha {
-            cfg.bayes_lift_alpha = v;
-        }
-        if let Some(v) = self.lm_entropy_gate_strength {
-            cfg.entropy_gate_strength = v;
-        }
-        if let Some(v) = self.lm_temperature {
-            cfg.temperature = v;
-        }
-        cfg.sanitized()
+        self.morphlm_scoring_config_with_defaults(crate::ranking::MorphLmScoringConfig::default())
     }
 }
 
@@ -206,8 +212,13 @@ impl OpRequest for SuggestRequest {
             super::document_stats::validate_document_id(doc_id)?;
         }
         if let Some(weight) = self.lm_units_per_nat {
-            if !weight.is_finite() || weight < 0.0 {
-                return Err("\"lmUnitsPerNat\" must be a finite number >= 0".to_string());
+            if !weight.is_finite()
+                || !(0.0..=crate::suggest_weights::MAX_LM_UNITS).contains(&weight)
+            {
+                return Err(format!(
+                    "\"lmUnitsPerNat\" must be a finite number from 0 to {}",
+                    crate::suggest_weights::MAX_LM_UNITS
+                ));
             }
         }
         if let Some(v) = self.lm_affix_weight {
@@ -374,6 +385,13 @@ pub struct Suggestion {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub(crate) from_override: bool,
+}
+
+impl Suggestion {
+    /// Final suggestion score in edit units (`cost_units / UNIT`).
+    pub fn cost(&self) -> f64 {
+        self.cost_units as f64 / cost_table::UNIT as f64
+    }
 }
 
 fn serialize_cost<S: serde::Serializer>(cost: &u64, out: S) -> Result<S::Ok, S::Error> {

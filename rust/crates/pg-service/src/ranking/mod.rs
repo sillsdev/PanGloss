@@ -254,6 +254,7 @@ pub(crate) fn stems_signals<'a>(
 }
 
 /// Re-scores and sorts a cached grammar `SuggestGroup` using `scorer` and `signals`.
+#[cfg(test)]
 pub(crate) fn rerank_suggest_group(
     session: &Session,
     slot_idx: usize,
@@ -261,6 +262,19 @@ pub(crate) fn rerank_suggest_group(
     bounds: &Bounds,
     scorer: &dyn CandidateScorer,
     signals: &SignalStore<'_>,
+) {
+    rerank_suggest_group_with_verdicts(session, slot_idx, group, bounds, scorer, signals, None);
+}
+
+/// Re-scores and sorts a cached grammar `SuggestGroup`, caching parsed grammar verdicts when `verdict_cache` is supplied.
+pub(crate) fn rerank_suggest_group_with_verdicts(
+    session: &Session,
+    slot_idx: usize,
+    group: &mut SuggestGroup,
+    bounds: &Bounds,
+    scorer: &dyn CandidateScorer,
+    signals: &SignalStore<'_>,
+    mut verdict_cache: Option<&mut HashMap<String, std::sync::Arc<crate::verdict::WordVerdict>>>,
 ) {
     let policy = scorer.suggest_policy(signals);
     let need_readings = (scorer.uses_word_shape_signals() && signals.has_word_shape_counts())
@@ -288,10 +302,23 @@ pub(crate) fn rerank_suggest_group(
                 continue;
             }
             let check_readings = need_readings && suggestion.from_grammar;
-            let verdict = check_readings.then(|| {
-                let nfd: String = suggestion.word.nfd().collect();
-                session.check_word_bounded_of(slot_idx, &nfd, bounds)
-            });
+            let verdict = if check_readings {
+                if let Some(cached) = verdict_cache
+                    .as_deref()
+                    .and_then(|m| m.get(&suggestion.word))
+                {
+                    Some(std::sync::Arc::clone(cached))
+                } else {
+                    let nfd: String = suggestion.word.nfd().collect();
+                    let v = session.check_word_bounded_of(slot_idx, &nfd, bounds);
+                    if let Some(m) = verdict_cache.as_deref_mut() {
+                        m.insert(suggestion.word.clone(), std::sync::Arc::clone(&v));
+                    }
+                    Some(v)
+                }
+            } else {
+                None
+            };
             let readings = match verdict.as_deref() {
                 Some(v) if v.status == Status::Accepted => v.structured.as_slice(),
                 _ => &[],

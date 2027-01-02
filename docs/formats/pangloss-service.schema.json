@@ -10665,7 +10665,7 @@
             },
             "lmUnitsPerNat": {
               "default": null,
-              "description": "Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).",
+              "description": "Optional Morph-LM penalty weight in edit units per nat (`0.0..=1000.0`). Absent uses `[morphlm].lm_units_per_nat` (`0.0` by default).",
               "format": "double",
               "type": [
                 "number",

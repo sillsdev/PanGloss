@@ -695,7 +695,7 @@ export type Request =
        */
       lmTemperature?: number | null;
       /**
-       * Optional Morph-LM penalty weight in edit units per nat (finite and >= 0). Absent uses the default (0.0).
+       * Optional Morph-LM penalty weight in edit units per nat (`0.0..=1000.0`). Absent uses `[morphlm].lm_units_per_nat` (`0.0` by default).
        */
       lmUnitsPerNat?: number | null;
       /**
