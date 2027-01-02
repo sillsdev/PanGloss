@@ -369,7 +369,10 @@ impl WeightedLinearScorer {
         } else {
             0
         };
-        let max_gated_recency = if self.uses_doc_recency() && signals.has_doc_recency() {
+        let max_gated_recency = if self.uses_doc_recency()
+            && signals.has_doc_recency()
+            && signals.has_attested_word_counts()
+        {
             1.0
         } else {
             0.0
@@ -413,7 +416,9 @@ impl CandidateScorer for WeightedLinearScorer {
             word_counts: self.uses_attested_word_counts() && signals.has_attested_word_counts(),
             document_shape: shape && signals.has_document_shape(),
             document_words: (self.uses_doc_word_counts() && signals.has_doc_word_counts())
-                || (self.uses_doc_recency() && signals.has_doc_recency()),
+                || (self.uses_doc_recency()
+                    && signals.has_doc_recency()
+                    && signals.has_attested_word_counts()),
             morph_lm: false,
         }
     }
@@ -479,7 +484,9 @@ impl CandidateScorer for WeightedLinearScorer {
         let has_dynamic_signals = (self.weights.counts_weigh() && signals.has_word_shape_counts())
             || (self.uses_attested_word_counts() && signals.has_attested_word_counts())
             || (self.uses_doc_word_counts() && signals.has_doc_word_counts())
-            || (self.uses_doc_recency() && signals.has_doc_recency());
+            || (self.uses_doc_recency()
+                && signals.has_doc_recency()
+                && signals.has_attested_word_counts());
         let min_edit = signals.min_edit_units();
         SuggestSearchPolicy {
             stages_strictly_ordered: !has_dynamic_signals

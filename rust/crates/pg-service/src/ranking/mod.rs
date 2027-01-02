@@ -35,7 +35,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::bounds::Bounds;
 use crate::cost_table::CostTable;
-use crate::morpheme_stats::{LiveShape, Training};
+use crate::morpheme_stats::{LiveShape, RecentWindow, Training};
 use crate::ops::suggest::SuggestGroup;
 use crate::verdict::Status;
 use crate::Session;
@@ -213,6 +213,7 @@ pub(crate) fn suggest_signals<'a>(
     live_document: Option<&'a LiveShape>,
     attested_word_counts: Option<&'a SurfaceWordCounts>,
     doc_word_counts: Option<&'a SurfaceWordCounts>,
+    doc_recency: Option<&'a RecentWindow>,
     cost_table: Option<&'a CostTable>,
     max_cost_units: Option<u64>,
     min_edit_units: u64,
@@ -227,6 +228,7 @@ pub(crate) fn suggest_signals<'a>(
         .with_live_document(live_document)
         .with_attested_word_counts(attested_word_counts)
         .with_doc_word_counts(doc_word_counts)
+        .with_doc_recency(doc_recency)
         .with_turkish_surface_folding(turkish)
         .with_added_roots(added_roots)
         .with_cost_table(cost_table)

@@ -1149,10 +1149,11 @@ fn search_grammar_slot(
     (started, timeout): (Instant, Duration),
     language: Option<String>,
     (costing, pool_cap): (Option<&Costing>, usize),
-    (slot_training, active_doc, active_doc_word_counts): (
+    (slot_training, active_doc, active_doc_word_counts, active_doc_recency): (
         Option<&crate::morpheme_stats::Training>,
         Option<&LiveShape>,
         Option<&SurfaceWordCounts>,
+        Option<&crate::morpheme_stats::RecentWindow>,
     ),
     scorer: &dyn CandidateScorer,
     morphlm_rerank: Option<MorphLmRerank<'_>>,
@@ -1188,6 +1189,7 @@ fn search_grammar_slot(
         active_doc.filter(|_| counts_active),
         slot_training.and_then(Training::word_counts),
         active_doc_word_counts,
+        active_doc_recency,
         effective_costing.map(|c| c.table.as_ref()),
         max_cost_units,
         min_edit,
@@ -1243,7 +1245,7 @@ pub(crate) fn run_grammar_with_scorer(
         (started, timeout),
         language,
         (costing.as_ref(), candidates::MAX_COSTED_CANDIDATES),
-        (training, live_document, None),
+        (training, live_document, None, None),
         scorer,
         None,
     ))

@@ -190,6 +190,7 @@ fn rerank_cached_answer(
     doc_owner: Option<usize>,
     doc: Option<&LiveShape>,
     doc_word_counts: Option<&SurfaceWordCounts>,
+    doc_recency: Option<&crate::morpheme_stats::RecentWindow>,
     weights: &Weights,
     max_cost: Option<u64>,
 ) {
@@ -204,7 +205,8 @@ fn rerank_cached_answer(
         let counts_active = scorer.uses_word_shape_signals();
         let attested_active = scorer.uses_attested_word_counts();
         let doc_wc_active = scorer.uses_doc_word_counts();
-        let slot_training = (counts_active || attested_active)
+        let doc_rec_active = scorer.uses_doc_recency();
+        let slot_training = (counts_active || attested_active || doc_rec_active)
             .then(|| session.training_of(slot_idx))
             .flatten();
         let active_doc = doc.filter(|_| {
@@ -212,6 +214,7 @@ fn rerank_cached_answer(
         });
         let active_doc_wc =
             doc_word_counts.filter(|_| doc_wc_active && doc_owner == Some(slot_idx));
+        let active_doc_rec = doc_recency.filter(|_| doc_rec_active && doc_owner == Some(slot_idx));
         #[cfg_attr(not(feature = "morphlm"), allow(unused_mut))]
         let mut signals = ranking::suggest_signals(
             session,
@@ -221,9 +224,10 @@ fn rerank_cached_answer(
             active_doc,
             slot_training
                 .as_deref()
-                .filter(|_| attested_active)
+                .filter(|_| attested_active || doc_rec_active)
                 .and_then(Training::word_counts),
             active_doc_wc,
+            active_doc_rec,
             None,
             max_cost,
             scorer.cheapest_flat_edit(),
@@ -343,31 +347,40 @@ pub(super) fn run_with_training(
         .with_field("reason", "languages_required"));
     }
     let weights = weights_of(request)?;
-    let (doc_owner, doc_coverage, doc_shape, doc_word_counts) = match &request.document_id {
+    let (doc_owner, doc_coverage, doc_shape, doc_word_counts, doc_recency) = match &request
+        .document_id
+    {
         Some(doc_id) => {
-            let snap = {
+            let (snap, recency) = {
                 let mut docs = session
                     .documents()
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                docs.rank_snapshot(
-                    doc_id,
-                    session,
-                    weights.any_uses_word_shape_document(),
-                    weights.any_uses_doc_word_counts(),
-                )
-                .map_err(|e| super::super::document_stats::rank_document_error("suggest", e))?
+                let snap = docs
+                    .rank_snapshot(
+                        doc_id,
+                        session,
+                        weights.any_uses_word_shape_document(),
+                        weights.any_uses_doc_word_counts(),
+                    )
+                    .map_err(|e| super::super::document_stats::rank_document_error("suggest", e))?;
+                let recency = weights
+                    .any_uses_doc_recency()
+                    .then(|| docs.recency_snapshot(doc_id))
+                    .flatten();
+                (snap, recency)
             };
             (
                 Some(snap.slot_idx),
                 Some(snap.coverage),
                 snap.live_shape,
                 snap.word_counts,
+                recency,
             )
         }
-        None => (None, None, None, None),
+        None => (None, None, None, None, None),
     };
-    let use_cache = doc_shape.is_none() && doc_word_counts.is_none();
+    let use_cache = doc_shape.is_none() && doc_word_counts.is_none() && doc_recency.is_none();
     let slot_revisions: Vec<(usize, pg_lexicon::Revision)> = (0..session.grammar_count())
         .map(|i| (i, session.lexicon_revision_of(i)))
         .collect();
@@ -405,6 +418,7 @@ pub(super) fn run_with_training(
                 doc_owner,
                 doc_shape.as_ref(),
                 doc_word_counts.as_deref(),
+                doc_recency.as_ref(),
                 &weights,
                 request.max_cost.map(CostTable::units_of),
             );
@@ -425,6 +439,7 @@ pub(super) fn run_with_training(
             doc_owner,
             doc_shape: doc_shape.as_ref(),
             doc_word_counts: doc_word_counts.as_deref(),
+            doc_recency: doc_recency.as_ref(),
             document_coverage: doc_coverage,
             weights: &weights,
         },
@@ -456,6 +471,7 @@ pub(super) fn run_pooled(
             doc_owner: None,
             doc_shape: None,
             doc_word_counts: None,
+            doc_recency: None,
             document_coverage: None,
             weights,
         },
@@ -467,6 +483,7 @@ struct RankContext<'a> {
     doc_owner: Option<usize>,
     doc_shape: Option<&'a LiveShape>,
     doc_word_counts: Option<&'a SurfaceWordCounts>,
+    doc_recency: Option<&'a crate::morpheme_stats::RecentWindow>,
     document_coverage: Option<CoverageState>,
     weights: &'a Weights,
 }
@@ -484,6 +501,7 @@ fn run_pooled_with_doc(
         doc_owner,
         doc_shape,
         doc_word_counts,
+        doc_recency,
         document_coverage,
         weights,
     } = ctx;
@@ -590,6 +608,8 @@ fn run_pooled_with_doc(
                     .filter(|_| scorer.uses_word_shape_document() && doc_owner == Some(slot_idx));
                 let active_doc_wc = doc_word_counts
                     .filter(|_| scorer.uses_doc_word_counts() && doc_owner == Some(slot_idx));
+                let active_doc_rec = doc_recency
+                    .filter(|_| scorer.uses_doc_recency() && doc_owner == Some(slot_idx));
                 #[cfg(feature = "morphlm")]
                 let morphlm_rerank = session.morphlm_of(slot_idx).and_then(|runtime| {
                     let weight = ranking::effective_lm_units_per_nat(request.lm_units_per_nat);
@@ -609,7 +629,7 @@ fn run_pooled_with_doc(
                     (started, timeout),
                     language,
                     (costing.as_ref(), pool_cap),
-                    (slot_training, active_doc, active_doc_wc),
+                    (slot_training, active_doc, active_doc_wc, active_doc_rec),
                     &scorer,
                     morphlm_rerank,
                 )

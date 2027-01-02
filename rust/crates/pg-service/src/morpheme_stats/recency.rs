@@ -363,6 +363,26 @@ impl Documents {
             .fold(0.0, f64::max)
     }
 
+    /// True when `doc_id` is open and has at least one token in its recency window.
+    pub(crate) fn has_recent_words(&self, doc_id: &str) -> bool {
+        self.docs
+            .get(doc_id)
+            .is_some_and(|doc| !doc.recency.is_empty())
+    }
+
+    /// True when any open document has at least one token in its recency window.
+    pub(crate) fn any_has_recent_words(&self) -> bool {
+        self.docs.values().any(|doc| !doc.recency.is_empty())
+    }
+
+    /// Returns a cloned snapshot of `doc_id`'s recency window when non-empty.
+    pub(crate) fn recency_snapshot(&self, doc_id: &str) -> Option<RecentWindow> {
+        self.docs
+            .get(doc_id)
+            .filter(|doc| !doc.recency.is_empty())
+            .map(|doc| doc.recency.clone())
+    }
+
     /// Frees up to `needed_bytes` of best-effort recency buffers across open documents; returns bytes freed.
     pub(super) fn reclaim_recency_bytes(&mut self, needed_bytes: usize) -> usize {
         let mut freed = 0usize;

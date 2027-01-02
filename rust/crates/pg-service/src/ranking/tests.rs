@@ -221,6 +221,7 @@ fn default_scorer_matches_blended_penalty_and_rerank_parity() {
         None,
         None,
         None,
+        None,
         Some(UNIT),
         scorer.cheapest_flat_edit(),
     );
@@ -1292,6 +1293,7 @@ fn suggest_signals_enables_turkish_surface_folding_for_turkish_sessions() {
         Some(&doc),
         None,
         None,
+        None,
         UNIT,
     );
     let en_signals = suggest_signals(
@@ -1302,6 +1304,7 @@ fn suggest_signals_enables_turkish_surface_folding_for_turkish_sessions() {
         None,
         Some(&attested),
         Some(&doc),
+        None,
         None,
         None,
         UNIT,
@@ -1942,4 +1945,34 @@ fn doc_recency_boosts_recent_rare_words_gates_stopwords_and_preserves_zero_edit_
             "scale={scale}"
         );
     }
+
+    // Empty or absent attested_word_counts fails closed at 0.0 (never boosts stopwords as OOV).
+    let no_corpus = SignalStore::empty()
+        .with_documents(Some(&docs))
+        .with_document_id(Some("d1"));
+    let empty_att = SurfaceWordCounts::empty();
+    let empty_corpus = no_corpus
+        .clone()
+        .with_attested_word_counts(Some(&empty_att));
+    assert_eq!(no_corpus.doc_recency_score("stopword"), 0.0);
+    assert_eq!(no_corpus.doc_recency_score("oovrecent"), 0.0);
+    assert_eq!(empty_corpus.doc_recency_score("stopword"), 0.0);
+    assert_eq!(empty_corpus.doc_recency_score("oovrecent"), 0.0);
+    assert!(!rec_scorer.scoring_basis(&no_corpus).document_words);
+    assert!(!rec_scorer.scoring_basis(&empty_corpus).document_words);
+
+    // has_doc_recency respects the scoped document id.
+    let missing_doc = no_docs
+        .clone()
+        .with_documents(Some(&docs))
+        .with_document_id(Some("missing"));
+    assert!(!missing_doc.has_doc_recency());
+    assert!(with_docs.has_doc_recency());
+    let snap = docs.recency_snapshot("d1").expect("d1 recency snapshot");
+    let with_snap = no_docs.clone().with_doc_recency(Some(&snap));
+    assert!(with_snap.has_doc_recency());
+    assert_eq!(
+        with_snap.doc_recency_score("newrare"),
+        with_docs.doc_recency_score("newrare")
+    );
 }

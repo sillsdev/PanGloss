@@ -14,7 +14,7 @@ Every number that orders a `suggest` answer lives in one TOML file. A suggestion
 ```
 score = edit offset (by edit count) + variant cost + keyboard scale * (sum of the edits' costs) + script cost (when made from a swapped word)
       + count penalty (grammar words, when a morphemeStats document is held)
-      + (max_surface_word_bonus - surface_word_bonus) (grammar words, non-script; 0 when both surface-word weights are 0.0)
+      + (max_surface_word_bonus - surface_word_bonus) (grammar words, non-script; 0 when all three surface-word weights are 0.0)
 ```
 
 Where `surface_word_bonus = attested_word_weight * ln(1 + ln(1 + c_train)) + doc_word_weight * ln(1 + c_doc) + doc_recency_weight * gated_recency` and `max_surface_word_bonus` is its `.ceil()` upper bound over the attached tables' maximum counts (`gated_recency = 1.0` when `doc_recency_weight > 0` and open documents are attached; `0` when weights are `0.0` or counts are absent/empty). Every candidate scored into the same group shares this shift (`max_surface_word_bonus - surface_word_bonus` for grammar non-script candidates; `max_surface_word_bonus - min(doc_word_bonus + doc_recency_bonus, vouched_edit_cost)` for vouched non-script edits, ignoring `attested_word_weight`; `max_surface_word_bonus` for script and 0-edit vouched candidates), so scores stay non-negative without collapsing common edit-1 words to `0` under `saturating_sub`, vouched 1-edit words never jump ahead of 0-edit case/diacritic fixes, `cost` remains comparable within a single `suggest` response, and `stage_floors` stays tight and sound for early stop.
@@ -45,7 +45,7 @@ Every key is required except `frequency.document_weight`, `frequency.attested_wo
 | `frequency.document_weight` | 0.0 | optional blend weight (`0.0..=1.0`, `0.0` when omitted) for an open `documentStats` document's word-shape counts vs static training; `0.0` ignores open-document word-shape blending |
 | `frequency.attested_word_weight` | 0.662 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per `ln(1 + ln(1 + c_train))` from static corpus surface-word counts carried in `TRNG` v2 |
 | `frequency.doc_word_weight` | 0.032 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per `ln(1 + c_doc)` from open-document surface-word counts |
-| `frequency.doc_recency_weight` | 0.0 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per IDF-gated document recency score in `[0.0, 1.0]` |
+| `frequency.doc_recency_weight` | 0.0 | optional Layer-1 bonus (`0.0..=100.0`, `0.0` when omitted from a custom file) per IDF-gated document recency score in `[0.0, 1.0]` (requires `documentId` and non-empty `TRNG` v2 `wordCounts`; fails closed at `0.0` otherwise) |
 | `keyboard.scale` | 1.0 | multiplies every `costTable` price when scoring |
 
 `weights/default.toml` ships the shared Layer-1 `A4_4wt` counts-only ratio (`#1757`, ADR 0032, `document_weight = 0.0`):
@@ -59,7 +59,7 @@ doc_word_weight = 0.032
 doc_recency_weight = 0.0
 ```
 
-When a pack omits `TRNG` v2 `wordCounts` or a request omits `documentId`, the corresponding surface-word count term is `0` with no hidden legacy fallback; custom `suggestWeights` files that omit `attested_word_weight`, `doc_word_weight`, or `doc_recency_weight` parse them as `0.0`.
+When a pack omits `TRNG` v2 `wordCounts` or a request omits `documentId`, the corresponding surface-word count term is `0` with no hidden legacy fallback (and `doc_recency_weight` fails closed at `0.0` whenever either is absent so frequent words are never boosted as OOV); custom `suggestWeights` files that omit `attested_word_weight`, `doc_word_weight`, or `doc_recency_weight` parse them as `0.0`.
 
 The keyboard `costTable` stays its own document ([cost-table.md](cost-table.md)): it is per layout and generated. This file holds only `keyboard.scale`; the priors that generate a table live in `pg-keyboard`.
 

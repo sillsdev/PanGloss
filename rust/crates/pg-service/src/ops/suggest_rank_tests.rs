@@ -699,6 +699,84 @@ fn active_doc_word_counts_bypass_suggest_cache_read_and_write() {
 }
 
 #[test]
+fn active_doc_recency_boosts_recent_word_and_bypasses_suggest_cache() {
+    use crate::morpheme_stats::{count_texts, Training};
+    use crate::ranking::SurfaceWordCounts;
+
+    let session = open(XML);
+    let stats = count_texts(&session, [std::io::Cursor::new("fom vem")], 1).unwrap();
+    let wc = SurfaceWordCounts::from_entries([("fom", 1u32), ("vem", 1u32), ("filler", 9_998u32)]);
+    let training = Training::load(&session, &stats)
+        .unwrap()
+        .with_word_counts(std::sync::Arc::new(wc));
+    session.replace_training_of(0, Some(training));
+
+    let default_toml = include_str!("../../weights/default.toml");
+    let rec_toml = default_toml
+        .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0")
+        .replace("doc_recency_weight = 0.0", "doc_recency_weight = 0.5");
+
+    // Prime SuggestCache with a doc-free answer for the same recency weights.
+    let doc_free = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": rec_toml}),
+    );
+    assert_eq!(doc_free["results"][0]["complete"], true, "{doc_free}");
+    let cache_len_after_prime = session.overlay.suggestions.lock().unwrap().len();
+    let stats_after_prime = session.overlay.suggestions.lock().unwrap().stats();
+
+    // Open a zero-parse doc where "fom" is most recent; "fom" must lead and bypass SuggestCache.
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "rec1", "replace": "vem filler filler filler filler filler fom", "maxChecks": 0}),
+        )["type"],
+        "result"
+    );
+    let first = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "documentId": "rec1", "suggestWeights": rec_toml}),
+    );
+    assert_eq!(words(&first), ["fom", "vem"], "{first}");
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().len(),
+        cache_len_after_prime
+    );
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().stats(),
+        stats_after_prime,
+        "active doc_recency must not read or write SuggestCache"
+    );
+
+    // Update the doc so "vem" is now most recent; order must flip immediately.
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "rec1", "replace": "fom filler filler filler filler filler vem", "maxChecks": 0}),
+        )["type"],
+        "result"
+    );
+    let second = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "documentId": "rec1", "suggestWeights": rec_toml}),
+    );
+    assert_eq!(words(&second), ["vem", "fom"], "{second}");
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().len(),
+        cache_len_after_prime
+    );
+    assert_eq!(
+        session.overlay.suggestions.lock().unwrap().stats(),
+        stats_after_prime
+    );
+}
+
+#[test]
 fn zero_doc_word_weight_never_materializes_cached_word_counts() {
     let session = open(XML);
     let zero_wc = include_str!("../../weights/default.toml")
