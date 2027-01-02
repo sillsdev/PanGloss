@@ -114,6 +114,7 @@ fn decode_pack_bundle_prechecks_future_runtime_and_metadata_versions() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -191,6 +192,7 @@ fn decode_pack_bundle_prechecks_future_runtime_and_metadata_versions() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -505,6 +507,7 @@ fn encode_runtime_payload_separates_catalog_with_identical_runt_bytes() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -703,6 +706,7 @@ fn large_meta_catalog_round_trips_uncompressed_and_gzipped_under_untrusted_limit
                 training_payload: None,
                 morphlm_payload: None,
                 morphlm_vocab_payload: None,
+                speller_weights_payload: None,
             },
         )
         .unwrap();
@@ -809,4 +813,109 @@ fn runtime_payload_without_require_affixed_non_head_decodes_as_false() {
     };
     assert!(!rule.require_affixed_non_head);
     assert!(rule.inflect_before_compounding);
+}
+
+#[test]
+fn decode_pack_bundle_propagates_speller_weights_payload() {
+    let grammar = pg_grammar::model::Grammar {
+        name: None,
+        phon_features: Default::default(),
+        char_tables: vec![],
+        syn_features: pg_grammar::model::SynFeatureSystem::new(
+            vec![],
+            pg_featstruct::FeatId(0),
+            None,
+            None,
+        ),
+        fs_interner: Default::default(),
+        mpr_names: vec![],
+        mpr_features: vec![],
+        mpr_groups: vec![],
+        stem_names: vec![],
+        families: vec![],
+        natural_classes: vec![],
+        morphemes: vec![],
+        allomorph_owners: vec![],
+        allomorph_sources: vec![],
+        prules: vec![],
+        skipped_prules: vec![],
+        skipped_class_members: vec![],
+        skipped_pattern_nodes: vec![],
+        skipped_allomorph_parts: vec![],
+        mrules: vec![],
+        templates: vec![],
+        entries: vec![],
+        strata: vec![],
+        deletion_reapplications: 0,
+        max_stem_count: 2,
+        always_enforce_final_templates: false,
+        merge_equivalent_analyses: true,
+        representative_msas: BTreeMap::new(),
+        sense_msas: BTreeMap::new(),
+        sense_glosses: BTreeMap::new(),
+        entry_citation_forms: BTreeMap::new(),
+        lexicon_catalog: None,
+        guess_roots: false,
+        rejected_kinds: BTreeSet::new(),
+        unplaced_environments: BTreeSet::new(),
+        class_names_collide: false,
+    };
+    let encoded = encode_runtime_payload(&grammar).unwrap();
+    let sem = "a".repeat(64);
+    let grammar_id = format!("pg1:{}:none:0.67.0+0", &sem[..32]);
+    let metadata = meta(&grammar_id, &sem, None);
+    let meta_bytes = serde_json::to_vec(&metadata).unwrap();
+    let swgt = br#"schema = "pangloss-suggest-weights/v1""#;
+    let manifest = pg_pack::PackManifest {
+        manifest_schema_version: pg_pack::MANIFEST_SCHEMA_VERSION,
+        grammar_id,
+        package_fingerprint: pg_pack::fingerprint_v2_hex(
+            &encoded.bytes,
+            b"",
+            Some(&meta_bytes),
+            None,
+            None,
+        ),
+        required_runtime_features: pg_pack::RequiredRuntimeFeatures {
+            payload_format_version: RUNTIME_PAYLOAD_FORMAT_VERSION,
+            runtime_operations: vec![],
+            foma_feature_level: 1,
+            hc_port_semver: (0, 67, 0),
+            extensions: vec![],
+        },
+        fst_health: pg_health::health::HealthReport::new(vec![]),
+        backend_assessments: vec![],
+        license: None,
+        created_by: "test".to_string(),
+        created_at: "2027-01-01T00:00:00Z".to_string(),
+        text_policy: None,
+        signature: None,
+    };
+    let pack = pg_pack::write_pack_v2(
+        &manifest,
+        &pg_pack::PackV2Sections {
+            runtime_payload: &encoded.bytes,
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: Some(&meta_bytes),
+            meta_flags: 0,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+            morphlm_payload: None,
+            morphlm_vocab_payload: None,
+            speller_weights_payload: Some(swgt),
+        },
+    )
+    .unwrap();
+    let limits = PackLimits::untrusted_native();
+    let read = pg_pack::read_pack_with_limits(&pack, limits).unwrap();
+    assert_eq!(read.speller_weights_payload.as_deref(), Some(&swgt[..]));
+    let bundle = decode_pack_bundle(&read, &limits).unwrap();
+    assert_eq!(bundle.speller_weights_payload.as_deref(), Some(&swgt[..]));
+    assert_eq!(
+        bundle.max_speller_weights_bytes,
+        pg_pack::DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize
+    );
 }

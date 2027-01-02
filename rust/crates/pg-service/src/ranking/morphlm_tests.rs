@@ -145,6 +145,7 @@ fn build_pack_bytes(grammar: &pg_grammar::model::Grammar, source: &GrammarSource
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .expect("write pack v2")

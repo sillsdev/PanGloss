@@ -99,6 +99,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
             training_payload: Some(trng_a),
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -116,6 +117,7 @@ fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
             training_payload: Some(trng_b),
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -232,6 +234,10 @@ fn v2_pack_limits_match_buckets_lead_sign_off() {
     assert_eq!(native.max_training_bytes, 16 * 1024 * 1024);
     assert_eq!(native.max_morphlm_bytes, 16 * 1024 * 1024);
     assert_eq!(native.max_morphlm_vocab_bytes, 8 * 1024 * 1024);
+    assert_eq!(
+        native.max_speller_weights_bytes,
+        DEFAULT_MAX_SPELLER_WEIGHTS_BYTES
+    );
     assert_eq!(native.max_screen_bytes, 128 * 1024 * 1024);
     assert_eq!(native.max_total_bytes, 200 * 1024 * 1024);
 
@@ -242,6 +248,10 @@ fn v2_pack_limits_match_buckets_lead_sign_off() {
     assert_eq!(wasm.max_training_bytes, 8 * 1024 * 1024);
     assert_eq!(wasm.max_morphlm_bytes, 8 * 1024 * 1024);
     assert_eq!(wasm.max_morphlm_vocab_bytes, 4 * 1024 * 1024);
+    assert_eq!(
+        wasm.max_speller_weights_bytes,
+        DEFAULT_MAX_SPELLER_WEIGHTS_BYTES
+    );
     assert_eq!(wasm.max_screen_bytes, 48 * 1024 * 1024);
     assert_eq!(wasm.max_total_bytes, 64 * 1024 * 1024);
     assert_eq!(
@@ -295,6 +305,7 @@ fn v2_rejects_gzip_flag_on_non_compressible_sections() {
         (TAG_TRNG, b"{}".as_slice()),
         (TAG_MLM1, b"MLM1".as_slice()),
         (TAG_MLV1, b"{}".as_slice()),
+        (TAG_SWGT, b"{}".as_slice()),
     ] {
         let mut entries = vec![(
             TAG_MNFT,
@@ -410,6 +421,7 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -437,6 +449,7 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -537,6 +550,7 @@ fn replace_training_section_v2_preserves_signature_and_fingerprint() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -707,6 +721,7 @@ fn v2_gzip_refusals_name_the_section_that_failed() {
                 training_payload: None,
                 morphlm_payload: None,
                 morphlm_vocab_payload: None,
+                speller_weights_payload: None,
             },
         )
         .unwrap();
@@ -774,6 +789,7 @@ fn v2_mlm1_round_trips_and_stays_outside_signature_and_fingerprint() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -800,6 +816,7 @@ fn v2_mlm1_round_trips_and_stays_outside_signature_and_fingerprint() {
             training_payload: None,
             morphlm_payload: Some(mlm_a),
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -1005,6 +1022,7 @@ fn v2_mlv1_unsigned_roundtrip_coexistence_and_limits() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();
@@ -1114,6 +1132,182 @@ fn v2_mlv1_unsigned_roundtrip_coexistence_and_limits() {
             limit: native_limit,
         })
     );
+}
+
+#[test]
+fn v2_speller_weights_roundtrip_replace_tamper_limits_dup_and_unpacked_budget() {
+    let runtime = br#"{"runtime":1}"#;
+    let meta = br#"{"meta":1}"#;
+    let mut manifest = v2_manifest(runtime, b"", Some(meta), None, None);
+    let unsigned = manifest.to_canonical_json();
+    let msg = signature::domain_separated_signed_bytes_v2(
+        2,
+        unsigned.as_bytes(),
+        runtime,
+        0,
+        b"",
+        Some(meta),
+        0,
+        None,
+        0,
+        None,
+    );
+    manifest.signature = Some(signature::sign(&[0x5Au8; 32], &msg, Some("swgt-k".into())));
+
+    let trng = br#"{"counts":1}"#;
+    let mlm = b"MLM1\x01\x00\x00\x00weights";
+    let mlv = br#"{"version":1,"root_to_id":{},"pos_to_id":{},"morph_to_id":{},"slot_to_id":{}}"#;
+    let swgt_a = br#"schema = "pangloss-suggest-weights/v1""#;
+    let swgt_b = br#"schema = "pangloss-suggest-weights/v1" # updated"#;
+
+    let original = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: runtime,
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: Some(meta),
+            meta_flags: 0,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: Some(trng),
+            morphlm_payload: Some(mlm),
+            morphlm_vocab_payload: Some(mlv),
+            speller_weights_payload: Some(swgt_a),
+        },
+    )
+    .unwrap();
+    let limits = PackLimits::untrusted_native().with_require_valid_signature(true);
+    let read_orig = read_pack_with_limits(&original, limits).unwrap();
+    assert_eq!(read_orig.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_orig.manifest.package_fingerprint,
+        manifest.package_fingerprint
+    );
+    assert_eq!(read_orig.training_payload.as_deref(), Some(&trng[..]));
+    assert_eq!(read_orig.morphlm_payload.as_deref(), Some(&mlm[..]));
+    assert_eq!(read_orig.morphlm_vocab_payload.as_deref(), Some(&mlv[..]));
+    assert_eq!(
+        read_orig.speller_weights_payload.as_deref(),
+        Some(&swgt_a[..])
+    );
+
+    // Replacing and stripping SWGT preserves signature, fingerprint, TRNG, MLM1, and MLV1.
+    let replaced = replace_speller_weights_section_v2(&original, Some(swgt_b), limits).unwrap();
+    let read_replaced = read_pack_with_limits(&replaced, limits).unwrap();
+    assert_eq!(read_replaced.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_replaced.manifest.package_fingerprint,
+        manifest.package_fingerprint
+    );
+    assert_eq!(read_replaced.training_payload.as_deref(), Some(&trng[..]));
+    assert_eq!(read_replaced.morphlm_payload.as_deref(), Some(&mlm[..]));
+    assert_eq!(
+        read_replaced.morphlm_vocab_payload.as_deref(),
+        Some(&mlv[..])
+    );
+    assert_eq!(
+        read_replaced.speller_weights_payload.as_deref(),
+        Some(&swgt_b[..])
+    );
+
+    let stripped = replace_speller_weights_section_v2(&replaced, None, limits).unwrap();
+    let read_stripped = read_pack_with_limits(&stripped, limits).unwrap();
+    assert_eq!(read_stripped.signature_state, SignatureState::Valid);
+    assert_eq!(read_stripped.training_payload.as_deref(), Some(&trng[..]));
+    assert_eq!(read_stripped.morphlm_payload.as_deref(), Some(&mlm[..]));
+    assert_eq!(
+        read_stripped.morphlm_vocab_payload.as_deref(),
+        Some(&mlv[..])
+    );
+    assert_eq!(read_stripped.speller_weights_payload, None);
+
+    // Attaching SWGT from scratch and verifying outer SHA-256 detects a flipped byte.
+    let reattached = replace_speller_weights_section_v2(&stripped, Some(swgt_a), limits).unwrap();
+    let mut tampered = reattached.clone();
+    let swgt_pos = tampered
+        .windows(swgt_a.len())
+        .position(|w| w == swgt_a)
+        .expect("SWGT bytes present");
+    tampered[swgt_pos] ^= 0x01;
+    assert_eq!(
+        read_pack_with_limits(&tampered, limits),
+        Err(PgPackError::DigestMismatch)
+    );
+
+    // Oversized SWGT is rejected on both read (zero-alloc) and replace.
+    let manifest_bytes = manifest.to_canonical_json().into_bytes();
+    let limit = DEFAULT_MAX_SPELLER_WEIGHTS_BYTES;
+    let craft_swgt_len = |declared: u64| {
+        let count = 3u32;
+        let header_end = (V2_HEADER_PREFIX_LEN + (count as usize) * SECTION_DIR_ENTRY_LEN) as u64;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&MAGIC);
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&count.to_le_bytes());
+        let mnft_off = header_end;
+        let runt_off = mnft_off + manifest_bytes.len() as u64;
+        let swgt_off = runt_off + 1;
+        for (tag, off, len) in [
+            (TAG_MNFT, mnft_off, manifest_bytes.len() as u64),
+            (TAG_RUNT, runt_off, 1u64),
+            (TAG_SWGT, swgt_off, declared),
+        ] {
+            buf.extend_from_slice(&tag);
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            buf.extend_from_slice(&off.to_le_bytes());
+            buf.extend_from_slice(&len.to_le_bytes());
+        }
+        buf.extend_from_slice(&manifest_bytes);
+        buf.extend_from_slice(b"r");
+        buf.extend_from_slice(&[0u8; 32]);
+        buf
+    };
+    for profile in [PackLimits::untrusted_native(), PackLimits::untrusted_wasm()] {
+        assert_eq!(
+            read_pack_with_limits(&craft_swgt_len(limit + 1), profile),
+            Err(PgPackError::LengthExceedsLimit {
+                what: "speller weights payload",
+                declared: limit + 1,
+                limit,
+            })
+        );
+    }
+    let too_big = vec![b'x'; limit as usize + 1];
+    assert_eq!(
+        replace_speller_weights_section_v2(&stripped, Some(&too_big), limits),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "speller weights payload",
+            declared: limit + 1,
+            limit,
+        })
+    );
+
+    // Duplicate SWGT tag is rejected.
+    let dup = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, 0, None, runtime),
+        (TAG_SWGT, 0, None, swgt_a),
+        (TAG_SWGT, 0, None, swgt_b),
+    ]);
+    assert_eq!(
+        read_pack_with_limits(&dup, PackLimits::untrusted_native()),
+        Err(PgPackError::DuplicateSectionTag { tag: TAG_SWGT })
+    );
+
+    // SWGT payload bytes count toward cumulative `max_total_unpacked_bytes`.
+    let base_unpacked = read_stripped.total_unpacked_bytes;
+    assert_eq!(
+        read_orig.total_unpacked_bytes,
+        base_unpacked + swgt_a.len() as u64
+    );
+    let mut tight = limits;
+    tight.max_total_unpacked_bytes = Some(base_unpacked + swgt_a.len() as u64 - 1);
+    assert!(matches!(
+        read_pack_with_limits(&original, tight),
+        Err(PgPackError::TotalUnpackedExceedsLimit { .. })
+    ));
 }
 
 #[test]
@@ -1236,6 +1430,7 @@ fn v2_gzip_total_unpacked_rejects_sum_over_limit_when_sections_fit() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();

@@ -821,6 +821,7 @@ fn attach_training_counts_preserves_signature_and_handles_edits_and_mismatch() {
             training_payload: None,
             morphlm_payload: None,
             morphlm_vocab_payload: None,
+            speller_weights_payload: None,
         },
     )
     .unwrap();

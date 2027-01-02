@@ -868,6 +868,9 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
         if let Some(mlv) = &updated_read.morphlm_vocab_payload {
             sections["morphlmVocabBytes"] = json!(mlv.len());
         }
+        if let Some(swgt) = &updated_read.speller_weights_payload {
+            sections["spellerWeightsBytes"] = json!(swgt.len());
+        }
         let mut summary = json!({
             "schema": "pangloss.pack",
             "schemaVersion": 1,
@@ -889,6 +892,9 @@ fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
         }
         if updated_read.morphlm_vocab_payload.is_some() {
             summary["hasMorphLmVocab"] = json!(true);
+        }
+        if updated_read.speller_weights_payload.is_some() {
+            summary["hasSpellerWeights"] = json!(true);
         }
         println!(
             "{}",
@@ -1125,6 +1131,7 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
             training_payload: training_payload.as_deref(),
             morphlm_payload: morphlm_payload.as_deref(),
             morphlm_vocab_payload: morphlm_vocab_payload.as_deref(),
+            speller_weights_payload: None,
         },
     )
     .map_err(|e| cli_error::bad_request(format!("cannot write .pgpack: {e}")))?;

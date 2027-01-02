@@ -206,6 +206,9 @@ pub struct LoadedPackBundle {
     /// Optional unsigned `MLV1` Enhancer Morph-LM vocabulary index JSON from container v2.
     pub morphlm_vocab_payload: Option<Vec<u8>>,
     pub max_morphlm_vocab_bytes: usize,
+    /// Optional unsigned `SWGT` speller-weights payload from container v2.
+    pub speller_weights_payload: Option<Vec<u8>>,
+    pub max_speller_weights_bytes: usize,
     pub screen_layers: Option<pg_cascade::CascadeLayers>,
     /// The finished screen of `screen_layers`, when the pack carries one.
     pub screen_tables: Option<pg_cascade::screen::Screen>,
@@ -606,6 +609,8 @@ pub fn decode_pack_bundle(
     let max_morphlm_bytes = usize::try_from(limits.version.max_morphlm_bytes).unwrap_or(usize::MAX);
     let max_morphlm_vocab_bytes =
         usize::try_from(limits.version.max_morphlm_vocab_bytes).unwrap_or(usize::MAX);
+    let max_speller_weights_bytes =
+        usize::try_from(limits.version.max_speller_weights_bytes).unwrap_or(usize::MAX);
     Ok(LoadedPackBundle {
         grammar: Arc::new(runtime.grammar),
         source,
@@ -619,6 +624,8 @@ pub fn decode_pack_bundle(
         max_morphlm_bytes,
         morphlm_vocab_payload: read.morphlm_vocab_payload.clone(),
         max_morphlm_vocab_bytes,
+        speller_weights_payload: read.speller_weights_payload.clone(),
+        max_speller_weights_bytes,
         screen_layers,
         screen_tables,
         total_unpacked_bytes,
