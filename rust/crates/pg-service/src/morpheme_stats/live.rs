@@ -4,19 +4,18 @@ use pg_analyzer::rewrite::lowercase_for_locale;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use pg_analyzer::Joining;
 use pg_lexicon::Revision;
-use serde::{Deserialize, Serialize};
-use unicode_normalization::UnicodeNormalization;
+use serde::Serialize;
 
 use super::count::{extract_readings, shares, ReadingShape};
 use super::document::{MorphemeStats, Totals};
 use super::inventory::Inventory;
+use super::recency::RecentWindow;
 use super::shape::{Shape, ShapeCounts};
 use super::training::LiveShape;
-use crate::ranking::SurfaceWordCounts;
-use crate::text_policy::segment::segment_words_with_policy;
-use crate::text_policy::EffectiveTextPolicy;
+pub use super::DocumentStatsLimits;
+use super::{segment_nfc, to_nfc};
+use crate::ranking::{is_turkish_locale, SurfaceWordCounts};
 use crate::{Bounds, CancelToken, Session, StopReason};
 
 /// Fixed per-entry overhead in [`DocumentCounts::words`] (`HashMap` bucket + `Box<str>` heap header).
@@ -27,70 +26,6 @@ const DOC_OVERHEAD: usize = 256;
 const PARSED_BOX_OVERHEAD: usize = std::mem::size_of::<ParsedData>() + 16;
 /// Allocator header overhead for one non-empty `Box<[T]>` slice.
 const SLICE_HEADER_OVERHEAD: usize = 16;
-
-/// Memory and document caps for live session document counting (#1339).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DocumentStatsLimits {
-    /// Maximum tracked bytes across all open documents in a session (`0` disables live counting).
-    pub max_bytes: usize,
-    /// Maximum number of concurrently open documents in a session (`0` disables live counting).
-    pub max_docs: usize,
-}
-
-impl DocumentStatsLimits {
-    /// Default byte limit for the current target (`8 MiB` native, `4 MiB` wasm32).
-    #[cfg(target_arch = "wasm32")]
-    pub const DEFAULT_MAX_BYTES: usize = 4 * 1024 * 1024;
-    /// Default byte limit for the current target (`8 MiB` native, `4 MiB` wasm32).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
-    /// Default maximum number of concurrently open documents in a session.
-    pub const DEFAULT_MAX_DOCS: usize = 8;
-
-    /// Constructs explicit live document counting limits (`0` for either disables counting).
-    pub const fn new(max_bytes: usize, max_docs: usize) -> Self {
-        Self {
-            max_bytes,
-            max_docs,
-        }
-    }
-
-    /// Disables live document counting (every open request is refused with `documents_full`).
-    pub const fn disabled() -> Self {
-        Self {
-            max_bytes: 0,
-            max_docs: 0,
-        }
-    }
-
-    /// Returns a copy with `max_bytes` overridden.
-    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
-        self.max_bytes = max_bytes;
-        self
-    }
-
-    /// Returns a copy with `max_docs` overridden.
-    pub const fn with_max_docs(mut self, max_docs: usize) -> Self {
-        self.max_docs = max_docs;
-        self
-    }
-
-    /// True when either cap is zero so no live document can be opened.
-    pub const fn is_disabled(&self) -> bool {
-        self.max_bytes == 0 || self.max_docs == 0
-    }
-}
-
-impl Default for DocumentStatsLimits {
-    fn default() -> Self {
-        Self {
-            max_bytes: Self::DEFAULT_MAX_BYTES,
-            max_docs: Self::DEFAULT_MAX_DOCS,
-        }
-    }
-}
 
 /// One text replacement in a document edit request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,6 +261,7 @@ pub struct DocumentCounts {
     recount: bool,
     uncounted_types: u64,
     uncounted_tokens: u64,
+    pub(super) recency: RecentWindow,
 }
 
 impl DocumentCounts {
@@ -346,6 +282,7 @@ impl DocumentCounts {
             recount: false,
             uncounted_types: 0,
             uncounted_tokens: 0,
+            recency: RecentWindow::default(),
         }
     }
 
@@ -390,7 +327,11 @@ impl DocumentCounts {
 
     /// Tracked upper-bound memory bytes held for this document.
     pub fn bytes(&self) -> usize {
-        DOC_OVERHEAD + self.id_len + self.words_bytes + self.shape.tracked_bytes()
+        DOC_OVERHEAD
+            + self.id_len
+            + self.words_bytes
+            + self.shape.tracked_bytes()
+            + self.recency.bytes()
     }
 
     /// Totals of counted words in this document.
@@ -504,6 +445,7 @@ impl DocumentCounts {
         self.recount = false;
         self.uncounted_types = 0;
         self.uncounted_tokens = 0;
+        self.recency.clear();
     }
 
     fn invalidate_for_revision(&mut self, revision: Revision) {
@@ -541,6 +483,19 @@ impl DocumentCounts {
         Ok(true)
     }
 
+    fn remove_recency_if_unrepresented(&mut self, word: &str) {
+        if self.recency.is_empty() {
+            return;
+        }
+        let folded = self.recency.fold(word);
+        if !self.recency.contains_folded(&folded) {
+            return;
+        }
+        if !self.words.keys().any(|k| self.recency.fold(k) == folded) {
+            self.recency.remove_word(&folded);
+        }
+    }
+
     fn remove_occurrences(&mut self, word: &str, count: u32) -> Result<(), LiveError> {
         let Some(entry) = self.words.get_mut(word) else {
             return Err(LiveError::Underflow(format!(
@@ -556,6 +511,7 @@ impl DocumentCounts {
             return Ok(());
         }
         let removed = self.words.remove(word).expect("word existed");
+        self.remove_recency_if_unrepresented(word);
         self.words_bytes -= entry_bytes(word, &removed.record);
         self.totals.tokens -= u64::from(removed.occurrences);
         self.totals.types -= 1;
@@ -580,109 +536,110 @@ impl DocumentCounts {
         }
         Ok(())
     }
+}
 
+impl Documents {
     fn insert_new_within_cap(
         &mut self,
+        doc: &mut DocumentCounts,
         word: String,
         count: u32,
         record: Record,
-        other_docs_bytes: usize,
-        max_bytes: usize,
+        other_docs_bytes: &mut usize,
     ) {
         let entry_cost = entry_bytes(&word, &record);
         let shape_cost = match &record {
-            Record::Parsed(data) => self
+            Record::Parsed(data) => doc
                 .shape
                 .additional_bytes(data.single_shapes().map(|(c, r, s, _)| (c, r, s))),
             _ => 0,
         };
-        if other_docs_bytes
-            .saturating_add(self.bytes())
-            .saturating_add(entry_cost)
-            .saturating_add(shape_cost)
-            > max_bytes
-        {
-            self.uncounted_types += 1;
-            self.uncounted_tokens += u64::from(count);
+        if !self.reclaim_primary_headroom(
+            doc,
+            other_docs_bytes,
+            entry_cost.saturating_add(shape_cost),
+        ) {
+            doc.uncounted_types += 1;
+            doc.uncounted_tokens += u64::from(count);
             return;
         }
         match &record {
-            Record::Pending => self.pending_types += 1,
-            Record::Unparsed => self.totals.unparsed_types += 1,
-            Record::Incomplete => self.totals.incomplete_types += 1,
+            Record::Pending => doc.pending_types += 1,
+            Record::Unparsed => doc.totals.unparsed_types += 1,
+            Record::Incomplete => doc.totals.incomplete_types += 1,
             Record::Parsed(data) => {
-                self.totals.parsed_types += 1;
-                data.credit_to(&mut self.shape);
-                self.bump_shape_version();
+                doc.totals.parsed_types += 1;
+                data.credit_to(&mut doc.shape);
+                doc.bump_shape_version();
             }
         }
-        self.totals.types += 1;
-        self.totals.tokens += u64::from(count);
-        self.words_bytes += entry_cost;
-        self.words.insert(
+        doc.totals.types += 1;
+        doc.totals.tokens += u64::from(count);
+        doc.words_bytes += entry_cost;
+        doc.words.insert(
             word.into_boxed_str(),
             Entry {
                 occurrences: count,
                 record,
             },
         );
-        self.bump_word_version();
+        doc.bump_word_version();
     }
 
     fn resolve_pending_within_cap(
         &mut self,
+        doc: &mut DocumentCounts,
         word: &str,
         record: Record,
-        other_docs_bytes: usize,
-        max_bytes: usize,
+        other_docs_bytes: &mut usize,
     ) {
         let extra_entry = record_bytes(&record);
         let shape_cost = match &record {
-            Record::Parsed(data) => self
+            Record::Parsed(data) => doc
                 .shape
                 .additional_bytes(data.single_shapes().map(|(c, r, s, _)| (c, r, s))),
             _ => 0,
         };
-        if other_docs_bytes
-            .saturating_add(self.bytes())
-            .saturating_add(extra_entry)
-            .saturating_add(shape_cost)
-            > max_bytes
-        {
-            let removed = self.words.remove(word).expect("pending word existed");
-            self.words_bytes -= entry_bytes(word, &removed.record);
-            self.totals.types -= 1;
-            self.totals.tokens -= u64::from(removed.occurrences);
-            self.pending_types -= 1;
-            self.uncounted_types += 1;
-            self.uncounted_tokens += u64::from(removed.occurrences);
-            self.bump_word_version();
-            if self.pending_types == 0 {
-                self.recount = false;
+        if !self.reclaim_primary_headroom(
+            doc,
+            other_docs_bytes,
+            extra_entry.saturating_add(shape_cost),
+        ) {
+            let removed = doc.words.remove(word).expect("pending word existed");
+            doc.remove_recency_if_unrepresented(word);
+            doc.words_bytes -= entry_bytes(word, &removed.record);
+            doc.totals.types -= 1;
+            doc.totals.tokens -= u64::from(removed.occurrences);
+            doc.pending_types -= 1;
+            doc.uncounted_types += 1;
+            doc.uncounted_tokens += u64::from(removed.occurrences);
+            doc.bump_word_version();
+            if doc.pending_types == 0 {
+                doc.recount = false;
             }
-            if self.words.is_empty() {
-                self.words.shrink_to_fit();
+            if doc.words.is_empty() {
+                doc.words.shrink_to_fit();
             }
             return;
         }
-        self.pending_types -= 1;
-        if self.pending_types == 0 {
-            self.recount = false;
+        doc.pending_types -= 1;
+        if doc.pending_types == 0 {
+            doc.recount = false;
         }
         match &record {
             Record::Pending => {
-                self.pending_types += 1;
+                doc.pending_types += 1;
             }
-            Record::Unparsed => self.totals.unparsed_types += 1,
-            Record::Incomplete => self.totals.incomplete_types += 1,
+            Record::Unparsed => doc.totals.unparsed_types += 1,
+            Record::Incomplete => doc.totals.incomplete_types += 1,
             Record::Parsed(data) => {
-                self.totals.parsed_types += 1;
-                data.credit_to(&mut self.shape);
-                self.bump_shape_version();
+                doc.totals.parsed_types += 1;
+                data.credit_to(&mut doc.shape);
+                doc.bump_shape_version();
             }
         }
-        self.words_bytes += extra_entry;
-        let entry = self.words.get_mut(word).expect("pending word existed");
+        doc.words_bytes += extra_entry;
+        let entry = doc.words.get_mut(word).expect("pending word existed");
         entry.record = record;
     }
 }
@@ -701,10 +658,10 @@ pub(crate) struct RankSnapshot {
 
 /// Per-session container of live counted documents under a shared memory and document cap.
 pub struct Documents {
-    limits: DocumentStatsLimits,
+    pub(super) limits: DocumentStatsLimits,
     next_doc_generation: u64,
-    docs: BTreeMap<String, DocumentCounts>,
-    bytes: usize,
+    pub(super) docs: BTreeMap<String, DocumentCounts>,
+    pub(super) bytes: usize,
     inventories: HashMap<usize, Result<Arc<Inventory>, String>>,
 }
 
@@ -799,12 +756,24 @@ impl Documents {
         }
     }
 
-    fn ensure_can_open(&self, doc_id: &str, slot_idx: usize) -> Result<(), LiveError> {
+    fn ensure_can_open(&mut self, doc_id: &str, slot_idx: usize) -> Result<(), LiveError> {
         self.check_owner(doc_id, slot_idx)?;
         if self.docs.contains_key(doc_id) {
             return Ok(());
         }
         let needed = doc_base_bytes(doc_id);
+        if self.docs.len() < self.limits.max_docs
+            && self.bytes.saturating_add(needed) > self.limits.max_bytes
+        {
+            let excess = self
+                .bytes
+                .saturating_add(needed)
+                .saturating_sub(self.limits.max_bytes);
+            let reclaimable: usize = self.docs.values().map(|d| d.recency.bytes()).sum();
+            if excess <= reclaimable {
+                self.reclaim_recency_bytes(excess);
+            }
+        }
         if self.docs.len() >= self.limits.max_docs
             || self.bytes.saturating_add(needed) > self.limits.max_bytes
         {
@@ -1100,8 +1069,8 @@ impl Documents {
                 .effective,
         );
         let mut added: BTreeMap<String, u32> = BTreeMap::new();
-        for w in words {
-            let entry = added.entry(w).or_default();
+        for w in &words {
+            let entry = added.entry(w.clone()).or_default();
             *entry = entry
                 .checked_add(1)
                 .ok_or_else(|| LiveError::Overflow("word occurrences overflowed".into()))?;
@@ -1118,17 +1087,20 @@ impl Documents {
                 DocumentCounts::new(doc_id, slot_idx, gen, rev)
             }
         };
-        let other_docs_bytes = self.bytes;
+        doc.recency
+            .set_turkish(is_turkish_locale(None, session.check_language_of(slot_idx)));
+        let mut other_docs_bytes = self.bytes;
         let stop_reason = self.apply_additions(
             &mut doc,
             session,
             slot_idx,
             &inventory,
             added,
-            other_docs_bytes,
+            &mut other_docs_bytes,
             max_checks,
             bounds,
         );
+        self.record_recent_words(&mut doc, other_docs_bytes, &words);
         self.bytes += doc.bytes();
         let coverage = doc.coverage();
         self.docs.insert(doc_id.to_string(), doc);
@@ -1165,7 +1137,7 @@ impl Documents {
         let current_rev = session.lexicon_revision_of(slot_idx);
         let mut doc = self.docs.remove(doc_id).expect("doc existed");
         self.bytes -= doc.bytes();
-        let other_docs_bytes = self.bytes;
+        let mut other_docs_bytes = self.bytes;
 
         if doc.revision != current_rev {
             doc.invalidate_for_revision(current_rev);
@@ -1200,11 +1172,11 @@ impl Documents {
                     }
                     CheckOutcome::Resolved(record) => {
                         checks_done += 1;
-                        doc.resolve_pending_within_cap(
+                        self.resolve_pending_within_cap(
+                            &mut doc,
                             &word,
                             record,
-                            other_docs_bytes,
-                            self.limits.max_bytes,
+                            &mut other_docs_bytes,
                         );
                     }
                 }
@@ -1229,8 +1201,12 @@ impl Documents {
         self.ensure_can_open(doc_id, slot_idx)?;
         let inventory = self.inventory(session, slot_idx)?;
 
+        let mut recent_added = Vec::new();
         let net = {
             let existing = self.docs.get(doc_id);
+            let batches = batches
+                .into_iter()
+                .inspect(|(_, add)| recent_added.extend(add.iter().cloned()));
             validate_and_merge_batches(doc_id, existing, batches)?
         };
 
@@ -1251,7 +1227,9 @@ impl Documents {
                 )
             }
         };
-        let other_docs_bytes = self.bytes;
+        doc.recency
+            .set_turkish(is_turkish_locale(None, session.check_language_of(slot_idx)));
+        let mut other_docs_bytes = self.bytes;
 
         let remove_res: Result<BTreeMap<String, u32>, LiveError> = (|| {
             let mut added = BTreeMap::new();
@@ -1275,16 +1253,18 @@ impl Documents {
             }
         };
 
+        let net_added = added.clone();
         let stop_reason = self.apply_additions(
             &mut doc,
             session,
             slot_idx,
             &inventory,
             added,
-            other_docs_bytes,
+            &mut other_docs_bytes,
             max_checks,
             bounds,
         );
+        self.record_net_recent_words(&mut doc, other_docs_bytes, &recent_added, &net_added);
 
         self.bytes += doc.bytes();
         let coverage = doc.coverage();
@@ -1294,13 +1274,13 @@ impl Documents {
 
     #[allow(clippy::too_many_arguments)]
     fn apply_additions(
-        &self,
+        &mut self,
         doc: &mut DocumentCounts,
         session: &Session,
         slot_idx: usize,
         inventory: &Inventory,
         added: BTreeMap<String, u32>,
-        other_docs_bytes: usize,
+        other_docs_bytes: &mut usize,
         max_checks: usize,
         bounds: &Bounds,
     ) -> Option<StopReason> {
@@ -1314,11 +1294,7 @@ impl Documents {
                 continue;
             }
             let min_entry_bytes = WORD_ENTRY_OVERHEAD + word.len();
-            if other_docs_bytes
-                .saturating_add(doc.bytes())
-                .saturating_add(min_entry_bytes)
-                > self.limits.max_bytes
-            {
+            if !self.reclaim_primary_headroom(doc, other_docs_bytes, min_entry_bytes) {
                 doc.uncounted_types += 1;
                 doc.uncounted_tokens += u64::from(count);
                 continue;
@@ -1371,7 +1347,7 @@ impl Documents {
             } else {
                 Record::Pending
             };
-            doc.insert_new_within_cap(word, count, record, other_docs_bytes, self.limits.max_bytes);
+            self.insert_new_within_cap(doc, word, count, record, other_docs_bytes);
         }
         stop_reason
     }
@@ -1464,23 +1440,4 @@ fn check_word_record(
             &readings,
         ))))
     }
-}
-
-fn to_nfc(word: &str) -> std::borrow::Cow<'_, str> {
-    if unicode_normalization::is_nfc(word) {
-        word.into()
-    } else {
-        word.nfc().collect::<String>().into()
-    }
-}
-
-fn segment_nfc(
-    text: &str,
-    profile: &pg_analyzer::SegmentationProfile,
-    policy: &EffectiveTextPolicy,
-) -> Vec<String> {
-    segment_words_with_policy(text, profile, Joining::Joiners, policy)
-        .into_iter()
-        .map(|occ| occ.text.nfc().collect())
-        .collect()
 }
