@@ -1,7 +1,8 @@
 //! CLI handler for `pg-train calibrate-weights`.
 
 use pg_train::calibrate::{
-    calibrate_weights, CalibrationConfig, CalibrationError, CalibrationQuery,
+    calibrate_weights, parse_queries_jsonl, CalibrationConfig, CalibrationError, CalibrationQuery,
+    IngestSummary,
 };
 use serde_json::json;
 
@@ -10,8 +11,13 @@ use crate::{
     read_text_capped, same_output_path, to_json, CliFailure, MAX_CORPUS_BYTES, MAX_JSON_BYTES,
 };
 
+struct FeatureInput<'a> {
+    group: Option<&'a str>,
+    path: &'a str,
+}
+
 struct CalibrateArgs<'a> {
-    features: Vec<&'a str>,
+    features: Vec<FeatureInput<'a>>,
     out_toml: Option<&'a str>,
     report: Option<&'a str>,
     config_path: Option<&'a str>,
@@ -80,13 +86,62 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
                 let val = args
                     .get(i + 1)
                     .ok_or_else(|| CliFailure::usage("flag --features requires a value"))?;
-                if out.features.iter().any(|&prev| same_output_path(prev, val)) {
+                if val.starts_with("--") {
                     return Err(CliFailure::usage(format!(
-                        "duplicate --features path: {val}"
+                        "flag --features expected a path, got flag-like token: {val}"
                     )));
                 }
-                out.features.push(val.as_str());
+                if out
+                    .features
+                    .iter()
+                    .any(|prev| same_output_path(prev.path, val))
+                {
+                    return Err(CliFailure::usage(format!(
+                        "duplicate input features path: {val}"
+                    )));
+                }
+                out.features.push(FeatureInput {
+                    group: None,
+                    path: val.as_str(),
+                });
                 i += 2;
+            }
+            "--group-features" => {
+                let group = args.get(i + 1).ok_or_else(|| {
+                    CliFailure::usage("flag --group-features requires <group> <path.jsonl>")
+                })?;
+                let val = args.get(i + 2).ok_or_else(|| {
+                    CliFailure::usage("flag --group-features requires <group> <path.jsonl>")
+                })?;
+                if group.trim().is_empty() {
+                    return Err(CliFailure::usage(
+                        "flag --group-features requires a non-empty group name",
+                    ));
+                }
+                if group.starts_with("--") {
+                    return Err(CliFailure::usage(format!(
+                        "flag --group-features expected a group name, got flag-like token: {group}"
+                    )));
+                }
+                if val.starts_with("--") {
+                    return Err(CliFailure::usage(format!(
+                        "flag --group-features expected a path, got flag-like token: {val}"
+                    )));
+                }
+                if out
+                    .features
+                    .iter()
+                    .any(|prev| same_output_path(prev.path, val))
+                {
+                    return Err(CliFailure::usage(format!(
+                        "duplicate input features path: {val}"
+                    )));
+                }
+                out.features.push(FeatureInput {
+                    group: Some(group.trim()),
+                    path: val.as_str(),
+                });
+                i += 3;
             }
             "--out-toml" | "--report" | "--config" | "--language" | "--shrinkage" | "--min-dev"
             | "--max-rare-drop-pp" | "--max-hijack-rate" | "--tau-loss" => {
@@ -122,7 +177,7 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
 
     if out.features.is_empty() {
         return Err(CliFailure::usage(
-            "missing required flag: --features <path.jsonl>",
+            "missing required flag: --features <path.jsonl> (or --group-features <group> <path.jsonl>)",
         ));
     }
     if out.out_toml.is_none() && out.report.is_none() {
@@ -141,21 +196,19 @@ fn set_once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), CliFail
     Ok(())
 }
 
-fn load_queries(paths: &[&str]) -> Result<Vec<CalibrationQuery>, CliFailure> {
+fn load_queries(
+    inputs: &[FeatureInput<'_>],
+) -> Result<(Vec<CalibrationQuery>, IngestSummary), CliFailure> {
     let mut queries = Vec::new();
-    for &path in paths {
-        let text = read_text_capped(path, MAX_CORPUS_BYTES)?;
-        for (idx, line) in text.lines().enumerate() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let q: CalibrationQuery = serde_json::from_str(trimmed)
-                .map_err(|e| CliFailure::runtime(format!("parse {path} line {}: {e}", idx + 1)))?;
-            queries.push(q);
-        }
+    let mut ingest = IngestSummary::default();
+    for item in inputs {
+        let text = read_text_capped(item.path, MAX_CORPUS_BYTES)?;
+        let (file_queries, file_summary) = parse_queries_jsonl(&text, item.group)
+            .map_err(|e| CliFailure::runtime(format!("parse {}: {e}", item.path)))?;
+        ingest.merge(&file_summary);
+        queries.extend(file_queries);
     }
-    Ok(queries)
+    Ok((queries, ingest))
 }
 
 pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailure> {
@@ -163,7 +216,14 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
     let mut inputs: Vec<(&str, Option<&str>)> = parsed
         .features
         .iter()
-        .map(|&p| ("--features", Some(p)))
+        .map(|f| {
+            let flag = if f.group.is_some() {
+                "--group-features"
+            } else {
+                "--features"
+            };
+            (flag, Some(f.path))
+        })
         .collect();
     inputs.push(("--config", parsed.config_path));
     check_output_paths(
@@ -205,14 +265,20 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
     cfg.validate()
         .map_err(|e| CliFailure::usage(e.to_string()))?;
 
-    let queries = load_queries(&parsed.features)?;
+    let (queries, ingest) = load_queries(&parsed.features)?;
     let report = calibrate_weights(&queries, &cfg).map_err(|e| match e {
         CalibrationError::InvalidConfig(_) => CliFailure::usage(e.to_string()),
         other => CliFailure::runtime(format!("calibrate-weights: {other}")),
     })?;
 
     let report_json = match parsed.report {
-        Some(_) => Some(to_json(&report)?),
+        Some(_) => {
+            let mut val = serde_json::to_value(&report)
+                .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
+            val["ingest"] = serde_json::to_value(&ingest)
+                .map_err(|e| CliFailure::runtime(format!("serialize output: {e}")))?;
+            Some(to_json(&val)?)
+        }
         None => None,
     };
     let omitted_fields: &[&str] = if cfg.v1_only {
@@ -240,6 +306,7 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         "default_top1_rate": report.default_metrics.top1_rate,
         "calibrated_top1_rate": report.calibrated_metrics.top1_rate,
         "lolo_delta_top1_pp": report.lolo.as_ref().map(|l| l.delta_top1_pp),
+        "ingest": ingest,
     }))?;
 
     if !report.gates_passed {
@@ -261,4 +328,165 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         write_bytes_atomic(p, text.as_bytes())?;
     }
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parse_args_supports_group_features_and_rejects_bad_invocations() {
+        let ok_args = args(&[
+            "--group-features",
+            "swh",
+            "a.jsonl",
+            "--group-features",
+            "tur",
+            "b.jsonl",
+            "--features",
+            "c.jsonl",
+            "--report",
+            "r.json",
+        ]);
+        let ok = parse_args(&ok_args).unwrap();
+        assert_eq!(ok.features.len(), 3);
+        assert_eq!(ok.features[0].group, Some("swh"));
+        assert_eq!(ok.features[0].path, "a.jsonl");
+        assert_eq!(ok.features[1].group, Some("tur"));
+        assert_eq!(ok.features[2].group, None);
+
+        // Missing value(s).
+        assert!(
+            parse_args(&args(&["--group-features", "swh", "--report", "r.json"]))
+                .err()
+                .unwrap()
+                .usage
+        );
+        assert!(
+            parse_args(&args(&["--group-features"]))
+                .err()
+                .unwrap()
+                .usage
+        );
+
+        // Empty or whitespace-only group name.
+        assert!(
+            parse_args(&args(&[
+                "--group-features",
+                "   ",
+                "a.jsonl",
+                "--report",
+                "r.json"
+            ]))
+            .err()
+            .unwrap()
+            .usage
+        );
+
+        // Duplicate path across --features and --group-features.
+        let dup_err = parse_args(&args(&[
+            "--features",
+            "same.jsonl",
+            "--group-features",
+            "swh",
+            "./same.jsonl",
+            "--report",
+            "r.json",
+        ]))
+        .err()
+        .unwrap();
+        assert!(dup_err.usage);
+        assert!(dup_err.message.contains("duplicate input features path"));
+
+        // Flag-like tokens rejected for <group> and <path>.
+        assert!(
+            parse_args(&args(&[
+                "--group-features",
+                "--report",
+                "a.jsonl",
+                "--out-toml",
+                "w.toml"
+            ]))
+            .err()
+            .unwrap()
+            .usage
+        );
+        assert!(
+            parse_args(&args(&["--group-features", "swh", "--report", "r.json"]))
+                .err()
+                .unwrap()
+                .usage
+        );
+        assert!(
+            parse_args(&args(&["--features", "--report", "r.json"]))
+                .err()
+                .unwrap()
+                .usage
+        );
+    }
+
+    #[test]
+    fn run_calibrate_weights_rejects_group_features_collision_with_outputs() {
+        let out_toml_err = run_calibrate_weights(&args(&[
+            "--group-features",
+            "swh",
+            "same.jsonl",
+            "--out-toml",
+            "./same.jsonl",
+        ]))
+        .unwrap_err();
+        assert!(out_toml_err.usage);
+
+        let report_err = run_calibrate_weights(&args(&[
+            "--group-features",
+            "swh",
+            "same.jsonl",
+            "--report",
+            "sub/../same.jsonl",
+        ]))
+        .unwrap_err();
+        assert!(report_err.usage);
+    }
+
+    #[test]
+    fn run_calibrate_weights_writes_ingest_summary_for_group_features() {
+        let dir = tempfile::tempdir().unwrap();
+        let f_swh = dir.path().join("swh.jsonl");
+        let f_tur = dir.path().join("tur.jsonl");
+        let report_path = dir.path().join("report.json");
+        let line = r#"{"schema":"pangloss.speller_bench.features/v1","category":"ctx_200","weights":{"language":"default"},"candidates":[{"is_gold":true,"edits":1,"cost":105.0,"origin":"wordlist"},{"is_gold":false,"edits":2,"cost":110.0,"origin":"fieldworks"}]}"#;
+        let body = format!("{line}\n").repeat(30);
+        fs::write(&f_swh, &body).unwrap();
+        fs::write(&f_tur, &body).unwrap();
+
+        let out = run_calibrate_weights(&args(&[
+            "--group-features",
+            "swh",
+            f_swh.to_str().unwrap(),
+            "--group-features",
+            "tur",
+            f_tur.to_str().unwrap(),
+            "--min-dev",
+            "20",
+            "--report",
+            report_path.to_str().unwrap(),
+        ]))
+        .unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(summary["ingest"]["features_v1_rows"], 60);
+        assert_eq!(summary["ingest"]["direct_rows"], 0);
+        assert_eq!(summary["ingest"]["skipped_no_gold_rows"], 0);
+        assert_eq!(summary["ingest"]["vouched_candidates"], 120);
+        assert_eq!(summary["ingest"]["nonzero_lm_nll"], 0);
+
+        let report: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&report_path).unwrap()).unwrap();
+        assert_eq!(report["ingest"]["features_v1_rows"], 60);
+        assert_eq!(report["lolo"]["folds"].as_array().unwrap().len(), 2);
+    }
 }
