@@ -87,17 +87,28 @@ impl MorphLmParams {
         if let Some(v) = self.affix_weight {
             check_nonneg("lmAffixWeight", v)?;
         }
-        if let Some(v) = self.bayes_lift_alpha {
-            check_nonneg("lmBayesLiftAlpha", v)?;
-        }
-        if let Some(v) = self.entropy_gate_strength {
-            check_nonneg("lmEntropyGateStrength", v)?;
-        }
-        if let Some(v) = self.temperature {
-            if !v.is_finite() || v <= 0.0 {
+        let check_unit = |name: &str, val: f64| -> Result<(), MorphLmSelectError> {
+            if !val.is_finite() || !(0.0..=1.0).contains(&val) {
                 return Err(MorphLmSelectError::InvalidReport {
                     label: label.to_owned(),
-                    detail: format!("lmTemperature must be finite and > 0, got {v}"),
+                    detail: format!("{name} must be finite in [0, 1], got {val}"),
+                });
+            }
+            Ok(())
+        };
+        if let Some(v) = self.bayes_lift_alpha {
+            check_unit("lmBayesLiftAlpha", v)?;
+        }
+        if let Some(v) = self.entropy_gate_strength {
+            check_unit("lmEntropyGateStrength", v)?;
+        }
+        if let Some(v) = self.temperature {
+            if !v.is_finite() || v <= 0.0 || !(1.0 / v).is_finite() {
+                return Err(MorphLmSelectError::InvalidReport {
+                    label: label.to_owned(),
+                    detail: format!(
+                        "lmTemperature must be finite, > 0, and have a finite reciprocal, got {v}"
+                    ),
                 });
             }
         }
@@ -106,7 +117,7 @@ impl MorphLmParams {
 
     /// Render a `[morphlm]` TOML snippet containing the recorded scoring parameters.
     pub fn to_toml_snippet(&self) -> String {
-        let mut out = String::from("[morphlm]\n");
+        let mut out = String::from("# Targets SuggestWeights [morphlm]\n[morphlm]\n");
         out.push_str(&format!("lm_units_per_nat = {}\n", self.lm_units_per_nat));
         if let Some(v) = self.affix_weight {
             out.push_str(&format!("affix_weight = {v}\n"));
@@ -149,9 +160,12 @@ pub struct BenchReportSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
     pub primary_tier: String,
+    pub primary_count: usize,
     pub primary_top1_pct: f64,
     pub primary_top5_pct: f64,
     pub primary_p50_ms: f64,
+    #[serde(default)]
+    pub has_grammar_suggest: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rare_inflected_d1_top1_pct: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,14 +357,18 @@ pub fn parse_speller_bench_report(
     };
     params.validate(label)?;
 
+    let primary_count = tier.count;
     let primary_p50_ms = tier.latency_p50_ms;
+    let has_grammar_suggest = raw.grammar.as_ref().is_some_and(|g| !g.suggest.is_empty());
     Ok(BenchReportSummary {
         label: label.to_owned(),
         lang: raw.lang,
         primary_tier,
+        primary_count,
         primary_top1_pct,
         primary_top5_pct,
         primary_p50_ms,
+        has_grammar_suggest,
         rare_inflected_d1_top1_pct,
         vouched_hijack_top1,
         deadlines,
@@ -399,13 +417,37 @@ fn evaluate_candidate(
 ) -> CandidateEvaluation {
     let mut failure_reasons = Vec::new();
 
-    if let Some(h) = cand.vouched_hijack_top1 {
-        if h > cfg.max_hijack {
+    if baseline.lang != cand.lang {
+        failure_reasons.push(format!(
+            "lang mismatch: baseline {:?} vs candidate {:?}",
+            baseline.lang, cand.lang
+        ));
+    }
+    if baseline.primary_tier != cand.primary_tier {
+        failure_reasons.push(format!(
+            "primary_tier mismatch: baseline '{}' vs candidate '{}'",
+            baseline.primary_tier, cand.primary_tier
+        ));
+    }
+    if baseline.primary_count != cand.primary_count {
+        failure_reasons.push(format!(
+            "primary_count mismatch: baseline {} vs candidate {}",
+            baseline.primary_count, cand.primary_count
+        ));
+    }
+
+    match (baseline.vouched_hijack_top1, cand.vouched_hijack_top1) {
+        (_, Some(h)) if h > cfg.max_hijack => {
             failure_reasons.push(format!(
                 "vouched_hijack_top1 {h} exceeds max_hijack {}",
                 cfg.max_hijack
             ));
         }
+        (Some(_), None) => {
+            failure_reasons
+                .push("missing or skipped vouched_hijack gate present in baseline".to_owned());
+        }
+        _ => {}
     }
 
     let rare_delta = match (
@@ -422,8 +464,17 @@ fn evaluate_candidate(
             }
             Some(c - b)
         }
+        (Some(_), None) => {
+            failure_reasons.push("missing rare_inflected_d1 tier present in baseline".to_owned());
+            None
+        }
         _ => None,
     };
+
+    if baseline.has_grammar_suggest && !cand.has_grammar_suggest {
+        failure_reasons
+            .push("missing grammar.suggest deadline buckets present in baseline".to_owned());
+    }
 
     let deadline_limit = baseline.deadlines.saturating_add(cfg.max_deadline_increase);
     if cand.deadlines > deadline_limit {
@@ -450,10 +501,19 @@ fn evaluate_candidate(
     }
 }
 
+fn cmp_pct_desc(a: f64, b: f64) -> Ordering {
+    if (a - b).abs() <= TIE_EPS {
+        Ordering::Equal
+    } else if a > b {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    }
+}
+
 fn cmp_candidate(a: &BenchReportSummary, b: &BenchReportSummary) -> Ordering {
-    b.primary_top1_pct
-        .total_cmp(&a.primary_top1_pct)
-        .then_with(|| b.primary_top5_pct.total_cmp(&a.primary_top5_pct))
+    cmp_pct_desc(a.primary_top1_pct, b.primary_top1_pct)
+        .then_with(|| cmp_pct_desc(a.primary_top5_pct, b.primary_top5_pct))
         .then_with(|| a.primary_p50_ms.total_cmp(&b.primary_p50_ms))
         .then_with(|| a.params.cmp_canonical(&b.params))
         .then_with(|| a.label.cmp(&b.label))
@@ -822,5 +882,118 @@ mod tests {
             "contextual": {"ctx_200": {"count": 10, "top1Pct": 50.0, "top5Pct": 80.0, "latencyP50Ms": 1.0}}
         }"#;
         assert!(parse_speller_bench_report("zero_temp", bad_temp).is_err());
+
+        let subnormal_temp = r#"{
+            "lmUnitsPerNat": 1.0,
+            "lmTemperature": 1e-320,
+            "contextual": {"ctx_200": {"count": 10, "top1Pct": 50.0, "top5Pct": 80.0, "latencyP50Ms": 1.0}}
+        }"#;
+        assert!(parse_speller_bench_report("subnormal_temp", subnormal_temp).is_err());
+
+        let bad_alpha = r#"{
+            "lmUnitsPerNat": 1.0,
+            "lmBayesLiftAlpha": 1.1,
+            "contextual": {"ctx_200": {"count": 10, "top1Pct": 50.0, "top5Pct": 80.0, "latencyP50Ms": 1.0}}
+        }"#;
+        assert!(parse_speller_bench_report("bad_alpha", bad_alpha).is_err());
+
+        let bad_gate = r#"{
+            "lmUnitsPerNat": 1.0,
+            "lmEntropyGateStrength": 1.01,
+            "contextual": {"ctx_200": {"count": 10, "top1Pct": 50.0, "top5Pct": 80.0, "latencyP50Ms": 1.0}}
+        }"#;
+        assert!(parse_speller_bench_report("bad_gate", bad_gate).is_err());
+    }
+
+    #[test]
+    fn fails_candidates_that_skip_baseline_gates_or_mismatch_comparison_keys() {
+        let base = parse_speller_bench_report(
+            "base",
+            &report_json(88.0, 98.0, 50.0, Some(94.0), Some(0), 0, 0.0, None),
+        )
+        .unwrap();
+
+        let no_hijack = parse_speller_bench_report(
+            "no_hijack",
+            &report_json(95.0, 99.0, 40.0, Some(94.0), None, 0, 1.0, None),
+        )
+        .unwrap();
+        let no_rare = parse_speller_bench_report(
+            "no_rare",
+            &report_json(95.0, 99.0, 40.0, None, Some(0), 0, 1.0, None),
+        )
+        .unwrap();
+        let no_suggest = parse_speller_bench_report(
+            "no_suggest",
+            r#"{"lang":"tur","lmUnitsPerNat":1.0,"contextual":{"ctx_200":{"count":200,"top1Pct":95.0,"top5Pct":99.0,"latencyP50Ms":40.0}},"addedWordStress":{"vouchedHijack":{"cases":10,"hijackTop1":0}}}"#,
+        )
+        .unwrap();
+        let wrong_lang = parse_speller_bench_report(
+            "wrong_lang",
+            r#"{"lang":"isl","lmUnitsPerNat":1.0,"contextual":{"ctx_200":{"count":200,"top1Pct":95.0,"top5Pct":99.0,"latencyP50Ms":40.0}},"grammar":{"suggest":{"rare_inflected_d1":{"count":50,"top1Pct":94.0,"top5Pct":98.0,"latencyP50Ms":10.0}}},"addedWordStress":{"vouchedHijack":{"cases":10,"hijackTop1":0}}}"#,
+        )
+        .unwrap();
+        let wrong_tier = parse_speller_bench_report(
+            "wrong_tier",
+            r#"{"lang":"tur","lmUnitsPerNat":1.0,"contextual":{"contextual":{"count":200,"top1Pct":95.0,"top5Pct":99.0,"latencyP50Ms":40.0}},"grammar":{"suggest":{"rare_inflected_d1":{"count":50,"top1Pct":94.0,"top5Pct":98.0,"latencyP50Ms":10.0}}},"addedWordStress":{"vouchedHijack":{"cases":10,"hijackTop1":0}}}"#,
+        )
+        .unwrap();
+        let wrong_count = parse_speller_bench_report(
+            "wrong_count",
+            r#"{"lang":"tur","lmUnitsPerNat":1.0,"contextual":{"ctx_200":{"count":199,"top1Pct":95.0,"top5Pct":99.0,"latencyP50Ms":40.0}},"grammar":{"suggest":{"rare_inflected_d1":{"count":50,"top1Pct":94.0,"top5Pct":98.0,"latencyP50Ms":10.0}}},"addedWordStress":{"vouchedHijack":{"cases":10,"hijackTop1":0}}}"#,
+        )
+        .unwrap();
+
+        let sel = select_morphlm(
+            &base,
+            &[
+                no_hijack,
+                no_rare,
+                no_suggest,
+                wrong_lang,
+                wrong_tier,
+                wrong_count,
+            ],
+            &MorphLmSelectConfig::default(),
+        )
+        .unwrap();
+        assert!(sel.selected_baseline);
+        assert_eq!(sel.decision_reason, "all_candidates_failed_gates");
+        assert!(sel.candidates.iter().all(|c| !c.passed));
+        let reason_of = |label: &str| {
+            sel.candidates
+                .iter()
+                .find(|c| c.summary.label == label)
+                .unwrap()
+                .failure_reasons
+                .join("; ")
+        };
+        assert!(reason_of("no_hijack").contains("vouched_hijack"));
+        assert!(reason_of("no_rare").contains("rare_inflected_d1"));
+        assert!(reason_of("no_suggest").contains("grammar.suggest"));
+        assert!(reason_of("wrong_lang").contains("lang mismatch"));
+        assert!(reason_of("wrong_tier").contains("primary_tier mismatch"));
+        assert!(reason_of("wrong_count").contains("primary_count mismatch"));
+    }
+
+    #[test]
+    fn tie_breaks_within_eps_using_p50_and_lm_weight() {
+        let base = parse_speller_bench_report(
+            "base",
+            &report_json(88.0, 97.0, 50.0, None, None, 0, 0.0, None),
+        )
+        .unwrap();
+        let a = parse_speller_bench_report(
+            "a_slow",
+            &report_json(90.0 + 5e-10, 99.0, 60.0, None, None, 0, 0.5, None),
+        )
+        .unwrap();
+        let b = parse_speller_bench_report(
+            "b_fast",
+            &report_json(90.0, 99.0 - 5e-10, 40.0, None, None, 0, 0.5, None),
+        )
+        .unwrap();
+        let sel = select_morphlm(&base, &[a, b], &MorphLmSelectConfig::default()).unwrap();
+        assert_eq!(sel.selected_label, "b_fast");
     }
 }

@@ -117,6 +117,14 @@ fn parse_args(args: &[String]) -> Result<SelectArgs<'_>, CliFailure> {
             "missing required flag: --candidate <path> (pass at least one)",
         ));
     }
+    if let Some(dup) = candidates
+        .iter()
+        .find(|cand| same_output_path(baseline, cand))
+    {
+        return Err(CliFailure::usage(format!(
+            "--candidate path collides with --baseline: {dup}"
+        )));
+    }
     Ok(SelectArgs {
         baseline,
         candidates,
@@ -217,6 +225,16 @@ mod tests {
             parse_args(&args(&["--baseline", "base.json", "--candidate", "   "]))
                 .unwrap_err()
                 .usage
+        );
+        assert!(
+            parse_args(&args(&[
+                "--baseline",
+                "same.json",
+                "--candidate",
+                "./same.json"
+            ]))
+            .unwrap_err()
+            .usage
         );
 
         let col_in = run_select_morphlm(&args(&[
