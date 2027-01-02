@@ -193,21 +193,38 @@ struct BallAnalysis {
     min_del_cost: Option<u64>,
 }
 
-/// Precomputes reachability, min/max distance-to-final, admissible cost lower bounds, and live zero-cost cycle check.
-fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> BallAnalysis {
+/// Precomputes reachability, distance bounds, and live zero-cost cycle check; returns `None` if stopped.
+fn analyze_ball<C: WeightedEditCost>(
+    ball: &Ball,
+    query: &[Token],
+    cost: &C,
+    should_stop: &mut dyn FnMut() -> bool,
+) -> Option<BallAnalysis> {
+    if should_stop() {
+        return None;
+    }
+    let mut ticks = 0usize;
+    let mut poll = |force: bool| -> bool {
+        let stop = (force || (ticks & INTERRUPT_POLL_MASK) == 0) && should_stop();
+        ticks += 1;
+        stop
+    };
     let n = ball.finals.len();
     if n == 0 {
-        return BallAnalysis {
+        return Some(BallAnalysis {
             live: Vec::new(),
             min_len: Vec::new(),
             max_len: Vec::new(),
             has_zero_cost_cycle: false,
             min_ins_cost: None,
             min_del_cost: None,
-        };
+        });
     }
     let mut rev: Vec<Vec<u32>> = vec![Vec::new(); n];
     for (s, row) in ball.arcs.iter().enumerate() {
+        if poll(false) {
+            return None;
+        }
         for &(_, to) in row {
             rev[to as usize].push(s as u32);
         }
@@ -217,6 +234,9 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
     fwd[0] = true;
     let mut stack = vec![0u32];
     while let Some(s) = stack.pop() {
+        if poll(false) {
+            return None;
+        }
         for &(_, to) in &ball.arcs[s as usize] {
             if !std::mem::replace(&mut fwd[to as usize], true) {
                 stack.push(to);
@@ -233,6 +253,9 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
         }
     }
     while let Some(v) = queue.pop_front() {
+        if poll(false) {
+            return None;
+        }
         let next_d = min_len[v as usize].saturating_add(1);
         for &u in &rev[v as usize] {
             if min_len[u as usize] == LEN_INF {
@@ -243,20 +266,23 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
     }
     let live: Vec<bool> = (0..n).map(|s| fwd[s] && min_len[s] != LEN_INF).collect();
     if !live[0] {
-        return BallAnalysis {
+        return Some(BallAnalysis {
             live,
             min_len,
             max_len: vec![LEN_INF; n],
             has_zero_cost_cycle: false,
             min_ins_cost: None,
             min_del_cost: None,
-        };
+        });
     }
 
     // Reverse Kahn's algorithm on the live subgraph computes exact `max_len` (LEN_INF when a cycle is reachable).
     let mut rev_out_deg = vec![0u32; n];
     let mut live_rev: Vec<Vec<u32>> = vec![Vec::new(); n];
     for s in 0..n {
+        if poll(false) {
+            return None;
+        }
         if !live[s] {
             continue;
         }
@@ -278,6 +304,9 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
         max_len[s as usize] = 0;
     }
     while let Some(v) = q_rev.pop() {
+        if poll(false) {
+            return None;
+        }
         let mut best = 0u32;
         for &(_, to) in &ball.arcs[v as usize] {
             let t = to as usize;
@@ -300,6 +329,9 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
     let mut has_self_zero = false;
     let mut ins_cache: FxHashMap<Token, Option<u64>> = FxHashMap::default();
     for s in 0..n {
+        if poll(false) {
+            return None;
+        }
         if !live[s] {
             continue;
         }
@@ -321,21 +353,27 @@ fn analyze_ball<C: WeightedEditCost>(ball: &Ball, query: &[Token], cost: &C) -> 
             }
         }
     }
+    if poll(true) {
+        return None;
+    }
     let has_zero_cost_cycle = has_self_zero || has_nontrivial_scc(&zero_adj, &live);
     let mut min_del_cost: Option<u64> = None;
     for &q in query {
+        if poll(false) {
+            return None;
+        }
         if let Some(c) = cost.delete(q) {
             min_del_cost = Some(min_del_cost.map_or(c, |m| m.min(c)));
         }
     }
-    BallAnalysis {
+    Some(BallAnalysis {
         live,
         min_len,
         max_len,
         has_zero_cost_cycle,
         min_ins_cost,
         min_del_cost,
-    }
+    })
 }
 
 /// Iterative Tarjan SCC over live zero-cost-insert arcs; returns true iff any SCC has size > 1.
@@ -433,7 +471,30 @@ impl Ball {
         cost: &C,
         limits: BestFirstLimits<'_>,
     ) -> BestFirstOutcome {
-        let analysis = analyze_ball(self, query, cost);
+        self.best_first_strings_with_stop(query, cost, limits, || false)
+    }
+
+    /// Like `best_first_strings`, polling `should_stop` cooperatively inside analysis and search.
+    pub fn best_first_strings_with_stop<C: WeightedEditCost, F: FnMut() -> bool>(
+        &self,
+        query: &[Token],
+        cost: &C,
+        limits: BestFirstLimits<'_>,
+        mut should_stop: F,
+    ) -> BestFirstOutcome {
+        let mut stop_check = || {
+            limits
+                .interrupt
+                .is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
+                || should_stop()
+        };
+        let Some(analysis) = analyze_ball(self, query, cost, &mut stop_check) else {
+            return BestFirstOutcome {
+                results: Vec::new(),
+                stop: BestFirstStopReason::Interrupted,
+                pops: 0,
+            };
+        };
         if analysis.live.is_empty() || !analysis.live[0] {
             return BestFirstOutcome {
                 results: Vec::new(),
@@ -544,11 +605,7 @@ impl Ball {
 
         let mut stop_reason = BestFirstStopReason::Complete;
         while let Some(item) = heap.pop() {
-            if (raw_pops & INTERRUPT_POLL_MASK) == 0
-                && limits
-                    .interrupt
-                    .is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
-            {
+            if (raw_pops & INTERRUPT_POLL_MASK) == 0 && stop_check() {
                 stop_reason = BestFirstStopReason::Interrupted;
                 break;
             }

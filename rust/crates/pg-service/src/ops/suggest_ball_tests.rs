@@ -2025,3 +2025,114 @@ fn morphlm_edit1_oversample_respects_phase2_reserve_and_deterministic_mode() {
     assert_eq!(det.edit1_target_max(), 20);
     assert!(!det.may_stop(1));
 }
+
+#[test]
+fn run_costed_best_first_marks_capped_even_when_edit2_below_pool_cap() {
+    let session = guessing(EngineConfig::cli());
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::new(std::sync::Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = crate::ranking::SignalStore::empty();
+    let screening = super::Screening {
+        stage: None,
+        state: ScreenState::Used,
+        ball: true,
+        scorer: &scorer,
+        signals: &signals,
+    };
+    let table = std::sync::Arc::new(crate::cost_table::CostTable::flat(
+        [crate::cost_table::UNIT; 4],
+    ));
+    let costing = super::Costing {
+        table,
+        max_cost: Some(2 * crate::cost_table::UNIT),
+        pool_cap: 10,
+    };
+    let edit1 = crate::candidates::CostedEdit1 {
+        candidates: Vec::new(),
+        one: std::collections::HashMap::new(),
+        parents: Vec::new(),
+        max_one_cost: 0,
+        generated: 0,
+    };
+    let seen = std::collections::HashSet::new();
+    let bf = crate::screen::CostedBallWords {
+        words: vec![("kat".to_string(), 2 * crate::cost_table::UNIT)],
+        capped_results: true,
+        pops: 1,
+    };
+    let mut search = super::Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(5),
+        10,
+    );
+    search.run_costed_best_first(&bf, &seen, &edit1, &costing, 0, false);
+    assert_eq!(search.pool_cut, Some(super::StopReason::WorkLimit));
+    assert!(
+        search.limits.iter().any(|l| l == "cost_candidates_capped"),
+        "expected cost_candidates_capped in {:?}",
+        search.limits
+    );
+}
+
+#[test]
+fn run_costed_best_first_handles_dynamic_signals_and_preserves_utf8_order() {
+    let session = guessing(EngineConfig::cli());
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let scorer = crate::ranking::WeightedLinearScorer::new(std::sync::Arc::clone(
+        crate::suggest_weights::SuggestWeights::default_weights(),
+    ));
+    let signals = crate::ranking::SignalStore::empty();
+    let screening = super::Screening {
+        stage: None,
+        state: ScreenState::Used,
+        ball: true,
+        scorer: &scorer,
+        signals: &signals,
+    };
+    let table = std::sync::Arc::new(crate::cost_table::CostTable::flat(
+        [crate::cost_table::UNIT; 4],
+    ));
+    let costing = super::Costing {
+        table,
+        max_cost: Some(2 * crate::cost_table::UNIT),
+        pool_cap: 10,
+    };
+    let edit1 = crate::candidates::CostedEdit1 {
+        candidates: Vec::new(),
+        one: std::collections::HashMap::new(),
+        parents: Vec::new(),
+        max_one_cost: 0,
+        generated: 0,
+    };
+    let seen = std::collections::HashSet::new();
+    let bf = crate::screen::CostedBallWords {
+        words: vec![
+            ("aka".to_string(), 2 * crate::cost_table::UNIT),
+            ("kat".to_string(), 2 * crate::cost_table::UNIT),
+        ],
+        capped_results: false,
+        pops: 2,
+    };
+    let mut search = super::Search::new(
+        &session,
+        0,
+        &bounds,
+        screening,
+        web_time::Instant::now(),
+        web_time::Duration::from_secs(5),
+        10,
+    );
+    search.policy.has_dynamic_signals = true;
+    search.run_costed_best_first(&bf, &seen, &edit1, &costing, 0, false);
+    assert_eq!(search.pool_cut, None);
+    let words: Vec<&str> = search.found.iter().map(|s| s.word.as_str()).collect();
+    assert_eq!(words, vec!["kat"]);
+}

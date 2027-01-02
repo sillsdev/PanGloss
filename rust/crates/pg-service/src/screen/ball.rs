@@ -15,7 +15,7 @@ use super::{Answerer, ScreenSession, SuppliedOverlay};
 use crate::bounds::Bounds;
 use crate::candidates::{readings, strip, units, Alphabet};
 use crate::ops::suggest_ball_cost::{
-    extract_costed_survivors, stop_is_usable, BestFirstBallRequest, CostTableBallCost,
+    extract_costed_survivors_with_stop, stop_is_usable, BestFirstBallRequest, CostTableBallCost,
 };
 
 /// Most survivors one ball lists; a larger answer is undecided, not truncated.
@@ -102,6 +102,7 @@ impl BallDetail {
             }
             (BallPhaseCode::ForwardDet, None) => "ball_stopped_forward_det",
             (BallPhaseCode::Strings, Some(BallCapKind::Survivors)) => "ball_capped_strings",
+            (BallPhaseCode::Strings, Some(BallCapKind::Steps)) => "ball_capped_strings_steps",
             (BallPhaseCode::Strings, None) => "ball_stopped_strings",
             (_, Some(_)) => "ball_capped",
         }
@@ -290,7 +291,6 @@ impl ScreenSession {
             (class, attested.contains(text.as_str()))
         };
         let interrupt = bounds.interrupt_within(timeout);
-        let cancel_flag = bounds.cancel_flag();
         let mut stop_now = || interrupt.why().is_some();
         let mut stop = |_: u64| interrupt.why().is_some();
         let (direct_strings, witness_strings) = {
@@ -388,7 +388,8 @@ impl ScreenSession {
             (direct, witness)
         };
         let try_best_first = |survivors: &pg_cascade::screen::Ball,
-                              request: &BestFirstBallRequest<'_>|
+                              request: &BestFirstBallRequest<'_>,
+                              allow_step_cap_fallback: bool|
          -> Option<(ReadingBallOutcome, Option<BallDetail>)> {
             let single_token_ok = off_positions == 0
                 && outside_alphabet.is_empty()
@@ -419,14 +420,17 @@ impl ScreenSession {
             let alpha_tokens: Vec<u32> = letters.iter().map(|t| t[0]).collect();
             let adapter =
                 CostTableBallCost::new(request.table, &by_token, &query_tokens, &alpha_tokens)?;
-            let outcome = extract_costed_survivors(
+            let outcome = extract_costed_survivors_with_stop(
                 survivors,
                 &query_tokens,
                 &adapter,
                 request,
-                Some(&*cancel_flag),
+                || interrupt.why().is_some(),
             );
             if !stop_is_usable(outcome.stop) {
+                if matches!(outcome.stop, BestFirstStopReason::StepCap) && allow_step_cap_fallback {
+                    return None;
+                }
                 return Some(match outcome.stop {
                     BestFirstStopReason::Interrupted => (
                         ReadingBallOutcome::Stopped,
@@ -457,6 +461,8 @@ impl ScreenSession {
                     words.push((w, cost));
                 }
             }
+            // Re-sort equal-cost ties by UTF-8 `String` to match `ball_costed_edit2` determinism.
+            words.sort_by(|a, b| (a.1, a.0.as_str()).cmp(&(b.1, b.0.as_str())));
             Some((
                 ReadingBallOutcome::BestFirst(CostedBallWords {
                     words,
@@ -523,17 +529,21 @@ impl ScreenSession {
                     }
                     BallOutcome::Survivors(s) => s,
                 };
-                if let Some(request) = best_first.filter(|r| r.prefer_best_first) {
-                    if let Some(res) = try_best_first(&survivors, request) {
+                let mut tried_best_first = false;
+                if let Some(request) = best_first.filter(|r| r.exact_d2 && r.prefer_best_first) {
+                    tried_best_first = true;
+                    if let Some(res) = try_best_first(&survivors, request, true) {
                         return res;
                     }
                 }
                 match survivors.strings_stoppable(MAX_SURVIVORS, MAX_TOKENS, &mut stop_now) {
                     Ok(strings) => strings,
                     Err(StringsStop::Capped) => {
-                        if let Some(request) = best_first {
-                            if let Some(res) = try_best_first(&survivors, request) {
-                                return res;
+                        if !tried_best_first {
+                            if let Some(request) = best_first.filter(|r| r.exact_d2) {
+                                if let Some(res) = try_best_first(&survivors, request, false) {
+                                    return res;
+                                }
                             }
                         }
                         return (
@@ -765,7 +775,7 @@ impl ScreenSession {
         }
     }
 
-    /// Like [`Self::ball_filter_with_detail`], using `Ball::best_first_strings` directly on Tier-2 survivors.
+    /// Like `ball_filter_with_detail`, using `Ball::best_first_strings` directly on Tier-2 survivors.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn ball_costed_with_detail(
         &self,

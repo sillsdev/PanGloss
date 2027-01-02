@@ -680,6 +680,8 @@ impl Search<'_> {
             return None;
         }
         let budget = self.edit2_ball_limit().min(self.remaining());
+        let exact_d2 =
+            crate::ops::suggest_ball_cost::is_exact_d2_table(&costing.table, alphabet, word);
         let request = crate::ops::suggest_ball_cost::BestFirstBallRequest {
             table: &costing.table,
             max_cost: costing.max_cost.unwrap_or(u64::MAX),
@@ -689,11 +691,8 @@ impl Search<'_> {
                 .saturating_add(costing.pool_cap)
                 .saturating_add(16),
             max_pops: crate::ops::suggest_ball_cost::MAX_BEST_FIRST_POPS,
-            prefer_best_first: crate::ops::suggest_ball_cost::is_exact_d2_table(
-                &costing.table,
-                alphabet,
-                word,
-            ),
+            exact_d2,
+            prefer_best_first: exact_d2 && costing.max_cost.is_some(),
         };
         let (outcome, detail) = crate::ops::suggest_screen::ball_costed_with_detail_for_words(
             self.session,
@@ -736,7 +735,7 @@ impl Search<'_> {
         }
     }
 
-    fn run_costed_best_first(
+    pub(super) fn run_costed_best_first(
         &mut self,
         bf: &crate::screen::CostedBallWords,
         seen: &HashSet<String>,
@@ -745,6 +744,10 @@ impl Search<'_> {
         base_made: u64,
         may_lower_edit1: bool,
     ) {
+        debug_assert!(bf
+            .words
+            .windows(2)
+            .all(|w| (w[0].1, w[0].0.as_str()) <= (w[1].1, w[1].0.as_str())));
         let mut lowered: HashMap<String, u64> = HashMap::new();
         let mut promoted: Vec<Candidate> = Vec::new();
         let mut edit2: Vec<Candidate> = Vec::new();
@@ -778,9 +781,7 @@ impl Search<'_> {
                 cost: *cost,
             });
         }
-        if bf.capped_results && edit2.len() >= costing.pool_cap {
-            edit2_capped = true;
-        }
+        edit2_capped |= bf.capped_results;
         promoted.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
         self.finish_costed_ball_edit2(
             BallEdit2 {

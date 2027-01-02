@@ -1,4 +1,4 @@
-//! `CostTable`-backed [`WeightedEditCost`] adapter for [`pg_cascade::screen::Ball::best_first_strings`].
+//! `CostTable`-backed `WeightedEditCost` adapter for `pg_cascade::screen::Ball::best_first_strings`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -22,11 +22,13 @@ pub(crate) struct BestFirstBallRequest<'a> {
     pub(crate) max_cost: u64,
     pub(crate) max_results: usize,
     pub(crate) max_pops: usize,
-    /// When `true`, Tier-2 balls skip `strings_stoppable` and run `best_first_strings` directly.
+    /// True iff `table` obeys exact 2-edit Damerau-Levenshtein semantics on this word and alphabet.
+    pub(crate) exact_d2: bool,
+    /// When `true` (and `exact_d2`), Tier-2 balls try `best_first_strings` before `strings_stoppable`.
     pub(crate) prefer_best_first: bool,
 }
 
-/// Token-level `WeightedEditCost` delegating directly to [`CostTable::cost`] for single-token units.
+/// Token-level `WeightedEditCost` delegating directly to `CostTable::cost` for single-token units.
 pub(crate) struct CostTableBallCost<'a> {
     table: &'a CostTable,
     /// Per-token single-char NFD string when `max_tok < 4096`.
@@ -183,13 +185,25 @@ pub(crate) fn is_exact_d2_table(table: &CostTable, alphabet: &Alphabet, word: &s
             }
         }
     }
-    for pair in word_units.windows(2) {
-        if pair[0] != pair[1] {
-            observe(table.cost(EditOp::Transpose {
-                first: pair[0],
-                second: pair[1],
-            }));
+    let all_units: std::collections::BTreeSet<&str> = alpha_units
+        .iter()
+        .map(String::as_str)
+        .chain(word_units.iter().copied())
+        .collect();
+    if all_units.len() <= 64 {
+        for &a in &all_units {
+            for &b in &all_units {
+                if a != b {
+                    observe(table.cost(EditOp::Transpose {
+                        first: a,
+                        second: b,
+                    }));
+                }
+            }
         }
+    } else {
+        // Sound O(1) fallback for large alphabets: include the table-wide cheapest edit.
+        observe(table.cheapest_edit());
     }
     if min_op == u64::MAX {
         return true;
@@ -198,7 +212,29 @@ pub(crate) fn is_exact_d2_table(table: &CostTable, alphabet: &Alphabet, word: &s
     min_op > 0 && 3u64.saturating_mul(min_op) >= 2u64.saturating_mul(max_op)
 }
 
-/// Runs [`pg_cascade::screen::Ball::best_first_strings`] with `request` and cooperative cancellation `cancel_flag`.
+/// Runs `pg_cascade::screen::Ball::best_first_strings_with_stop` with `request` and cooperative stop callback.
+pub(crate) fn extract_costed_survivors_with_stop<F: FnMut() -> bool>(
+    ball: &pg_cascade::screen::Ball,
+    query_tokens: &[Token],
+    adapter: &CostTableBallCost<'_>,
+    request: &BestFirstBallRequest<'_>,
+    should_stop: F,
+) -> BestFirstOutcome {
+    ball.best_first_strings_with_stop(
+        query_tokens,
+        adapter,
+        BestFirstLimits {
+            max_cost: request.max_cost,
+            max_results: request.max_results,
+            max_pops: request.max_pops,
+            interrupt: None,
+        },
+        should_stop,
+    )
+}
+
+/// Runs `pg_cascade::screen::Ball::best_first_strings` with `request` and optional cancellation flag.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn extract_costed_survivors(
     ball: &pg_cascade::screen::Ball,
     query_tokens: &[Token],
@@ -323,6 +359,21 @@ mod tests {
 
         let accented_alpha = Alphabet::new(["a", "e\u{0301}"]);
         assert!(!is_exact_d2_table(&metric, &accented_alpha, "a"));
+
+        // Transpose formed after deleting 'x' undercuts 2 * max_op even though word_units.windows(2) misses it.
+        let trans_alpha = Alphabet::new(["a", "b", "c", "x"]);
+        let post_edit_trans = compile_table(json!({
+            "schema": "pangloss.costTable",
+            "schemaVersion": 1,
+            "id": "post-edit-trans",
+            "version": "1",
+            "source": "user",
+            "defaultCosts": { "sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0 },
+            "del": { "x": 0.9 },
+            "trans": { "b": { "a": 0.5 }, "c": { "a": 0.5 } }
+        }));
+        assert!(post_edit_trans.obeys_triangle_inequality());
+        assert!(!is_exact_d2_table(&post_edit_trans, &trans_alpha, "axbc"));
     }
 
     #[test]
@@ -373,6 +424,7 @@ mod tests {
             max_cost: 2 * UNIT,
             max_results: 40,
             max_pops: MAX_BEST_FIRST_POPS,
+            exact_d2: true,
             prefer_best_first: true,
         };
         let out = extract_costed_survivors(&ball, &query_toks, &adapter, &req, None);
@@ -384,10 +436,29 @@ mod tests {
         assert!(out.results[32..].iter().all(|(_, c)| *c == (UNIT * 2) / 10));
         assert!(out.pops < 5_000, "unexpected pop count: {}", out.pops);
 
-        // Verify cooperative interrupt and StepCap stops.
+        // Verify cooperative interrupt (both AtomicBool and closure callback) and StepCap stops.
         let flag = AtomicBool::new(true);
         let stopped = extract_costed_survivors(&ball, &query_toks, &adapter, &req, Some(&flag));
         assert_eq!(stopped.stop, BestFirstStopReason::Interrupted);
+
+        let mut polls = 0usize;
+        let stopped_cb =
+            extract_costed_survivors_with_stop(&ball, &query_toks, &adapter, &req, || {
+                polls += 1;
+                polls >= 3
+            });
+        assert_eq!(stopped_cb.stop, BestFirstStopReason::Interrupted);
+        assert!(polls >= 3);
+
+        // Verify `Bounds` deadline/cancel propagation through `with_external_cancel`.
+        let cancel = crate::CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let interrupt = bounds.interrupt_within(web_time::Duration::ZERO);
+        let deadline_stopped =
+            extract_costed_survivors_with_stop(&ball, &query_toks, &adapter, &req, || {
+                interrupt.why().is_some()
+            });
+        assert_eq!(deadline_stopped.stop, BestFirstStopReason::Interrupted);
 
         let tight = BestFirstBallRequest { max_pops: 5, ..req };
         let capped = extract_costed_survivors(&ball, &query_toks, &adapter, &tight, None);
@@ -528,12 +599,14 @@ mod tests {
             ),
         ] {
             let table = compile_table(table_json);
+            let exact_d2 = is_exact_d2_table(&table, &alpha, "ace");
             let req = BestFirstBallRequest {
                 table: &table,
                 max_cost: 2 * UNIT,
                 max_results: 64,
                 max_pops: MAX_BEST_FIRST_POPS,
-                prefer_best_first: is_exact_d2_table(&table, &alpha, "ace"),
+                exact_d2,
+                prefer_best_first: exact_d2,
             };
             let (outcome, _) = crate::ops::suggest_screen::ball_costed_with_detail_for_words(
                 &session,
