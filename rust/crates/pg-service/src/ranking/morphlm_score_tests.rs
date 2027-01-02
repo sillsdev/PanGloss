@@ -8,6 +8,7 @@ use pg_parse::WordAnalysis;
 use crate::bounds::Bounds;
 use crate::ops::suggest::{Suggestion, SuggestionKind};
 use crate::ranking::morphlm_tests::{analysis, load_fixture_session, tiny_config, word};
+use crate::ranking::scorer::CandidateScorer;
 use crate::ranking::{
     morphlm_grammar_hash, morphlm_vocab_hash, rerank_morphlm_suggestions_with_config,
     MorphLmRuntime, SignalStore, WeightedLinearScorer,
@@ -628,14 +629,13 @@ fn vouched_only_candidate_imputes_cohort_median_in_morphlm_rerank() {
     assert_eq!(all_vouched, before);
 
     // Word splits (from_grammar=false, source=None) are excluded from LM median imputation.
-    let mut split_sugg = Suggestion {
+    let split_sugg = Suggestion {
         word: "a b".to_string(),
         source: None,
         from_grammar: false,
         has_verdict: false,
         ..make_sugg("a b", 0, false)
     };
-    split_sugg.source = None;
     let mut mixed = vec![
         split_sugg,
         make_sugg("vouched_decoy", 1, false),
@@ -656,4 +656,71 @@ fn vouched_only_candidate_imputes_cohort_median_in_morphlm_rerank() {
     let vouched_after = mixed.iter().find(|s| s.word == "vouched_decoy").unwrap();
     assert_eq!(split_after.penalty_units, 0, "word split stays excluded");
     assert!(vouched_after.penalty_units > 0, "vouched gets median");
+
+    // Adding lm_penalty > 0 to a vouched candidate must keep doc-only clamping and 0-edit dominance.
+    let attested = crate::ranking::SurfaceWordCounts::from_entries([("vouched_decoy", 5_000u32)]);
+    let doc = crate::ranking::SurfaceWordCounts::from_entries([("vouched_decoy", 100u32)]);
+    let rich_signals = SignalStore::empty()
+        .with_attested_word_counts(Some(&attested))
+        .with_doc_word_counts(Some(&doc));
+    for scale in ["1.0", "0.0"] {
+        let toml = include_str!("../../weights/default.toml")
+            .replace(
+                "vouched_cost_scale = 1.0",
+                &format!("vouched_cost_scale = {scale}"),
+            )
+            .replace("doc_word_weight = 0.032", "doc_word_weight = 100.0");
+        let s = WeightedLinearScorer::new(Arc::new(
+            crate::suggest_weights::SuggestWeights::from_text(&toml).unwrap(),
+        ));
+        let max_b = s.max_surface_word_bonus(&rich_signals);
+        let base_score = s.score_suggest(
+            &crate::ranking::SuggestFeatures {
+                word: "vouched_decoy",
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: 0,
+                script_swapped: false,
+                origin: crate::ranking::CandidateOrigin::Vouched(crate::Source::Wordlist),
+                readings: &[],
+            },
+            &rich_signals,
+        );
+        let mut cohort = vec![
+            Suggestion {
+                word: "vouched_decoy".to_string(),
+                cost_units: base_score.cost_units,
+                base_cost_units: base_score.base_cost_units,
+                ..make_sugg("vouched_decoy", 0, false)
+            },
+            make_sugg("best", 1, true),
+            make_sugg("worst", 2, true),
+        ];
+        assert!(rerank_morphlm_suggestions_with_config(
+            &mut cohort,
+            &[&empty_r, &r_best, &r_worst],
+            &s,
+            &rt,
+            30.0,
+            MorphLmScoringConfig::default(),
+            &rich_signals,
+            &bounds,
+        ));
+        let after = cohort.iter().find(|x| x.word == "vouched_decoy").unwrap();
+        assert!(
+            after.penalty_units > 0,
+            "scale={scale}: expected median LM penalty"
+        );
+        assert!(
+            after.cost_units >= base_score.cost_units,
+            "scale={scale}: lm_penalty lowered vouched cost ({} < {})",
+            after.cost_units,
+            base_score.cost_units
+        );
+        assert!(
+            after.cost_units >= max_b,
+            "scale={scale}: vouched edit-1 broke 0-edit dominance ({} < {max_b})",
+            after.cost_units
+        );
+    }
 }

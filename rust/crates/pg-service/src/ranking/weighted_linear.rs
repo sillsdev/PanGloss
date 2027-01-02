@@ -136,6 +136,29 @@ impl WeightedLinearScorer {
         }
     }
 
+    fn cached_surface_shift(
+        &self,
+        cached: &CachedSuggestFeatures<'_>,
+        signals: &SignalStore<'_>,
+        max_bonus: u64,
+    ) -> u64 {
+        if cached.kind == SuggestionKind::Script {
+            max_bonus
+        } else if !cached.from_grammar && cached.source.is_some() {
+            self.vouched_surface_shift(
+                cached.word,
+                cached.kind,
+                cached.edits,
+                cached.base_cost_units,
+                signals,
+                max_bonus,
+            )
+        } else {
+            let bonus = self.surface_word_bonus(cached.word, signals);
+            max_bonus.saturating_sub(bonus)
+        }
+    }
+
     /// Re-scores a cached `suggest` candidate with an explicit `penalty_units` and identical clamping.
     #[cfg(feature = "morphlm")]
     pub(crate) fn rerank_cached_with_penalty(
@@ -145,8 +168,8 @@ impl WeightedLinearScorer {
         signals: &SignalStore<'_>,
     ) -> SuggestScore {
         let max_bonus = self.max_surface_word_bonus(signals);
-        let bonus = self.surface_word_bonus(cached.word, signals);
-        if penalty_units == 0 && bonus == 0 && max_bonus == 0 {
+        let shift = self.cached_surface_shift(cached, signals, max_bonus);
+        if penalty_units == 0 && shift == 0 {
             return SuggestScore {
                 cost_units: cached.base_cost_units,
                 base_cost_units: cached.base_cost_units,
@@ -164,7 +187,7 @@ impl WeightedLinearScorer {
                 cached.script_swapped,
                 penalty_units,
             )
-            .saturating_add(max_bonus.saturating_sub(bonus));
+            .saturating_add(shift);
         SuggestScore {
             cost_units: cost,
             base_cost_units: cached.base_cost_units,
@@ -528,19 +551,8 @@ impl CandidateScorer for WeightedLinearScorer {
         let max_bonus = self.max_surface_word_bonus(signals);
         let prior = self.word_prior(cached.readings, signals);
         let log_prob = prior.map(f64::ln);
+        let shift = self.cached_surface_shift(cached, signals, max_bonus);
         if !cached.from_grammar || cached.kind == SuggestionKind::Script {
-            let shift = if cached.kind == SuggestionKind::Script || cached.source.is_none() {
-                max_bonus
-            } else {
-                self.vouched_surface_shift(
-                    cached.word,
-                    cached.kind,
-                    cached.edits,
-                    cached.base_cost_units,
-                    signals,
-                    max_bonus,
-                )
-            };
             return SuggestScore {
                 cost_units: cached.base_cost_units.saturating_add(shift),
                 base_cost_units: cached.base_cost_units,
@@ -549,8 +561,7 @@ impl CandidateScorer for WeightedLinearScorer {
             };
         }
         let penalty = self.penalty_of(prior);
-        let bonus = self.surface_word_bonus(cached.word, signals);
-        if penalty == 0 && bonus == 0 && max_bonus == 0 {
+        if penalty == 0 && shift == 0 {
             return SuggestScore {
                 cost_units: cached.base_cost_units,
                 base_cost_units: cached.base_cost_units,
@@ -568,7 +579,7 @@ impl CandidateScorer for WeightedLinearScorer {
                 cached.script_swapped,
                 penalty,
             )
-            .saturating_add(max_bonus.saturating_sub(bonus));
+            .saturating_add(shift);
         SuggestScore {
             cost_units: cost,
             base_cost_units: cached.base_cost_units,
