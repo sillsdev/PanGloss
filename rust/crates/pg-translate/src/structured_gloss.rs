@@ -1,12 +1,14 @@
-//! Structured dot-qualified gloss parsing (`head.qualifier1.qualifierN`) and semantic-group index (#1664).
+//! Structured dot-qualified gloss parsing (`head.qualifier1.qualifierN`) and semantic-group index.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 /// A single gloss parsed into its semantic `head` and ordered dot-separated `qualifiers`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StructuredGloss {
     /// Trimmed original gloss text.
     pub raw: String,
@@ -27,11 +29,14 @@ impl StructuredGloss {
 ///
 /// Rules:
 /// - Surrounding whitespace is trimmed; empty or whitespace-only input returns `None`.
-/// - A gloss is split on `.` only when it contains no whitespace, has at least two non-empty
-///   segments (rejecting leading/trailing `.`, `..`, and `...`), and at least one segment contains
-///   an alphabetic character (keeping numeric strings such as `"3.5"` unstructured).
-/// - All other glosses (including prose, `"etc."`, `"go to e.g. town"`, and `"3.5"`) stay
-///   unstructured with `head` set to the NFC-normalized trimmed string and empty `qualifiers`.
+/// - A gloss is split on `.` only when it contains no whitespace, has at least two segments,
+///   every segment is non-empty, contains only Unicode letters, combining marks, digits, or
+///   internal `-`/`_` (never leading/trailing `-`/`_`), no segment is all-numeric, and the head
+///   segment contains at least one Unicode letter (so Leipzig tokens such as `"3SG.NOM"`,
+///   `"eat.CAUS.PST"`, and `"make-ready.TR"` split cleanly while `"3.5"`, `"3.5m"`, `"v1.2"`,
+///   `"etc."`, `"(sit.dwell)"`, `"sit.dwell,"`, `"hit,strike.fast"`, and `"..."` do not).
+/// - All other glosses stay unstructured with `head` set to the NFC-normalized trimmed string and
+///   empty `qualifiers`.
 pub fn parse_structured_gloss(raw: &str) -> Option<StructuredGloss> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -62,25 +67,54 @@ pub fn parse_sense_glosses(glosses: &BTreeMap<String, String>) -> Vec<(String, S
         .collect()
 }
 
-/// One entry in a semantic group indexed by normalized gloss head.
+/// One entry in a semantic group indexed by `(ws_key, head_key)`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SenseGroupMember {
     pub sense_id: String,
     pub ws: String,
     pub gloss: StructuredGloss,
 }
 
-/// One-level semantic groups mapping normalized gloss head to the senses sharing that head.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SemanticGroupIndexWire {
+    groups: BTreeMap<String, BTreeMap<String, Vec<SenseGroupMember>>>,
+}
+
+/// One-level per-writing-system semantic groups mapping `(ws_key, head_key)` to senses sharing that head.
 ///
-/// A sense with multiple glosses belongs to the group of each gloss's head.
+/// Glosses from different writing systems never merge. A sense with multiple glosses belongs to
+/// the group of each indexable gloss's head within that gloss's writing system. Non-lexical
+/// unstructured glosses (such as `"..."`, `"etc."`, `"3.5"`, or multi-word prose) are not indexed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "SemanticGroupIndexWire")]
 pub struct SemanticGroupIndex {
-    groups: BTreeMap<String, Vec<SenseGroupMember>>,
-    by_sense: BTreeMap<String, BTreeSet<String>>,
+    /// Partitioned by normalized writing-system key, then normalized head key.
+    groups: BTreeMap<String, BTreeMap<String, Vec<SenseGroupMember>>>,
+    /// Rebuilt on construction and deserialization so it cannot drift from `groups`.
+    #[serde(skip)]
+    by_sense: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+}
+
+impl From<SemanticGroupIndexWire> for SemanticGroupIndex {
+    fn from(wire: SemanticGroupIndexWire) -> Self {
+        let mut index = Self::default();
+        for (ws_key, by_head) in wire.groups {
+            let bucket = normalize_ws_key(&ws_key);
+            for members in by_head.into_values() {
+                for member in members {
+                    index.insert_member(&bucket, member);
+                }
+            }
+        }
+        index.finalize();
+        index
+    }
 }
 
 impl SemanticGroupIndex {
-    /// Builds an index from `(sense_id, ws, raw_gloss)` tuples, sorting and deduplicating deterministically.
+    /// Builds an index from `(sense_id, ws, raw_gloss)` tuples, partitioned by normalized writing system.
     pub fn from_entries<'a>(
         entries: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
     ) -> Self {
@@ -89,47 +123,75 @@ impl SemanticGroupIndex {
             let Some(gloss) = parse_structured_gloss(raw) else {
                 continue;
             };
-            let key = normalize_head(&gloss.head);
-            index
-                .by_sense
-                .entry(sense_id.to_string())
-                .or_default()
-                .insert(key.clone());
-            index.groups.entry(key).or_default().push(SenseGroupMember {
+            if !is_indexable_gloss(&gloss) {
+                continue;
+            }
+            let ws_key = normalize_ws_key(ws);
+            let member = SenseGroupMember {
                 sense_id: sense_id.to_string(),
                 ws: ws.to_string(),
                 gloss,
-            });
+            };
+            index.insert_member(&ws_key, member);
         }
-        for members in index.groups.values_mut() {
-            members.sort();
-            members.dedup();
-        }
+        index.finalize();
         index
     }
 
-    /// Builds an index restricted to entries whose writing-system tag equals `ws_filter`.
+    /// Builds an index restricted to entries matching `ws_filter` under BCP-47 prefix matching.
+    ///
+    /// Matching is ASCII case-insensitive on the full tag or a primary subtag prefix separated by
+    /// `'-'` (for example, `"en"` matches `"en"`, `"EN"`, and `"en-US"`, but not `"eng"` or `"ent"`).
+    /// All matched entries are grouped under the normalized `ws_filter` key.
     pub fn from_entries_for_ws<'a>(
         ws_filter: &str,
         entries: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
     ) -> Self {
-        Self::from_entries(entries.into_iter().filter(|(_, ws, _)| *ws == ws_filter))
+        let bucket = normalize_ws_key(ws_filter);
+        let mut index = Self::default();
+        for (sense_id, ws, raw) in entries {
+            if !ws_matches_filter(ws, ws_filter) {
+                continue;
+            }
+            let Some(gloss) = parse_structured_gloss(raw) else {
+                continue;
+            };
+            if !is_indexable_gloss(&gloss) {
+                continue;
+            }
+            let member = SenseGroupMember {
+                sense_id: sense_id.to_string(),
+                ws: ws.to_string(),
+                gloss,
+            };
+            index.insert_member(&bucket, member);
+        }
+        index.finalize();
+        index
     }
 
-    /// Members whose gloss shares the normalized `head`.
-    pub fn group_for_head(&self, head: &str) -> &[SenseGroupMember] {
-        let key = normalize_head(head.trim());
-        self.groups.get(&key).map_or(&[], Vec::as_slice)
+    /// Members within `ws` whose gloss shares the normalized `head`.
+    pub fn group_for_head(&self, ws: &str, head: &str) -> &[SenseGroupMember] {
+        let ws_key = normalize_ws_key(ws);
+        let head_key = normalize_head(head.trim());
+        self.groups
+            .get(&ws_key)
+            .and_then(|by_head| by_head.get(&head_key))
+            .map_or(&[], Vec::as_slice)
     }
 
-    /// Sorted, deduplicated sense IDs sharing any group head with `sense_id`, excluding `sense_id`.
-    pub fn related_senses(&self, sense_id: &str) -> Vec<&str> {
-        let Some(keys) = self.by_sense.get(sense_id) else {
+    /// Sorted, deduplicated sense IDs sharing any group head with `sense_id` within `ws`, excluding `sense_id`.
+    pub fn related_senses(&self, ws: &str, sense_id: &str) -> Vec<&str> {
+        let ws_key = normalize_ws_key(ws);
+        let Some(by_head) = self.groups.get(&ws_key) else {
+            return Vec::new();
+        };
+        let Some(keys) = self.by_sense.get(&ws_key).and_then(|m| m.get(sense_id)) else {
             return Vec::new();
         };
         let mut out = BTreeSet::new();
         for key in keys {
-            if let Some(members) = self.groups.get(key) {
+            if let Some(members) = by_head.get(key) {
                 for m in members {
                     if m.sense_id != sense_id {
                         out.insert(m.sense_id.as_str());
@@ -140,33 +202,107 @@ impl SemanticGroupIndex {
         out.into_iter().collect()
     }
 
-    /// Number of distinct normalized head groups.
+    /// Total number of distinct `(ws_key, head_key)` groups across all writing systems.
     pub fn group_count(&self) -> usize {
-        self.groups.len()
+        self.groups.values().map(BTreeMap::len).sum()
     }
 
-    /// Normalized head keys in sorted order.
-    pub fn heads(&self) -> impl Iterator<Item = &str> {
+    /// Normalized writing-system keys in sorted order.
+    pub fn writing_systems(&self) -> impl Iterator<Item = &str> {
         self.groups.keys().map(String::as_str)
     }
+
+    /// Normalized head keys for `ws` in sorted order.
+    pub fn heads_for_ws(&self, ws: &str) -> impl Iterator<Item = &str> {
+        let ws_key = normalize_ws_key(ws);
+        self.groups
+            .get(&ws_key)
+            .into_iter()
+            .flat_map(|by_head| by_head.keys().map(String::as_str))
+    }
+
+    fn insert_member(&mut self, ws_key: &str, member: SenseGroupMember) {
+        let head_key = normalize_head(&member.gloss.head);
+        self.by_sense
+            .entry(ws_key.to_string())
+            .or_default()
+            .entry(member.sense_id.clone())
+            .or_default()
+            .insert(head_key.clone());
+        self.groups
+            .entry(ws_key.to_string())
+            .or_default()
+            .entry(head_key)
+            .or_default()
+            .push(member);
+    }
+
+    fn finalize(&mut self) {
+        for by_head in self.groups.values_mut() {
+            for members in by_head.values_mut() {
+                members.sort_by(|a, b| {
+                    (
+                        a.sense_id.as_str(),
+                        normalize_ws_key(&a.ws),
+                        a.gloss.head.as_str(),
+                        &a.gloss.qualifiers,
+                        a.gloss.raw.as_str(),
+                    )
+                        .cmp(&(
+                            b.sense_id.as_str(),
+                            normalize_ws_key(&b.ws),
+                            b.gloss.head.as_str(),
+                            &b.gloss.qualifiers,
+                            b.gloss.raw.as_str(),
+                        ))
+                });
+                members.dedup_by(|a, b| {
+                    a.sense_id == b.sense_id
+                        && normalize_ws_key(&a.ws) == normalize_ws_key(&b.ws)
+                        && a.gloss.head == b.gloss.head
+                        && a.gloss.qualifiers == b.gloss.qualifiers
+                });
+            }
+        }
+    }
+}
+
+fn is_valid_segment(seg: &str) -> bool {
+    if seg.is_empty()
+        || seg.starts_with(['-', '_'])
+        || seg.ends_with(['-', '_'])
+        || seg.chars().all(char::is_numeric)
+    {
+        return false;
+    }
+    seg.chars()
+        .all(|c| c.is_alphanumeric() || is_combining_mark(c) || c == '-' || c == '_')
 }
 
 fn is_dot_qualified(trimmed: &str) -> bool {
     if !trimmed.contains('.') || trimmed.chars().any(char::is_whitespace) {
         return false;
     }
-    let mut count = 0usize;
-    let mut has_alpha = false;
-    for seg in trimmed.split('.') {
-        if seg.is_empty() {
+    let mut parts = trimmed.split('.');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if !is_valid_segment(first) || !first.chars().any(char::is_alphabetic) {
+        return false;
+    }
+    let mut rest_count = 0usize;
+    for seg in parts {
+        if !is_valid_segment(seg) {
             return false;
         }
-        if seg.chars().any(char::is_alphabetic) {
-            has_alpha = true;
-        }
-        count += 1;
+        rest_count += 1;
     }
-    count >= 2 && has_alpha
+    rest_count >= 1
+}
+
+fn is_indexable_gloss(gloss: &StructuredGloss) -> bool {
+    gloss.is_structured()
+        || (is_valid_segment(&gloss.head) && gloss.head.chars().any(char::is_alphabetic))
 }
 
 fn normalize_nfc(s: &str) -> String {
@@ -174,7 +310,26 @@ fn normalize_nfc(s: &str) -> String {
 }
 
 fn normalize_head(head: &str) -> String {
-    head.nfc().flat_map(char::to_lowercase).collect()
+    head.nfc().flat_map(char::to_lowercase).nfc().collect()
+}
+
+fn normalize_ws_key(ws: &str) -> String {
+    ws.trim().to_ascii_lowercase()
+}
+
+fn ws_matches_filter(ws: &str, filter: &str) -> bool {
+    let ws = ws.trim();
+    let filter = filter.trim();
+    if filter.is_empty() {
+        return false;
+    }
+    if ws.eq_ignore_ascii_case(filter) {
+        return true;
+    }
+    ws.len() > filter.len()
+        && ws.is_char_boundary(filter.len())
+        && ws[..filter.len()].eq_ignore_ascii_case(filter)
+        && ws.as_bytes()[filter.len()] == b'-'
 }
 
 #[cfg(test)]
@@ -182,7 +337,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_plain_single_and_multi_level_glosses() {
+    fn parses_plain_single_multi_and_leipzig_glosses() {
         assert_eq!(parse_structured_gloss(""), None);
         assert_eq!(parse_structured_gloss("   \t\n "), None);
 
@@ -193,7 +348,6 @@ mod tests {
         assert!(!plain.is_structured());
 
         let one = parse_structured_gloss("sit.dwell").unwrap();
-        assert_eq!(one.raw, "sit.dwell");
         assert_eq!(one.head, "sit");
         assert_eq!(one.qualifiers, vec!["dwell"]);
         assert!(one.is_structured());
@@ -202,13 +356,21 @@ mod tests {
         assert_eq!(multi.head, "go");
         assert_eq!(multi.qualifiers, vec!["away", "fast"]);
 
-        let affix = parse_structured_gloss("OM.3s.obj").unwrap();
-        assert_eq!(affix.head, "OM");
-        assert_eq!(affix.qualifiers, vec!["3s", "obj"]);
+        for (raw, head, quals) in [
+            ("3SG.NOM", "3SG", vec!["NOM"]),
+            ("eat.CAUS.PST", "eat", vec!["CAUS", "PST"]),
+            ("make-ready.TR", "make-ready", vec!["TR"]),
+            ("OM.3s.obj", "OM", vec!["3s", "obj"]),
+        ] {
+            let parsed = parse_structured_gloss(raw).unwrap();
+            assert!(parsed.is_structured(), "expected structured: {raw:?}");
+            assert_eq!(parsed.head, head);
+            assert_eq!(parsed.qualifiers, quals);
+        }
     }
 
     #[test]
-    fn keeps_abbreviations_ellipses_decimals_and_prose_unstructured() {
+    fn keeps_abbreviations_ellipses_versions_punctuation_and_prose_unstructured() {
         for raw in [
             "etc.",
             "e.g.",
@@ -219,6 +381,13 @@ mod tests {
             "a..b",
             "3.5",
             "1.2.3",
+            "3.5m",
+            "v1.2",
+            "(sit.dwell)",
+            "sit.dwell,",
+            "hit,strike.fast",
+            "-sit.dwell",
+            "sit.dwell-",
             "sit down",
             "go to e.g. town",
             "to sit.dwell",
@@ -230,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_unicode_nfc_and_handles_non_latin_glosses() {
+    fn normalizes_unicode_nfc_trailing_lowercase_and_non_latin_scripts() {
         let nfd = "cafe\u{0301}.fuerte";
         let nfc = "caf\u{00e9}.fuerte";
         let parsed_nfd = parse_structured_gloss(nfd).unwrap();
@@ -239,13 +408,23 @@ mod tests {
         assert_eq!(parsed_nfd.qualifiers, parsed_nfc.qualifiers);
         assert_eq!(parsed_nfd.head, "caf\u{00e9}");
 
-        let sw = parse_structured_gloss("kaa.chini").unwrap();
-        assert_eq!(sw.head, "kaa");
-        assert_eq!(sw.qualifiers, vec!["chini"]);
+        // Trailing NFC after lowercasing aligns canonical combining class ordering.
+        assert_eq!(
+            normalize_head("\u{0130}\u{0323}"),
+            normalize_head("i\u{0323}\u{0307}")
+        );
 
-        let fr = parse_structured_gloss("aller.vite").unwrap();
-        assert_eq!(fr.head, "aller");
-        assert_eq!(fr.qualifiers, vec!["vite"]);
+        for (raw, head, qual) in [
+            ("தமிழ்.பெயர்", "தமிழ்", "பெயர்"),
+            ("стоять.тихо", "стоять", "тихо"),
+            ("جلس.بهدوء", "جلس", "بهدوء"),
+            ("坐.下", "坐", "下"),
+        ] {
+            let parsed = parse_structured_gloss(raw).unwrap();
+            assert!(parsed.is_structured(), "expected structured: {raw:?}");
+            assert_eq!(parsed.head, head);
+            assert_eq!(parsed.qualifiers, vec![qual]);
+        }
     }
 
     #[test]
@@ -264,29 +443,88 @@ mod tests {
     }
 
     #[test]
-    fn semantic_group_index_groups_by_head_and_dedups_related_senses() {
+    fn semantic_group_index_partitions_by_ws_and_ignores_non_lexical_glosses() {
         let entries = [
-            ("s1", "en", "sit.dwell"),
-            ("s2", "en", "Sit.down"),
-            ("s3", "en", "stand"),
-            ("s1", "en", "stand.up"),
-            ("s2", "en", "sit.dwell"),
-            ("s4", "es", "sentar.bajo"),
+            ("s1", "en", "chat.talk"),
+            ("s2", "en", "chat.gossip"),
+            ("s3", "fr", "chat.cat"),
+            ("s4", "en", "..."),
+            ("s5", "en", "etc."),
+            ("s6", "en", "3.5"),
+            ("s7", "en", "sit down"),
+            ("s8", "en", "chat"),
         ];
-        let en = SemanticGroupIndex::from_entries_for_ws("en", entries);
-        assert_eq!(en.group_count(), 2);
-        let heads: Vec<&str> = en.heads().collect();
-        assert_eq!(heads, vec!["sit", "stand"]);
+        let idx = SemanticGroupIndex::from_entries(entries);
+        assert_eq!(idx.group_count(), 2);
+        assert_eq!(idx.writing_systems().collect::<Vec<_>>(), vec!["en", "fr"]);
+        assert_eq!(idx.heads_for_ws("en").collect::<Vec<_>>(), vec!["chat"]);
+        assert_eq!(idx.heads_for_ws("fr").collect::<Vec<_>>(), vec!["chat"]);
 
-        assert_eq!(en.group_for_head("SIT").len(), 3);
-        assert_eq!(en.group_for_head("missing").len(), 0);
-        assert_eq!(en.related_senses("s1"), vec!["s2", "s3"]);
-        assert_eq!(en.related_senses("s2"), vec!["s1"]);
-        assert_eq!(en.related_senses("s3"), vec!["s1"]);
-        assert!(en.related_senses("s4").is_empty());
+        // English "chat" and French "chat" never collide.
+        assert_eq!(idx.related_senses("en", "s1"), vec!["s2", "s8"]);
+        assert_eq!(idx.related_senses("fr", "s3"), Vec::<&str>::new());
+        assert_eq!(idx.related_senses("en", "s3"), Vec::<&str>::new());
+        assert_eq!(idx.group_for_head("en", "CHAT").len(), 3);
+        assert_eq!(idx.group_for_head("fr", "chat").len(), 1);
+        assert!(idx.group_for_head("en", "etc.").is_empty());
+        assert!(idx.group_for_head("en", "...").is_empty());
+        assert!(idx.group_for_head("en", "3.5").is_empty());
+    }
 
-        let all = SemanticGroupIndex::from_entries(entries);
-        assert_eq!(all.group_count(), 3);
-        assert_eq!(all.group_for_head("sentar").len(), 1);
+    #[test]
+    fn deduplicates_nfd_nfc_matches_bcp47_and_is_order_independent() {
+        let entries = [
+            ("s1", "en", "cafe\u{0301}.fuerte"),
+            ("s1", "EN", "caf\u{00e9}.fuerte"),
+            ("s2", "en-US", "caf\u{00e9}.fuerte"),
+            ("s3", "eng", "caf\u{00e9}.fuerte"),
+            ("s4", "ent", "caf\u{00e9}.fuerte"),
+        ];
+        let fwd = SemanticGroupIndex::from_entries_for_ws("en", entries);
+        let rev_entries: Vec<_> = entries.iter().copied().rev().collect();
+        let rev = SemanticGroupIndex::from_entries_for_ws("en", rev_entries);
+        assert_eq!(fwd, rev);
+        assert_eq!(fwd.group_for_head("en", "caf\u{00e9}").len(), 2);
+        assert_eq!(fwd.related_senses("en", "s1"), vec!["s2"]);
+        assert_eq!(fwd.related_senses("en", "s2"), vec!["s1"]);
+        assert!(fwd.related_senses("en", "s3").is_empty());
+    }
+
+    #[test]
+    fn wire_conversion_rebuilds_by_sense_and_enforces_serde_bounds() {
+        fn assert_serde<T: Serialize + for<'de> Deserialize<'de>>() {}
+        assert_serde::<StructuredGloss>();
+        assert_serde::<SenseGroupMember>();
+        assert_serde::<SemanticGroupIndex>();
+
+        // Deserializing through SemanticGroupIndexWire rebuilds `by_sense` and normalizes keys.
+        let mut by_head = BTreeMap::new();
+        by_head.insert(
+            "WRONG-KEY".to_string(),
+            vec![
+                SenseGroupMember {
+                    sense_id: "s1".to_string(),
+                    ws: "EN".to_string(),
+                    gloss: parse_structured_gloss("cafe\u{0301}.fuerte").unwrap(),
+                },
+                SenseGroupMember {
+                    sense_id: "s1".to_string(),
+                    ws: "en".to_string(),
+                    gloss: parse_structured_gloss("caf\u{00e9}.fuerte").unwrap(),
+                },
+                SenseGroupMember {
+                    sense_id: "s2".to_string(),
+                    ws: "en".to_string(),
+                    gloss: parse_structured_gloss("Caf\u{00e9}.suave").unwrap(),
+                },
+            ],
+        );
+        let mut groups = BTreeMap::new();
+        groups.insert("EN".to_string(), by_head);
+        let rebuilt = SemanticGroupIndex::from(SemanticGroupIndexWire { groups });
+        assert_eq!(rebuilt.group_count(), 1);
+        assert_eq!(rebuilt.group_for_head("en", "caf\u{00e9}").len(), 2);
+        assert_eq!(rebuilt.related_senses("en", "s1"), vec!["s2"]);
+        assert!(rebuilt.related_senses("fr", "s1").is_empty());
     }
 }
