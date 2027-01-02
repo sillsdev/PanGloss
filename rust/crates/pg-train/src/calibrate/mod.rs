@@ -261,11 +261,10 @@ impl Default for CalibrationConfig {
 }
 
 impl CalibrationConfig {
-    /// Return the effective prior, zeroing non-v1 weights when `v1_only` is enabled.
+    /// Return the effective prior, zeroing non-v1 Morph-LM weights when `v1_only` is enabled.
     pub fn effective_prior(&self) -> WeightVector {
         let mut p = self.prior;
         if self.v1_only {
-            p.doc_recency_weight = 0.0;
             p.lm_units_per_nat = 0.0;
             p.entropy_gate_strength = 0.0;
         }
@@ -472,7 +471,8 @@ pub fn fit_weights(
     if !best_loss.is_finite() || grad.iter().any(|g| !g.is_finite()) {
         return Err(CalibrationError::NonFinite("initial objective".to_owned()));
     }
-    let fixed_v1 = [false, false, false, true, true, true, false];
+    // Only lm_units_per_nat [4] and entropy_gate_strength [5] remain outside SuggestWeights v1.
+    let fixed_v1 = [false, false, false, false, true, true, false];
 
     let mut m = [0.0f64; N_WEIGHTS];
     let mut v = [0.0f64; N_WEIGHTS];

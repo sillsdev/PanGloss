@@ -240,7 +240,11 @@ fn v1_only_metadata_query_and_toml_sanitization() {
     assert_eq!(report.language, "default");
     assert_eq!(report.calibrated_weights.lm_units_per_nat, 0.0);
     assert_eq!(report.calibrated_weights.entropy_gate_strength, 0.0);
-    assert_eq!(report.calibrated_weights.doc_recency_weight, 0.0);
+    assert!(
+        report.calibrated_weights.doc_recency_weight > 0.0,
+        "expected --v1-only to tune active v1 doc_recency_weight, got {}",
+        report.calibrated_weights.doc_recency_weight
+    );
 
     let neg_zero = WeightVector {
         doc_recency_weight: -0.0,
@@ -554,6 +558,82 @@ fn entropy_gate_matches_pg_service_linear_clamp_and_finite_diff_gradient() {
             grad[5]
         );
     }
+}
+
+#[test]
+fn features_v1_end_to_end_ingest_summary_calibrate_and_toml() {
+    let mut jsonl = String::new();
+    for i in 0..30 {
+        let h_gold = 0.1 + 0.01 * ((i % 5) as f64);
+        let h_bad = 0.6 + 0.02 * ((i % 4) as f64);
+        let row = serde_json::json!({
+            "schema": "pangloss.speller_bench.features/v1",
+            "lang": "isl",
+            "category": if i < 24 { "ctx_200" } else { "rare_inflected_d1" },
+            "case_index": i,
+            "query": "hæfilegleik",
+            "gold": "hæfilegleika",
+            "weights": { "language": "default" },
+            "candidates": [
+                {
+                    "is_gold": true,
+                    "is_vouched": false,
+                    "edit_cost": 1.0,
+                    "trng_shape_nll": 1.2,
+                    "trng_attested_bonus": 0.9,
+                    "lm_nll": 0.5,
+                    "lm_entropy": h_gold,
+                    "doc_word_bonus": 0.4,
+                    "doc_recency": 0.85
+                },
+                {
+                    "is_gold": false,
+                    "is_vouched": true,
+                    "edit_cost": 1.0,
+                    "trng_shape_nll": 4.0,
+                    "trng_attested_bonus": 0.1,
+                    "lm_nll": 3.5,
+                    "lm_entropy": h_bad,
+                    "doc_word_bonus": 0.0,
+                    "doc_recency": 0.05
+                }
+            ]
+        });
+        jsonl.push_str(&row.to_string());
+        jsonl.push('\n');
+    }
+
+    let (queries, ingest) = parse_queries_jsonl(&jsonl, None).unwrap();
+    assert_eq!(queries.len(), 30);
+    assert!(queries.iter().all(|q| q.group == "isl"));
+    assert_eq!(ingest.features_v1_rows, 30);
+    assert_eq!(ingest.direct_rows, 0);
+    assert_eq!(ingest.skipped_no_gold_rows, 0);
+    assert_eq!(ingest.total_candidates, 60);
+    assert_eq!(ingest.nonzero_trng_shape_nll, 60);
+    assert_eq!(ingest.nonzero_trng_attested_bonus, 60);
+    assert_eq!(ingest.nonzero_lm_nll, 60);
+    assert_eq!(ingest.nonzero_lm_entropy, 60);
+    assert_eq!(ingest.nonzero_doc_word_bonus, 30);
+    assert_eq!(ingest.nonzero_doc_recency, 60);
+    assert_eq!(ingest.vouched_candidates, 30);
+
+    let cfg = CalibrationConfig {
+        min_dev_queries: 20,
+        language: "isl".to_owned(),
+        run_lolo: false,
+        ..CalibrationConfig::default()
+    };
+    let report = calibrate_weights(&queries, &cfg).unwrap();
+    assert!(report.gates_passed);
+    let w = report.calibrated_weights;
+    assert!(w.validate().is_ok());
+    assert!(w.doc_recency_weight > 0.0);
+
+    let toml = w.to_suggest_weights_toml(&report.language, report.fallback_reason.as_deref());
+    assert!(toml.contains("language = \"isl\""));
+    assert!(toml.contains(&format!("doc_recency_weight = {:.6}", w.doc_recency_weight)));
+    assert!(!toml.contains("# doc_recency_weight ="));
 }
 
 #[test]
