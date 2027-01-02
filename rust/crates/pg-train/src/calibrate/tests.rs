@@ -568,11 +568,36 @@ fn ingest_features_v1_maps_signals_without_conflating_log_prob() {
     assert_eq!(s.nonzero_trng_shape_nll, 0);
     assert_eq!(s.nonzero_lm_nll, 0);
     assert!(q.candidates[0].is_vouched);
-    assert!((q.candidates[0].edit_cost - 1.25).abs() < 1e-12);
+    assert!((q.candidates[0].edit_cost - 1.0).abs() < 1e-12);
     assert_eq!(q.candidates[0].trng_shape_nll, 0.0);
     assert_eq!(q.candidates[0].lm_nll, 0.0);
     assert!(!q.candidates[1].is_vouched);
     assert!((q.candidates[1].edit_cost - 2.0).abs() < 1e-12);
+
+    // `fieldworks` is vouched; ranked `cost` is never used as `edit_cost`.
+    let fw_and_cost = r#"{
+        "schema": "pangloss.speller_bench.features/v1",
+        "weights": {"language": "swh"},
+        "candidates": [
+            {"is_gold": true, "edits": 2, "cost": 105.0, "origin": "fieldworks"},
+            {"is_gold": false, "edits": 1, "cost": 42.0, "origin": "grammar"}
+        ]
+    }"#;
+    let (qf, sf) = parse_query_line(fw_and_cost, None).unwrap();
+    assert!(qf.candidates[0].is_vouched);
+    assert!((qf.candidates[0].edit_cost - 2.0).abs() < 1e-12);
+    assert!(!qf.candidates[1].is_vouched);
+    assert!((qf.candidates[1].edit_cost - 1.0).abs() < 1e-12);
+    assert_eq!(sf.vouched_candidates, 1);
+
+    // Missing both edit_cost and edits must fail loudly (never fall back to cost).
+    let missing_edit = r#"{
+        "schema": "pangloss.speller_bench.features/v1",
+        "candidates": [{"is_gold": true, "cost": 105.0}]
+    }"#;
+    let err = parse_query_line(missing_edit, None).unwrap_err();
+    assert!(matches!(err, CalibrationError::InvalidInput(_)));
+    assert!(err.to_string().contains("missing both edit_cost and edits"));
 
     let with_raw = r#"{
         "schema": "pangloss.speller_bench.features/v1",
@@ -604,7 +629,7 @@ fn ingest_features_v1_maps_signals_without_conflating_log_prob() {
 
 #[test]
 fn ingest_group_override_priority_and_unknown_schema_rejection() {
-    let base = r#"{"schema":"pangloss.speller_bench.features/v1","group":"row_g","lang":"row_l","weights":{"language":"w_lang"},"candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    let base = r#"{"schema":"pangloss.speller_bench.features/v1","group":"row_g","lang":"row_l","weights":{"language":"w_lang"},"candidates":[{"is_gold":true,"edits":1}]}"#;
     assert_eq!(
         parse_query_line(base, Some("cli_g")).unwrap().0.group,
         "cli_g"
@@ -615,35 +640,83 @@ fn ingest_group_override_priority_and_unknown_schema_rejection() {
     );
     assert_eq!(parse_query_line(base, None).unwrap().0.group, "row_g");
 
-    let no_group = r#"{"schema":"pangloss.speller_bench.features/v1","lang":"row_l","weights":{"language":"w_lang"},"candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    let no_group = r#"{"schema":"pangloss.speller_bench.features/v1","lang":"row_l","weights":{"language":"w_lang"},"candidates":[{"is_gold":true,"edits":1}]}"#;
     assert_eq!(parse_query_line(no_group, None).unwrap().0.group, "row_l");
 
-    let only_w_lang = r#"{"schema":"pangloss.speller_bench.features/v1","weights":{"language":"isl"},"candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    let only_w_lang = r#"{"schema":"pangloss.speller_bench.features/v1","weights":{"language":"isl"},"candidates":[{"is_gold":true,"edits":1}]}"#;
     assert_eq!(parse_query_line(only_w_lang, None).unwrap().0.group, "isl");
 
-    let default_w_lang = r#"{"schema":"pangloss.speller_bench.features/v1","weights":{"language":"default"},"candidates":[{"is_gold":true,"cost":1.0}]}"#;
+    let default_w_lang = r#"{"schema":"pangloss.speller_bench.features/v1","weights":{"language":"default"},"candidates":[{"is_gold":true,"edits":1}]}"#;
     assert_eq!(
         parse_query_line(default_w_lang, None).unwrap().0.group,
         "default"
     );
 
-    let unknown_schema = r#"{"schema":"pangloss.speller_bench.features/v2","candidates":[{"is_gold":true,"cost":1.0}]}"#;
-    let err = parse_query_line(unknown_schema, None).unwrap_err();
-    assert!(matches!(err, CalibrationError::InvalidInput(_)));
-    assert!(err.to_string().contains("unsupported features schema"));
+    // Direct query: override fills omitted group; whitespace-only group fails.
+    let direct_no_group = r#"{"candidates":[{"is_gold":true,"edit_cost":1.0}]}"#;
+    assert_eq!(
+        parse_query_line(direct_no_group, Some("  ceb  "))
+            .unwrap()
+            .0
+            .group,
+        "ceb"
+    );
+    let direct_padded = r#"{"group":"  isl  ","candidates":[{"is_gold":true,"edit_cost":1.0}]}"#;
+    assert_eq!(
+        parse_query_line(direct_padded, None).unwrap().0.group,
+        "isl"
+    );
+    let direct_blank = r#"{"group":"   ","candidates":[{"is_gold":true,"edit_cost":1.0}]}"#;
+    assert!(matches!(
+        parse_query_line(direct_blank, None).unwrap_err(),
+        CalibrationError::InvalidInput(_)
+    ));
 
-    let non_finite = r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edit_cost":1e999}]}"#;
-    let err = parse_query_line(non_finite, None).unwrap_err();
-    assert!(matches!(err, CalibrationError::InvalidInput(_)));
+    // Unknown, null, and non-string schema values rejected.
+    for bad_schema in [
+        r#"{"schema":"pangloss.speller_bench.features/v2","candidates":[{"is_gold":true,"edits":1}]}"#,
+        r#"{"schema":null,"candidates":[{"is_gold":true,"edits":1}]}"#,
+        r#"{"schema":123,"candidates":[{"is_gold":true,"edits":1}]}"#,
+    ] {
+        let err = parse_query_line(bad_schema, None).unwrap_err();
+        assert!(matches!(err, CalibrationError::InvalidInput(_)));
+    }
+
+    // Negative and non-finite feature values rejected.
+    for bad_val in [
+        r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edit_cost":-0.1}]}"#,
+        r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edits":1,"lm_nll":-1.0}]}"#,
+        r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edits":1,"trng_shape_nll":-0.01}]}"#,
+        r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edits":1,"trng_attested_bonus":-1.0}]}"#,
+        r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edits":1,"lm_entropy":-0.2}]}"#,
+        r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edits":1,"doc_word_bonus":-0.5}]}"#,
+        r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edits":1,"doc_recency":-0.5}]}"#,
+        r#"{"schema":"pangloss.speller_bench.features/v1","candidates":[{"is_gold":true,"edit_cost":1e999}]}"#,
+    ] {
+        let err = parse_query_line(bad_val, None).unwrap_err();
+        assert!(
+            matches!(err, CalibrationError::InvalidInput(_)),
+            "expected InvalidInput for {bad_val}"
+        );
+    }
 }
 
 #[test]
-fn ingest_multi_file_lolo_calibration_end_to_end() {
+fn ingest_multi_file_lolo_calibration_skips_no_gold_features_v1_rows() {
     let make_jsonl = || {
         let mut s = String::new();
+        // One gold_rank: null row (zero is_gold candidates) + one empty candidates row.
+        s.push_str(
+            r#"{"schema":"pangloss.speller_bench.features/v1","category":"ctx_200","gold_rank":null,"candidates":[{"is_gold":false,"edits":1}]}"#,
+        );
+        s.push('\n');
+        s.push_str(
+            r#"{"schema":"pangloss.speller_bench.features/v1","category":"ctx_200","gold_rank":null,"candidates":[]}"#,
+        );
+        s.push('\n');
         for i in 0..30 {
             let line = format!(
-                r#"{{"schema":"pangloss.speller_bench.features/v1","category":"ctx_200","weights":{{"language":"default"}},"candidates":[{{"is_gold":true,"cost":1.0,"lm_nll":0.2,"trng_shape_nll":{:.2}}},{{"is_gold":false,"cost":0.8,"lm_nll":4.0,"trng_shape_nll":{:.2}}}]}}"#,
+                r#"{{"schema":"pangloss.speller_bench.features/v1","category":"ctx_200","weights":{{"language":"default"}},"candidates":[{{"is_gold":true,"edits":1,"cost":101.0,"lm_nll":0.2,"trng_shape_nll":{:.2}}},{{"is_gold":false,"edits":1,"cost":100.5,"lm_nll":4.0,"trng_shape_nll":{:.2}}}]}}"#,
                 5.0 + (i % 3) as f64,
                 14.0 + (i % 4) as f64,
             );
@@ -658,6 +731,7 @@ fn ingest_multi_file_lolo_calibration_end_to_end() {
     summary.merge(&tur_s);
     all.extend(tur_q);
     assert_eq!(summary.features_v1_rows, 60);
+    assert_eq!(summary.skipped_no_gold_rows, 4);
     assert_eq!(summary.direct_rows, 0);
     assert_eq!(summary.nonzero_lm_nll, 120);
     assert_eq!(summary.nonzero_trng_shape_nll, 120);

@@ -86,13 +86,18 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
                 let val = args
                     .get(i + 1)
                     .ok_or_else(|| CliFailure::usage("flag --features requires a value"))?;
+                if val.starts_with("--") {
+                    return Err(CliFailure::usage(format!(
+                        "flag --features expected a path, got flag-like token: {val}"
+                    )));
+                }
                 if out
                     .features
                     .iter()
                     .any(|prev| same_output_path(prev.path, val))
                 {
                     return Err(CliFailure::usage(format!(
-                        "duplicate --features path: {val}"
+                        "duplicate input features path: {val}"
                     )));
                 }
                 out.features.push(FeatureInput {
@@ -113,13 +118,23 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
                         "flag --group-features requires a non-empty group name",
                     ));
                 }
+                if group.starts_with("--") {
+                    return Err(CliFailure::usage(format!(
+                        "flag --group-features expected a group name, got flag-like token: {group}"
+                    )));
+                }
+                if val.starts_with("--") {
+                    return Err(CliFailure::usage(format!(
+                        "flag --group-features expected a path, got flag-like token: {val}"
+                    )));
+                }
                 if out
                     .features
                     .iter()
                     .any(|prev| same_output_path(prev.path, val))
                 {
                     return Err(CliFailure::usage(format!(
-                        "duplicate --features/--group-features path: {val}"
+                        "duplicate input features path: {val}"
                     )));
                 }
                 out.features.push(FeatureInput {
@@ -374,20 +389,68 @@ mod tests {
         );
 
         // Duplicate path across --features and --group-features.
+        let dup_err = parse_args(&args(&[
+            "--features",
+            "same.jsonl",
+            "--group-features",
+            "swh",
+            "./same.jsonl",
+            "--report",
+            "r.json",
+        ]))
+        .err()
+        .unwrap();
+        assert!(dup_err.usage);
+        assert!(dup_err.message.contains("duplicate input features path"));
+
+        // Flag-like tokens rejected for <group> and <path>.
         assert!(
             parse_args(&args(&[
-                "--features",
-                "same.jsonl",
                 "--group-features",
-                "swh",
-                "./same.jsonl",
                 "--report",
-                "r.json"
+                "a.jsonl",
+                "--out-toml",
+                "w.toml"
             ]))
             .err()
             .unwrap()
             .usage
         );
+        assert!(
+            parse_args(&args(&["--group-features", "swh", "--report", "r.json"]))
+                .err()
+                .unwrap()
+                .usage
+        );
+        assert!(
+            parse_args(&args(&["--features", "--report", "r.json"]))
+                .err()
+                .unwrap()
+                .usage
+        );
+    }
+
+    #[test]
+    fn run_calibrate_weights_rejects_group_features_collision_with_outputs() {
+        let out_toml_err = run_calibrate_weights(&args(&[
+            "--group-features",
+            "swh",
+            "same.jsonl",
+            "--out-toml",
+            "./same.jsonl",
+        ]))
+        .unwrap_err();
+        assert!(out_toml_err.usage);
+
+        let report_err = run_calibrate_weights(&args(&[
+            "--group-features",
+            "swh",
+            "same.jsonl",
+            "--report",
+            "sub/../same.jsonl",
+        ]))
+        .unwrap_err();
+        assert!(report_err.usage);
     }
 
     #[test]
@@ -396,7 +459,7 @@ mod tests {
         let f_swh = dir.path().join("swh.jsonl");
         let f_tur = dir.path().join("tur.jsonl");
         let report_path = dir.path().join("report.json");
-        let line = r#"{"schema":"pangloss.speller_bench.features/v1","category":"ctx_200","weights":{"language":"default"},"candidates":[{"is_gold":true,"cost":1.0,"origin":"wordlist"},{"is_gold":false,"cost":2.0,"origin":"grammar"}]}"#;
+        let line = r#"{"schema":"pangloss.speller_bench.features/v1","category":"ctx_200","weights":{"language":"default"},"candidates":[{"is_gold":true,"edits":1,"cost":105.0,"origin":"wordlist"},{"is_gold":false,"edits":2,"cost":110.0,"origin":"fieldworks"}]}"#;
         let body = format!("{line}\n").repeat(30);
         fs::write(&f_swh, &body).unwrap();
         fs::write(&f_tur, &body).unwrap();
@@ -417,7 +480,8 @@ mod tests {
         let summary: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(summary["ingest"]["features_v1_rows"], 60);
         assert_eq!(summary["ingest"]["direct_rows"], 0);
-        assert_eq!(summary["ingest"]["vouched_candidates"], 60);
+        assert_eq!(summary["ingest"]["skipped_no_gold_rows"], 0);
+        assert_eq!(summary["ingest"]["vouched_candidates"], 120);
         assert_eq!(summary["ingest"]["nonzero_lm_nll"], 0);
 
         let report: serde_json::Value =

@@ -13,6 +13,7 @@ pub const FEATURES_V1_SCHEMA: &str = "pangloss.speller_bench.features/v1";
 pub struct IngestSummary {
     pub direct_rows: usize,
     pub features_v1_rows: usize,
+    pub skipped_no_gold_rows: usize,
     pub total_candidates: usize,
     pub nonzero_trng_shape_nll: usize,
     pub nonzero_trng_attested_bonus: usize,
@@ -28,6 +29,7 @@ impl IngestSummary {
     pub fn merge(&mut self, other: &Self) {
         self.direct_rows += other.direct_rows;
         self.features_v1_rows += other.features_v1_rows;
+        self.skipped_no_gold_rows += other.skipped_no_gold_rows;
         self.total_candidates += other.total_candidates;
         self.nonzero_trng_shape_nll += other.nonzero_trng_shape_nll;
         self.nonzero_trng_attested_bonus += other.nonzero_trng_attested_bonus;
@@ -77,6 +79,7 @@ struct FeaturesV1Weights {
     language: Option<String>,
 }
 
+/// Candidate subset from `pangloss.speller_bench.features/v1`; ignores total ranked `cost`.
 #[derive(Debug, Deserialize)]
 struct FeaturesV1Candidate {
     is_gold: bool,
@@ -86,8 +89,6 @@ struct FeaturesV1Candidate {
     origin: Option<String>,
     #[serde(default)]
     edit_cost: Option<f64>,
-    #[serde(default)]
-    cost: Option<f64>,
     #[serde(default)]
     edits: Option<u32>,
     #[serde(default)]
@@ -144,12 +145,16 @@ fn resolve_group(row: &FeaturesV1Row, group_override: Option<&str>) -> String {
     "default".to_owned()
 }
 
-fn finite_or_err(value: f64, field: &str, cand_idx: usize) -> Result<f64, CalibrationError> {
-    if value.is_finite() {
+fn non_negative_finite_or_err(
+    value: f64,
+    field: &str,
+    cand_idx: usize,
+) -> Result<f64, CalibrationError> {
+    if value.is_finite() && value >= 0.0 {
         Ok(value)
     } else {
         Err(CalibrationError::InvalidInput(format!(
-            "candidate {cand_idx}: {field} must be finite, got {value}"
+            "candidate {cand_idx}: {field} must be finite and >= 0, got {value}"
         )))
     }
 }
@@ -165,26 +170,33 @@ fn convert_features_v1(
         .unwrap_or_else(default_category);
     let mut candidates = Vec::with_capacity(row.candidates.len());
     for (ci, c) in row.candidates.into_iter().enumerate() {
-        let edit_cost = finite_or_err(
-            c.edit_cost
-                .or(c.cost)
-                .unwrap_or_else(|| f64::from(c.edits.unwrap_or(0))),
-            "edit_cost",
-            ci,
-        )?;
-        let trng_shape_nll = finite_or_err(c.trng_shape_nll.unwrap_or(0.0), "trng_shape_nll", ci)?;
-        let trng_attested_bonus = finite_or_err(
+        let raw_edit_cost = match (c.edit_cost, c.edits) {
+            (Some(ec), _) => ec,
+            (None, Some(edits)) => f64::from(edits),
+            (None, None) => {
+                return Err(CalibrationError::InvalidInput(format!(
+                    "candidate {ci}: missing both edit_cost and edits"
+                )));
+            }
+        };
+        let edit_cost = non_negative_finite_or_err(raw_edit_cost, "edit_cost", ci)?;
+        let trng_shape_nll =
+            non_negative_finite_or_err(c.trng_shape_nll.unwrap_or(0.0), "trng_shape_nll", ci)?;
+        let trng_attested_bonus = non_negative_finite_or_err(
             c.trng_attested_bonus.unwrap_or(0.0),
             "trng_attested_bonus",
             ci,
         )?;
-        let lm_nll = finite_or_err(c.lm_nll.unwrap_or(0.0), "lm_nll", ci)?;
-        let lm_entropy = finite_or_err(c.lm_entropy.unwrap_or(0.0), "lm_entropy", ci)?;
-        let doc_word_bonus = finite_or_err(c.doc_word_bonus.unwrap_or(0.0), "doc_word_bonus", ci)?;
-        let doc_recency = finite_or_err(c.doc_recency.unwrap_or(0.0), "doc_recency", ci)?;
-        let is_vouched = c
-            .is_vouched
-            .unwrap_or_else(|| c.origin.as_deref() == Some("wordlist"));
+        let lm_nll = non_negative_finite_or_err(c.lm_nll.unwrap_or(0.0), "lm_nll", ci)?;
+        let lm_entropy = non_negative_finite_or_err(c.lm_entropy.unwrap_or(0.0), "lm_entropy", ci)?;
+        let doc_word_bonus =
+            non_negative_finite_or_err(c.doc_word_bonus.unwrap_or(0.0), "doc_word_bonus", ci)?;
+        let doc_recency =
+            non_negative_finite_or_err(c.doc_recency.unwrap_or(0.0), "doc_recency", ci)?;
+        let is_vouched = c.is_vouched.unwrap_or(matches!(
+            c.origin.as_deref(),
+            Some("wordlist" | "fieldworks")
+        ));
         candidates.push(CalibrationCandidate {
             is_gold: c.is_gold,
             edit_cost,
@@ -204,16 +216,14 @@ fn convert_features_v1(
     })
 }
 
-/// Parse one JSONL calibration line as either `pangloss.speller_bench.features/v1` or direct `CalibrationQuery`.
-pub fn parse_query_line(
+fn parse_query_line_inner(
     line: &str,
     group_override: Option<&str>,
-) -> Result<(CalibrationQuery, IngestSummary), CalibrationError> {
-    let raw: Value = serde_json::from_str(line)
+) -> Result<(CalibrationQuery, bool), CalibrationError> {
+    let mut raw: Value = serde_json::from_str(line)
         .map_err(|e| CalibrationError::InvalidInput(format!("invalid JSON line: {e}")))?;
-    let mut summary = IngestSummary::default();
 
-    let (query, is_features_v1) = match raw.get("schema") {
+    match raw.get("schema") {
         Some(schema_val) => {
             let schema = schema_val.as_str().ok_or_else(|| {
                 CalibrationError::InvalidInput(format!(
@@ -228,24 +238,40 @@ pub fn parse_query_line(
             let row: FeaturesV1Row = serde_json::from_value(raw).map_err(|e| {
                 CalibrationError::InvalidInput(format!("invalid {FEATURES_V1_SCHEMA} row: {e}"))
             })?;
-            (convert_features_v1(row, group_override)?, true)
+            Ok((convert_features_v1(row, group_override)?, true))
         }
         None => {
+            let override_trimmed = non_empty_trimmed(group_override);
+            if let (Some(g), Some(obj)) = (override_trimmed, raw.as_object_mut()) {
+                obj.insert("group".to_owned(), Value::String(g.to_owned()));
+                obj.remove("lang");
+            }
             let mut q: CalibrationQuery = serde_json::from_value(raw).map_err(|e| {
                 CalibrationError::InvalidInput(format!("invalid CalibrationQuery row: {e}"))
             })?;
-            if let Some(g) = non_empty_trimmed(group_override) {
-                q.group = g.to_owned();
+            q.group = q.group.trim().to_owned();
+            if q.group.is_empty() {
+                return Err(CalibrationError::InvalidInput(
+                    "direct CalibrationQuery row: group/lang must be non-empty".to_owned(),
+                ));
             }
-            (q, false)
+            Ok((q, false))
         }
-    };
+    }
+}
 
+/// Parse one JSONL calibration line as either `pangloss.speller_bench.features/v1` or direct `CalibrationQuery`.
+pub fn parse_query_line(
+    line: &str,
+    group_override: Option<&str>,
+) -> Result<(CalibrationQuery, IngestSummary), CalibrationError> {
+    let (query, is_features_v1) = parse_query_line_inner(line, group_override)?;
+    let mut summary = IngestSummary::default();
     summary.record_query(is_features_v1, &query);
     Ok((query, summary))
 }
 
-/// Parse all non-empty lines of a calibration JSONL document and return queries plus signal coverage.
+/// Parse calibration JSONL rows; skips `features/v1` rows without any `is_gold` candidate.
 pub fn parse_queries_jsonl(
     text: &str,
     group_override: Option<&str>,
@@ -257,14 +283,20 @@ pub fn parse_queries_jsonl(
         if trimmed.is_empty() {
             continue;
         }
-        let (query, row_summary) =
-            parse_query_line(trimmed, group_override).map_err(|e| match e {
+        let (query, is_features_v1) =
+            parse_query_line_inner(trimmed, group_override).map_err(|e| match e {
                 CalibrationError::InvalidInput(msg) => {
                     CalibrationError::InvalidInput(format!("line {}: {msg}", idx + 1))
                 }
                 other => other,
             })?;
-        summary.merge(&row_summary);
+        if is_features_v1
+            && (query.candidates.is_empty() || !query.candidates.iter().any(|c| c.is_gold))
+        {
+            summary.skipped_no_gold_rows += 1;
+            continue;
+        }
+        summary.record_query(is_features_v1, &query);
         queries.push(query);
     }
     Ok((queries, summary))

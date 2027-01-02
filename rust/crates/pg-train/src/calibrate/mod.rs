@@ -1,4 +1,4 @@
-//! Pure-Rust L2-shrunk pack-time speller weight calibrator (`#2209` S4).
+//! Pure-Rust L2-shrunk pack-time speller weight calibrator.
 
 mod eval;
 mod ingest;
