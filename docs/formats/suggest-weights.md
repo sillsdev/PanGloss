@@ -4,8 +4,9 @@ Every number that orders a `suggest` answer lives in one TOML file. A suggestion
 
 ## Choosing a file
 
-- A request with neither field below uses the shipped file for each group's language: the file whose `language` equals the group's tag (ASCII case-insensitively), else the tag with its last subtag dropped, and so on, else the built-in default. Only the default ships so far.
+- A request with neither field below uses the effective weights for each grammar slot: an embedded `.pgpack` `SWGT` section when present, else the shipped file whose `language` equals the group's tag (ASCII case-insensitively), else the tag with its last subtag dropped, and so on, else the built-in default. Only the default ships so far.
 - `suggestWeights` is a whole file inline, as TOML text. `suggestWeightsPath` is a file of at most 16 MiB read when the request runs. A host's file ranks every language of the request. Send at most one of the two.
+- Strict precedence for every knob is `request.lm*` > `request.suggestWeights` / `suggestWeightsPath` > pack `SWGT` > shipped `default.toml`. An explicit request field (such as `lmUnitsPerNat: 0.0` or `lmAffixWeight: 0.0`) overrides a nonzero value from the weights file or pack `SWGT`.
 - Each group in a `suggest` answer reports `weights: {language, sha}`, naming the file actually used (`language` tag and lowercase hex SHA-256 of its raw TOML bytes).
 - The weights' identity (a SHA-256 of the values, so comments and layout do not matter) is part of the suggest cache key.
 

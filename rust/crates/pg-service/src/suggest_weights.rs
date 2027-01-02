@@ -334,7 +334,7 @@ impl SuggestWeights {
         .sanitized()
     }
 
-    /// Returns a copy with validated Layer-1 `[frequency]` overrides applied (`units_per_nat` in edit-unit nats, before `* UNIT`).
+    /// Returns a copy with validated Layer-1 `[frequency]` overrides applied (`units_per_nat` in edit-unit nats, before `* UNIT`); recomputes `id()` while keeping the base file's raw `sha()`.
     pub(crate) fn with_frequency_override(
         &self,
         units_per_nat: Option<f64>,
@@ -494,14 +494,6 @@ impl SuggestWeights {
         self.frequency.doc_recency_weight.is_finite() && self.frequency.doc_recency_weight > 0.0
     }
 
-    /// Whether MorphLM Bayes context lift is enabled in `[morphlm]`.
-    pub(crate) fn uses_morphlm_bayes_lift(&self) -> bool {
-        self.morphlm.lm_units_per_nat.is_finite()
-            && self.morphlm.lm_units_per_nat > 0.0
-            && self.morphlm.bayes_lift_alpha.is_finite()
-            && self.morphlm.bayes_lift_alpha > 0.0
-    }
-
     /// Whether an open document's live counts (word-shape, surface-word, or recency) participate in ranking.
     pub(crate) fn uses_document(&self) -> bool {
         self.uses_word_shape_document() || self.uses_doc_word_counts() || self.uses_doc_recency()
@@ -584,17 +576,6 @@ impl Weights {
             Self::Shipped => {
                 SuggestWeights::default_weights().uses_doc_recency()
                     || shipped().iter().any(|w| w.uses_doc_recency())
-            }
-        }
-    }
-
-    /// Whether any file this `Weights` can pick enables MorphLM Bayes context lift.
-    pub(crate) fn any_uses_morphlm_bayes_lift(&self) -> bool {
-        match self {
-            Self::Host(own) => own.uses_morphlm_bayes_lift(),
-            Self::Shipped => {
-                SuggestWeights::default_weights().uses_morphlm_bayes_lift()
-                    || shipped().iter().any(|w| w.uses_morphlm_bayes_lift())
             }
         }
     }

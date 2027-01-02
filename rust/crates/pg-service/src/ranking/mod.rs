@@ -17,6 +17,7 @@ mod morphlm_score;
 mod morphlm_scorer;
 mod scorer;
 mod signals;
+pub(crate) mod slot_config;
 mod surface_word_counts;
 mod weighted_linear;
 

@@ -252,6 +252,7 @@ impl WeightedLinearScorer {
     }
 
     /// True when open-document word-shape counts participate in scoring.
+    #[cfg(test)]
     pub(crate) fn uses_word_shape_document(&self) -> bool {
         self.weights.uses_word_shape_document()
     }
