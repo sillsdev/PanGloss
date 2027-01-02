@@ -576,3 +576,64 @@ fn screen_surface_best_first_handles_base_union_and_replace_overlays() {
     assert_eq!(repl_out.stop, BestFirstStopReason::Complete);
     assert_eq!(repl_out.results, vec![(vec![3], 0), (vec![0], 100)]);
 }
+
+#[test]
+fn surface_nfa_min_len_to_final_prunes_dead_and_reduces_pops() {
+    struct NoHintCost(FlatEditCost);
+    impl WeightedEditCost for NoHintCost {
+        fn insert(&self, tok: Token) -> Option<u64> {
+            self.0.insert(tok)
+        }
+        fn delete(&self, q: Token) -> Option<u64> {
+            self.0.delete(q)
+        }
+        fn substitute(&self, q: Token, tok: Token) -> Option<u64> {
+            self.0.substitute(q, tok)
+        }
+        fn transpose(&self, q0: Token, q1: Token) -> Option<u64> {
+            self.0.transpose(q0, q1)
+        }
+    }
+
+    // State 0 accepts "a" via 0->1 (final), branches to a long chain 0->2->3->4->5->6 (final), and a dead sink 0->7->8.
+    let nfa = SurfaceNfa::from_raw_for_test(
+        5,
+        0,
+        vec![false, true, false, false, false, false, true, false, false],
+        &[
+            (0, 1, 1),
+            (0, 2, 2),
+            (2, 2, 3),
+            (3, 2, 4),
+            (4, 2, 5),
+            (5, 2, 6),
+            (0, 3, 7),
+            (7, 3, 8),
+        ],
+    );
+    assert_eq!(nfa.min_len_to_final(1), 0);
+    assert_eq!(nfa.min_len_to_final(0), 1);
+    assert_eq!(nfa.min_len_to_final(2), 4);
+    assert_eq!(nfa.min_len_to_final(7), u32::MAX);
+    assert!(!nfa.is_live(7));
+    assert!(!nfa.is_live(8));
+
+    let flat = FlatEditCost {
+        insert: 100,
+        delete: 100,
+        substitute: 100,
+        transpose: 80,
+    };
+    let no_hint = NoHintCost(flat);
+    let with_hint = nfa.best_first_edit_strings(&[1], &flat, Some(2), base_limits(200, 10));
+    let without_hint = nfa.best_first_edit_strings(&[1], &no_hint, Some(2), base_limits(200, 10));
+    assert_eq!(with_hint.stop, BestFirstStopReason::Complete);
+    assert_eq!(with_hint.results, without_hint.results);
+    assert_eq!(with_hint.results, vec![(vec![1], 0)]);
+    assert!(
+        with_hint.pops <= without_hint.pops,
+        "hinted pops {} should be <= unhinted pops {}",
+        with_hint.pops,
+        without_hint.pops
+    );
+}

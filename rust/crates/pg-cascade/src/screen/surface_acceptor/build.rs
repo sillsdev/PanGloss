@@ -120,6 +120,7 @@ impl SurfaceNfa {
             return Ok(None);
         }
         let alpha = tok.iter().copied().max().map_or(0, |m| m + 1);
+        let min_len_to_final = super::compute_min_len_to_final(&f, &row, &to);
         let nfa = Self {
             universe: universe_u32,
             start: s,
@@ -128,6 +129,7 @@ impl SurfaceNfa {
             tok,
             to,
             alpha,
+            min_len_to_final,
         };
         if nfa.serialized_bytes() > caps.max_bytes {
             return Ok(None);

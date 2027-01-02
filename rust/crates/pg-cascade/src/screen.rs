@@ -86,6 +86,7 @@ use super::layer::{ReduceMutation, SetOut};
 mod ball;
 mod ball_run;
 mod best_first;
+mod best_first_core;
 pub use ball::{build as ball_build, Ball, StringsStop};
 use ball_run::Halt;
 pub use ball_run::{BallOutcome, BallPhase};

@@ -24,7 +24,7 @@ pub(crate) struct BestFirstBallRequest<'a> {
     pub(crate) max_pops: usize,
     /// True iff `table` obeys exact 2-edit Damerau-Levenshtein semantics on this word and alphabet.
     pub(crate) exact_d2: bool,
-    /// When `true` (and `exact_d2`), Tier-2 balls try `best_first_strings` before `strings_stoppable`.
+    /// When `true` (and `exact_d2`), Tier-1 `SurfaceNfa` and Tier-2 balls try best-first extraction before eager enumeration.
     pub(crate) prefer_best_first: bool,
 }
 
@@ -39,6 +39,7 @@ pub(crate) struct CostTableBallCost<'a> {
     dense_attested: Vec<bool>,
     sparse_attested: HashSet<Token>,
     use_dense: bool,
+    min_ins_cost: Option<u64>,
 }
 
 impl<'a> CostTableBallCost<'a> {
@@ -89,9 +90,12 @@ impl<'a> CostTableBallCost<'a> {
                 }
             }
         }
+        let mut min_ins_cost: Option<u64> = None;
         for &tok in alphabet_tokens {
             let ch = *by_token.get(&tok)?;
             let nfd: String = ch.to_string().nfd().collect();
+            let ins_c = table.cost(EditOp::Insert { unit: &nfd });
+            min_ins_cost = Some(min_ins_cost.map_or(ins_c, |m| m.min(ins_c)));
             let is_att = attested.contains(nfd.as_str());
             if use_dense {
                 dense_text[tok as usize] = Some(nfd);
@@ -114,6 +118,7 @@ impl<'a> CostTableBallCost<'a> {
             dense_attested,
             sparse_attested,
             use_dense,
+            min_ins_cost,
         })
     }
 
@@ -189,6 +194,11 @@ impl WeightedEditCost for CostTableBallCost<'_> {
         let first = self.text(q0)?;
         let second = self.text(q1)?;
         Some(self.table.cost(EditOp::Transpose { first, second }))
+    }
+
+    #[inline]
+    fn min_insert_cost(&self) -> Option<u64> {
+        self.min_ins_cost
     }
 }
 
@@ -702,6 +712,153 @@ mod tests {
                 }
                 other => panic!("unexpected ball_costed_with_detail outcome: {other:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn unbounded_max_cost_best_first_matches_eager_and_times_long_words() {
+        let segs: String = ('a'..='p')
+            .map(|c| {
+                format!(
+                    "<SegmentDefinition id=\"s{c}\"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"
+                )
+            })
+            .collect();
+        let words = [
+            "abe",
+            "abc",
+            "aed",
+            "abcdef",
+            "abcdefghijklmn",
+            "abcdefghijklmo",
+            "abcdefghijklmp",
+            "abcdefghijkmno",
+            "abcdefghijklom",
+            "bcdefghijklmno",
+            "abcdefghijlmnop",
+            "abcdefghijklmnp",
+            "abcdefghijklmnop",
+        ];
+        let entries: String = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                format!(
+                    "<LexicalEntry id=\"l{i}\" partOfSpeech=\"posN\"><Allomorphs><Allomorph id=\"a{i}\"><PhoneticShape>{w}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>M{i}</MorphemeId><Gloss>g{i}</Gloss></LexicalEntry>"
+                )
+            })
+            .collect();
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput><Language><Name>BFU</Name>
+<PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>{segs}</SegmentDefinitions></CharacterDefinitionTable>
+<PhonologicalRuleDefinitions />
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes"><Name>Main</Name>
+<LexicalEntries>{entries}</LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#
+        );
+        let session = crate::session::Session::open_hc_xml(&xml, pg_parse::EngineConfig::cli())
+            .expect("grammar opens");
+        session
+            .screen_of(0, &pg_cascade::Interrupt::never())
+            .expect("screen builds");
+        let table_json = json!({
+            "schema": "pangloss.costTable",
+            "schemaVersion": 1,
+            "id": "kb-unbounded",
+            "version": "1",
+            "source": "user",
+            "defaultCosts": { "sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 0.8 },
+            "sub": { "b": { "c": 0.7 }, "n": { "o": 0.75 } }
+        });
+        let table = compile_table(table_json.clone());
+        let alpha = session.alphabet_of(0).clone();
+        let cancel = crate::CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+
+        for query in ["ace", "abcdefghijklmk", "abcdefghijklmnpo"] {
+            let exact_d2 = is_exact_d2_table(&table, &alpha, query);
+            assert!(exact_d2);
+            let req_bf = BestFirstBallRequest {
+                table: &table,
+                max_cost: u64::MAX,
+                max_results: 64,
+                max_pops: MAX_BEST_FIRST_POPS,
+                exact_d2,
+                prefer_best_first: true,
+            };
+            let req_eager = BestFirstBallRequest {
+                prefer_best_first: false,
+                ..req_bf
+            };
+            let t0 = web_time::Instant::now();
+            let (bf_out, _) = crate::ops::suggest_screen::ball_costed_with_detail_for_words(
+                &session,
+                0,
+                query,
+                2,
+                &alpha,
+                &bounds,
+                web_time::Duration::from_secs(5),
+                &req_bf,
+            )
+            .expect("screen ready");
+            let bf_us = t0.elapsed().as_micros();
+
+            let t1 = web_time::Instant::now();
+            let (eager_out, _) = crate::ops::suggest_screen::ball_costed_with_detail_for_words(
+                &session,
+                0,
+                query,
+                2,
+                &alpha,
+                &bounds,
+                web_time::Duration::from_secs(5),
+                &req_eager,
+            )
+            .expect("screen ready");
+            let eager_us = t1.elapsed().as_micros();
+
+            let bf_words = match bf_out {
+                crate::screen::CostedBallOutcome::BestFirst(bf) => bf.words,
+                other => panic!("expected BestFirst for {query}, got {other:?}"),
+            };
+            let eager_set: std::collections::BTreeSet<String> = match eager_out {
+                crate::screen::CostedBallOutcome::Filter(f) => {
+                    f.words().map(str::to_string).collect()
+                }
+                other => panic!("expected Filter for {query}, got {other:?}"),
+            };
+            let bf_set: std::collections::BTreeSet<String> =
+                bf_words.iter().map(|(w, _)| w.clone()).collect();
+            assert_eq!(bf_set, eager_set, "survivor mismatch on {query}");
+            eprintln!(
+                "max_cost=None query={query} (len={}): bf={bf_us}us eager={eager_us}us survivors={}",
+                query.len(),
+                bf_words.len()
+            );
+
+            let resp = crate::handle(
+                &session,
+                crate::Request::from_value(json!({
+                    "id": format!("u-{query}"),
+                    "op": "suggest",
+                    "word": query,
+                    "maxEdits": 2,
+                    "maxSuggestions": 10,
+                    "costTable": table_json
+                }))
+                .unwrap(),
+                &crate::CallCtx {
+                    cancel: &crate::CancelToken::new(),
+                    marks: None,
+                },
+            );
+            let val = serde_json::to_value(resp).unwrap();
+            let suggs = val["results"][0]["suggestions"].as_array().unwrap();
+            assert!(!suggs.is_empty(), "expected suggestions for {query}: {val}");
         }
     }
 }
