@@ -38,6 +38,7 @@ fn the_default_scores_are_the_ones_that_gave_the_old_order() {
     assert_eq!(w.frequency.document_weight, 0.0);
     assert_eq!(w.frequency.attested_word_weight, 0.662);
     assert_eq!(w.frequency.doc_word_weight, 0.032);
+    assert_eq!(w.frequency.doc_recency_weight, 0.0);
 }
 
 #[test]
@@ -71,6 +72,7 @@ fn every_key_is_required_and_named() {
             || line.starts_with("document_weight = ")
             || line.starts_with("attested_word_weight = ")
             || line.starts_with("doc_word_weight = ")
+            || line.starts_with("doc_recency_weight = ")
         {
             continue;
         }
@@ -335,19 +337,23 @@ fn surface_word_weights_parse_as_zero_when_omitted_and_reject_invalid_values() {
     let without_surface: String = DEFAULT
         .lines()
         .filter(|l| {
-            !l.starts_with("attested_word_weight = ") && !l.starts_with("doc_word_weight = ")
+            !l.starts_with("attested_word_weight = ")
+                && !l.starts_with("doc_word_weight = ")
+                && !l.starts_with("doc_recency_weight = ")
         })
         .collect::<Vec<_>>()
         .join("\n");
     let omitted = SuggestWeights::from_text(&without_surface).unwrap();
     assert_eq!(omitted.frequency.attested_word_weight, 0.0);
     assert_eq!(omitted.frequency.doc_word_weight, 0.0);
+    assert_eq!(omitted.frequency.doc_recency_weight, 0.0);
     assert_eq!(omitted.id(), zeroed.id());
     assert_ne!(omitted.id(), default.id());
 
     for (key, shipped) in [
         ("attested_word_weight", "0.662"),
         ("doc_word_weight", "0.032"),
+        ("doc_recency_weight", "0.0"),
     ] {
         let from = format!("{key} = {shipped}");
         let neg_zero = held_with(&from, &format!("{key} = -0.0"));
@@ -361,10 +367,10 @@ fn surface_word_weights_parse_as_zero_when_omitted_and_reject_invalid_values() {
             pos_zero.id(),
             "{key} positive differs from 0"
         );
-        if key == "attested_word_weight" {
-            assert_eq!(positive.frequency.attested_word_weight, 0.25);
-        } else {
-            assert_eq!(positive.frequency.doc_word_weight, 0.25);
+        match key {
+            "attested_word_weight" => assert_eq!(positive.frequency.attested_word_weight, 0.25),
+            "doc_word_weight" => assert_eq!(positive.frequency.doc_word_weight, 0.25),
+            _ => assert_eq!(positive.frequency.doc_recency_weight, 0.25),
         }
 
         for bad in ["-0.1", "101.0", "nan", "inf", "\"high\""] {
@@ -420,5 +426,22 @@ fn document_signal_predicates_distinguish_word_shape_and_surface_word_counts() {
     .unwrap();
     assert!(both.uses_word_shape_document());
     assert!(both.uses_doc_word_counts());
+    assert!(!both.uses_doc_recency());
     assert!(both.uses_document());
+
+    let recency_only = SuggestWeights::from_text(
+        &DEFAULT
+            .replace("doc_word_weight = 0.032", "doc_word_weight = 0.0")
+            .replace("doc_recency_weight = 0.0", "doc_recency_weight = 0.5"),
+    )
+    .unwrap();
+    assert!(!recency_only.uses_word_shape_document());
+    assert!(!recency_only.uses_doc_word_counts());
+    assert!(recency_only.uses_doc_recency());
+    assert!(recency_only.uses_document());
+    let rec_w = Weights::Host(Arc::new(recency_only));
+    assert!(!rec_w.any_uses_doc_word_counts());
+    assert!(rec_w.any_uses_doc_recency());
+    assert!(rec_w.any_uses_document());
+    assert!(!Weights::Shipped.any_uses_doc_recency());
 }

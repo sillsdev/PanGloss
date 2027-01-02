@@ -57,6 +57,8 @@ document_weight = 0.0
 attested_word_weight = 0.662
 # Optional edit-unit bonus per ln(1 + count) for raw open-document surface-word counts, requiring no parsing (0.0 when omitted from a custom file).
 doc_word_weight = 0.032
+# Optional edit-unit bonus per IDF-gated document recency score in [0.0, 1.0] (0.0 when omitted from a custom file).
+doc_recency_weight = 0.0
 
 # How a keyboard costTable is scored. The costTable is its own document (docs/formats/cost-table.md), per layout and generated.
 [keyboard]

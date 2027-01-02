@@ -10,7 +10,10 @@ use pg_parse::WordAnalysis;
 use super::SurfaceWordCounts;
 use crate::cost_table::{CostTable, UNIT};
 use crate::held_word_lists::HeldWordLists;
-use crate::morpheme_stats::{LiveShape, ShapeMapper, ShapeReading, ShapeRoot, Training};
+use crate::morpheme_stats::{
+    idf_gated_recency, Documents, IdfGateConfig, LiveShape, ShapeMapper, ShapeReading, ShapeRoot,
+    Training,
+};
 use crate::spelling_marks::SpellingMarks;
 
 /// Optional extensibility hook for caller-supplied context signals (e.g. prefix-DFA transitions or n-gram priors).
@@ -65,6 +68,8 @@ pub struct SignalStore<'a> {
     live_document: Option<&'a LiveShape>,
     attested_word_counts: Option<&'a SurfaceWordCounts>,
     doc_word_counts: Option<&'a SurfaceWordCounts>,
+    documents: Option<&'a Documents>,
+    doc_id: Option<&'a str>,
     turkish_surface_folding: bool,
     added_roots: Vec<u32>,
     cost_table: Option<&'a CostTable>,
@@ -92,6 +97,8 @@ impl<'a> SignalStore<'a> {
             live_document: None,
             attested_word_counts: None,
             doc_word_counts: None,
+            documents: None,
+            doc_id: None,
             turkish_surface_folding: false,
             added_roots: Vec::new(),
             cost_table: None,
@@ -134,6 +141,18 @@ impl<'a> SignalStore<'a> {
     /// Attaches optional raw open-document surface-word counts (requiring no parsing).
     pub fn with_doc_word_counts(mut self, counts: Option<&'a SurfaceWordCounts>) -> Self {
         self.doc_word_counts = counts;
+        self
+    }
+
+    /// Attaches open documents for bounded per-document recency scoring.
+    pub fn with_documents(mut self, documents: Option<&'a Documents>) -> Self {
+        self.documents = documents;
+        self
+    }
+
+    /// Scopes document recency scoring to one open document id (`None` uses `max_recent_word_score`).
+    pub fn with_document_id(mut self, doc_id: Option<&'a str>) -> Self {
+        self.doc_id = doc_id;
         self
     }
 
@@ -275,6 +294,42 @@ impl<'a> SignalStore<'a> {
     /// True when a non-empty raw open-document surface-word count table is attached.
     pub fn has_doc_word_counts(&self) -> bool {
         self.doc_word_counts.is_some_and(|c| !c.is_empty())
+    }
+
+    /// True when open documents are attached for bounded recency scoring.
+    pub fn has_doc_recency(&self) -> bool {
+        self.documents.is_some_and(|docs| docs.doc_count() > 0)
+    }
+
+    /// Returns the bounded raw recency score in `[0.0, 1.0]` for `word` (`0.0` when absent or unattached).
+    pub fn raw_recent_word_score(&self, word: &str) -> f64 {
+        let Some(docs) = self.documents else {
+            return 0.0;
+        };
+        match self.doc_id {
+            Some(id) => docs.recent_word_score(id, word),
+            None => docs.max_recent_word_score(word),
+        }
+    }
+
+    /// Returns the IDF-gated recency score in `[0.0, 1.0]` using `IdfGateConfig::default()` and `attested_word_counts`.
+    pub fn doc_recency_score(&self, word: &str) -> f64 {
+        let raw = self.raw_recent_word_score(word);
+        if !raw.is_finite() || raw <= 0.0 {
+            return 0.0;
+        }
+        let (p_corpus, is_oov_or_added) = match self.attested_word_counts {
+            Some(counts) if counts.total_count() > 0 => {
+                let c = counts.get_folded(word, self.turkish_surface_folding);
+                if c == 0 {
+                    (None, true)
+                } else {
+                    (Some(c as f64 / counts.total_count() as f64), false)
+                }
+            }
+            _ => (None, true),
+        };
+        idf_gated_recency(raw, p_corpus, is_oov_or_added, IdfGateConfig::default())
     }
 
     /// Returns the static attested surface-word count for `word` (`0` when absent or unattached).

@@ -724,3 +724,109 @@ fn vouched_only_candidate_imputes_cohort_median_in_morphlm_rerank() {
         );
     }
 }
+
+#[test]
+fn doc_recency_preserves_vouched_clamping_and_monotonicity_under_morphlm_rerank() {
+    use super::morphlm_score::MorphLmScoringConfig;
+    use crate::morpheme_stats::live::DocumentStatsLimits;
+    use crate::morpheme_stats::Documents;
+    use crate::ranking::SurfaceWordCounts;
+
+    let (_, _, session) = load_fixture_session("../pg-parse/tests/data/trace-family.xml");
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let cfg = ModelConfig {
+        max_seq_len: 8,
+        n_pos: 4,
+        n_root_pos: 4,
+        n_roots: 8,
+        ..tiny_config()
+    };
+    let mut model = MorphLm::synthetic(cfg, 283, Precision::F32);
+    model.head.root_b[4] += 6.0;
+    model.head.root_b[5] -= 6.0;
+    let rt = Arc::new(MorphLmRuntime::from_model(Arc::new(model)).expect("rt"));
+
+    let mut docs = Documents::new(DocumentStatsLimits::default());
+    docs.replace_text("d1", &session, "vouched_decoy").unwrap();
+    let attested = SurfaceWordCounts::from_entries([("vouched_decoy", 1u32), ("other", 9_999u32)]);
+    let doc_wc = SurfaceWordCounts::from_entries([("vouched_decoy", 50u32)]);
+    let rich_signals = SignalStore::empty()
+        .with_attested_word_counts(Some(&attested))
+        .with_doc_word_counts(Some(&doc_wc))
+        .with_documents(Some(&docs))
+        .with_document_id(Some("d1"));
+
+    let r_best = [analysis(&[4], 0, 1)];
+    let r_worst = [analysis(&[5], 0, 1)];
+    let empty_r: [WordAnalysis; 0] = [];
+    let make_sugg = |w: &str, idx: u32, from_grammar: bool| Suggestion {
+        word: w.to_string(),
+        kind: SuggestionKind::Edit,
+        edits: 1,
+        changes: Vec::new(),
+        source: (!from_grammar).then_some(crate::Source::Wordlist),
+        cost_units: 1_000_000,
+        base_cost_units: 1_000_000,
+        penalty_units: 0,
+        search_index: idx,
+        from_grammar,
+        from_override: false,
+        log_prob: None,
+        analyses: None,
+        has_verdict: from_grammar,
+    };
+
+    for scale in ["1.0", "0.0"] {
+        let toml = include_str!("../../weights/default.toml")
+            .replace(
+                "vouched_cost_scale = 1.0",
+                &format!("vouched_cost_scale = {scale}"),
+            )
+            .replace("doc_word_weight = 0.032", "doc_word_weight = 100.0")
+            .replace("doc_recency_weight = 0.0", "doc_recency_weight = 100.0");
+        let s = WeightedLinearScorer::new(Arc::new(
+            crate::suggest_weights::SuggestWeights::from_text(&toml).unwrap(),
+        ));
+        let max_b = s.max_surface_word_bonus(&rich_signals);
+        let base_score = s.score_suggest(
+            &crate::ranking::SuggestFeatures {
+                word: "vouched_decoy",
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: 0,
+                script_swapped: false,
+                origin: crate::ranking::CandidateOrigin::Vouched(crate::Source::Wordlist),
+                readings: &[],
+            },
+            &rich_signals,
+        );
+        let mut cohort = vec![
+            Suggestion {
+                word: "vouched_decoy".to_string(),
+                cost_units: base_score.cost_units,
+                base_cost_units: base_score.base_cost_units,
+                ..make_sugg("vouched_decoy", 0, false)
+            },
+            make_sugg("best", 1, true),
+            make_sugg("worst", 2, true),
+        ];
+        assert!(rerank_morphlm_suggestions_with_config(
+            &mut cohort,
+            &[&empty_r, &r_best, &r_worst],
+            &s,
+            &rt,
+            30.0,
+            MorphLmScoringConfig::default(),
+            &rich_signals,
+            &bounds,
+        ));
+        let after = cohort.iter().find(|x| x.word == "vouched_decoy").unwrap();
+        assert!(
+            after.penalty_units > 0,
+            "scale={scale}: expected median LM penalty"
+        );
+        assert!(after.cost_units >= base_score.cost_units, "scale={scale}");
+        assert!(after.cost_units >= max_b, "scale={scale}");
+    }
+}

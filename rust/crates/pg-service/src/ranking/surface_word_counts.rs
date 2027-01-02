@@ -140,6 +140,7 @@ pub struct SurfaceWordCounts {
     /// Indices into `sorted` for keys that contain uppercase/mixed-case characters (sparse in lowercase corpora).
     mixed_case_indices: Vec<usize>,
     max_count: u32,
+    total_count: u64,
 }
 
 impl Default for SurfaceWordCounts {
@@ -158,6 +159,7 @@ impl SurfaceWordCounts {
             sorted: Vec::new(),
             mixed_case_indices: Vec::new(),
             max_count: 0,
+            total_count: 0,
         }
     }
 
@@ -178,6 +180,7 @@ impl SurfaceWordCounts {
         let mut sorted: Vec<(Box<str>, u32)> = Vec::with_capacity(pairs.len());
         let mut mixed_case_indices: Vec<usize> = Vec::new();
         let mut max_count = 0u32;
+        let mut total_count = 0u64;
         let mut prev: Option<&str> = None;
         for (word, count) in pairs {
             if word.is_empty() {
@@ -215,6 +218,7 @@ impl SurfaceWordCounts {
                 *entry = (*entry).max(*count);
             }
             max_count = max_count.max(*count);
+            total_count = total_count.saturating_add(u64::from(*count));
         }
         Ok(Self {
             exact,
@@ -223,6 +227,7 @@ impl SurfaceWordCounts {
             sorted,
             mixed_case_indices,
             max_count,
+            total_count,
         })
     }
 
@@ -253,6 +258,7 @@ impl SurfaceWordCounts {
         let mut sorted: Vec<(Box<str>, u32)> = Vec::with_capacity(merged.len());
         let mut mixed_case_indices: Vec<usize> = Vec::new();
         let mut max_count = 0u32;
+        let mut total_count = 0u64;
         for (word, count) in merged {
             let key: Box<str> = word.as_str().into();
             let idx = sorted.len();
@@ -271,6 +277,7 @@ impl SurfaceWordCounts {
                 *entry = (*entry).max(count);
             }
             max_count = max_count.max(count);
+            total_count = total_count.saturating_add(u64::from(count));
             exact.insert(key, count);
         }
         Self {
@@ -280,6 +287,7 @@ impl SurfaceWordCounts {
             sorted,
             mixed_case_indices,
             max_count,
+            total_count,
         }
     }
 
@@ -469,6 +477,11 @@ impl SurfaceWordCounts {
     /// Maximum count held in the table (`0` when empty). Guaranteed `>= self.get(word)` for all `word`.
     pub fn max_count(&self) -> u32 {
         self.max_count
+    }
+
+    /// Sum of exact token counts held in the table (`0` when empty, saturating).
+    pub fn total_count(&self) -> u64 {
+        self.total_count
     }
 
     /// Exact-first NFC lookup with lowercase NFC fallback (`0` when absent).

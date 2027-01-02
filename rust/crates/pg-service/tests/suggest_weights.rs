@@ -334,3 +334,30 @@ fn cache_hit_reports_the_new_files_weights_language_and_sha_when_values_match() 
     assert_ne!(w1["sha"], w2["sha"]);
     assert!(is_lower_hex_sha256(w2["sha"].as_str().unwrap()));
 }
+
+#[test]
+fn doc_recency_weight_is_accepted_on_the_wire_and_refused_when_negative() {
+    let session = session();
+    let ok_toml = tuned("doc_recency_weight = 0.0", "doc_recency_weight = 0.25");
+    let ok = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": ok_toml}),
+    );
+    assert_eq!(ok["type"], "result", "{ok}");
+    let bad_toml = tuned("doc_recency_weight = 0.0", "doc_recency_weight = -1.0");
+    let bad = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": bad_toml}),
+    );
+    assert_eq!(bad["type"], "error", "{bad}");
+    assert_eq!(bad["code"], "bad_request", "{bad}");
+    assert!(
+        bad["message"]
+            .as_str()
+            .unwrap()
+            .contains("doc_recency_weight"),
+        "{bad}"
+    );
+}

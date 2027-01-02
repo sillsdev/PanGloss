@@ -262,7 +262,17 @@ impl WeightedLinearScorer {
         self.weights.uses_doc_word_counts()
     }
 
-    fn raw_surface_word_bonus(&self, attested_count: u32, doc_count: u32) -> f64 {
+    /// True when bounded IDF-gated open-document recency participates in scoring.
+    pub(crate) fn uses_doc_recency(&self) -> bool {
+        self.weights.uses_doc_recency()
+    }
+
+    fn raw_surface_word_bonus(
+        &self,
+        attested_count: u32,
+        doc_count: u32,
+        gated_recency: f64,
+    ) -> f64 {
         let mut bonus = 0.0;
         let attested_w = self.weights.frequency.attested_word_weight;
         if attested_w.is_finite() && attested_w > 0.0 && attested_count > 0 {
@@ -272,6 +282,14 @@ impl WeightedLinearScorer {
         let doc_w = self.weights.frequency.doc_word_weight;
         if doc_w.is_finite() && doc_w > 0.0 && doc_count > 0 {
             bonus += doc_w * f64::from(doc_count).ln_1p();
+        }
+        let recency_w = self.weights.frequency.doc_recency_weight;
+        if recency_w.is_finite()
+            && recency_w > 0.0
+            && gated_recency.is_finite()
+            && gated_recency > 0.0
+        {
+            bonus += recency_w * gated_recency.clamp(0.0, 1.0);
         }
         bonus
     }
@@ -287,7 +305,12 @@ impl WeightedLinearScorer {
         } else {
             0
         };
-        let raw_bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        let gated_recency = if self.uses_doc_recency() {
+            signals.doc_recency_score(word)
+        } else {
+            0.0
+        };
+        let raw_bonus = self.raw_surface_word_bonus(attested_count, doc_count, gated_recency);
         Self::bonus_to_units(raw_bonus)
     }
 
@@ -297,7 +320,12 @@ impl WeightedLinearScorer {
         } else {
             0
         };
-        Self::bonus_to_units(self.raw_surface_word_bonus(0, doc_count))
+        let gated_recency = if self.uses_doc_recency() {
+            signals.doc_recency_score(word)
+        } else {
+            0.0
+        };
+        Self::bonus_to_units(self.raw_surface_word_bonus(0, doc_count, gated_recency))
     }
 
     fn bonus_to_units(bonus: f64) -> u64 {
@@ -341,7 +369,12 @@ impl WeightedLinearScorer {
         } else {
             0
         };
-        let bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        let max_gated_recency = if self.uses_doc_recency() && signals.has_doc_recency() {
+            1.0
+        } else {
+            0.0
+        };
+        let bonus = self.raw_surface_word_bonus(attested_count, doc_count, max_gated_recency);
         if !bonus.is_finite() || bonus <= 0.0 {
             0
         } else {
@@ -379,7 +412,8 @@ impl CandidateScorer for WeightedLinearScorer {
             training_shape: shape && signals.has_training_shape(),
             word_counts: self.uses_attested_word_counts() && signals.has_attested_word_counts(),
             document_shape: shape && signals.has_document_shape(),
-            document_words: self.uses_doc_word_counts() && signals.has_doc_word_counts(),
+            document_words: (self.uses_doc_word_counts() && signals.has_doc_word_counts())
+                || (self.uses_doc_recency() && signals.has_doc_recency()),
             morph_lm: false,
         }
     }
@@ -407,7 +441,12 @@ impl CandidateScorer for WeightedLinearScorer {
         } else {
             0
         };
-        let bonus = self.raw_surface_word_bonus(attested_count, doc_count);
+        let gated_recency = if self.uses_doc_recency() {
+            signals.doc_recency_score(word)
+        } else {
+            0.0
+        };
+        let bonus = self.raw_surface_word_bonus(attested_count, doc_count, gated_recency);
         if !bonus.is_finite() || bonus <= 0.0 {
             0.0
         } else {
@@ -439,7 +478,8 @@ impl CandidateScorer for WeightedLinearScorer {
     fn suggest_policy(&self, signals: &SignalStore<'_>) -> SuggestSearchPolicy {
         let has_dynamic_signals = (self.weights.counts_weigh() && signals.has_word_shape_counts())
             || (self.uses_attested_word_counts() && signals.has_attested_word_counts())
-            || (self.uses_doc_word_counts() && signals.has_doc_word_counts());
+            || (self.uses_doc_word_counts() && signals.has_doc_word_counts())
+            || (self.uses_doc_recency() && signals.has_doc_recency());
         let min_edit = signals.min_edit_units();
         SuggestSearchPolicy {
             stages_strictly_ordered: !has_dynamic_signals
