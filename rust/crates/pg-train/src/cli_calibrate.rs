@@ -159,11 +159,17 @@ fn parse_args(args: &[String]) -> Result<CalibrateArgs<'_>, CliFailure> {
                 if matches!(
                     key,
                     "--out-toml" | "--report" | "--embed-swgt" | "--embed-out" | "--config"
-                ) && val.starts_with("--")
-                {
-                    return Err(CliFailure::usage(format!(
-                        "flag {key} expected a path, got flag-like token: {val}"
-                    )));
+                ) {
+                    if val.trim().is_empty() {
+                        return Err(CliFailure::usage(format!(
+                            "flag {key} requires a non-empty path"
+                        )));
+                    }
+                    if val.starts_with("--") {
+                        return Err(CliFailure::usage(format!(
+                            "flag {key} expected a path, got flag-like token: {val}"
+                        )));
+                    }
                 }
                 match key {
                     "--out-toml" => set_once(&mut out.out_toml, key, val.as_str())?,
@@ -250,6 +256,9 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         })
         .collect();
     inputs.push(("--config", parsed.config_path));
+    if parsed.embed_out.is_some() {
+        inputs.push(("--embed-swgt", parsed.embed_swgt));
+    }
     let embed_target = parsed
         .embed_swgt
         .map(|in_p| parsed.embed_out.unwrap_or(in_p));
@@ -317,27 +326,29 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
         ]
     };
 
-    let (toml_text, swgt_embed) = if !report.gates_passed {
-        let skipped = embed_target.map(|t| SwgtEmbedSummary {
+    let swgt_embed = if !report.gates_passed {
+        embed_target.map(|t| SwgtEmbedSummary {
             pack_out: t.to_owned(),
             swgt_bytes: 0,
             embedded: false,
-        });
-        (None, skipped)
+        })
     } else {
         let text = (parsed.out_toml.is_some() || parsed.embed_swgt.is_some()).then(|| {
             report
                 .calibrated_weights
                 .to_suggest_weights_toml(&report.language, report.fallback_reason.as_deref())
         });
-        let embedded = match (parsed.embed_swgt, embed_target, text.as_deref()) {
+        // Write --out-toml before embedding so an --out-toml write error never mutates --embed-swgt.
+        if let (Some(p), Some(toml)) = (parsed.out_toml, text.as_deref()) {
+            write_bytes_atomic(p, toml.as_bytes())?;
+        }
+        match (parsed.embed_swgt, embed_target, text.as_deref()) {
             (Some(in_p), Some(out_p), Some(toml)) => Some(
                 embed_speller_weights_into_pgpack(Path::new(in_p), Path::new(out_p), toml)
                     .map_err(|e| CliFailure::runtime(format!("embed-swgt: {e}")))?,
             ),
             _ => None,
-        };
-        (text, embedded)
+        }
     };
 
     let report_json = match parsed.report {
@@ -389,9 +400,6 @@ pub(crate) fn run_calibrate_weights(args: &[String]) -> Result<String, CliFailur
     }
 
     if let (Some(p), Some(text)) = (parsed.report, report_json.as_deref()) {
-        write_bytes_atomic(p, text.as_bytes())?;
-    }
-    if let (Some(p), Some(text)) = (parsed.out_toml, toml_text.as_deref()) {
         write_bytes_atomic(p, text.as_bytes())?;
     }
     Ok(summary)
@@ -665,6 +673,37 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(col_err.usage);
+
+        // When --embed-out is set, --embed-swgt is still protected against --report / --out-toml collisions.
+        for flag in ["--report", "--out-toml"] {
+            let err = run_calibrate_weights(&args(&[
+                "--features",
+                "a.jsonl",
+                "--embed-swgt",
+                "in.pgpack",
+                "--embed-out",
+                "out.pgpack",
+                flag,
+                "./in.pgpack",
+            ]))
+            .unwrap_err();
+            assert!(err.usage, "expected collision rejection for {flag}");
+        }
+
+        // Empty or whitespace-only --embed-swgt / --embed-out paths rejected.
+        for bad in [
+            vec!["--features", "a.jsonl", "--embed-swgt", "   "],
+            vec![
+                "--features",
+                "a.jsonl",
+                "--embed-swgt",
+                "in.pgpack",
+                "--embed-out",
+                "",
+            ],
+        ] {
+            assert!(parse_args(&args(&bad)).err().unwrap().usage);
+        }
     }
 
     #[test]
@@ -770,5 +809,20 @@ mod tests {
         let fail_rep: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&report_fail).unwrap()).unwrap();
         assert_eq!(fail_rep["embedded_swgt"], false);
+
+        // In-place --embed-swgt is also untouched on gate failure.
+        let inplace_fail_err = run_calibrate_weights(&args(&[
+            "--features",
+            feat_fail.to_str().unwrap(),
+            "--min-dev",
+            "50",
+            "--max-hijack-rate",
+            "0.01",
+            "--embed-swgt",
+            pack_in.to_str().unwrap(),
+        ]))
+        .unwrap_err();
+        assert!(!inplace_fail_err.usage);
+        assert_eq!(fs::read(&pack_in).unwrap(), orig);
     }
 }

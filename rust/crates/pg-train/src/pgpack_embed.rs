@@ -1,12 +1,10 @@
-//! Canonical `MLV1` vocabulary builder, `META.semanticHash` reader, and `.pgpack` v2 `MLM1`/`MLV1` embedder.
+//! Canonical `MLV1` vocabulary builder, `META.semanticHash` reader, and `.pgpack` v2 `MLM1`/`MLV1`/`SWGT` embedder.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-static EMBED_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use pg_pack::{
     read_pack_with_limits, replace_speller_weights_section_v2, write_pack_v2, PackLimits,
@@ -18,6 +16,10 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::pgbase1::TargetInventory;
+
+static EMBED_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+const MAX_TMP_STEM_BYTES: usize = 120;
+const MAX_TMP_RETRIES: usize = 64;
 
 const PGGR_MAGIC: &[u8; 4] = b"PGGR";
 const PGGT_MAGIC: &[u8; 4] = b"PGGT";
@@ -215,13 +217,16 @@ pub fn embed_speller_weights_v2(
         )));
     }
     let limits = PackLimits::untrusted_native();
-    let read = read_pack_with_limits(pack_bytes, limits)?;
-    if read.container_version != CONTAINER_VERSION {
-        return Err(PgPackEmbedError::UnsupportedContainerVersion(
-            read.container_version,
-        ));
-    }
-    let out = replace_speller_weights_section_v2(pack_bytes, Some(swgt_bytes), limits)?;
+    // replace_speller_weights_section_v2 validates container v2 and size limits; re-read output once.
+    let out =
+        replace_speller_weights_section_v2(pack_bytes, Some(swgt_bytes), limits).map_err(|e| {
+            match e {
+                PgPackError::UnsupportedVersion { found: v } => {
+                    PgPackEmbedError::UnsupportedContainerVersion(v)
+                }
+                other => PgPackEmbedError::Pack(other),
+            }
+        })?;
     read_pack_with_limits(&out, limits)?;
     Ok(out)
 }
@@ -274,6 +279,17 @@ pub fn embed_speller_weights_into_pgpack(
     })
 }
 
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PgPackEmbedError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -283,14 +299,40 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PgPackEmbedError> 
             })?;
         }
     }
-    let stem = path
+    let raw_stem = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("pgpack");
-    let seq = EMBED_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = path.with_file_name(format!(".{stem}.{}.{seq}.tmp", std::process::id()));
+    let stem = truncate_utf8(raw_stem, MAX_TMP_STEM_BYTES);
+    let mut created = None;
+    for _ in 0..MAX_TMP_RETRIES {
+        let seq = EMBED_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = path.with_file_name(format!(".{stem}.{}.{seq}.tmp", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+        {
+            Ok(f) => {
+                created = Some((tmp_path, f));
+                break;
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(PgPackEmbedError::Io {
+                    path: path.display().to_string(),
+                    detail: format!("create temp file: {e}"),
+                });
+            }
+        }
+    }
+    let Some((tmp_path, mut f)) = created else {
+        return Err(PgPackEmbedError::Io {
+            path: path.display().to_string(),
+            detail: "exhausted unique temp file names".to_owned(),
+        });
+    };
     let res = (|| -> std::io::Result<()> {
-        let mut f = File::create(&tmp_path)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
@@ -493,13 +535,15 @@ mod tests {
     fn signed_v2_pack_with_siblings() -> (Vec<u8>, PackManifest) {
         let rt = b"rt";
         let foma = b"";
+        let screen = b"scrn-bytes";
+        let tier0 = b"t0ac-bytes";
         let trng = b"trng-bytes";
         let mlm = b"mlm-bytes";
         let mlv = b"mlv-bytes";
         let mut manifest = PackManifest {
             manifest_schema_version: MANIFEST_SCHEMA_VERSION,
             grammar_id: "pg1:swgt-test:0.67.0".to_owned(),
-            package_fingerprint: fingerprint_v2_hex(rt, foma, None, None, None),
+            package_fingerprint: fingerprint_v2_hex(rt, foma, None, Some(screen), Some(tier0)),
             required_runtime_features: RequiredRuntimeFeatures {
                 payload_format_version: CONTAINER_VERSION,
                 runtime_operations: vec![],
@@ -524,9 +568,9 @@ mod tests {
             foma,
             None,
             0,
-            None,
+            Some(screen),
             0,
-            None,
+            Some(tier0),
         );
         manifest.signature = Some(sign(&seed, &msg, Some("k1".to_owned())));
         let bytes = write_pack_v2(
@@ -537,9 +581,9 @@ mod tests {
                 foma_payload: foma,
                 meta_payload: None,
                 meta_flags: 0,
-                screen_payload: None,
+                screen_payload: Some(screen),
                 screen_flags: 0,
-                tier0_payload: None,
+                tier0_payload: Some(tier0),
                 training_payload: Some(trng),
                 morphlm_payload: Some(mlm),
                 morphlm_vocab_payload: Some(mlv),
@@ -571,6 +615,8 @@ mod tests {
             read.manifest.package_fingerprint,
             orig_manifest.package_fingerprint
         );
+        assert_eq!(read.screen_payload.as_deref(), Some(&b"scrn-bytes"[..]));
+        assert_eq!(read.tier0_payload.as_deref(), Some(&b"t0ac-bytes"[..]));
         assert_eq!(read.training_payload.as_deref(), Some(&b"trng-bytes"[..]));
         assert_eq!(read.morphlm_payload.as_deref(), Some(&b"mlm-bytes"[..]));
         assert_eq!(
@@ -606,6 +652,13 @@ mod tests {
             embed_speller_weights_v2(&pack, "   "),
             Err(PgPackEmbedError::InvalidSpellerWeights(_))
         ));
+        let exact = "a".repeat(DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize);
+        let exact_out = embed_speller_weights_v2(&pack, &exact).unwrap();
+        let exact_read = read_pack_with_limits(&exact_out, PackLimits::untrusted_native()).unwrap();
+        assert_eq!(
+            exact_read.speller_weights_payload.as_deref(),
+            Some(exact.as_bytes())
+        );
         let huge = "a".repeat(DEFAULT_MAX_SPELLER_WEIGHTS_BYTES as usize + 1);
         assert!(matches!(
             embed_speller_weights_v2(&pack, &huge),
